@@ -38,7 +38,7 @@ from deploy_hub.sources.dag_chain import MAX_STEPS, ChainRunner
 from deploy_hub.sources.dag_source import DagSource
 from deploy_hub.sources.dag_watch import DagWatcher
 from deploy_hub.sources.bau_details import DescriptionReader
-from deploy_hub.sources.client_directory import ClientDirectory, form_of, name_key
+from deploy_hub.sources.client_directory import ClientDirectory, form_of, name_key, orchestrator_keys_of, software_of
 from deploy_hub.sources.sync_routine import SyncRoutine
 from deploy_hub.sources import connections, flow_digger, notion_api, running_code
 from deploy_hub.sources.external import external_statuses
@@ -283,12 +283,32 @@ def _auto_sync() -> None:
     log.info(f"Synchro Notion automatique : {message}")
 
 
+def _complete_orchestrator_keys() -> None:
+    """Client ajouté dans Jarvis avant d'exister dans l'orchestrator : dès que le catalogue des DAGs a ses clés, sa
+    configuration les prend, avec son logiciel s'il n'en a pas, et une notification le dit. Seulement pour un client sans
+    aucune clé : celles saisies à la main ne sont jamais touchées."""
+    catalogue = dag_catalogue.catalogue()["clients"]
+    for cfg in client_config.active_configs() if catalogue else []:
+        if cfg.orchestrator:
+            continue
+        keys = orchestrator_keys_of(name_key(cfg.slug), catalogue) or orchestrator_keys_of(name_key(cfg.client), catalogue)
+        if not keys:
+            continue
+        found = software_of(keys, catalogue)
+        client_config.save(dataclasses.replace(cfg, orchestrator=keys, software=cfg.software or found))
+        detail = f"Ajoutées à sa configuration : {', '.join(keys)}" + (f" ; logiciel : {found}." if found and not cfg.software else ".")
+        notifications.add(f"cles-orchestrator:{cfg.slug}:{','.join(keys)}", "sync", "info",
+                          f"{cfg.client} · clés orchestrator trouvées", detail, f"/clients/{cfg.slug}/configuration", cfg.slug)
+        log.info(f"{cfg.slug} : clés orchestrator trouvées dans le catalogue ({', '.join(keys)})")
+
+
 def _push_round() -> None:
     """Un tour : échéances du jour (créées d'habitude à l'ouverture d'une page), puis envoi des nouvelles notifications ;
     au passage, le catalogue des DAGs est régénéré si le clone orchestrator local a changé, et l'annuaire des clients est
     relu s'il a plus d'un jour (au démarrage, puis chaque jour) : « Ajouter un client » l'a déjà, sans attente ; enfin la
     synchro Notion part toute seule quand son intervalle est écoulé (une heure par défaut)."""
     _guarded("Catalogue des DAGs : relevé du clone", dag_source.refresh)
+    _guarded("Clés orchestrator des nouveaux clients", _complete_orchestrator_keys)
     _deadline_notes()
     web_push.pump(notifications)
     _guarded("Annuaire des clients : relecture", client_directory.refresh_if_stale)

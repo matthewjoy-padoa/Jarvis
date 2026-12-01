@@ -282,3 +282,26 @@ def test_drive_and_notion_addresses_among_the_other_links_get_their_logo():
     page = main.templates.env.from_string(  # les tests « drive » et « notion » qu'utilise le dock (base.html) pour choisir l'icône
         "{% for l in d.links %}[{{ 'drive' if l.url is drive else ('notion' if l.url is notion else 'link') }}]{% endfor %}").render(d=d)
     assert page == "[drive][notion][link]"
+
+
+def test_a_client_added_before_the_orchestrator_gets_its_keys_when_the_catalogue_has_them(app, monkeypatch):
+    """Client créé dans Jarvis avant de l'être dans l'orchestrator : clés et logiciel arrivent avec le catalogue des DAGs."""
+    from deploy_hub.sources.client_directory import orchestrator_keys_of
+    client_config.save(ClientConfig(slug="acme", client="Acme", page_id=PAGE), new=True)
+    client_config.save(ClientConfig(slug="bolt", client="Bolt", page_id="b" * 32, orchestrator=["bolt-v2"], software="Pulse"), new=True)
+    monkeypatch.setattr(main.dag_catalogue, "catalogue", lambda: {"clients": {}})
+    main._complete_orchestrator_keys()
+    assert client_config.load("acme").orchestrator == []  # pas encore dans l'orchestrator : rien
+    catalogue = {"acme": {"logiciel": "medtra_4"}, "acme-uegar": {"logiciel": "uegar"}, "acmes": {"logiciel": "pulse"},
+                 "bolt": {"logiciel": "preventiel"}}
+    monkeypatch.setattr(main.dag_catalogue, "catalogue", lambda: {"clients": catalogue})
+    main._complete_orchestrator_keys()
+    acme = client_config.load("acme")
+    assert acme.orchestrator == ["acme", "acme-uegar"] and acme.software == "Medtra + Uegar"  # pas « acmes », un autre client
+    bolt = client_config.load("bolt")
+    assert bolt.orchestrator == ["bolt-v2"] and bolt.software == "Pulse"  # clés déjà là : jamais touchées
+    found = [n for n in main.notifications.all() if n.key == "cles-orchestrator:acme:acme,acme-uegar"]
+    assert len(found) == 1 and found[0].link == "/clients/acme/configuration"
+    main._complete_orchestrator_keys()
+    assert len([n for n in main.notifications.all() if n.key.startswith("cles-orchestrator:acme:")]) == 1
+    assert orchestrator_keys_of("acme1234", ["acme12-34", "acme1234_v2", "acme12345", "xacme1234"]) == ["acme12-34", "acme1234_v2"]

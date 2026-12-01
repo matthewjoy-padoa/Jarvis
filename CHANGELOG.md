@@ -11,9 +11,13 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
-## [0.8.7] · 2026-11-27
+## [0.8.8] · 2026-12-01
 
 - « Ajouter un client » allégé : seuls le nom, le logiciel, la fiche « Clients en déploiement », le dashboard intégration et les clés orchestrator restent visibles. L'identifiant, le statut, les autres dashboards, les valeurs « Client » de la recette, les stacks et les liens Drive passent dans « Autres réglages », replié à l'ajout (ouvert en modification, ou si l'enregistrement échoue). Client choisi dans la liste : son logiciel est rempli d'après le catalogue des DAGs (logiciel de ses clés orchestrator, sans la version : « medtra_4 » → Medtra) ; ce logiciel, sa fiche et son dashboard intégration trouvés dans Notion sont repliés aussi. Ce qui n'est pas trouvé reste visible, à compléter. La pastille « obligatoire » reste à côté de son libellé, et le formulaire ne déborde plus dans une fenêtre étroite.
+- Un client ajouté dans Jarvis avant d'exister dans l'orchestrator est mis à jour tout seul : dès que le catalogue des DAGs a ses clés (la sienne, ou la sienne suivie de `-`/`_` : `acme`, `acme-uegar`, jamais `acmes`), elles entrent dans sa configuration, avec son logiciel s'il n'en avait pas, et une notification le dit. Vérifié à chaque tour de fond, juste après le relevé du catalogue. Un client qui a déjà des clés n'est jamais touché.
+
+## [0.8.7] · 2026-11-27
+
 - 1Password retiré de Jarvis, pour l'instant : plus de partie « 1Password » dans Réglages (connexion, déconnexion), plus de lecture des références `op://`. Les identifiants Airflow et le jeton Notion s'enregistrent tels quels dans `.env` (droits 600, hors git) ; la page Réglages ne les réaffiche jamais et les marque « enregistré ». **À faire en mettant à jour** : un secret encore enregistré sous la forme `op://…` n'est plus lu. Il vaut « non renseigné » (rien n'est envoyé à sa place, et la synchro Notion repasse par la routine), et Réglages le marque « à remplacer » : saisis-y la valeur elle-même. Les processus lancés par Jarvis (agents, shell, Flow Digger) ne reçoivent toujours pas une session de gestionnaire de mots de passe héritée du terminal.
 - Jarvis s'installe comme application (Chrome : menu ⋮ → « Caster, enregistrer et partager » → « Installer la page en tant qu'application ») : ses notifications portent alors le logo Jarvis à la place de celui de Chrome. Manifeste `static/manifest.json` et logo en PNG (192 et 512 px).
 
