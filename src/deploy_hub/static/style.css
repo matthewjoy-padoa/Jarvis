@@ -502,8 +502,8 @@ button .ic { margin-right: 2px; }
 .client-form h2 { margin: 10px 0 0; }
 .field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
 .field { display: flex; flex-direction: column; gap: 5px; font-weight: 600; font-size: 14px; }
-.field input, .field textarea { font: inherit; font-weight: 400; font-size: 14px; padding: 8px 12px; border: 2px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); }
-.field input:focus, .field textarea:focus { outline: none; border-color: var(--accent); }
+.field input, .field textarea, .field select { font: inherit; font-weight: 400; font-size: 14px; padding: 8px 12px; border: 2px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); }
+.field input:focus, .field textarea:focus, .field select:focus { outline: none; border-color: var(--accent); }
 .field input[readonly] { background: var(--bg); color: var(--muted); }
 .field small { font-weight: 400; }
 .req { font-size: 11px; font-weight: 600; color: var(--muted); background: var(--bg); border-radius: 999px; padding: 1px 7px; margin-left: 4px; }
@@ -1899,3 +1899,61 @@ details.filter.multi { position: relative; font-size: 13px; }
   .btn-primary:hover, .btn-link:hover, .retour details.agent > summary:hover, .ticket details.agent > summary:hover, .card-linked:hover,
   a.kpi-link:hover, .kb-card:hover, .wn-item:hover, a.stat-link:hover, a.tl-mark:hover),
 :root[data-motion="off"] :is(.retour, .ticket) details.agent > summary:hover::after { transform: none; }  /* tout survol qui déplace : à compléter avec lui */
+
+/* Plaquettes de prévention d'un client : un petit bouton dans l'onglet Injections de sa fiche, qui ouvre en fenêtre
+   (drawer.js) un bloc en deux étapes (_plaquettes.html) : les fichiers (zone de glisser-déposer, plaquettes.js), puis l'injection. */
+.view-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+a.brochures-open { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-weight: 500; }
+a.brochures-open:hover { color: var(--text); text-decoration: none; }
+a.brochures-open .ic { width: 14px; height: 14px; }
+.brochures .panel-head { margin-right: 40px; }  /* la croix de la fenêtre */
+.brochures .panel-head h2 { display: flex; align-items: center; gap: 8px; margin: 4px 0; font-size: 17px; }
+.brochures .result { font-size: 13.5px; }
+.brochures-step { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 0 12px; margin-top: 14px; }
+.brochures-step + .brochures-step { padding-top: 14px; border-top: 1px solid var(--border); }
+.brochures-step h3 { margin: 2px 0 10px; font-size: 14.5px; }
+.brochures-num { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 700; }
+/* Zone de dépôt : grande tant qu'il n'y a rien, en une ligne une fois les fichiers là */
+.brochures-drop { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 26px 16px; border: 2px dashed var(--border); border-radius: 14px;
+  background: var(--bg); color: var(--muted); text-align: center; cursor: pointer; transition: border-color .15s, background .15s, color .15s; }
+.brochures-drop:hover, .brochures-drop:focus-within, .brochures-drop.is-over { border-color: var(--accent); color: var(--text); }
+.brochures-drop.is-over { background: var(--accent-soft); border-style: solid; }
+.brochures-drop.is-filled { flex-direction: row; flex-wrap: wrap; gap: 6px 12px; padding: 10px 14px; text-align: left; }
+.brochures-drop.is-sending { cursor: progress; }
+.brochures-drop.is-failed { border-color: var(--danger); }
+.brochures-drop-icon .ic { width: 28px; height: 28px; color: var(--accent); }
+.brochures-drop.is-filled .brochures-drop-icon .ic { width: 20px; height: 20px; }
+.brochures-drop-text { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.brochures-drop-text strong { color: var(--text); font-size: 15px; }
+.brochures-drop.is-filled .brochures-drop-text strong { font-size: 13.5px; }
+.brochures-drop-state { flex-basis: 100%; font-size: 13px; font-weight: 600; color: var(--text); }
+.brochures-drop-state:empty { display: none; }
+.brochures-drop.is-failed .brochures-drop-state { color: var(--danger); }
+.brochures-progress { flex-basis: 100%; align-self: stretch; height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; }
+.brochures-progress > span { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--accent); transition: width .2s; }
+.brochures-source { margin: 10px 0 6px; font-size: 13px; }
+.brochures-check { margin: 8px 0 0; }
+.brochures-partial { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; }
+.brochures-partial input { width: auto; margin: 0; }
+.brochures-facts { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; padding: 0; }
+.brochures-facts li { padding: 5px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); font-size: 13px; }
+.brochures-facts li.is-ok { border-color: var(--ok); } .brochures-facts li.is-ok strong { color: var(--ok); }
+.brochures-facts li.is-ko { border-color: var(--danger); } .brochures-facts li.is-ko strong { color: var(--danger); }
+.brochures-folder { margin: 10px 0 0; }
+.brochures form { display: flex; flex-direction: column; gap: 12px; margin: 8px 0 0; }
+.brochures form > button { align-self: flex-start; }
+.brochures .form-actions { flex-wrap: wrap; margin-top: 0; }
+/* Environnement : un choix en pastilles, la prod en rouge */
+.brochures-envs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; padding: 0; border: 0; }
+.brochures-envs legend { float: left; margin-right: 6px; padding: 0; font-size: 14px; font-weight: 600; }
+.brochures-envs label { position: relative; padding: 5px 14px; border: 2px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.brochures-envs input { position: absolute; opacity: 0; pointer-events: none; }
+.brochures-envs label:hover { color: var(--text); }
+.brochures-envs label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.brochures-envs label:has(input:focus-visible) { box-shadow: var(--ring); }
+.brochures-envs label.is-prod:has(input:checked) { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
+.brochures-note { margin: 0; font-size: 12.5px; }
+.brochures-confirm { display: none; }
+.brochures form:has(.is-prod input:checked) .brochures-confirm { display: flex; }
+.brochures-last { margin: 16px 0 0; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.brochures-report { margin-top: 8px; }

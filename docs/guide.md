@@ -79,6 +79,20 @@ L'onglet Injections propose les DAGs de l'orchestrator qui traitent chaque resso
 - **DAGs proposés : ceux de ton clone local**, tel qu'il est sur le disque, comme le lit l'Airflow local (branche extraite dans `ORCHESTRATOR_DIR`, modifications non commitées comprises ; ce réglage est lu au démarrage ; vide au premier lancement, Jarvis cherche le clone sous ton dossier personnel et le note dans `.env`). Pour changer de DAGs, change de branche dans le clone : Jarvis suit. [`sync/dags/generer_catalogue.py`](../sync/dags/generer_catalogue.py) lit le clone sans le modifier et écrit le catalogue dans `data/dags/` (quelques secondes ; le premier passage télécharge Python 3.12 et les paquets du générateur). Régénéré au démarrage, quand le clone change (vérifié chaque minute) et sur « Régénérer » (onglet Injections). Sans clone : le catalogue versionné `sync/dags/catalogue.json` (copie figée de `main`), et le bandeau de l'onglet Injections le dit.
 
 
+## Injecter les plaquettes de prévention
+
+Dans l'onglet **Injections** de la fiche d'un client, le petit bouton **Plaquettes** (à droite des vues ; l'opération est rare) ouvre une fenêtre qui remplace le script `scripts/inject_brochures.py` de l'orchestrator, sans constante à remplir.
+
+1. **Glisser les fichiers** sur la zone de dépôt, une fois par client (ou cliquer dessus pour les choisir) : le CSV (`file_name,title,date,owner` ; les deux premières colonnes sont obligatoires) et un fichier par ligne (PDF ou image), ou le dossier qui les contient, ou un zip. Ils partent du Mac vers la machine de Jarvis, avec une barre d'avancement, et sont gardés dans `<données>/plaquettes/<client>/`, hors git. Glisser ensuite des fichiers sans CSV les ajoute à ceux déjà là (le PDF qui manquait) ; avec un CSV, tout est remplacé. Si les fichiers sont déjà sur la machine de Jarvis, on peut à la place donner le chemin de leur dossier : il est lu sur place, jamais copié ni modifié. Jarvis vérifie le dépôt : « complet » si chaque ligne du CSV a son fichier, sinon « incomplet » avec la liste de ceux qui manquent ; il signale aussi les fichiers qui ne sont pas dans le CSV (casse, accents et apostrophes des noms ne comptent pas).
+2. **Injecter** : choisis l'environnement (snap, snap-recette, integration), vérifie le nom du client dans l'adresse de sa stack, vérifie le nom du cookie du token (il dépend de l'application où tu es connecté ; pré-rempli depuis le script de l'orchestrator, modifiable), colle sa valeur et lance. Si le dépôt est incomplet, il faut cocher « injecter quand même » pour partir sans les lignes dont le fichier manque. Jarvis interroge d'abord le Portal : s'il refuse le token, rien n'est envoyé ; sinon seules les plaquettes dont le titre n'y est pas encore partent. Le compte rendu liste ce qui est parti, ce qui y était déjà et ce qui a échoué ; il reste affiché dans le bloc (dernière injection), même si la page a perdu la réponse. Une seule injection à la fois par client ; relancer n'envoie que ce qui manque.
+
+- **Repris de la dernière injection** : les fichiers restent, et le formulaire reprend l'environnement, le nom du client et le nom du cookie de la dernière injection de ce client, même après un nouveau dépôt.
+- **Le token n'est jamais gardé** : il ne sert qu'aux requêtes de cette injection, n'est ni écrit ni journalisé, et le champ est vidé après l'envoi. Les fichiers, eux, restent : pas besoin de les redéposer pour l'environnement suivant.
+- **Prod** : proposée seulement si le réglage `JARVIS_PLAQUETTES_PROD` vaut `oui` ; il faut alors retaper le nom du client pour lancer.
+- **403** : le compte du token n'a pas le droit d'utiliser cette route du Portal ; ce n'est pas un problème de format du token.
+- Dépôt et injection ne sont possibles qu'en local (transfert de port), comme les Réglages.
+- La route du Portal et le nom de son cookie ne sont pas dans Jarvis (dépôt public) : il les lit dans `scripts/inject_brochures.py` du clone local de l'orchestrator (`ORCHESTRATOR_DIR`). Sans ce script, le bloc le dit et n'injecte rien.
+
 ## Lancer des agents Claude
 
 Sur un retour de recette, « Lancer un agent » envoie le brief à Claude Code (`claude -p`) :
