@@ -498,9 +498,9 @@ button .ic { margin-right: 2px; }
 .card-config { position: relative; z-index: 1; display: inline-block; margin-top: 6px; font-size: 13px; font-weight: 600; }
 .pending-card { border-style: dashed; }
 .empty-state { text-align: center; padding: 28px 16px; }
-.client-form { display: grid; gap: 12px; max-width: 860px; }
+.client-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; max-width: 860px; }
 .client-form h2 { margin: 10px 0 0; }
-.field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px; }
 .field { display: flex; flex-direction: column; gap: 5px; font-weight: 600; font-size: 14px; }
 .field input, .field textarea { font: inherit; font-weight: 400; font-size: 14px; padding: 8px 12px; border: 2px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); }
 .field input:focus, .field textarea:focus { outline: none; border-color: var(--accent); }
@@ -1730,7 +1730,7 @@ details.filter.multi { position: relative; font-size: 13px; }
 .agent-context code, .agent-context pre { background: var(--surface); }
 
 /* Ajouter un client en le choisissant dans l'annuaire Notion (client_form.html) */
-.client-pick select { flex: 1 1 320px; font: inherit; padding: 6px 10px; border: 2px solid var(--border); border-radius: 10px;
+.client-pick select { flex: 1 1 320px; min-width: 0; max-width: 100%; font: inherit; padding: 6px 10px; border: 2px solid var(--border); border-radius: 10px;
   background: var(--surface); color: var(--text); }
 .link-button { min-height: 0; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
 .lookup-wait { display: flex; align-items: center; gap: 8px; }
