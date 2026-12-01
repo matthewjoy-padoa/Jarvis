@@ -173,7 +173,8 @@ def form_of(entry: dict, orchestrator_keys=()) -> dict:
     """Valeurs du formulaire « Ajouter un client » pour un client de l'annuaire. Identifiant : le nom réduit à ses lettres et
     chiffres (« APST 26-07 » → apst2607), comme les clés de l'orchestrator ; clés orchestrator : celles du catalogue des DAGs
     qui commencent par lui (apst2607, apst2607-uegar…). Fiche : seulement si une seule fiche principale porte son nom (sinon
-    c'est à choisir). Premier dashboard intégration : le dashboard du client ; les autres : des liens."""
+    c'est à choisir). Premier dashboard intégration : le dashboard du client ; les autres : des liens. Logiciel : celui
+    de ces clés dans le catalogue (orchestrator_keys : ses clients, {clé: {"logiciel": …}}), sans sa version (« medtra_4 » → Medtra)."""
     by_family: dict[str, list[dict]] = {}
     for d in entry["dashboards"]:
         by_family.setdefault(d["famille"], []).append(d)
@@ -185,7 +186,9 @@ def form_of(entry: dict, orchestrator_keys=()) -> dict:
     chosen = exact if len(exact) == 1 else main
     page_id = chosen[0]["url"] if len(chosen) == 1 else ""  # lien complet : le formulaire n'en garde que l'id
     keys = [k for k in sorted(orchestrator_keys) if name_key(k).startswith(entry["cle"])]
-    return {"client": entry["client"], "slug": entry["cle"][:40], "page_id": page_id, "orchestrator": ", ".join(keys),
+    found = [str((orchestrator_keys[k] or {}).get("logiciel") or "") for k in keys] if isinstance(orchestrator_keys, dict) else []
+    software = " + ".join(dict.fromkeys(name.split("_")[0].capitalize() for name in found if name))
+    return {"client": entry["client"], "slug": entry["cle"][:40], "page_id": page_id, "orchestrator": ", ".join(keys), "software": software,
             "notion_url": integration[0]["url"] if integration else "",
             "dashboards": "\n".join(f"{label} | {url}" for label, url in links)}
 

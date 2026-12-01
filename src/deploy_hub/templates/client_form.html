@@ -23,7 +23,7 @@
     </select>
     <noscript><button type="submit">Choisir</button></noscript>
   </form>
-  <p class="muted">Sa fiche, son dashboard intégration et ses clés orchestrator se remplissent tout seuls : relis, puis ajoute.</p>
+  <p class="muted">Sa fiche, son dashboard intégration, ses clés orchestrator et son logiciel se remplissent tout seuls : relis, puis ajoute.</p>
   {% endif %}
   {% with directory=directory, lu=directory.lu or '' %}{% include "_client_directory.html" %}{% endwith %}
 </section>
@@ -35,11 +35,14 @@
   {% if not new %}<input type="hidden" name="existing_slug" value="{{ cfg.slug }}">{% endif %}
   {# L'essentiel d'abord : nom, fiche, dashboard, clés orchestrator. Le reste, facultatif, est replié à l'ajout ; ouvert en
      modification, ou quand l'enregistrement a échoué (l'erreur peut porter sur un champ replié, comme l'identifiant).
-     Client choisi dans l'annuaire : sa fiche et son dashboard, trouvés dans Notion, sont repliés eux aussi ; restent visibles
-     s'ils manquent (le message « À compléter » les nomme). #}
+     Client choisi dans l'annuaire : sa fiche et son dashboard (trouvés dans Notion) et son logiciel (catalogue des DAGs) sont
+     repliés eux aussi ; restent visibles s'ils manquent (le message « À compléter » nomme les liens Notion). #}
   {% set from_directory = new and chosen and not error %}
   {% set fiche_found = from_directory and v.get('page_id') %}
   {% set dashboard_found = from_directory and v.get('notion_url') %}
+  {% set software_found = from_directory and v.get('software') %}
+  {% set software_field %}<label class="field">Logiciel(s) d'origine
+    <input name="software" value="{{ val('software', cfg.software if cfg else '') }}" placeholder="ex. Preventiel, Pulse + Uegar"></label>{% endset %}
   {% set fiche_field %}<label class="field"><span>Fiche du client dans « Clients en déploiement » <span class="req">obligatoire</span></span>
     <input name="page_id" required value="{{ val('page_id', cfg.page_id if cfg else '') }}" placeholder="adresse de la page ou son id (32 caractères)"{% if fiches %} list="fiches-notion"{% endif %}>
     {% if fiches %}<datalist id="fiches-notion">{% for f in fiches %}<option value="{{ f.url }}" label="{{ f.nom }}">{% endfor %}</datalist>{% endif %}
@@ -49,8 +52,7 @@
   <div class="field-row">
     <label class="field"><span>Nom <span class="req">obligatoire</span></span>
       <input name="client" required value="{{ val('client', cfg.client if cfg else '') }}" placeholder="ex. Acme Santé au travail"></label>
-    <label class="field">Logiciel(s) d'origine
-      <input name="software" value="{{ val('software', cfg.software if cfg else '') }}" placeholder="ex. Preventiel, Pulse + Uegar"></label>
+    {% if not software_found %}{{ software_field }}{% endif %}
   </div>
   {% if not fiche_found %}{{ fiche_field }}{% endif %}
   {% if not dashboard_found %}{{ dashboard_field }}{% endif %}
@@ -60,8 +62,9 @@
     <small class="muted">Elles proposent les DAGs de chaque carte d'injection.</small></label>
 
   <details class="fold more-settings"{{ ' open' if not new or error }}>
-    <summary>Autres réglages <span class="muted">· {{ 'liens Notion déjà remplis, réglages ' if fiche_found or dashboard_found }}facultatifs{{ ', modifiables ensuite' if new }}</span></summary>
+    <summary>Autres réglages <span class="muted">· {{ 'déjà remplis ou ' if fiche_found or dashboard_found or software_found }}facultatifs{{ ', modifiables ensuite' if new }}</span></summary>
     <div class="more-settings-body">
+      {% if software_found %}{{ software_field }}{% endif %}
       {% if fiche_found %}{{ fiche_field }}{% endif %}
       {% if dashboard_found %}{{ dashboard_field }}{% endif %}
       <div class="field-row">
