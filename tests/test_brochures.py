@@ -168,7 +168,7 @@ def test_without_a_usable_orchestrator_script_the_page_says_so_and_offers_no_inj
     brochures.use_folder(SLUG, str(folder(tmp_path / "lot")))
     page = TestClient(main.app).get(f"/deploiements/{SLUG}/plaquettes").text
     assert why in page and 'name="token"' not in page
-    assert why in TestClient(main.app).post(f"/deploiements/{SLUG}/plaquettes/injecter", data={"env": "snap", "client": "demo", "token": TOKEN}, headers=SAME).text
+    assert why in TestClient(main.app).post(f"/deploiements/{SLUG}/plaquettes/injecter", data={"env": "snap", "client": "demo", "token": TOKEN, "partiel": "1"}, headers=SAME).text
 
 
 def test_prod_has_its_own_address():
@@ -250,11 +250,11 @@ def test_the_client_page_drops_a_zip_then_injects_without_keeping_the_token(tmp_
     data = archive({"plaquettes.csv": CSV, "risque chimique.pdf": b"%PDF chimie"})
     page = client.post(f"/deploiements/{SLUG}/plaquettes/fichiers", files={"fichiers": ("lot.zip", data, "application/zip")}, headers=SAME).text
     assert "<strong>3</strong> lignes dans le CSV" in page and "<strong>1</strong> avec leur fichier" in page and "Glisse d'autres fichiers ici" in page
-    assert 'name="env" value="prod"' not in page and 'name="token"' in page and 'type="password"' in page and "<code>jeton_demo</code>" in page
+    assert 'name="env" value="prod"' not in page and 'name="token"' in page and 'type="password"' in page and 'name="cookie" value="jeton_demo"' in page
     calls = []
     monkeypatch.setattr(brochures, "inject", lambda found, api, key, env, token: calls.append((key, env, token)) or brochures.Report(
         brochures.portal_url(key, env, api.route), sent=["Risque chimique"], env=env, at="2026-12-01T10:00"))
-    out = client.post(f"/deploiements/{SLUG}/plaquettes/injecter", data={"env": "snap", "client": "Demo ", "token": TOKEN}, headers=SAME).text
+    out = client.post(f"/deploiements/{SLUG}/plaquettes/injecter", data={"env": "snap", "client": "Demo ", "token": TOKEN, "partiel": "1"}, headers=SAME).text
     assert calls == [("demo", "snap", TOKEN)] and "<strong>1</strong> plaquette envoyée en snap" in out and TOKEN not in out
     assert TOKEN not in "".join(p.read_text(errors="ignore") for p in brochures.store(SLUG).rglob("*") if p.is_file())  # rien d'écrit
     again = client.get(f"/deploiements/{SLUG}/plaquettes").text  # réponse perdue (requête coupée) : le compte rendu se relit dans le bloc
@@ -284,15 +284,67 @@ def test_files_dragged_onto_the_page_are_kept_and_a_later_drop_without_csv_compl
 
 
 @pytest.mark.parametrize(("form", "why"), [
-    ({"env": "snap", "client": "demo", "token": ""}, "Colle le token"),
-    ({"env": "ailleurs", "client": "demo", "token": TOKEN}, "Environnement inconnu"),
-    ({"env": "prod", "client": "demo", "token": TOKEN}, "Environnement inconnu ou non autorisé"),  # prod : pas sans le réglage
-    ({"env": "snap", "client": "demo.exemple.org/x", "token": TOKEN}, "Nom du client dans l&#39;adresse"),
+    ({"env": "snap", "client": "demo", "token": "", "partiel": "1"}, "Colle le token"),
+    ({"env": "ailleurs", "client": "demo", "token": TOKEN, "partiel": "1"}, "Environnement inconnu"),
+    ({"env": "prod", "client": "demo", "token": TOKEN, "partiel": "1"}, "Environnement inconnu ou non autorisé"),  # prod : pas sans le réglage
+    ({"env": "snap", "client": "demo.exemple.org/x", "token": TOKEN, "partiel": "1"}, "Nom du client dans l&#39;adresse"),
 ])
 def test_an_injection_that_cannot_start_says_why_and_calls_nothing(tmp_path, monkeypatch, form, why):
     brochures.use_folder(SLUG, str(folder(tmp_path)))
     monkeypatch.setattr(brochures, "inject", lambda *a: pytest.fail("rien ne doit partir"))
     assert why in TestClient(main.app).post(f"/deploiements/{SLUG}/plaquettes/injecter", data=form, headers=SAME).text
+
+
+def test_a_csv_line_without_its_file_blocks_the_injection_until_it_is_accepted_or_completed(tmp_path, monkeypatch):
+    """Vérification du dépôt : la page dit s'il est complet ; incomplet, rien ne part sans la case « injecter quand même »."""
+    brochures.use_folder(SLUG, str(folder(tmp_path)))
+    calls = []
+    monkeypatch.setattr(brochures, "inject", lambda found, api, key, env, token: calls.append(env) or brochures.Report(brochures.portal_url(key, env, api.route), env=env))
+    client, form = TestClient(main.app), {"env": "snap", "client": "demo", "token": TOKEN}
+    page = client.get(f"/deploiements/{SLUG}/plaquettes").text
+    assert "Dépôt incomplet :" in page and "Plaquette absente" in page and 'name="partiel"' in page
+    assert "Il manque 1 fichier(s) du CSV" in client.post(f"/deploiements/{SLUG}/plaquettes/injecter", data=form, headers=SAME).text and not calls
+    client.post(f"/deploiements/{SLUG}/plaquettes/injecter", data={**form, "partiel": "1"}, headers=SAME)
+    assert calls == ["snap"]
+    (tmp_path / "absente.pdf").write_bytes(b"%PDF la voila")  # dépôt complété : plus de case, plus de refus
+    page = client.get(f"/deploiements/{SLUG}/plaquettes").text
+    assert "Dépôt complet :" in page and "les 3 fichiers du CSV sont là" in page and 'name="partiel"' not in page
+    client.post(f"/deploiements/{SLUG}/plaquettes/injecter", data=form, headers=SAME)
+    assert calls == ["snap", "snap"]
+
+
+def test_the_cookie_name_can_be_changed_and_the_header_naming_its_application_follows(api):
+    other = api.with_cookie(" autre_demo ")
+    assert other.cookie_name == "autre_demo" and other.headers("snap", TOKEN) == {"x-app": "demo", "env": "snap", "Cookie": f"autre_demo=Bearer%20{TOKEN}"}
+    assert api.with_cookie("") is api and api.with_cookie("jeton_demo") is api
+    with pytest.raises(brochures.BrochureError, match="Nom du cookie"):
+        api.with_cookie("mauvais; nom")
+    # « x-app: demo » ne nomme pas l'application du cookie « jeton_demo » : il ne bouge pas. Quand il la nomme, il suit.
+    named = brochures.PortalApi("r", {"x-app": "appli", "autre": "fixe"}, "env", "Cookie", f"appli_jeton=Bearer%{brochures.TOKEN_MARK}")
+    assert named.with_cookie("nouvelle_jeton").fixed == {"x-app": "nouvelle", "autre": "fixe"}
+    assert named.with_cookie("sans-rapport").fixed == {"x-app": "appli", "autre": "fixe"}
+
+
+def test_the_next_injection_starts_from_the_choices_and_files_of_the_last_one(tmp_path, monkeypatch, api):
+    """Après une injection, les fichiers restent et le formulaire reprend l'environnement, le nom du client et le nom du
+    cookie de la dernière fois, même après un nouveau dépôt. Jamais le token."""
+    brochures.use_folder(SLUG, str(folder(tmp_path)))
+    monkeypatch.setenv(brochures.PROD_SETTING, "oui")
+    seen = []
+    monkeypatch.setattr(brochures, "inject", lambda found, api, key, env, token: seen.append(api.cookie_name) or brochures.Report(
+        brochures.portal_url(key, env, api.route), env=env, at="2026-12-01T10:00", client=key, cookie=api.cookie_name))
+    client = TestClient(main.app)
+    first = client.get(f"/deploiements/{SLUG}/plaquettes").text
+    assert 'name="env" value="snap" checked' in first and 'name="cookie" value="jeton_demo"' in first and "repris de la dernière injection" not in first
+    form = {"env": "snap-recette", "client": "autre-nom", "cookie": "autre_demo", "token": TOKEN, "partiel": "1"}
+    client.post(f"/deploiements/{SLUG}/plaquettes/injecter", data=form, headers=SAME)
+    assert seen == ["autre_demo"]
+    again = client.get(f"/deploiements/{SLUG}/plaquettes").text
+    assert 'name="env" value="snap-recette" checked' in again and 'name="client" value="autre-nom"' in again and 'name="cookie" value="autre_demo"' in again
+    assert "repris de la dernière injection (snap-recette" in again and "<code>jeton_demo</code>" in again and TOKEN not in again
+    client.post(f"/deploiements/{SLUG}/plaquettes/fichiers", files=[("fichiers", ("p.csv", CSV.encode(), "text/csv")), ("fichiers", ("risque chimique.pdf", b"%PDF", "application/pdf"))], headers=SAME)
+    assert 'name="cookie" value="autre_demo"' in client.get(f"/deploiements/{SLUG}/plaquettes").text  # gardé après un nouveau dépôt
+    assert "Nom du cookie" in client.post(f"/deploiements/{SLUG}/plaquettes/injecter", data={**form, "cookie": "a b"}, headers=SAME).text
 
 
 def test_prod_needs_the_setting_and_the_client_name_typed_again(tmp_path, monkeypatch):
@@ -302,7 +354,7 @@ def test_prod_needs_the_setting_and_the_client_name_typed_again(tmp_path, monkey
     monkeypatch.setattr(brochures, "inject", lambda found, api, key, env, token: calls.append((key, env)) or brochures.Report(brochures.portal_url(key, env, api.route)))
     client = TestClient(main.app)
     assert 'name="env" value="prod"' in client.get(f"/deploiements/{SLUG}/plaquettes").text
-    form = {"env": "prod", "client": "demo", "token": TOKEN}
+    form = {"env": "prod", "client": "demo", "token": TOKEN, "partiel": "1"}
     assert "Injection en prod annulée" in client.post(f"/deploiements/{SLUG}/plaquettes/injecter", data=form, headers=SAME).text and not calls
     client.post(f"/deploiements/{SLUG}/plaquettes/injecter", data={**form, "confirmation": "demo"}, headers=SAME)
     assert calls == [("demo", "prod")]

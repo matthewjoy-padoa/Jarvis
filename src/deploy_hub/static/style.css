@@ -1928,6 +1928,9 @@ details.filter.multi { position: relative; font-size: 13px; }
 .brochures-progress { flex-basis: 100%; align-self: stretch; height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; }
 .brochures-progress > span { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--accent); transition: width .2s; }
 .brochures-source { margin: 10px 0 6px; font-size: 13px; }
+.brochures-check { margin: 8px 0 0; }
+.brochures-partial { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; }
+.brochures-partial input { width: auto; margin: 0; }
 .brochures-facts { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; padding: 0; }
 .brochures-facts li { padding: 5px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); font-size: 13px; }
 .brochures-facts li.is-ok { border-color: var(--ok); } .brochures-facts li.is-ok strong { color: var(--ok); }

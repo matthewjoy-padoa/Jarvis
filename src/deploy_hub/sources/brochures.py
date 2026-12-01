@@ -27,7 +27,7 @@ import unicodedata
 import zipfile
 import zlib
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -44,6 +44,7 @@ MIME_TYPES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "pd
 META = ("title", "owner", "date")  # colonnes du CSV envoyées avec le fichier (le titre toujours, les autres si elles sont remplies)
 REQUIRED = ("file_name", "title")
 EXTENSION = re.compile(r"\.([A-Za-z]{3,4})$")
+COOKIE_NAME = re.compile(r"[A-Za-z0-9_.\-]+")  # nom de cookie saisi : rien qui puisse casser l'en-tête
 TIMEOUT = 120  # s, par requête : une plaquette peut peser plusieurs Mo
 MAX_FILES, MAX_BYTES = 500, 500 * 1024 * 1024  # zip déposé : nombre de fichiers et taille une fois décompressé
 SOURCE, FILES, LAST = "source.json", "fichiers", "derniere-injection.json"
@@ -95,6 +96,8 @@ class Report:
     problem: str = ""  # le Portal n'a pas répondu ou a refusé : rien n'a été envoyé
     env: str = ""
     at: str = ""
+    client: str = ""  # nom du client dans l'adresse : repris par défaut à l'injection suivante, comme l'environnement et le cookie
+    cookie: str = ""  # nom du cookie (pas sa valeur)
 
     @property
     def ok(self) -> bool:
@@ -123,6 +126,21 @@ class PortalApi:
     @property
     def cookie_name(self) -> str:
         return self.token_value.split("=", 1)[0]
+
+    def with_cookie(self, name: str) -> "PortalApi":
+        """Le même Portal, avec un autre nom de cookie (il dépend de l'application à laquelle on est connecté). Un en-tête
+        constant qui nommait l'application de l'ancien cookie (« app » pour « app_suffixe ») suit le nouveau nom."""
+        name, old = name.strip(), self.cookie_name
+        if not name or name == old:
+            return self
+        if not COOKIE_NAME.fullmatch(name):
+            raise BrochureError("Nom du cookie : lettres, chiffres, tirets, points et tirets bas seulement.")
+        fixed = dict(self.fixed)
+        for header, value in self.fixed.items():
+            suffix = old[len(value):]
+            if value and old.startswith(value + "_") and name.endswith(suffix) and len(name) > len(suffix):
+                fixed[header] = name[:-len(suffix)]
+        return replace(self, fixed=fixed, token_value=name + self.token_value[len(old):])
 
     def headers(self, env: str, token: str) -> dict[str, str]:
         before = self.token_value.split(TOKEN_MARK, 1)[0]
@@ -211,6 +229,8 @@ def _replace(slug: str, kind: str, label: str, kept: dict[str, tuple[int, object
         for base, (_, content) in kept.items():
             copy(content, fresh / FILES / base)
         write_json(fresh / SOURCE, {"kind": kind, "label": label, "at": datetime.now().isoformat(timespec="minutes")})
+        if (store(slug) / LAST).is_file():  # la dernière injection reste : ses choix servent de valeurs par défaut
+            shutil.copy2(store(slug) / LAST, fresh / LAST)
         forget(slug)
         fresh.rename(store(slug))
     except OSError as e:  # disque plein, nom trop long…
@@ -370,7 +390,8 @@ def last_report(slug: str) -> Report | None:
 def inject(found: Source, api: PortalApi, client: str, env: str, token: str, transport: httpx.BaseTransport | None = None) -> Report:
     """Envoie au Portal de l'environnement les plaquettes prêtes dont le titre n'y est pas encore. Le Portal est d'abord
     interrogé : s'il refuse (token d'un compte sans droit : 403), rien n'est envoyé."""
-    report = Report(portal_url(client, env, api.route), missing=[b.title for b in found.missing], env=env, at=datetime.now().isoformat(timespec="minutes"))
+    report = Report(portal_url(client, env, api.route), missing=[b.title for b in found.missing], env=env,
+                    at=datetime.now().isoformat(timespec="minutes"), client=client, cookie=api.cookie_name)
     headers = api.headers(env, token)
     try:
         # Pas de redirection suivie : le cookie ne doit jamais partir vers un autre hôte que celui visé.

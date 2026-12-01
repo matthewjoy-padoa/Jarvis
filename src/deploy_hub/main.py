@@ -1349,7 +1349,10 @@ def _brochures_panel(request: Request, d: Deployment, message: str = "", error: 
     return templates.TemplateResponse(request, "_plaquettes.html", {
         "api": api, "api_problem": api_problem,
         "d": d, "found": brochures.source(d.slug), "envs": brochures.envs(), "prod": brochures.PROD, "prod_setting": brochures.PROD_SETTING,
-        "client_key": (d.orchestrator or [d.slug])[0], "message": message, "error": error, "last": brochures.last_report(d.slug)})
+        "message": message, "error": error, "last": (last := brochures.last_report(d.slug)),
+        # Valeurs par défaut : celles de la dernière injection de ce client, sinon ce que Jarvis sait de lui et du script
+        "client_key": (last and last.client) or (d.orchestrator or [d.slug])[0], "cookie": (last and last.cookie) or (api.cookie_name if api else ""),
+        "env": last.env if last and last.env in brochures.envs() else brochures.envs()[0]})
 
 
 @app.get("/deploiements/{slug}/plaquettes", response_class=HTMLResponse)
@@ -1389,7 +1392,7 @@ def brochures_forget(request: Request, slug: str):
 
 @app.post("/deploiements/{slug}/plaquettes/injecter", response_class=HTMLResponse)
 def brochures_inject(request: Request, slug: str, env: str = Form(""), client: str = Form(""), token: str = Form(""),
-                     confirmation: str = Form("")):
+                     cookie: str = Form(""), partiel: str = Form(""), confirmation: str = Form("")):
     """Envoie au Portal de l'environnement choisi les plaquettes du client qui n'y sont pas encore. Le token n'est gardé
     nulle part ; la prod n'est possible que si le réglage l'autorise, et en retapant le nom du client."""
     _guard_settings(request, "Plaquettes")
@@ -1398,13 +1401,14 @@ def brochures_inject(request: Request, slug: str, env: str = Form(""), client: s
     problem = ("Rien à injecter : dépose d'abord le CSV et ses fichiers." if not found or not found.ready
                else f"Environnement inconnu ou non autorisé : {env or '(vide)'}." if env not in brochures.envs()
                else "Nom du client dans l'adresse : lettres minuscules, chiffres et tirets seulement." if not CLIENT_KEY.fullmatch(client)
+               else f"Il manque {len(found.missing)} fichier(s) du CSV : dépose-les, ou coche la case pour injecter sans eux." if found.missing and not partiel
                else "Colle le token du Portal." if not token.strip()
                else f"Injection en prod annulée : retape « {client} » pour confirmer." if env == brochures.PROD and confirmation.strip() != client
                else "")
     if problem:
         return _result(request, ActionResult(False, problem))
     try:
-        api = brochures.portal_api(settings.orchestrator_dir)
+        api = brochures.portal_api(settings.orchestrator_dir).with_cookie(cookie)
         with brochures.injecting(d.slug):
             report = brochures.inject(found, api, client, env, token)
             brochures.keep_report(d.slug, report)  # relisible dans le bloc si cette réponse se perd (requête coupée)
