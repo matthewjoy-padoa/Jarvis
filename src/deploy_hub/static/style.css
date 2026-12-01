@@ -502,8 +502,8 @@ button .ic { margin-right: 2px; }
 .client-form h2 { margin: 10px 0 0; }
 .field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
 .field { display: flex; flex-direction: column; gap: 5px; font-weight: 600; font-size: 14px; }
-.field input, .field textarea { font: inherit; font-weight: 400; font-size: 14px; padding: 8px 12px; border: 2px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); }
-.field input:focus, .field textarea:focus { outline: none; border-color: var(--accent); }
+.field input, .field textarea, .field select { font: inherit; font-weight: 400; font-size: 14px; padding: 8px 12px; border: 2px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); }
+.field input:focus, .field textarea:focus, .field select:focus { outline: none; border-color: var(--accent); }
 .field input[readonly] { background: var(--bg); color: var(--muted); }
 .field small { font-weight: 400; }
 .req { font-size: 11px; font-weight: 600; color: var(--muted); background: var(--bg); border-radius: 999px; padding: 1px 7px; margin-left: 4px; }
@@ -1899,3 +1899,12 @@ details.filter.multi { position: relative; font-size: 13px; }
   .btn-primary:hover, .btn-link:hover, .retour details.agent > summary:hover, .ticket details.agent > summary:hover, .card-linked:hover,
   a.kpi-link:hover, .kb-card:hover, .wn-item:hover, a.stat-link:hover, a.tl-mark:hover),
 :root[data-motion="off"] :is(.retour, .ticket) details.agent > summary:hover::after { transform: none; }  /* tout survol qui déplace : à compléter avec lui */
+
+/* Plaquettes de prévention d'un client (onglet Injections de sa fiche) : fichiers déposés, puis injection */
+.brochures > .panel { margin-top: 6px; }
+.brochures .result { font-size: 13.5px; }
+.brochures-warn { color: var(--danger); }
+.brochures form { display: flex; flex-direction: column; gap: 12px; margin: 12px 0; }
+.brochures form > button { align-self: flex-start; }
+.brochures .form-actions { flex-wrap: wrap; }
+.brochures-report { margin-top: 10px; }

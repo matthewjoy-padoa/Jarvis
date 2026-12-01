@@ -1,0 +1,13 @@
+{# Compte rendu d'une injection de plaquettes (brochures.Report) : jamais le token. Affiché à la fin de l'injection, et
+   relu dans le bloc du client (dernière injection gardée) si la réponse s'est perdue. #}
+<div class="brochures-report">
+  {% if report.problem %}<p class="result ko" role="alert">{{ report.problem }}</p>
+  {% else %}<p class="result {{ 'ok' if report.ok else 'ko' }}"><strong>{{ report.sent | length }}</strong> plaquette{{ "s" if report.sent | length > 1 }} envoyée{{ "s" if report.sent | length > 1 }} en {{ report.env }}{% if report.already %} · {{ report.already | length }} déjà sur le Portal{% endif %}{% if report.failed %} · <strong>{{ report.failed | length }}</strong> en échec{% endif %}{% if report.missing %} · {{ report.missing | length }} sans fichier{% endif %}.</p>{% endif %}
+  <p class="muted">{{ report.at | quand_iso | capitalize }} · <code>{{ report.url }}</code></p>
+  {% if report.failed %}<details class="fold" open><summary>En échec ({{ report.failed | length }})</summary>
+    <ul class="plain">{% for title, why in report.failed %}<li>{{ title }} <span class="muted">· {{ why }}</span></li>{% endfor %}</ul></details>{% endif %}
+  {% if report.sent %}<details class="fold"><summary>Envoyées ({{ report.sent | length }})</summary>
+    <ul class="plain">{% for title in report.sent %}<li>{{ title }}</li>{% endfor %}</ul></details>{% endif %}
+  {% if report.already %}<details class="fold"><summary>Déjà sur le Portal ({{ report.already | length }}) : pas renvoyées</summary>
+    <ul class="plain">{% for title in report.already %}<li>{{ title }}</li>{% endfor %}</ul></details>{% endif %}
+</div>
