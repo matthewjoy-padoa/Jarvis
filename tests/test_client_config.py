@@ -81,6 +81,22 @@ def test_form_shows_errors_and_keeps_values(app):
     assert "32 caractères" in r.text and 'value="Acme"' in r.text
 
 
+def test_optional_settings_are_folded_when_adding_and_open_when_editing_or_after_an_error(app):
+    """À l'ajout, seuls le nom, le logiciel, la fiche, le dashboard et les clés orchestrator sont visibles."""
+    fold = '<details class="fold more-settings"'
+    add = app.get("/clients/nouveau?client=absent").text
+    folded = add.split(fold, 1)[1].split("</details>", 1)[0]
+    assert add.count(fold) == 1 and folded.startswith(">")  # replié
+    for name in ("slug", "status", "dashboards", "recette_clients", "stacks", "drive"):
+        assert f'name="{name}"' in folded, name
+    for name in ("client", "software", "page_id", "notion_url", "orchestrator"):
+        assert f'name="{name}"' not in folded, name
+    error = app.post("/clients/enregistrer", data={"client": "Acme", "slug": "Pas Valide", "page_id": PAGE}).text
+    assert "Identifiant invalide" in error and f"{fold} open>" in error  # l'erreur porte sur un champ replié : on le montre
+    app.post("/clients/enregistrer", data={"client": "Acme", "page_id": PAGE})
+    assert f"{fold} open>" in app.get("/clients/acme/configuration").text
+
+
 def test_retire_also_sets_the_fiche_aside(tmp_path):
     client_config.save(ClientConfig(slug="acme", client="Acme", page_id=PAGE), tmp_path, new=True)
     fiche = tmp_path / "data" / "deploiements" / "acme.md"
