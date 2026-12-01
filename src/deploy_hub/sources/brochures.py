@@ -7,8 +7,9 @@ Portal de l'environnement y est envoyée.
 - La route du Portal, le nom de son cookie et ses en-têtes ne sont pas écrits ici (ce dépôt est public) : ils sont lus,
   sans l'exécuter, dans ce script du clone local de l'orchestrator (portal_api).
 
-- Les fichiers viennent d'un zip déposé (CSV et fichiers, gardés dans <données>/plaquettes/<client>/, hors git) ou d'un
-  dossier déjà présent sur la machine de Jarvis (lu sur place, jamais copié ni modifié).
+- Les fichiers sont glissés sur la fiche (le CSV et ses fichiers, un dossier, ou un zip ; gardés dans
+  <données>/plaquettes/<client>/, hors git) ou viennent d'un dossier déjà présent sur la machine de Jarvis (lu sur place,
+  jamais copié ni modifié).
 - Le token du Portal est donné à chaque injection : il ne sert qu'aux requêtes de cette injection, n'est ni écrit, ni
   journalisé, ni repris dans le compte rendu.
 - Jarvis ne lit pas le contenu des plaquettes : il les transmet.
@@ -66,8 +67,8 @@ class Brochure:
 @dataclass
 class Source:
     """Ce qui a été déposé pour un client : d'où ça vient, et ce que le CSV et les fichiers donnent une fois rapprochés."""
-    kind: str  # « zip » ou « dossier »
-    label: str  # nom du zip, ou chemin du dossier
+    kind: str  # « zip », « fichiers » (glissés en vrac) ou « dossier » (de la machine de Jarvis)
+    label: str  # nom du zip, nombre de fichiers, ou chemin du dossier
     folder: Path
     at: str = ""
     brochures: list[Brochure] = field(default_factory=list)
@@ -175,40 +176,88 @@ def store(slug: str) -> Path:
 
 # ---- Dépôt -----------------------------------------------------------------------------------------------------------
 
-def save_zip(slug: str, name: str, archive) -> None:
-    """Remplace ce qui était déposé pour ce client par le contenu du zip (octets ou fichier ouvert) : son CSV et ses
-    fichiers, à plat. Les chemins internes du zip sont ignorés (seul le nom de fichier compte), comme tout ce qui n'est ni
-    CSV, ni PDF, ni image. Tout est d'abord extrait à côté : un zip refusé ou abîmé laisse intact ce qui était déposé."""
-    fresh = store(slug).with_name(f".{slug}.depot")
+def _base(name: str) -> str:
+    """Nom de fichier seul : le chemin (d'un zip, d'un dossier glissé) ne compte pas."""
+    return Path(name.replace("\\", "/")).name
+
+
+def _wanted(named: list[tuple[str, int, object]], where: str) -> dict[str, tuple[int, object]]:
+    """Ce qu'on garde d'un dépôt, par nom de fichier : CSV, PDF et images ; ni fichiers cachés, ni le reste. Deux fichiers
+    de même nom (casse et accents ignorés) : refusé, on ne saurait pas lequel envoyer."""
+    kept: dict[str, tuple[int, object]] = {}
+    for name, size, content in named:
+        base = _base(name)
+        if base.startswith(".") or "__MACOSX/" in name or base.rsplit(".", 1)[-1].lower() not in (*MIME_TYPES, "csv"):
+            continue
+        if normalized(base) in {normalized(n) for n in kept}:
+            raise BrochureError(f"{where} contient deux fichiers nommés « {base} » (casse et accents ignorés) : n'en garde qu'un.")
+        kept[base] = (size, content)
+    return kept
+
+
+def _replace(slug: str, kind: str, label: str, kept: dict[str, tuple[int, object]], copy, onto_current: bool = False) -> None:
+    """Écrit un dépôt à côté, puis le met à la place de l'ancien : un dépôt refusé ou interrompu laisse intact ce qui était
+    là. `copy(contenu, destination)` écrit un fichier ; onto_current : les fichiers s'ajoutent à ceux déjà déposés."""
+    current, fresh = store(slug) / FILES, store(slug).with_name(f".{slug}.depot")
+    already = [p for p in current.iterdir() if p.is_file()] if onto_current else []
+    if len(kept) + len(already) > MAX_FILES or sum(size for size, _ in kept.values()) + sum(p.stat().st_size for p in already) > MAX_BYTES:
+        raise BrochureError(f"Dépôt trop gros : {MAX_FILES} fichiers et {MAX_BYTES // 1024 ** 2} Mo au plus.")
     shutil.rmtree(fresh, ignore_errors=True)
     try:
-        with zipfile.ZipFile(io.BytesIO(archive) if isinstance(archive, bytes) else archive) as z:
-            wanted = {}
-            for info in z.infolist():
-                base = Path(info.filename.replace("\\", "/")).name
-                if info.is_dir() or base.startswith(".") or "__MACOSX/" in info.filename:
-                    continue
-                if base.rsplit(".", 1)[-1].lower() in (*MIME_TYPES, "csv"):
-                    if normalized(base) in {normalized(n) for n in wanted}:
-                        raise BrochureError(f"Le zip contient deux fichiers nommés « {base} » (casse et accents ignorés) : n'en garde qu'un.")
-                    wanted[base] = info
-            if not any(n.lower().endswith(".csv") for n in wanted):
-                raise BrochureError("Le zip ne contient pas de fichier CSV.")
-            if len(wanted) > MAX_FILES or sum(i.file_size for i in wanted.values()) > MAX_BYTES:
-                raise BrochureError(f"Zip trop gros : {MAX_FILES} fichiers et {MAX_BYTES // 1024 ** 2} Mo au plus une fois décompressé.")
-            (fresh / FILES).mkdir(parents=True)
-            for base, info in wanted.items():
-                with z.open(info) as src, open(fresh / FILES / base, "wb") as dst:
-                    shutil.copyfileobj(src, dst)
-        write_json(fresh / SOURCE, {"kind": "zip", "label": Path(name or "plaquettes.zip").name, "at": datetime.now().isoformat(timespec="minutes")})
+        (fresh / FILES).mkdir(parents=True)
+        for old in already:
+            if normalized(old.name) not in {normalized(n) for n in kept}:  # un fichier redéposé remplace l'ancien
+                shutil.copy2(old, fresh / FILES / old.name)
+        for base, (_, content) in kept.items():
+            copy(content, fresh / FILES / base)
+        write_json(fresh / SOURCE, {"kind": kind, "label": label, "at": datetime.now().isoformat(timespec="minutes")})
         forget(slug)
         fresh.rename(store(slug))
-    except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, NotImplementedError):  # abîmé, protégé par mot de passe, compression inconnue
-        raise BrochureError("Ce fichier n'est pas un zip lisible (abîmé ou protégé par un mot de passe).") from None
     except OSError as e:  # disque plein, nom trop long…
-        raise BrochureError(f"Le zip n'a pas pu être enregistré ({type(e).__name__}).") from None
+        raise BrochureError(f"Le dépôt n'a pas pu être enregistré ({type(e).__name__}).") from None
     finally:
         shutil.rmtree(fresh, ignore_errors=True)
+
+
+def _write(content, destination: Path) -> None:
+    with open(destination, "wb") as out:
+        shutil.copyfileobj(content, out)
+
+
+def save_zip(slug: str, name: str, archive) -> None:
+    """Remplace ce qui était déposé pour ce client par le contenu du zip (octets ou fichier ouvert) : son CSV et ses
+    fichiers, à plat."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(archive) if isinstance(archive, bytes) else archive) as z:
+            kept = _wanted([(info.filename, info.file_size, info) for info in z.infolist() if not info.is_dir()], "Le zip")
+            if not any(n.lower().endswith(".csv") for n in kept):
+                raise BrochureError("Le zip ne contient pas de fichier CSV.")
+
+            def extract(info, destination: Path) -> None:
+                with z.open(info) as content:
+                    _write(content, destination)
+            _replace(slug, "zip", _base(name or "plaquettes.zip"), kept, extract)
+    except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, NotImplementedError):  # abîmé, protégé par mot de passe, compression inconnue
+        raise BrochureError("Ce fichier n'est pas un zip lisible (abîmé ou protégé par un mot de passe).") from None
+
+
+def save_files(slug: str, files: list[tuple[str, int, object]]) -> None:
+    """Fichiers glissés sur la fiche, (nom, taille, fichier ouvert) : un zip seul est ouvert ; un CSV et ses fichiers
+    remplacent ce qui était déposé ; des fichiers sans CSV complètent le dépôt existant (le PDF qui manquait)."""
+    zips = [f for f in files if _base(f[0]).lower().endswith(".zip")]
+    if zips and len(files) > 1:
+        raise BrochureError("Dépose soit un zip seul, soit le CSV et ses fichiers.")
+    if zips:
+        return save_zip(slug, zips[0][0], zips[0][2])
+    kept = _wanted(files, "Le dépôt")
+    if not kept:
+        raise BrochureError("Rien à garder dans ce dépôt : il faut un CSV et des fichiers PDF (ou des images), ou un zip qui les contient.")
+    if any(n.lower().endswith(".csv") for n in kept):
+        return _replace(slug, "fichiers", f"{len(kept)} fichiers", kept, _write)
+    current = source(slug)
+    if not current or current.kind == "dossier":
+        raise BrochureError("Il manque le fichier CSV : dépose-le avec ses fichiers.")
+    _replace(slug, current.kind, current.label, kept, _write, onto_current=True)
 
 
 def use_folder(slug: str, folder: str) -> None:
@@ -231,7 +280,7 @@ def source(slug: str) -> Source | None:
         kept = json.loads((store(slug) / SOURCE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    folder = store(slug) / FILES if kept.get("kind") == "zip" else Path(kept.get("label", ""))
+    folder = Path(kept.get("label", "")) if kept.get("kind") == "dossier" else store(slug) / FILES
     found = Source(kept.get("kind", ""), kept.get("label", ""), folder, kept.get("at", ""))
     if not folder.is_dir():
         found.problem = f"Dossier introuvable : {folder}."

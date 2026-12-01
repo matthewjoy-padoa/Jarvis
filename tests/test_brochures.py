@@ -246,11 +246,11 @@ def test_a_file_the_portal_refuses_is_reported_and_the_others_still_go(tmp_path,
 def test_the_client_page_drops_a_zip_then_injects_without_keeping_the_token(tmp_path, monkeypatch):
     client = TestClient(main.app)
     assert f'hx-get="/deploiements/{SLUG}/plaquettes"' in client.get(f"/deploiements/{SLUG}/injections").text
-    assert "Déposer les fichiers" in client.get(f"/deploiements/{SLUG}/plaquettes").text
+    assert "Glisse ici le CSV et les PDF" in client.get(f"/deploiements/{SLUG}/plaquettes").text
     data = archive({"plaquettes.csv": CSV, "risque chimique.pdf": b"%PDF chimie"})
-    page = client.post(f"/deploiements/{SLUG}/plaquettes/fichiers", files={"archive": ("lot.zip", data, "application/zip")}, headers=SAME).text
-    assert "<strong>3</strong> lignes dans le CSV" in page and "<strong>1</strong> avec leur fichier" in page and "Remplacer les fichiers" in page
-    assert '<option value="prod">' not in page and 'name="token"' in page and 'type="password"' in page and "<code>jeton_demo</code>" in page
+    page = client.post(f"/deploiements/{SLUG}/plaquettes/fichiers", files={"fichiers": ("lot.zip", data, "application/zip")}, headers=SAME).text
+    assert "<strong>3</strong> lignes dans le CSV" in page and "<strong>1</strong> avec leur fichier" in page and "Glisse d'autres fichiers ici" in page
+    assert 'name="env" value="prod"' not in page and 'name="token"' in page and 'type="password"' in page and "<code>jeton_demo</code>" in page
     calls = []
     monkeypatch.setattr(brochures, "inject", lambda found, api, key, env, token: calls.append((key, env, token)) or brochures.Report(
         brochures.portal_url(key, env, api.route), sent=["Risque chimique"], env=env, at="2026-12-01T10:00"))
@@ -259,7 +259,28 @@ def test_the_client_page_drops_a_zip_then_injects_without_keeping_the_token(tmp_
     assert TOKEN not in "".join(p.read_text(errors="ignore") for p in brochures.store(SLUG).rglob("*") if p.is_file())  # rien d'écrit
     again = client.get(f"/deploiements/{SLUG}/plaquettes").text  # réponse perdue (requête coupée) : le compte rendu se relit dans le bloc
     assert "Dernière injection" in again and "<strong>1</strong> plaquette envoyée en snap" in again and TOKEN not in again
-    assert "Déposer les fichiers" in client.post(f"/deploiements/{SLUG}/plaquettes/supprimer", headers=SAME).text
+    assert "Glisse ici le CSV et les PDF" in client.post(f"/deploiements/{SLUG}/plaquettes/supprimer", headers=SAME).text
+
+
+def test_files_dragged_onto_the_page_are_kept_and_a_later_drop_without_csv_completes_them():
+    """Glisser-déposer : le CSV et ses fichiers d'un coup ; plus tard, le PDF qui manquait s'ajoute sans rien redéposer ;
+    un nouveau CSV remplace tout. Un zip mêlé à d'autres fichiers, ou des PDF sans aucun CSV, sont refusés."""
+    client, url = TestClient(main.app), f"/deploiements/{SLUG}/plaquettes/fichiers"
+
+    def drop(*files):
+        return client.post(url, files=[("fichiers", (name, content, "application/octet-stream")) for name, content in files], headers=SAME).text
+    assert "Il manque le fichier CSV" in drop(("risque chimique.pdf", b"%PDF chimie")) and brochures.source(SLUG) is None
+    page = drop(("plaquettes.csv", CSV.encode()), ("Risque Chimique.pdf", b"%PDF chimie"), ("notes.txt", b"non"), (".DS_Store", b"non"))
+    found = brochures.source(SLUG)
+    assert (found.kind, found.label) == ("fichiers", "2 fichiers") and [b.title for b in found.ready] == ["Risque chimique"]
+    assert "<strong>2 fichiers</strong> déposés" in page and "<strong>2</strong> sans fichier" in page
+    drop(("absente.pdf", b"%PDF retrouvee"), ("RISQUE CHIMIQUE.PDF", b"%PDF chimie v2"))  # sans CSV : s'ajoute, et remplace le fichier de même nom
+    found = brochures.source(SLUG)
+    assert [b.title for b in found.ready] == ["Risque chimique", "Plaquette absente"] and found.ready[0].path.read_bytes() == b"%PDF chimie v2"
+    assert len(list((brochures.store(SLUG) / brochures.FILES).iterdir())) == 3
+    assert "soit un zip seul" in drop(("lot.zip", archive({"plaquettes.csv": CSV})), ("a.pdf", b"%PDF"))
+    drop(("autre.csv", b"file_name,title\nx.pdf,Autre\n"))  # un CSV : tout est remplacé
+    assert [b.title for b in brochures.source(SLUG).brochures] == ["Autre"] and not brochures.source(SLUG).ready
 
 
 @pytest.mark.parametrize(("form", "why"), [
@@ -280,7 +301,7 @@ def test_prod_needs_the_setting_and_the_client_name_typed_again(tmp_path, monkey
     calls = []
     monkeypatch.setattr(brochures, "inject", lambda found, api, key, env, token: calls.append((key, env)) or brochures.Report(brochures.portal_url(key, env, api.route)))
     client = TestClient(main.app)
-    assert '<option value="prod">' in client.get(f"/deploiements/{SLUG}/plaquettes").text
+    assert 'name="env" value="prod"' in client.get(f"/deploiements/{SLUG}/plaquettes").text
     form = {"env": "prod", "client": "demo", "token": TOKEN}
     assert "Injection en prod annulée" in client.post(f"/deploiements/{SLUG}/plaquettes/injecter", data=form, headers=SAME).text and not calls
     client.post(f"/deploiements/{SLUG}/plaquettes/injecter", data={**form, "confirmation": "demo"}, headers=SAME)

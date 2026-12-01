@@ -1,59 +1,96 @@
-{# Plaquettes de prévention d'un client (onglet Injections de sa fiche) : fichiers déposés, puis injection dans un
+{# Plaquettes de prévention d'un client (onglet Injections de sa fiche) : on glisse les fichiers, puis on injecte dans un
    environnement. Attend (main._brochures_panel) : d, found (brochures.Source ou None), envs, client_key, prod,
-   prod_setting, open, message, error, last (compte rendu de la dernière injection), api (brochures.PortalApi) ou api_problem. Les formulaires remplacent ce bloc ; le compte rendu d'une injection arrive dans #plaquettes-out. #}
-<details class="fold brochures" id="plaquettes"{% if open %} open{% endif %}>
-  <summary>Plaquettes de prévention{% if found and not found.problem %} <span class="muted">· {{ found.ready | length }} prête{{ "s" if found.ready | length > 1 }} à injecter</span>{% elif found %} <span class="muted">· à corriger</span>{% endif %}</summary>
-  <div class="panel">
-    {% if message %}<p class="result ok">{{ message }}</p>{% endif %}
-    {% if error %}<p class="result ko" role="alert">{{ error }}</p>{% endif %}
-    {% if found %}
-    <p>{% if found.kind == "zip" %}Zip <strong>{{ found.label }}</strong> déposé{% else %}Dossier <code>{{ found.label }}</code> retenu{% endif %}{% if found.at %} {{ found.at | quand_iso }}{% endif %}.
-      <button type="button" class="link-button" hx-post="/deploiements/{{ d.slug }}/plaquettes/supprimer" hx-target="#plaquettes" hx-swap="outerHTML"
-              hx-confirm="Oublier les plaquettes déposées pour {{ d.client }} ?{{ ' Le dossier lui-même n\'est pas touché.' if found.kind != 'zip' }}">Oublier</button></p>
-    {% if found.problem %}<p class="result ko" role="alert">{{ found.problem }}</p>
-    {% else %}
-    <p><strong>{{ found.brochures | length }}</strong> ligne{{ "s" if found.brochures | length > 1 }} dans le CSV · <strong>{{ found.ready | length }}</strong> avec leur fichier{% if found.missing %} · <strong class="brochures-warn">{{ found.missing | length }}</strong> sans fichier{% endif %}{% if found.extra %} · {{ found.extra | length }} fichier{{ "s" if found.extra | length > 1 }} hors CSV{% endif %}</p>
-    {% if found.missing %}<details class="fold"><summary>Lignes du CSV sans fichier ({{ found.missing | length }}) : elles ne partiront pas</summary>
-      <ul class="plain">{% for b in found.missing %}<li>{{ b.title }} <code>{{ b.file_name }}</code></li>{% endfor %}</ul></details>{% endif %}
-    {% if found.extra %}<details class="fold"><summary>Fichiers absents du CSV ({{ found.extra | length }}) : ignorés</summary>
-      <ul class="plain">{% for name in found.extra %}<li><code>{{ name }}</code></li>{% endfor %}</ul></details>{% endif %}
-    {% if api_problem %}<p class="result ko" role="alert">{{ api_problem | reglages }}</p>
-    {% elif found.ready %}
-    <form hx-post="/deploiements/{{ d.slug }}/plaquettes/injecter" hx-target="#plaquettes-out" hx-disabled-elt="find button"
-          hx-confirm="Injecter les plaquettes de {{ d.client }} dans l'environnement choisi ? Celles dont le titre est déjà sur le Portal ne sont pas renvoyées."
-          hx-on::after-request="this.elements.token.value = ''; this.elements.confirmation && (this.elements.confirmation.value = '')">
-      <div class="field-row">
-        <label class="field">Environnement
-          <select name="env">{% for env in envs %}<option value="{{ env }}">{{ env }}</option>{% endfor %}</select>
-          <small class="muted">{% if prod in envs %}Pour la prod, il faut retaper le nom du client ci-dessous.{% else %}La prod n'est pas proposée (réglage {{ prod_setting | reglages }}).{% endif %}</small></label>
-        <label class="field">Nom du client dans l'adresse
-          <input name="client" value="{{ client_key }}" required pattern="[a-z0-9][a-z0-9\-]*" spellcheck="false" autocomplete="off">
-          <small class="muted">Celui de la stack : <code>https://&lt;environnement&gt;-&lt;nom&gt;.aodap-staging.fr</code></small></label>
-      </div>
-      <label class="field">Token du Portal
-        <input type="password" name="token" required autocomplete="off" spellcheck="false">
-        <small class="muted">Cookie <code>{{ api.cookie_name }}</code> de l'environnement visé, connecté au Portal. Il ne sert qu'à cette injection : ni enregistré, ni journalisé.</small></label>
-      {% if prod in envs %}<label class="field">Pour la prod seulement : retape le nom du client
-        <input name="confirmation" autocomplete="off" spellcheck="false"></label>{% endif %}
-      <div class="form-actions"><button type="submit">Injecter les plaquettes</button>
-        <span class="muted">Le Portal est d'abord interrogé : s'il refuse le token, rien n'est envoyé.</span></div>
-    </form>
-    <div id="plaquettes-out" aria-live="polite">{% if last %}{% with report = last %}<p class="muted">Dernière injection :</p>{% include "_plaquettes_result.html" %}{% endwith %}{% endif %}</div>
-    {% endif %}
-    {% endif %}
-    {% endif %}
-    <details class="fold"{% if not found %} open{% endif %}><summary>{{ "Remplacer les fichiers" if found else "Déposer les fichiers" }}</summary>
-      <p class="muted">Un CSV (<code>file_name,title,date,owner</code> ; les deux premières colonnes obligatoires) et un fichier par ligne (PDF, ou image). Jarvis les garde pour ce client, hors git ; il ne garde jamais le token.</p>
-      <form hx-post="/deploiements/{{ d.slug }}/plaquettes/fichiers" hx-encoding="multipart/form-data" hx-target="#plaquettes" hx-swap="outerHTML" hx-disabled-elt="find button">
-        <label class="field">Un zip qui contient le CSV et les fichiers
-          <input type="file" name="archive" accept=".zip,application/zip" required></label>
-        <button type="submit" class="secondary">Déposer le zip</button>
-      </form>
-      <form hx-post="/deploiements/{{ d.slug }}/plaquettes/fichiers" hx-target="#plaquettes" hx-swap="outerHTML" hx-disabled-elt="find button">
-        <label class="field">Ou un dossier déjà sur la machine de Jarvis, qui contient le CSV et les fichiers
-          <input name="dossier" placeholder="/home/…/plaquettes" required spellcheck="false" autocomplete="off"></label>
-        <button type="submit" class="secondary">Utiliser ce dossier</button>
-      </form>
-    </details>
+   prod_setting, message, error, last (compte rendu de la dernière injection), api (brochures.PortalApi) ou api_problem.
+   Le dépôt (plaquettes.js) et les formulaires remplacent ce bloc ; le compte rendu d'une injection arrive dans
+   #plaquettes-out. #}
+{% import "_icons.html" as ic %}
+{% set usable = found and not found.problem %}
+<section class="panel brochures" id="plaquettes" aria-labelledby="plaquettes-titre">
+  <div class="panel-head">
+    <h2 id="plaquettes-titre">{{ ic.icon("upload") }} Plaquettes de prévention</h2>
+    {% if usable %}<span class="badge {{ 'g-done' if found.ready else 'g-ko' }}">{{ found.ready | length }} prête{{ "s" if found.ready | length > 1 }} à injecter</span>
+    {% elif found %}<span class="badge g-ko">à corriger</span>{% endif %}
   </div>
-</details>
+  {% if message %}<p class="result ok">{{ message }}</p>{% endif %}
+  {% if error %}<p class="result ko" role="alert">{{ error }}</p>{% endif %}
+
+  <div class="brochures-step">
+    <span class="brochures-num" aria-hidden="true">1</span>
+    <div>
+      <h3>Les fichiers</h3>
+      {# Zone de dépôt : glisser depuis le Mac, ou cliquer pour choisir. plaquettes.js envoie les fichiers et remplace le bloc. #}
+      <label class="brochures-drop{{ ' is-filled' if found }}" data-brochures-drop="/deploiements/{{ d.slug }}/plaquettes/fichiers">
+        <input type="file" multiple class="sr-only" accept=".csv,.pdf,.png,.jpg,.jpeg,.zip">
+        <span class="brochures-drop-icon" aria-hidden="true">{{ ic.icon("upload") }}</span>
+        <span class="brochures-drop-text">
+          {% if found %}<strong>Glisse d'autres fichiers ici</strong>
+          <span>Avec un CSV : tout est remplacé. Sans CSV : ils s'ajoutent à ceux déjà là.</span>
+          {% else %}<strong>Glisse ici le CSV et les PDF</strong>
+          <span>ou un dossier, ou un zip qui les contient · ou clique pour les choisir</span>{% endif %}
+        </span>
+        <span class="brochures-progress" hidden><span></span></span>
+        <span class="brochures-drop-state" data-drop-state aria-live="polite"></span>
+      </label>
+      {% if found %}
+      <p class="brochures-source muted">{% if found.kind == "dossier" %}Dossier <code>{{ found.label }}</code> de la machine de Jarvis, retenu{% elif found.kind == "zip" %}Zip <strong>{{ found.label }}</strong> déposé{% else %}<strong>{{ found.label | capitalize }}</strong> déposés{% endif %}{% if found.at %} {{ found.at | quand_iso }}{% endif %} ·
+        <button type="button" class="link-button" hx-post="/deploiements/{{ d.slug }}/plaquettes/supprimer" hx-target="#plaquettes" hx-swap="outerHTML"
+                hx-confirm="Oublier les plaquettes déposées pour {{ d.client }} ?{{ ' Le dossier lui-même n\'est pas touché.' if found.kind == 'dossier' }}">Tout oublier</button></p>
+      {% if found.problem %}<p class="result ko" role="alert">{{ found.problem }}</p>
+      {% else %}
+      <ul class="brochures-facts">
+        <li><strong>{{ found.brochures | length }}</strong> ligne{{ "s" if found.brochures | length > 1 }} dans le CSV</li>
+        <li class="is-ok"><strong>{{ found.ready | length }}</strong> avec leur fichier</li>
+        {% if found.missing %}<li class="is-ko"><strong>{{ found.missing | length }}</strong> sans fichier</li>{% endif %}
+        {% if found.extra %}<li><strong>{{ found.extra | length }}</strong> fichier{{ "s" if found.extra | length > 1 }} hors CSV</li>{% endif %}
+      </ul>
+      {% if found.missing %}<details class="fold"><summary>Lignes du CSV sans fichier ({{ found.missing | length }}) : elles ne partiront pas</summary>
+        <ul class="plain">{% for b in found.missing %}<li>{{ b.title }} <code>{{ b.file_name }}</code></li>{% endfor %}</ul></details>{% endif %}
+      {% if found.extra %}<details class="fold"><summary>Fichiers absents du CSV ({{ found.extra | length }}) : ignorés</summary>
+        <ul class="plain">{% for name in found.extra %}<li><code>{{ name }}</code></li>{% endfor %}</ul></details>{% endif %}
+      {% endif %}
+      {% endif %}
+      <details class="fold brochures-folder"><summary>Les fichiers sont déjà sur la machine de Jarvis ?</summary>
+        <form hx-post="/deploiements/{{ d.slug }}/plaquettes/fichiers" hx-target="#plaquettes" hx-swap="outerHTML" hx-disabled-elt="find button">
+          <label class="field">Chemin complet du dossier qui contient le CSV et les fichiers
+            <input name="dossier" placeholder="/home/…/plaquettes" required spellcheck="false" autocomplete="off"></label>
+          <button type="submit" class="secondary">Utiliser ce dossier</button>
+        </form>
+      </details>
+    </div>
+  </div>
+
+  {% if usable %}
+  <div class="brochures-step">
+    <span class="brochures-num" aria-hidden="true">2</span>
+    <div>
+      <h3>L'injection</h3>
+      {% if api_problem %}<p class="result ko" role="alert">{{ api_problem | reglages }}</p>
+      {% elif not found.ready %}<p class="muted">Aucune ligne du CSV n'a son fichier : rien à injecter pour l'instant.</p>
+      {% else %}
+      <form hx-post="/deploiements/{{ d.slug }}/plaquettes/injecter" hx-target="#plaquettes-out" hx-disabled-elt="find button"
+            hx-confirm="Injecter les plaquettes de {{ d.client }} dans l'environnement choisi ? Celles dont le titre est déjà sur le Portal ne sont pas renvoyées."
+            hx-on::after-request="this.elements.token.value = ''; this.elements.confirmation && (this.elements.confirmation.value = '')">
+        <fieldset class="brochures-envs">
+          <legend>Environnement</legend>
+          {% for env in envs %}<label{% if env == prod %} class="is-prod"{% endif %}><input type="radio" name="env" value="{{ env }}"{% if loop.first %} checked{% endif %}> {{ env }}</label>{% endfor %}
+        </fieldset>
+        {% if prod not in envs %}<p class="muted brochures-note">La prod n'est pas proposée (réglage {{ prod_setting | reglages }}).</p>{% endif %}
+        <div class="field-row">
+          <label class="field">Nom du client dans l'adresse
+            <input name="client" value="{{ client_key }}" required pattern="[a-z0-9][a-z0-9\-]*" spellcheck="false" autocomplete="off">
+            <small class="muted">Celui de la stack : <code>https://&lt;environnement&gt;-&lt;nom&gt;.aodap-staging.fr</code></small></label>
+          <label class="field">Token du Portal
+            <input type="password" name="token" required autocomplete="off" spellcheck="false">
+            <small class="muted">Cookie <code>{{ api.cookie_name }}</code> de l'environnement visé. Jamais enregistré ni journalisé.</small></label>
+        </div>
+        {% if prod in envs %}<label class="field brochures-confirm">Tu vises la prod : retape le nom du client pour confirmer
+          <input name="confirmation" autocomplete="off" spellcheck="false"></label>{% endif %}
+        <div class="form-actions"><button type="submit">Injecter {{ found.ready | length }} plaquette{{ "s" if found.ready | length > 1 }}</button>
+          <span class="muted">Le Portal est d'abord interrogé : s'il refuse le token, rien n'est envoyé.</span></div>
+      </form>
+      {% endif %}
+      <div id="plaquettes-out" aria-live="polite">{% if last %}{% with report = last %}<p class="muted brochures-last">Dernière injection</p>{% include "_plaquettes_result.html" %}{% endwith %}{% endif %}</div>
+    </div>
+  </div>
+  {% endif %}
+</section>

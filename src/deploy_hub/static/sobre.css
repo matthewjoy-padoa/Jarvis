@@ -94,6 +94,10 @@ html:root[data-style="sobre"] {
   .client-chip, .nav-group, .bar-icon, .client-menu, .dock-btn, .dock-pop > * { border-radius: 6px; }
   .health { flex: none; width: 9px; height: 9px; box-shadow: none; }
   .health.lg { width: 11px; height: 11px; vertical-align: 2px; }
+  /* Plaquettes de prévention (fiche d'un client) : mêmes éléments, en carré et à traits fins */
+  .brochures-drop, .brochures-envs label, .brochures-facts li { border-width: 1px; border-radius: 6px; }
+  .brochures-drop { border-style: dashed; }
+  .brochures-num, .brochures-progress { border-radius: 4px; }
   .segmented { padding: 2px; border-radius: 6px; }
   .segmented a, .segmented button { min-height: 0; padding: 3px 11px; border-radius: 4px; box-shadow: none; }
   .segmented a.active, .segmented button.active, .nav-item.active { box-shadow: 0 0 0 1px var(--border); }

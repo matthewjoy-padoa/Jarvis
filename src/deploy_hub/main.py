@@ -1341,37 +1341,37 @@ def deployment_pull_history(request: Request, slug: str, logiciel: bool = False,
 CLIENT_KEY = re.compile(r"[a-z0-9][a-z0-9-]*")  # nom du client dans l'adresse de sa stack : une étiquette de nom d'hôte, rien d'autre
 
 
-def _brochures_panel(request: Request, d: Deployment, message: str = "", error: str = "", opened: bool = True) -> HTMLResponse:
+def _brochures_panel(request: Request, d: Deployment, message: str = "", error: str = "") -> HTMLResponse:
     try:
         api, api_problem = brochures.portal_api(settings.orchestrator_dir), ""
     except brochures.BrochureError as e:
         api, api_problem = None, str(e)
     return templates.TemplateResponse(request, "_plaquettes.html", {
         "api": api, "api_problem": api_problem,
-        "d": d, "found": brochures.source(d.slug), "envs": brochures.envs(), "prod": brochures.PROD, "prod_setting": brochures.PROD_SETTING, "open": opened,
+        "d": d, "found": brochures.source(d.slug), "envs": brochures.envs(), "prod": brochures.PROD, "prod_setting": brochures.PROD_SETTING,
         "client_key": (d.orchestrator or [d.slug])[0], "message": message, "error": error, "last": brochures.last_report(d.slug)})
 
 
 @app.get("/deploiements/{slug}/plaquettes", response_class=HTMLResponse)
 def brochures_panel(request: Request, slug: str):
-    """Bloc « Plaquettes de prévention » de l'onglet Injections, replié : ce qui est déposé pour ce client."""
-    return _brochures_panel(request, _get(slug), opened=False)
+    """Bloc « Plaquettes de prévention » de l'onglet Injections : ce qui est déposé pour ce client, et l'injection."""
+    return _brochures_panel(request, _get(slug))
 
 
 @app.post("/deploiements/{slug}/plaquettes/fichiers", response_class=HTMLResponse)
 async def brochures_store(request: Request, slug: str):
-    """Dépose le zip (CSV et fichiers) du client, ou retient un dossier de la machine ; remplace ce qui était déposé.
-    Le formulaire n'est lu qu'après la garde et le contrôle de taille : un envoi refusé ne remplit pas le disque."""
+    """Fichiers glissés sur la fiche (CSV et fichiers, ou un zip), ou dossier de la machine à retenir. Le formulaire n'est
+    lu qu'après la garde et le contrôle de taille : un envoi refusé ne remplit pas le disque."""
     _guard_settings(request, "Plaquettes")
     d = _get(slug)
     declared = request.headers.get("content-length", "")
     if not declared.isdigit() or int(declared) > brochures.MAX_BYTES:
         return _brochures_panel(request, d, error=f"Envoi trop gros : {brochures.MAX_BYTES // 1024 ** 2} Mo au plus.")
-    form = await request.form()
-    archive = form.get("archive")
+    form = await request.form(max_files=brochures.MAX_FILES + 1)
+    dropped = [f for f in form.getlist("fichiers") if getattr(f, "filename", "")]
     try:
-        if getattr(archive, "filename", ""):  # un fichier déposé : lu depuis le disque temporaire, jamais chargé d'un bloc en mémoire
-            await asyncio.to_thread(brochures.save_zip, d.slug, archive.filename, archive.file)
+        if dropped:  # lus depuis le disque temporaire, jamais chargés d'un bloc en mémoire
+            await asyncio.to_thread(brochures.save_files, d.slug, [(f.filename, f.size or 0, f.file) for f in dropped])
         else:
             await asyncio.to_thread(brochures.use_folder, d.slug, str(form.get("dossier", "")))
     except brochures.BrochureError as e:
