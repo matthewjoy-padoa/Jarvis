@@ -1900,10 +1900,14 @@ details.filter.multi { position: relative; font-size: 13px; }
   a.kpi-link:hover, .kb-card:hover, .wn-item:hover, a.stat-link:hover, a.tl-mark:hover),
 :root[data-motion="off"] :is(.retour, .ticket) details.agent > summary:hover::after { transform: none; }  /* tout survol qui déplace : à compléter avec lui */
 
-/* Plaquettes de prévention d'un client (onglet Injections de sa fiche, _plaquettes.html) : une carte en deux étapes,
-   les fichiers (zone de glisser-déposer, plaquettes.js) puis l'injection. */
-.brochures { margin: 14px 0 18px; padding: 6px 18px 16px; }
-.brochures .panel-head h2 { display: flex; align-items: center; gap: 8px; }
+/* Plaquettes de prévention d'un client : un petit bouton dans l'onglet Injections de sa fiche, qui ouvre en fenêtre
+   (drawer.js) un bloc en deux étapes (_plaquettes.html) : les fichiers (zone de glisser-déposer, plaquettes.js), puis l'injection. */
+.view-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+a.brochures-open { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-weight: 500; }
+a.brochures-open:hover { color: var(--text); text-decoration: none; }
+a.brochures-open .ic { width: 14px; height: 14px; }
+.brochures .panel-head { margin-right: 40px; }  /* la croix de la fenêtre */
+.brochures .panel-head h2 { display: flex; align-items: center; gap: 8px; margin: 4px 0; font-size: 17px; }
 .brochures .result { font-size: 13.5px; }
 .brochures-step { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 0 12px; margin-top: 14px; }
 .brochures-step + .brochures-step { padding-top: 14px; border-top: 1px solid var(--border); }

@@ -14,6 +14,7 @@ from deploy_hub.sources import brochures
 
 SLUG = "client-demo"
 SAME = {"origin": "http://testserver"}
+HTMX = {"HX-Request": "true"}  # le bloc est chargé par la fenêtre (htmx) ; ouvert seul, on est renvoyé à l'onglet Injections
 TOKEN = "eyJhbGciOiJIUzI1NiJ9.faux.jeton"
 # Script de l'orchestrator, en miniature et avec de faux noms : Jarvis y lit la route et les en-têtes (jamais écrits dans ce dépôt).
 SCRIPT = """TOKEN = 'TO FILL'
@@ -166,7 +167,7 @@ def test_without_a_usable_orchestrator_script_the_page_says_so_and_offers_no_inj
     with pytest.raises(brochures.BrochureError, match=why):
         brochures.portal_api(folder_)
     brochures.use_folder(SLUG, str(folder(tmp_path / "lot")))
-    page = TestClient(main.app).get(f"/deploiements/{SLUG}/plaquettes").text
+    page = TestClient(main.app).get(f"/deploiements/{SLUG}/plaquettes", headers=HTMX).text
     assert why in page and 'name="token"' not in page
     assert why in TestClient(main.app).post(f"/deploiements/{SLUG}/plaquettes/injecter", data={"env": "snap", "client": "demo", "token": TOKEN, "partiel": "1"}, headers=SAME).text
 
@@ -245,8 +246,12 @@ def test_a_file_the_portal_refuses_is_reported_and_the_others_still_go(tmp_path,
 
 def test_the_client_page_drops_a_zip_then_injects_without_keeping_the_token(tmp_path, monkeypatch):
     client = TestClient(main.app)
-    assert f'hx-get="/deploiements/{SLUG}/plaquettes"' in client.get(f"/deploiements/{SLUG}/injections").text
-    assert "Glisse ici le CSV et les PDF" in client.get(f"/deploiements/{SLUG}/plaquettes").text
+    tab = client.get(f"/deploiements/{SLUG}/injections").text  # un petit bouton discret, qui ouvre le bloc en fenêtre
+    assert f'<a href="/deploiements/{SLUG}/plaquettes" data-ticket class="btn-link brochures-open"' in tab and 'id="plaquettes"' not in tab
+    alone = client.get(f"/deploiements/{SLUG}/plaquettes", follow_redirects=False)  # ouvert seul : retour à l'onglet Injections
+    assert (alone.status_code, alone.headers["location"]) == (303, f"/deploiements/{SLUG}/injections")
+    assert "brochures-open" not in client.get("/injections").text  # pas sur la page de tous les clients
+    assert "Glisse ici le CSV et les PDF" in client.get(f"/deploiements/{SLUG}/plaquettes", headers=HTMX).text
     data = archive({"plaquettes.csv": CSV, "risque chimique.pdf": b"%PDF chimie"})
     page = client.post(f"/deploiements/{SLUG}/plaquettes/fichiers", files={"fichiers": ("lot.zip", data, "application/zip")}, headers=SAME).text
     assert "<strong>3</strong> lignes dans le CSV" in page and "<strong>1</strong> avec leur fichier" in page and "Glisse d'autres fichiers ici" in page
@@ -257,7 +262,7 @@ def test_the_client_page_drops_a_zip_then_injects_without_keeping_the_token(tmp_
     out = client.post(f"/deploiements/{SLUG}/plaquettes/injecter", data={"env": "snap", "client": "Demo ", "token": TOKEN, "partiel": "1"}, headers=SAME).text
     assert calls == [("demo", "snap", TOKEN)] and "<strong>1</strong> plaquette envoyée en snap" in out and TOKEN not in out
     assert TOKEN not in "".join(p.read_text(errors="ignore") for p in brochures.store(SLUG).rglob("*") if p.is_file())  # rien d'écrit
-    again = client.get(f"/deploiements/{SLUG}/plaquettes").text  # réponse perdue (requête coupée) : le compte rendu se relit dans le bloc
+    again = client.get(f"/deploiements/{SLUG}/plaquettes", headers=HTMX).text  # réponse perdue (requête coupée) : le compte rendu se relit dans le bloc
     assert "Dernière injection" in again and "<strong>1</strong> plaquette envoyée en snap" in again and TOKEN not in again
     assert "Glisse ici le CSV et les PDF" in client.post(f"/deploiements/{SLUG}/plaquettes/supprimer", headers=SAME).text
 
@@ -301,13 +306,13 @@ def test_a_csv_line_without_its_file_blocks_the_injection_until_it_is_accepted_o
     calls = []
     monkeypatch.setattr(brochures, "inject", lambda found, api, key, env, token: calls.append(env) or brochures.Report(brochures.portal_url(key, env, api.route), env=env))
     client, form = TestClient(main.app), {"env": "snap", "client": "demo", "token": TOKEN}
-    page = client.get(f"/deploiements/{SLUG}/plaquettes").text
+    page = client.get(f"/deploiements/{SLUG}/plaquettes", headers=HTMX).text
     assert "Dépôt incomplet :" in page and "Plaquette absente" in page and 'name="partiel"' in page
     assert "Il manque 1 fichier(s) du CSV" in client.post(f"/deploiements/{SLUG}/plaquettes/injecter", data=form, headers=SAME).text and not calls
     client.post(f"/deploiements/{SLUG}/plaquettes/injecter", data={**form, "partiel": "1"}, headers=SAME)
     assert calls == ["snap"]
     (tmp_path / "absente.pdf").write_bytes(b"%PDF la voila")  # dépôt complété : plus de case, plus de refus
-    page = client.get(f"/deploiements/{SLUG}/plaquettes").text
+    page = client.get(f"/deploiements/{SLUG}/plaquettes", headers=HTMX).text
     assert "Dépôt complet :" in page and "les 3 fichiers du CSV sont là" in page and 'name="partiel"' not in page
     client.post(f"/deploiements/{SLUG}/plaquettes/injecter", data=form, headers=SAME)
     assert calls == ["snap", "snap"]
@@ -334,16 +339,16 @@ def test_the_next_injection_starts_from_the_choices_and_files_of_the_last_one(tm
     monkeypatch.setattr(brochures, "inject", lambda found, api, key, env, token: seen.append(api.cookie_name) or brochures.Report(
         brochures.portal_url(key, env, api.route), env=env, at="2026-12-01T10:00", client=key, cookie=api.cookie_name))
     client = TestClient(main.app)
-    first = client.get(f"/deploiements/{SLUG}/plaquettes").text
+    first = client.get(f"/deploiements/{SLUG}/plaquettes", headers=HTMX).text
     assert 'name="env" value="snap" checked' in first and 'name="cookie" value="jeton_demo"' in first and "repris de la dernière injection" not in first
     form = {"env": "snap-recette", "client": "autre-nom", "cookie": "autre_demo", "token": TOKEN, "partiel": "1"}
     client.post(f"/deploiements/{SLUG}/plaquettes/injecter", data=form, headers=SAME)
     assert seen == ["autre_demo"]
-    again = client.get(f"/deploiements/{SLUG}/plaquettes").text
+    again = client.get(f"/deploiements/{SLUG}/plaquettes", headers=HTMX).text
     assert 'name="env" value="snap-recette" checked' in again and 'name="client" value="autre-nom"' in again and 'name="cookie" value="autre_demo"' in again
     assert "repris de la dernière injection (snap-recette" in again and "<code>jeton_demo</code>" in again and TOKEN not in again
     client.post(f"/deploiements/{SLUG}/plaquettes/fichiers", files=[("fichiers", ("p.csv", CSV.encode(), "text/csv")), ("fichiers", ("risque chimique.pdf", b"%PDF", "application/pdf"))], headers=SAME)
-    assert 'name="cookie" value="autre_demo"' in client.get(f"/deploiements/{SLUG}/plaquettes").text  # gardé après un nouveau dépôt
+    assert 'name="cookie" value="autre_demo"' in client.get(f"/deploiements/{SLUG}/plaquettes", headers=HTMX).text  # gardé après un nouveau dépôt
     assert "Nom du cookie" in client.post(f"/deploiements/{SLUG}/plaquettes/injecter", data={**form, "cookie": "a b"}, headers=SAME).text
 
 
@@ -353,7 +358,7 @@ def test_prod_needs_the_setting_and_the_client_name_typed_again(tmp_path, monkey
     calls = []
     monkeypatch.setattr(brochures, "inject", lambda found, api, key, env, token: calls.append((key, env)) or brochures.Report(brochures.portal_url(key, env, api.route)))
     client = TestClient(main.app)
-    assert 'name="env" value="prod"' in client.get(f"/deploiements/{SLUG}/plaquettes").text
+    assert 'name="env" value="prod"' in client.get(f"/deploiements/{SLUG}/plaquettes", headers=HTMX).text
     form = {"env": "prod", "client": "demo", "token": TOKEN, "partiel": "1"}
     assert "Injection en prod annulée" in client.post(f"/deploiements/{SLUG}/plaquettes/injecter", data=form, headers=SAME).text and not calls
     client.post(f"/deploiements/{SLUG}/plaquettes/injecter", data={**form, "confirmation": "demo"}, headers=SAME)

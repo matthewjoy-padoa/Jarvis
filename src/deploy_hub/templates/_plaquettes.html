@@ -1,12 +1,12 @@
-{# Plaquettes de prévention d'un client (onglet Injections de sa fiche) : on glisse les fichiers, puis on injecte dans un
-   environnement. Attend (main._brochures_panel) : d, found (brochures.Source ou None), envs, client_key, prod,
+{# Plaquettes de prévention d'un client, ouvertes en fenêtre par le petit bouton « Plaquettes » de l'onglet Injections de
+   sa fiche (drawer.js) : on glisse les fichiers, puis on injecte dans un environnement. Attend (main._brochures_panel) : d, found (brochures.Source ou None), envs, client_key, prod,
    prod_setting, message, error, last (compte rendu de la dernière injection), api (brochures.PortalApi) ou api_problem,
    env et cookie (valeurs par défaut : celles de la dernière injection).
    Le dépôt (plaquettes.js) et les formulaires remplacent ce bloc ; le compte rendu d'une injection arrive dans
    #plaquettes-out. #}
 {% import "_icons.html" as ic %}
 {% set usable = found and not found.problem %}
-<section class="panel brochures" id="plaquettes" aria-labelledby="plaquettes-titre">
+<section class="brochures" id="plaquettes" aria-labelledby="plaquettes-titre">
   <div class="panel-head">
     <h2 id="plaquettes-titre">{{ ic.icon("upload") }} Plaquettes de prévention</h2>
     {% if usable %}<span class="badge {{ 'g-ko' if not found.ready else 'g-todo' if found.missing else 'g-done' }}">{{ found.ready | length }} prête{{ "s" if found.ready | length > 1 }} à injecter</span>

@@ -1357,8 +1357,12 @@ def _brochures_panel(request: Request, d: Deployment, message: str = "", error: 
 
 @app.get("/deploiements/{slug}/plaquettes", response_class=HTMLResponse)
 def brochures_panel(request: Request, slug: str):
-    """Bloc « Plaquettes de prévention » de l'onglet Injections : ce qui est déposé pour ce client, et l'injection."""
-    return _brochures_panel(request, _get(slug))
+    """Bloc « Plaquettes de prévention », ouvert en fenêtre depuis l'onglet Injections : ce qui est déposé pour ce client,
+    et l'injection. Ouvert seul (nouvel onglet), on arrive sur l'onglet Injections."""
+    d = _get(slug)
+    if "hx-request" not in request.headers:
+        return RedirectResponse(f"/deploiements/{d.slug}/injections", status_code=303)
+    return _brochures_panel(request, d)
 
 
 @app.post("/deploiements/{slug}/plaquettes/fichiers", response_class=HTMLResponse)
