@@ -14,6 +14,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 ## [0.8.7] · 2026-11-27
 
 - 1Password retiré de Jarvis, pour l'instant : plus de partie « 1Password » dans Réglages (connexion, déconnexion), plus de lecture des références `op://`. Les identifiants Airflow et le jeton Notion s'enregistrent tels quels dans `.env` (droits 600, hors git) ; la page Réglages ne les réaffiche jamais et les marque « enregistré ». **À faire en mettant à jour** : un secret encore enregistré sous la forme `op://…` n'est plus lu. Il vaut « non renseigné » (rien n'est envoyé à sa place, et la synchro Notion repasse par la routine), et Réglages le marque « à remplacer » : saisis-y la valeur elle-même. Les processus lancés par Jarvis (agents, shell, Flow Digger) ne reçoivent toujours pas une session de gestionnaire de mots de passe héritée du terminal.
+- Jarvis s'installe comme application (Chrome : menu ⋮ → « Caster, enregistrer et partager » → « Installer la page en tant qu'application ») : ses notifications portent alors le logo Jarvis à la place de celui de Chrome. Manifeste `static/manifest.json` et logo en PNG (192 et 512 px).
 
 ## [0.8.6] · 2026-11-27
 
