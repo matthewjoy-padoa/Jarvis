@@ -1,8 +1,7 @@
 """Réglages de Jarvis modifiables depuis la page Réglages : lecture et écriture du .env, sans jamais réafficher un secret.
 
 - Seules les clés de FIELDS sont écrites ; les autres lignes du .env (commentaires compris) restent telles quelles.
-- Un secret enregistré en clair n'est jamais renvoyé à la page : le champ arrive vide, et vide veut dire « inchangé ».
-  Une référence 1Password (op://…) n'est pas un secret : elle s'affiche.
+- Un secret enregistré n'est jamais renvoyé à la page : le champ arrive vide, et vide veut dire « inchangé ».
 - Le fichier est réécrit d'un bloc (fichier temporaire puis remplacement), en 600.
 """
 
@@ -12,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from deploy_hub.safe_write import write_text
-from deploy_hub.config import ENV_FILE_KEYS, OP_PREFIX, PROCESS_KEYS, PROJECT_ROOT, parse_env_line
+from deploy_hub.config import ENV_FILE_KEYS, OLD_REFERENCE, PROCESS_KEYS, PROJECT_ROOT, parse_env_line
 
 
 @dataclass(frozen=True)
@@ -20,7 +19,7 @@ class Field:
     key: str
     label: str
     kind: str        # url, secret, path, bin (programme), int, choice ou text
-    help: str
+    help: str = ""
     live: bool = True  # False : pris en compte au prochain démarrage de Jarvis
     section: str = "Airflow"
     choices: tuple[str, ...] = ()  # kind « choice » : valeurs permises ("" = défaut)
@@ -49,17 +48,28 @@ ENGINE, LIMITS, RIGHTS = "Moteur", "Limites", "Permissions et dossiers"
 
 FIELDS = (
     Field("AIRFLOW_BASE_URL", "Adresse d'Airflow", "url", "Vue depuis la machine de Jarvis : sur la VM, http://localhost:8888"),
-    Field("AIRFLOW_USER", "Utilisateur Airflow", "secret", "Référence 1Password conseillée : op://<coffre>/<élément>/<champ>"),
-    Field("AIRFLOW_PASSWORD", "Mot de passe Airflow", "secret", "Référence 1Password conseillée : op://<coffre>/<élément>/<champ>"),
-    Field("NOTION_TOKEN", "Jeton Notion", "secret", "Facultatif. Référence 1Password conseillée : op://<coffre>/<élément>/<champ>",
+    Field("AIRFLOW_USER", "Utilisateur Airflow", "secret"),
+    Field("AIRFLOW_PASSWORD", "Mot de passe Airflow", "secret"),
+    Field("NOTION_TOKEN", "Jeton Notion", "secret", "Facultatif.",
           section=NOTION),
     Field("JARVIS_NOTION_DASHBOARDS", "Liste des dashboards clients", "text",
           "Id de la page Notion qui liste les dashboards des clients (annuaire de « Ajouter un client »). Vide : « Liste des dashboards "
           "pour le déploiement des nouveaux clients »", section=NOTION),
-    Field("ORCHESTRATOR_DIR", "Dossier de integration-orchestrator", "path", "Clone local de integration-orchestrator : DAGs proposés, onglet PR, agents Claude. Vide : ~/integration-orchestrator", live=False, section=FOLDERS),
-    Field("FLOW_DIGGER_DIR", "Dossier de Flow Digger", "path", "Vide : cherché aux emplacements habituels", section=FOLDERS),
+    Field("JARVIS_NOTION_BAU", "Page des demandes BAU", "text",
+          "Lien (ou id) d'une page projet ou BAU de la base Notion « Equipes OPS - Projets et BAU » : ses actions deviennent la "
+          "page « BAU » de Jarvis. Vide : « BAU équipe intégration - TECHNIQUE », la page de toute l'équipe", section=NOTION),
+    Field("JARVIS_BAU_SQUADS", "Vues de squad (BAU)", "text",
+          "Vues Notion lues telles quelles pour le sélecteur de squad de la page BAU, « nom | lien de la vue » séparées par « ; ». "
+          "Vide : SPSTA et Plateform, les vues « Action squad » de la page BAU de l'équipe intégration", section=NOTION),
+    Field("ORCHESTRATOR_DIR", "Dossier de integration-orchestrator", "path", "Clone local de integration-orchestrator : DAGs proposés, onglet PR, agents Claude. Vide au premier lancement : cherché sur la machine, puis noté ici", live=False, section=FOLDERS),
+    Field("FLOW_DIGGER_DIR", "Dossier de Flow Digger", "path", "Vide au premier lancement : cherché sur la machine, puis noté ici", section=FOLDERS),
     Field("JARVIS_TZ", "Fuseau horaire", "text", "Vide : Europe/Paris, quelle que soit l'heure du serveur (la VM est en UTC). "
           "Nom IANA, ex. Europe/Paris", live=False, section=FOLDERS),
+    Field("INTECG_DIR", "Dossier d'InteCG (jeu de cartes)", "path",
+          "Dépôt intecg : le lien InteCG du pied de page le met à jour et le démarre, et un DAG ou un agent lancé ici y rapporte un booster. "
+          "Vide au premier lancement : cherché sur la machine, puis noté ici", section=FOLDERS),
+    Field("INTECG_URL", "Adresse d'InteCG", "url",
+          "Vide : http://localhost:5173 si le dépôt du jeu est sur cette machine, sinon pas de lien avec InteCG", section=FOLDERS),
     Field("PADOA_ENV_URL", "Adresse des environnements Padoa", "text",
           "Bouton Environnements du dock. Modèle avec [stack] et [client] ; vide : https://[stack]-[client].aodap-staging.fr/support",
           section=FOLDERS),
@@ -83,6 +93,12 @@ FIELDS = (
     Field("JARVIS_AGENT_TIMEOUT_MIN", "Durée maximale d'un agent (min)", "int", "Vide : 90 ; au-delà, l'agent est interrompu", section=CLAUDE,
           group=LIMITS),
     Field("JARVIS_AGENT_MAX_TURNS", "Tours au plus", "int", "L'agent s'arrête après ce nombre d'allers-retours avec ses outils. Vide : pas de limite",
+          section=CLAUDE, group=LIMITS),
+    Field("JARVIS_AGENT_ARCHIVE_DAYS", "Archiver les agents finis après (jours)", "int",
+          "Rangement automatique, une fois par jour : la fiche quitte la page Agents pour les archives et son worktree est retiré "
+          "(la branche reste). Vide : 30", section=CLAUDE, group=LIMITS),
+    Field("JARVIS_AGENT_LOG_DAYS", "Effacer le journal d'un agent après (jours)", "int",
+          "La fiche garde son compte rendu, son coût, ses tokens et sa PR ; seul le détail des outils appelés disparaît. Vide : 90",
           section=CLAUDE, group=LIMITS),
     Field("JARVIS_AGENT_MAX_BUDGET_USD", "Dépense maximale par agent ($)", "int", "L'agent s'arrête une fois ce montant atteint. Vide : pas de limite",
           section=CLAUDE, group=LIMITS),
@@ -119,19 +135,15 @@ def read(file: Path | None = None) -> dict[str, str]:
     return dict(p for line in file.read_text(encoding="utf-8").splitlines() if (p := parse_env_line(line)))
 
 
-def is_reference(value: str) -> bool:
-    return value.startswith(OP_PREFIX)
-
-
 def view(file: Path | None = None) -> list[dict]:
-    """Ce que la page affiche, champ par champ : la valeur (jamais celle d'un secret en clair) et son état."""
+    """Ce que la page affiche, champ par champ : la valeur (jamais celle d'un secret) et son état."""
     values = read(file)
     out = []
     for f in FIELDS:
         value = values.get(f.key, "")
-        clear_secret = f.kind == "secret" and value and not is_reference(value)
-        out.append({"field": f, "value": "" if clear_secret else value, "stored_clear": bool(clear_secret),
-                    "reference": is_reference(value), "empty": not value,
+        stored = bool(f.kind == "secret" and value)  # secret enregistré : jamais renvoyé à la page
+        out.append({"field": f, "value": "" if stored else value, "stored": stored,
+                    "to_replace": stored and value.startswith(OLD_REFERENCE),  # ancienne référence : plus lue (config.plain)
                     "overridden": f.key in PROCESS_KEYS,  # fixée hors .env (vm.conf…) : elle gagnera au redémarrage
                     "path_ok": _found(f, value)})
     return out
@@ -158,8 +170,6 @@ def _clean(field: Field, value: str) -> str:
         raise EnvError(f"{field.label} : un nombre entier, {field.minimum} au moins")
     if field.kind == "choice" and value not in field.choices + ("",):
         raise EnvError(f"{field.label} : {' ou '.join(c for c in field.choices if c)}")
-    if field.kind == "secret" and value.startswith("op:") and not is_reference(value):
-        raise EnvError(f"{field.label} : une référence 1Password commence par op://")
     return value
 
 
@@ -196,5 +206,3 @@ def update(form: dict[str, str], clear: set[str] = frozenset(), file: Path | Non
         else:
             os.environ.pop(key, None)
     return list(wanted)
-
-

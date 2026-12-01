@@ -201,7 +201,7 @@ def test_filters_script_searches_without_accents_and_offers_hidden_matches():
     js = client.get("/static/filters.js").text
     assert 'normalize("NFD")' in js and "data-out" in js and "more-out" in js
     assert "filters-toggle" in js and "data-fold-filters" in js  # menus déroulants derrière « Filtres » sur la fiche
-    assert "filters.js?v=11" in client.get("/actions").text
+    assert "filters.js?v=12" in client.get("/actions").text
 
 
 def test_filters_are_remembered_per_page_in_the_browser():
@@ -434,7 +434,7 @@ def test_agent_page_shows_status_brief_and_log():
 
 
 def test_an_agent_with_questions_can_be_answered_from_its_page():
-    from deploy_hub.sources.claude_runner import ANSWERED, WAITING
+    from deploy_hub.sources.claude_runner import WAITING
     claude.runs.clear()
     client.post("/actions/agent-retour/client-demo/R-03", data={"prompt": "Brief initial"})
     run = claude.runs[0]
@@ -451,14 +451,15 @@ def test_an_agent_with_questions_can_be_answered_from_its_page():
     assert schema.index("flow-lane flow-in_progress") < schema.index("flow-bot is-waiting") < schema.index("flow-lane flow-done")
     empty = client.post(f"/agents/{run.id}/repondre", data={"reponse": " "})
     assert "Écris ta réponse" in empty.text and "HX-Redirect" not in empty.headers
+    count = len(claude.runs)
     answered = client.post(f"/agents/{run.id}/repondre", data={"reponse_1": "Au niveau client.", "reponse_2": "", "reponse": "Merci"})
-    follow_up = claude.runs[0]
-    assert answered.headers["HX-Redirect"] == f"/agents/{follow_up.id}" and follow_up.reply_to == run.id
-    assert "<reponse>\nQuestion 1 : Client ou logiciel ?\n- client : apst2607 seul\nRéponse : Au niveau client." in follow_up.prompt
-    assert "Question 2 : Faut-il un test de non-régression ?\nRéponse : (pas de réponse)" in follow_up.prompt
-    assert "Précision : Merci" in follow_up.prompt
-    assert run.status == ANSWERED and f'href="/agents/{follow_up.id}"' in client.get(f"/agents/{run.id}").text
-    assert f'href="/agents/{run.id}"' in client.get(f"/agents/{follow_up.id}").text  # « Reprend l'agent #… »
+    assert answered.headers["HX-Redirect"] == f"/agents/{run.id}" and len(claude.runs) == count  # la même fiche repart
+    assert "<reponse>\nQuestion 1 : Client ou logiciel ?\n- client : apst2607 seul\nRéponse : Au niveau client." in run.stdin
+    assert "Question 2 : Faut-il un test de non-régression ?\nRéponse : (pas de réponse)" in run.stdin
+    assert "Précision : Merci" in run.stdin and run.prompt == "Brief initial"  # le brief reste celui de la fiche
+    assert run.status != WAITING and run.passages[-1]["status"] == WAITING and run.passages[-1]["next"] == "réponse"
+    page = client.get(f"/agents/{run.id}").text
+    assert "2 passages sur cette fiche" in page and "puis ta réponse" in page
 
 
 def test_each_agent_draws_a_head_and_keeps_it():
@@ -547,7 +548,7 @@ def test_agents_page_shows_tokens_chart(monkeypatch):
     assert page.count('<svg class="ring') <= 1 and "ring-cell" not in page  # au plus un anneau : le bilan
     assert "Tokens et durée" in page and "Cache relu" in page and "4,6 M" in page  # 2 agents finis : 3 421 000 + 1 221 000
     assert 'href="#dags" data-pane="pane-dags"' in page and page.index('id="pane-dags"') < page.index("Aucun DAG lancé depuis Jarvis")  # onglet DAG
-    assert 'class="flow-lane flow-in_progress"' in page and page.count('<a class="flow-node') == 3 and '<tr data-agent="2">' in page
+    assert 'class="flow-lane flow-in_progress"' in page and page.count('<a class="flow-node') == 3 and '<tr data-agent="2" data-ticket-card' in page
 
 
 
@@ -582,11 +583,12 @@ def test_an_agent_in_error_has_a_relaunch_button():
     assert 'hx-post="/agents/%d/relancer"' % run.id not in client.get(f"/agents/{run.id}").text  # terminé : pas de bouton
     run.status = "échec"
     assert 'hx-post="/agents/%d/relancer"' % run.id in client.get(f"/agents/{run.id}").text
+    count = len(claude.runs)
     r = client.post(f"/agents/{run.id}/relancer")
-    again = claude.runs[0]
-    assert r.headers["HX-Redirect"] == f"/agents/{again.id}" and again.relaunch_of == run.id and again.prompt == "Brief initial"
+    assert r.headers["HX-Redirect"] == f"/agents/{run.id}" and len(claude.runs) == count  # la même fiche repart
+    assert run.prompt == "Brief initial" and not run.stdin and run.passages[-1]["status"] == "échec"
     page = client.get(f"/agents/{run.id}").text
-    assert 'hx-post="/agents/%d/relancer"' % run.id not in page and f'href="/agents/{again.id}"' in page
+    assert 'hx-post="/agents/%d/relancer"' % run.id not in page and "puis relancé" in page
 
 
 def test_the_agent_form_says_before_the_click_why_no_agent_would_start(monkeypatch):
@@ -647,9 +649,8 @@ def test_structured_questions_offer_their_options_with_the_recommendation_checke
     assert 'name="choix_1" value="1" checked' in page and 'name="choix_1" value="2">' in page and "recommandé" in page
     assert "4 clients à revérifier" in page and "la copie a une autre raison d'être" in page and "<code>a.sql:40</code>" in page
     answered = client.post(f"/agents/{run.id}/repondre", data={"choix_1": "1", "reponse_1": ""})  # un clic : la recommandation
-    follow_up = claude.runs[0]
-    assert answered.headers["HX-Redirect"] == f"/agents/{follow_up.id}"
-    assert "Question 1 : Corriger côté client ou logiciel ?\nCopie client en `a.sql:40`.\nRéponse : option « client »" in follow_up.prompt
+    assert answered.headers["HX-Redirect"] == f"/agents/{run.id}"
+    assert "Question 1 : Corriger côté client ou logiciel ?\nCopie client en `a.sql:40`.\nRéponse : option « client »" in run.stdin
 
 
 def test_retour_statuses_put_the_ball_where_it_is():
@@ -661,3 +662,185 @@ def test_retour_statuses_put_the_ball_where_it_is():
     assert [group(s) for s in ("INTE - Ancien retour - OK", "OPS - Vérifié en SNAP", "terminé")] == [DONE] * 3
     assert group("Autre") == group("Action identifiée") == OTHER
     assert OTHER not in group_counts([TODO, DONE]) and group_counts([OTHER])[OTHER] == 1
+
+
+def test_agents_are_archived_from_their_page_or_by_drag_and_drop_and_can_be_reordered():
+    claude.runs.clear()
+    for _ in range(2):
+        client.post("/actions/agent-retour/client-demo/R-03", data={"prompt": "Brief"})
+    first, second = sorted(claude.runs, key=lambda r: r.id)
+    for run in (first, second):
+        run.status = "terminé"
+    page = client.get("/agents").text
+    assert "data-archive-zone" in page and "data-fly" in page and 'href="/agents/archives">Archivés (' in page
+    assert f'hx-post="/agents/{first.id}/archiver"' in client.get(f"/agents/{first.id}").text
+    assert client.post("/agents/ordre", data={"ids": f"{first.id},{second.id}"}).status_code == 204
+    page = client.get("/agents").text
+    assert page.index(f'data-agent="{first.id}" data-fly') < page.index(f'data-agent="{second.id}" data-fly')  # ordre choisi
+    done = client.post(f"/agents/{first.id}/archiver")
+    assert done.status_code == 200 and done.headers["HX-Redirect"] == "/agents" and claude.get(first.id) is None
+    assert f'href="/agents/{first.id}"' in client.get("/agents/archives").text
+    assert "Ressortir des archives" in client.get(f"/agents/{first.id}").text  # la fiche reste lisible
+    second.status = "en cours"
+    refused = client.post(f"/agents/{second.id}/archiver")
+    assert refused.status_code == 409 and "travaille ou attend" in refused.text
+    second.status = "terminé"
+    back = client.post(f"/agents/{first.id}/ressortir")
+    assert back.headers["HX-Redirect"] == f"/agents/{first.id}" and claude.get(first.id)
+
+
+def test_an_agent_is_renamed_and_pinned_from_its_page_and_pinned_ones_lead_the_schema():
+    claude.runs.clear()
+    for _ in range(2):
+        client.post("/actions/agent-retour/client-demo/R-03", data={"prompt": "Brief"})
+    first, second = sorted(claude.runs, key=lambda r: r.id)
+    for run in (first, second):
+        run.status = "terminé"
+    page = client.get(f"/agents/{first.id}").text
+    assert f'action="/agents/{first.id}/renommer"' in page and "Épingler" in page
+    r = client.post(f"/agents/{first.id}/renommer", data={"titre": "Champ de vision"}, follow_redirects=False)
+    assert r.status_code == 303 and first.title == "Champ de vision"
+    client.post(f"/agents/{first.id}/epingler", follow_redirects=False)
+    assert first.pinned and "Désépingler" in client.get(f"/agents/{first.id}").text
+    listing = client.get("/agents").text
+    assert "Champ de vision" in listing and 'class="bot-pin"' in listing
+    assert listing.index(f'data-agent="{first.id}" data-fly') < listing.index(f'data-agent="{second.id}" data-fly')  # épinglé d'abord
+
+
+def test_dragging_an_agent_is_animated_and_calm_when_motion_is_reduced():
+    claude.runs.clear()
+    client.post("/actions/agent-retour/client-demo/R-03", data={"prompt": "Brief"})
+    claude.runs[0].status = "terminé"
+    page = client.get("/agents").text
+    assert "const flip = " in page and "is-dragging-agent" in page and "is-swallowing" in page  # voisins, zone éveillée, archive
+    assert "takeOff" in page and "im-jets" in page and "bot-puff" in page  # il s'envole, réacteurs allumés, fumée
+    assert 'matchMedia("(prefers-reduced-motion: reduce)")' in page
+    css = (__import__("pathlib").Path(__file__).parents[1] / "src" / "deploy_hub" / "static" / "style.css").read_text()
+    assert "@keyframes archive-ready" in css and "@keyframes archive-swallow" in css
+
+
+def test_the_whole_agent_card_opens_the_agent():
+    claude.runs.clear()
+    client.post("/actions/agent-retour/client-demo/R-03", data={"prompt": "Brief"})
+    run = claude.runs[0]
+    run.status = "terminé"
+    page = client.get("/agents").text
+    assert f'<tr data-agent="{run.id}" data-ticket-card' in page and f'<a href="/agents/{run.id}" data-row-link>' in page
+    assert f'class="ticket-run" data-ticket-card' in client.get("/deploiements/client-demo/ticket/retour/R-03").text
+    claude.archive(run.id)
+    assert f'<a href="/agents/{run.id}" data-row-link>' in client.get("/agents/archives").text
+    css = (__import__("pathlib").Path(__file__).parents[1] / "src" / "deploy_hub" / "static" / "style.css").read_text()
+    assert ".flow-tip::before" in css  # la bulle du schéma reste ouverte quand la souris la rejoint
+
+
+SOBER = {"jarvis_affichage": "sobre"}  # cookie posé par POST /affichage
+
+
+def test_sober_display_is_chosen_per_browser_and_has_no_christmas():
+    """Affichage sobre : choisi dans Réglages ou en pied de page, gardé dans un cookie ; le serveur marque alors <html>, charge
+    sobre.css, n'offre plus Noël au bouton de thème et ne l'impose pas en décembre. Sans le cookie, rien ne change."""
+    browser = TestClient(app)
+    plain = browser.get("/")
+    assert "<html lang=\"fr\">" in plain.text and 'value="sobre"' in plain.text and ">Vue classique</button>" in plain.text
+    assert "sobre.css" not in plain.text and '<header class="topbar">' in plain.text
+    chosen = browser.post("/affichage", data={"affichage": "sobre", "vers": "/agents"}, follow_redirects=False)
+    assert chosen.status_code == 303 and chosen.headers["location"] == "/agents"
+    html = browser.get("/").text
+    assert '<html lang="fr" data-style="sobre">' in html and ">Vue originale</button>" in html and "/static/sobre.css?v=" in html
+    assert "Just A Rather Very Intelligent System</em>" not in html and "outil de l'équipe Integration" in html
+    head = html.split("</head>")[0]
+    assert '!sober && new Date() >= new Date("2026-12-01T00:00")' in head  # Noël jamais imposé en sobre
+    assert '{ noel: "dark", "noel-clair": "light" }' in head  # un thème Noël retenu s'affiche en Nuit ou en Clair
+    assert 'root.dataset.style === "sobre" ? ["", "dark", "light"]' in html  # bouton de thème sans Noël
+    settings = browser.get("/reglages").text
+    assert 'id="affichage"' in settings and '<span class="badge">vue classique</span>' in settings
+    back = browser.post("/affichage", data={"affichage": "jarvis"}, follow_redirects=False)
+    assert back.headers["location"] == "/reglages#affichage"
+    assert "<html lang=\"fr\">" in browser.get("/").text
+    assert ':root[data-style="sobre"] {' in client.get("/static/sobre.css").text
+
+
+def test_animations_are_switched_off_per_browser_in_both_views():
+    """Animations : réglage à part de la vue, gardé dans un cookie ; le serveur marque <html> (data-motion="off"), dans la vue
+    originale comme dans la vue classique. Choisir l'un ne change pas l'autre ; aucune vue ne coupe les animations d'elle-même."""
+    browser = TestClient(app)
+    assert "data-motion" not in browser.get("/").text.split("<head>")[0]
+    browser.post("/affichage", data={"animations": "off"})
+    assert '<html lang="fr" data-motion="off">' in browser.get("/").text
+    claude.runs.clear()
+    client.post("/actions/agent-retour/client-demo/R-03", data={"prompt": "Brief"})
+    agents = browser.get("/agents").text  # sans animations, la page Agents est en compteurs et tableau, même dans la vue originale
+    assert '<div class="stats">' in agents and 'class="bot"' not in agents and "data-archive-zone" not in agents
+    assert 'class="bot"' in TestClient(app).get("/agents").text
+    browser.post("/affichage", data={"affichage": "sobre"})  # changer de vue garde le réglage des animations
+    assert '<html lang="fr" data-style="sobre" data-motion="off">' in browser.get("/").text
+    assert '<span class="badge">vue classique · sans animation</span>' in browser.get("/reglages").text
+    browser.post("/affichage", data={"animations": "on"})  # et l'inverse : la vue reste
+    assert '<html lang="fr" data-style="sobre">' in browser.get("/").text
+    assert ':root[data-motion="off"] :not(.spinner, .save-status)' in client.get("/static/style.css").text
+    sober = client.get("/static/sobre.css").text
+    assert "animation: none" not in sober and "transition: none" not in sober
+
+
+def test_display_choice_only_returns_to_a_page_of_jarvis():
+    for outside in ("https://example.com/", "//example.com/x"):
+        r = TestClient(app).post("/affichage", data={"affichage": "sobre", "vers": outside}, follow_redirects=False)
+        assert r.headers["location"] == "/reglages#affichage"
+
+
+def test_sober_display_keeps_the_top_menu_dock_and_floating_buttons():
+    """En sobre, le squelette est celui de l'affichage animé, au caractère près : barre du haut, dock des liens du client,
+    boutons Notes et Console. Seule sobre.css en change l'aspect."""
+    def skeleton(cookies):
+        html = TestClient(app, cookies=cookies).get("/deploiements/client-demo/synthese").text
+        parts = (('<header class="topbar"', "</header>"), ('<div class="dock-wrap"', "</body>"), ("data-console-open", 'id="notes"'))
+        return [html[html.index(start):html.index(end, html.index(start))] for start, end in parts]
+    bar, dock, buttons = sober = skeleton(SOBER)
+    assert sober == skeleton({})
+    assert "data-client-switch" in bar and 'id="theme-toggle"' in bar and "/clients/client-demo/liens" in dock and "data-notes-open" in buttons
+
+
+def test_sober_home_is_a_dashboard_without_greeting():
+    sober = TestClient(app, cookies=SOBER).get("/").text
+    assert "<h1>Tableau de bord " in sober and "Brief du jour" in sober
+    for chatty in ("Bonjour.", "Bonsoir.", "Par quoi commence-t-on", "Jarvis a relevé", "Brief du matin"):
+        assert chatty not in sober, chatty
+    animated = TestClient(app).get("/").text
+    assert ("Bonjour." in animated or "Bonsoir." in animated) and "Brief du matin" in animated and "Tableau de bord" not in animated
+
+
+def test_sober_agents_page_is_counters_and_a_table_without_suits():
+    """En sobre, la page Agents donne les étapes en compteurs puis le tableau : ni schéma, ni armure, ni photo, ni
+    glisser-déposer (l'agent s'archive depuis sa page). L'affichage animé garde son schéma et ses armures."""
+    claude.runs.clear()
+    client.post("/actions/agent-retour/client-demo/R-03", data={"prompt": "Brief"})
+    run = claude.runs[0]
+    run.status = "terminé"
+    sober = TestClient(app, cookies=SOBER)
+    page = sober.get("/agents").text
+    assert "<strong>1</strong><span>Terminés, sans PR</span>" in page and "<span>En attente de ta réponse</span>" in page
+    assert f'<tr data-agent="{run.id}"' in page and 'href="/agents/archives">Archivés (' in page
+    for decor in ('class="bot"', "agent-face", "data-fly", "data-archive-zone", "il s'envole", "takeOff", "agent-flow"):
+        assert decor not in page, decor
+    assert f'hx-post="/agents/{run.id}/archiver"' in sober.get(f"/agents/{run.id}").text
+    animated = TestClient(app).get("/agents").text
+    assert 'class="bot"' in animated and "data-archive-zone" in animated and 'class="panel agent-flow"' in animated
+
+
+def test_sober_agents_page_lists_waiting_agents_first_with_a_link_to_the_reply_form():
+    """En sobre, les agents qui attendent une réponse sont listés en tête de page Agents : la question posée et un lien
+    qui arrive sur le formulaire de réponse. Sans agent en attente, le bloc n'existe pas."""
+    from deploy_hub.sources.claude_runner import WAITING
+    claude.runs.clear()
+    client.post("/actions/agent-retour/client-demo/R-03", data={"prompt": "Brief"})
+    run = claude.runs[0]
+    run.status = "terminé"
+    sober = TestClient(app, cookies=SOBER)
+    assert 'id="en-attente"' not in sober.get("/agents").text
+    run.status, run.summary = WAITING, "Rien modifié.\nQuestions :\n1. Client ou logiciel ?\n2. Avec un test ?\n"
+    page = sober.get("/agents").text
+    assert f'href="/agents/{run.id}#repondre">Répondre</a>' in page and "Client ou logiciel ?" in page and "(+ 1)" in page
+    assert page.index('id="en-attente"') < page.index('<div class="stats">') < page.index("<table data-filterable>")
+    assert 'class="stat stat-todo stat-link" href="#en-attente"' in page  # le compteur y mène
+    assert '<section class="panel agent-waiting" id="repondre">' in sober.get(f"/agents/{run.id}").text
+    assert 'id="en-attente"' not in TestClient(app).get("/agents").text  # l'affichage animé garde ses armures « ? »

@@ -7,6 +7,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+# Environnement reçu au lancement, avant le .env (load_env_file) : Jarvis redémarré depuis l'app (running_code.restart)
+# repart avec, comme relancé de son terminal ; le .env y est relu, et les variables fixées hors .env y gardent la main.
+START_ENVIRON = dict(os.environ)
 
 
 @dataclass(frozen=True)
@@ -81,74 +84,30 @@ def restrict(path: Path) -> bool:
     return False
 
 
-# Secrets : une valeur « op://coffre/élément/champ » est une référence 1Password, lue avec « op read » à la première
-# demande puis gardée en mémoire seulement (jamais écrite, jamais remise dans l'environnement transmis aux agents).
-OP_PREFIX = "op://"
-_resolved: dict[str, str] = {}
-SECRET_ERRORS: dict[str, str] = {}  # référence → raison du dernier échec, pour la page Sources
-_failed_at: dict[str, float] = {}
-RETRY_AFTER = 60  # s : un échec n'est retenté qu'ensuite (chaque page lit le jeton ; op peut attendre jusqu'au délai)
-
-
-def resolve(value: str) -> str:
-    """Valeur telle quelle, ou celle de la référence 1Password ; "" si 1Password ne la donne pas (raison dans SECRET_ERRORS)."""
-    value = (value or "").strip()
-    if not value.startswith(OP_PREFIX):
-        return value
-    if value in _resolved:
-        return _resolved[value]
-    if time.monotonic() - _failed_at.get(value, -RETRY_AFTER) < RETRY_AFTER:
-        return ""
-    value_ok = _read_op(value)
-    if not value_ok:
-        _failed_at[value] = time.monotonic()
-    return value_ok
-
-
-def _read_op(value: str) -> str:
-    from deploy_hub import onepassword
-    if not onepassword.installed():
-        SECRET_ERRORS[value] = "1Password CLI (op) absent"
-        return ""
-    try:
-        out = onepassword.run("read", "--no-newline", value)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        SECRET_ERRORS[value] = f"op read a échoué ({type(e).__name__})"
-        return ""
-    if out.returncode or not out.stdout:
-        # Message de op (jamais la valeur : elle n'est pas lue) ; le plus souvent « not signed in ».
-        SECRET_ERRORS[value] = onepassword.message(out.stderr) or "op read n'a rien renvoyé (champ vide ?)"
-        return ""
-    SECRET_ERRORS.pop(value, None)
-    _resolved[value] = out.stdout
-    return out.stdout
-
-
-def forget_secrets() -> None:
-    """Oublie les valeurs lues et les échecs : après une connexion à 1Password ou un changement de réglages."""
-    _resolved.clear()
-    _failed_at.clear()
-    SECRET_ERRORS.clear()
-
-
 PRIVATE_KEYS = ("NOTION_TOKEN", "AIRFLOW_USER", "AIRFLOW_PASSWORD")
 
 
 def child_environment() -> dict[str, str]:
     """Environnement donné aux processus lancés par Jarvis (agents, shell, Flow Digger) : sans ses secrets, sans les
-    réglages de son .env et sans session 1Password (une session ouvrirait tous les coffres du compte)."""
+    réglages de son .env, et sans session de gestionnaire de mots de passe héritée du terminal (OP_SESSION_* : elle ouvrirait
+    tous les coffres du compte aux agents)."""
     return {k: v for k, v in os.environ.items()
             if k not in PRIVATE_KEYS and k not in ENV_FILE_KEYS and not k.startswith("OP_SESSION_")}
 
 
+OLD_REFERENCE = "op://"  # ancienne référence à un gestionnaire de mots de passe : Jarvis ne les lit plus (0.8.7)
+
+
+def plain(value: str) -> str:
+    """Valeur d'un secret, utilisable telle quelle ; "" pour une ancienne référence restée dans .env : elle vaut « non
+    renseigné » (rien n'est envoyé à sa place à Airflow ni à Notion) et Réglages la signale à remplacer."""
+    value = (value or "").strip()
+    return "" if value.startswith(OLD_REFERENCE) else value
+
+
 def secret(name: str) -> str:
-    """Secret de Jarvis (NOTION_TOKEN, AIRFLOW_USER, AIRFLOW_PASSWORD) : valeur en clair ou référence op://."""
-    return resolve(os.getenv(name, ""))
-
-
-def secret_problem(name: str) -> str:
-    """Pourquoi la référence 1Password du secret n'a pas pu être lue ; "" si elle l'a été ou n'en est pas une."""
-    return SECRET_ERRORS.get(os.getenv(name, "").strip(), "")
+    """Secret de Jarvis (NOTION_TOKEN, AIRFLOW_USER, AIRFLOW_PASSWORD), tel qu'enregistré dans les réglages."""
+    return plain(os.getenv(name, ""))
 
 
 def private_dir_problem(path: Path) -> str:
@@ -179,12 +138,54 @@ def ensure_private_dirs(root: Path = PROJECT_ROOT) -> None:
         raise SystemExit("Jarvis ne démarre pas : " + " ".join(problems))
 
 
+ORCHESTRATOR_REPO = "integration-orchestrator"
+SEARCH_DEPTH = 5  # niveaux sous le dossier personnel : chacun range ses dépôts où il veut ; mesuré bien sous la seconde
+SKIPPED_DIRS = {"node_modules", "Library", "logs"}  # lourds ou sans clone ; les dossiers cachés sont sautés aussi
+
+
+def git_origin(folder: Path, timeout: float = 10) -> str:
+    """Adresse d'origine du dépôt git de ce dossier ; "" sans dépôt, sans origine, ou si git est absent ou bloqué."""
+    try:
+        return subprocess.run(["git", "-C", str(folder), "remote", "get-url", "origin"],
+                              capture_output=True, text=True, timeout=timeout).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def git_clones(repos: tuple[str, ...], home: Path | None = None) -> dict[str, list[Path]]:
+    """Pour chaque nom de dépôt, ses clones sous le dossier personnel : les dépôts git (pas leurs worktrees) dont l'origine
+    nomme ce dépôt, le plus récemment mis à jour (dernier fetch) d'abord. Un seul parcours pour tous les noms ; il ne lit que
+    des noms de dossiers et l'adresse d'origine de chaque dépôt rencontré, et ne descend pas dans un dépôt."""
+    found, pending = {repo: [] for repo in repos}, [(home or Path.home(), 0)]
+    while pending:
+        folder, depth = pending.pop()
+        if depth and (folder / ".git").is_dir():  # pas le dossier personnel lui-même, parfois versionné (dotfiles)
+            origin = git_origin(folder, timeout=2)  # délai court : un dépôt bloqué ne retient pas le démarrage
+            for repo in repos:
+                if repo in origin:
+                    found[repo].append(folder)
+            continue
+        if depth == SEARCH_DEPTH:
+            continue
+        try:
+            pending += [(Path(entry.path), depth + 1) for entry in os.scandir(folder)
+                        if entry.is_dir(follow_symlinks=False) and not entry.name.startswith(".") and entry.name not in SKIPPED_DIRS]
+        except OSError:
+            pass  # dossier illisible : on passe
+
+    def updated(clone: Path) -> float:
+        fetched = clone / ".git" / "FETCH_HEAD"
+        return (fetched if fetched.exists() else clone / ".git" / "HEAD").stat().st_mtime
+    return {repo: sorted(clones, key=updated, reverse=True) for repo, clones in found.items()}
+
+
 def load_settings() -> Settings:
     return Settings(
         deployments_dir=deployments_dir(),
         airflow_base_url=os.getenv("AIRFLOW_BASE_URL", "http://localhost:8080"),
-        # « ORCHESTRATOR_DIR= » (vide, comme dans .env.example) : valeur par défaut, pas « . » (le dossier de Jarvis, vu sur la VM)
-        orchestrator_dir=Path(os.getenv("ORCHESTRATOR_DIR") or "~/integration-orchestrator").expanduser(),
+        # « ORCHESTRATOR_DIR= » (vide, comme dans .env.example) et aucun clone trouvé au premier lancement
+        # (first_launch.note_folders) : valeur par défaut, pas « . » (le dossier de Jarvis, vu sur la VM)
+        orchestrator_dir=Path(os.getenv("ORCHESTRATOR_DIR") or f"~/{ORCHESTRATOR_REPO}").expanduser(),
     )
 
 

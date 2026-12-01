@@ -1,5 +1,8 @@
 <!doctype html>
-<html lang="fr">
+{# Choix de ce navigateur, fournis à tous les gabarits par main.py. `plain` : vue classique, même squelette que la vue originale
+   (barre du haut, dock, boutons flottants), sobre.css en change les couleurs et les formes. `still` : animations coupées,
+   dans les deux vues (data-motion="off", style.css). #}
+<html lang="fr"{% if plain %} data-style="sobre"{% endif %}{% if still %} data-motion="off"{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -14,30 +17,39 @@
     // Thème retenu dans le navigateur ("" ou rien : Auto, suit le Mac). À partir du 1er décembre 2026 (heure du navigateur), Noël
     // s'impose une fois à chaque navigateur, quel que soit le thème retenu : nuit si on était en Nuit (ou en Auto sur un Mac en mode
     // nuit), clair sinon. « theme-noel-2026 » retient que c'est fait : ensuite le bouton de thème décide, et Noël ne revient pas.
+    // Vue classique (data-style="sobre", rendu par le serveur) : jamais Noël ; un thème Noël retenu s'affiche en Nuit ou en Clair.
+    // jarvisCalm : animations coupées, par Réglages → Animations (data-motion, rendu par le serveur) ou par le système. Tout
+    // script qui anime ou fait défiler en douceur le lit, pour ne pas refaire le test chacun de son côté.
+    window.jarvisCalm = document.documentElement.dataset.motion === "off" || matchMedia("(prefers-reduced-motion: reduce)").matches;
     (function () {
+      const sober = document.documentElement.dataset.style === "sobre";
       let t = null;
       try {
         t = localStorage.getItem("theme");
-        if (new Date() >= new Date("2026-12-01T00:00") && !localStorage.getItem("theme-noel-2026")) {
+        if (!sober && new Date() >= new Date("2026-12-01T00:00") && !localStorage.getItem("theme-noel-2026")) {
           const night = t === "dark" || (t !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
           if (!/^noel/.test(t)) t = night ? "noel" : "noel-clair";
           localStorage.setItem("theme", t);
           localStorage.setItem("theme-noel-2026", "1");
         }
       } catch (e) {}
+      if (sober && t) t = { noel: "dark", "noel-clair": "light" }[t] || t;
       if (t) document.documentElement.dataset.theme = t;
     })();
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="/static/style.css?v=169">
+  <link rel="stylesheet" href="/static/style.css?v=187">
+  {% if plain %}<link rel="stylesheet" href="/static/sobre.css?v=6">{% endif %}
   <script src="https://unpkg.com/htmx.org@1.9.12" defer></script>
-  <script src="/static/filters.js?v=11" defer></script>
+  <script src="/static/filters.js?v=12" defer></script>
   <script src="/static/dag.js?v=3" defer></script>
-  <script src="/static/limit.js?v=1" defer></script>
-  <script src="/static/notify.js?v=4" defer></script>
-  <script src="/static/drawer.js?v=5" defer></script>
+  <script src="/static/limit.js?v=2" defer></script>
+  <script src="/static/notify.js?v=5" defer></script>
+  {% set intecg = intecg_url() %}{# une seule lecture par page : script du booster ici, lien en pied de page #}
+  {% if intecg %}<script src="/static/booster.js?v=2" defer></script>{% endif %}
+  <script src="/static/drawer.js?v=6" defer></script>
   <script src="/static/palette.js?v=7" defer></script>
   <script src="/static/console.js?v=4" defer></script>
   <script src="/static/notes.js?v=6" defer></script>
@@ -57,6 +69,7 @@
       "/clients": '<rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/>',
       "/deadlines": '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
       "/agents": '<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9.5 13h.01M14.5 13h.01M9.5 16.5h5"/>',
+      "/bau": '<path d="M4 6.5h16l-1.5 12a1 1 0 0 1-1 .9h-11a1 1 0 0 1-1-.9z"/><path d="M4 12.5h4.5l1 2h5l1-2H20"/>',
     } %}
     {# Le client en cours : on travaille sur un client à la fois ; les autres sont dans le menu, pas à côté. #}
     {% if current %}
@@ -110,15 +123,16 @@
       <div id="notif-panel" class="notif-panel" hidden></div>
     </div>
     <button type="button" class="theme-toggle bar-icon" id="theme-toggle" title="Changer de thème" aria-label="Thème">Auto</button>
-    <a href="/reglages" class="settings-link bar-icon {{ 'active' if active == '/reglages' }}" aria-label="Réglages" title="Réglages : Airflow, Notion, 1Password">{{ ic.icon("gear") }}</a>
+    <a href="/reglages" class="settings-link bar-icon {{ 'active' if active == '/reglages' }}" aria-label="Réglages" title="Réglages : Airflow, Notion, dossiers, affichage">{{ ic.icon("gear") }}</a>
     </div>
   </header>
   <script>
     // Thème : Auto (suit le Mac) → Nuit → Clair → Noël nuit → Noël clair → Auto. Tout choix est retenu dans le navigateur, Auto compris
     // ("") : Noël, imposé une fois le 1er décembre (script du <head>), ne revient pas une fois qu'on a choisi autre chose.
+    // Vue classique : Auto → Nuit → Clair, sans Noël.
     (function () {
       const root = document.documentElement, button = document.getElementById("theme-toggle");
-      const order = ["", "dark", "light", "noel", "noel-clair"], labels = { "": "Auto", dark: "Nuit", light: "Clair", noel: "Noël nuit", "noel-clair": "Noël clair" };
+      const order = root.dataset.style === "sobre" ? ["", "dark", "light"] : ["", "dark", "light", "noel", "noel-clair"], labels = { "": "Auto", dark: "Nuit", light: "Clair", noel: "Noël nuit", "noel-clair": "Noël clair" };
       const svg = (paths) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
       const tree = (fill) => `<path d="M12 3 8 8.5h2L6.5 13.5h2.5L5 19h14l-4-5.5h2.5L14 8.5h2z" ${fill}/><path d="M12 19v2.5"/>`;
       const icons = {
@@ -144,12 +158,22 @@
     })();
   </script>
   <main>
-  {# Mis à jour par « git pull » sans relance du serveur : l'ancien code tourne encore (sources/running_code.py).
-     « is defined » : ce gabarit est relu sur le disque avant la relance, par un processus qui peut ne pas connaître restart_for. #}
-  {% set restart = restart_for() if restart_for is defined else () %}{# (installée, en service) : « v0.3.0 », « v0.2.0 » #}
-  {% if restart %}
-  <section class="panel restart-note" role="alert">
-    <p><strong>Jarvis est à relancer.</strong> La version <code>{{ restart[0] }}</code> est installée, mais c'est encore la <code>{{ restart[1] }}</code> qui tourne : tant que le serveur n'est pas relancé, la mise à jour n'est pas appliquée et des pages peuvent s'afficher en erreur.</p>
+  {# Mis à jour par « git pull » sans relance du serveur : l'ancien code tourne encore ; ou nouvelle version publiée sur
+     GitHub, pas encore tirée (sources/running_code.py). « is defined » : ce gabarit est relu sur le disque avant la relance,
+     par un processus qui peut ne pas connaître update_for. #}
+  {% set update = update_for() if update_for is defined else {} %}
+  {% if update %}
+  <section class="panel restart-note{{ ' is-news' if update.kind == 'published' }}" role="{{ 'alert' if update.kind == 'restart' else 'status' }}">
+    {% if update.kind == 'restart' %}
+    <p><strong>Jarvis est à relancer.</strong> La version <code>{{ update.new }}</code> est installée, mais c'est encore la <code>{{ update.running }}</code> qui tourne : tant que le serveur n'est pas relancé, la mise à jour n'est pas appliquée et des pages peuvent s'afficher en erreur.</p>
+    {% else %}
+    <p><strong>Nouvelle version de Jarvis disponible.</strong> La version <code>{{ update.new }}</code> est publiée, c'est encore la <code>{{ update.running }}</code> qui tourne.</p>
+    {% endif %}
+    <form class="update-form" hx-post="/jarvis/mise-a-jour" hx-target="find .update-out" hx-swap="innerHTML" hx-disabled-elt="find button">
+      <button type="submit" class="secondary"><span class="btn-idle">{{ 'Redémarrer' if update.kind == 'restart' else 'Mettre à jour et redémarrer' }}</span><span class="btn-busy">Mise à jour…</span></button>
+      <span class="muted">Refusé tant qu'un agent, une synchro ou la lecture de l'annuaire tourne.</span>
+      <div class="update-out" aria-live="polite"></div>
+    </form>
   </section>
   {% endif %}
   {% block content %}{% endblock %}</main>
@@ -159,6 +183,18 @@
     document.querySelectorAll("form[data-own-window]").forEach((form) => form.addEventListener("submit", () => {
       const win = window.open("", form.target, "popup,width=1440,height=900");
       if (win) { win.opener = null; win.focus(); }  // la page ouverte ne peut pas piloter Jarvis
+    }));
+    // « Mettre à jour et redémarrer » : la page attend que Jarvis réponde de nouveau (identifiant de démarrage changé), puis
+    // se recharge sur la nouvelle version ; au bout de deux minutes, elle dit de regarder le terminal de Jarvis.
+    document.addEventListener("htmx:afterSwap", () => document.querySelectorAll("[data-wait-boot]:not([data-armed])").forEach((el) => {
+      el.dataset.armed = "1";
+      const started = Date.now(), old = el.dataset.waitBoot;
+      const poll = () => fetch("/jarvis/demarrage", {cache: "no-store"}).then((r) => r.ok ? r.json() : null).catch(() => null).then((r) => {
+        if (r && r.boot !== old) return location.reload();
+        if (Date.now() - started > 120000) { el.textContent = "Jarvis ne répond toujours pas : regarde son terminal."; return; }
+        setTimeout(poll, 1500);
+      });
+      setTimeout(poll, 1500);
     }));
     // Synchro réussie : le message reste visible quelques secondes, puis la page se recharge avec les données.
     document.addEventListener("htmx:afterSwap", () => document.querySelectorAll("[data-reload-after]:not([data-armed])").forEach((el) => {
@@ -281,10 +317,12 @@
       </form>
     </div>
   </section>
-  <footer class="footer muted">Jarvis · <em>Just A Rather Very Intelligent System</em>, au service de l'équipe Integration · <a href="/sources">État des systèmes</a>{% if jarvis_version %} · <a href="https://github.com/matthewjoy-padoa/Jarvis/blob/main/CHANGELOG.md" title="Historique des versions{% if jarvis_commit %} · commit {{ jarvis_commit }}{% endif %}">v{{ jarvis_version }}</a>{% endif %}</footer>
+  <footer class="footer muted">{% if plain %}Jarvis · outil de l'équipe Integration{% else %}Jarvis · <em>Just A Rather Very Intelligent System</em>, au service de l'équipe Integration{% endif %} · <a href="/sources">État des systèmes</a>{% if intecg %}{# InteCG (jeu de cartes de l'équipe, dépôt intecg) : mis à jour et démarré au besoin, ouvert dans sa propre fenêtre. #} · <form method="post" action="/outils/intecg" target="intecg" class="footer-tool" data-own-window><button type="submit" title="Ouvrir InteCG, le jeu de cartes de l'équipe, dans une autre fenêtre (le met à jour et le démarre s'il ne tourne pas)">InteCG ↗</button></form>{% endif %}
+    · <form method="post" action="/affichage" class="footer-style"><input type="hidden" name="vers" value="{{ request.url.path }}{{ '?' ~ request.url.query if request.url.query }}">
+      <button type="submit" name="affichage" value="{{ 'jarvis' if plain else 'sobre' }}" class="link-button" title="Changer de vue, pour ce navigateur ; aussi dans Réglages, avec les animations">Vue {{ (style_names.jarvis if plain else style_names.sobre) | lower }}</button></form>{% if jarvis_version %} · <a href="https://github.com/matthewjoy-padoa/Jarvis/blob/main/CHANGELOG.md" title="Historique des versions{% if jarvis_commit %} · commit {{ jarvis_commit }}{% endif %}">v{{ jarvis_version }}</a>{% endif %}</footer>
   {# Raccourcis du client en cours : dock de boutons ronds au bord droit, nom du lien en bulle au survol.
      Liens ouverts dans le navigateur : Jarvis ne lit jamais leur contenu. #}
-  {% if current %}
+  {% if current or bau_dock is not none %}
   {% set here = (request.url.path ~ ('?' ~ request.url.query if request.url.query else '')) | urlencode %}
   {% macro dock_icon(kind) -%}
   {%- if kind == "drive" %}{# logos (Google Drive, Notion) : pleins (fill), sans le trait des autres icônes #}
@@ -297,6 +335,15 @@
   {%- else %}<path d="M12 6v12M6 12h12"/>{% endif %}</svg>
   {%- endif %}
   {%- endmacro %}
+  {% if bau_dock is not none %}
+  {# Raccourcis de l'équipe BAU : ses liens (config/bau.yaml), sur ses pages et quand aucun client n'est suivi. #}
+  <div class="dock-wrap">
+  <nav class="dock" aria-label="Raccourcis de l'équipe BAU">
+    {% for l in bau_dock.all %}<a class="dock-btn" href="{{ l.url }}" target="_blank" rel="noopener noreferrer" data-tip="{{ l.label }} ↗" aria-label="{{ l.label }} (nouvel onglet)">{{ dock_icon("drive" if l.url is drive else ("notion" if l.url is notion else "link")) }}</a>{% endfor %}
+    <a class="dock-btn dock-add" href="/bau/liens?vers={{ here }}" data-tip="Ajouter ou modifier les liens de l'équipe" aria-label="Ajouter ou modifier les liens de l'équipe BAU">{{ dock_icon("add") }}</a>
+  </nav>
+  </div>
+  {% else %}
   <div class="dock-wrap">
   {# Environnements Padoa du client : bouton à part, au-dessus du dock ; trois adresses bâties sur le modèle PADOA_ENV_URL. #}
   <div class="dock-envs">
@@ -317,6 +364,7 @@
     <a class="dock-btn dock-add" href="/clients/{{ current.slug }}/liens?vers={{ here }}" data-tip="{{ 'Ajouter un lien Drive' if not current.drive else 'Ajouter ou modifier les liens' }}" aria-label="Ajouter ou modifier les liens de {{ current.client }}">{{ dock_icon("add") }}</a>
   </nav>
   </div>
+  {% endif %}
   {% endif %}
 </body>
 </html>

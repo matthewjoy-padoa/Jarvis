@@ -5,12 +5,14 @@ import logging
 import os
 import random
 import re
+import secrets
 from contextlib import asynccontextmanager
 import threading
 import time
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 from fastapi import BackgroundTasks, FastAPI, Form, HTTPException, Request, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -19,26 +21,29 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 
 from deploy_hub import client_config
-from deploy_hub.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, forget_secrets, load_settings, secret_problem
+from deploy_hub.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
 from deploy_hub.models import (ACTION_STATUSES, DONE, INJECTION_STATUSES, KO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
-                               kanban_columns, notion_link, status_group)
-from deploy_hub import brief, console, env_file, onepassword, shell, sync_notion
+                               group_counts, kanban_columns, notion_link, status_group)
+from deploy_hub import bau, brief, console, env_file, first_launch, shell, sync_notion
 from deploy_hub.search import Index
 from deploy_hub.sources import ActionResult
 from deploy_hub.sources import dags as dag_catalogue
 from deploy_hub.sources.airflow import CONFIRM_PROD, PADOA_ENVS, AirflowSource
 from deploy_hub.rendu import md, md_inline
-from deploy_hub.sources.claude_runner import (TO_FILL, WAITING, ClaudeRunner, agent_questions, answer_text, chosen_answer,
-                                              duration_text, read_log, retour_prompt, tokens_text, usage)
+from deploy_hub.sources.claude_runner import (AGENT_STATUSES, TO_FILL, WAITING, ClaudeRunner, agent_questions, answer_text, chosen_answer,
+                                              demande_prompt, duration_text, read_log, report_of, retour_prompt, tokens_text,
+                                              usage)
 from deploy_hub.sources.dag_board import board
 from deploy_hub.sources.dag_chain import MAX_STEPS, ChainRunner
 from deploy_hub.sources.dag_source import DagSource
 from deploy_hub.sources.dag_watch import DagWatcher
+from deploy_hub.sources.bau_details import DescriptionReader
 from deploy_hub.sources.client_directory import ClientDirectory, form_of, name_key
 from deploy_hub.sources.sync_routine import SyncRoutine
 from deploy_hub.sources import connections, flow_digger, notion_api, running_code
 from deploy_hub.sources.external import external_statuses
 from deploy_hub.sources.journal import changes_since, group_changes
+from deploy_hub.sources import intecg
 from deploy_hub.sources import watchers
 from deploy_hub.sources.notifications import Notification, NotificationStore
 from deploy_hub.sources.personal import PersonalStore, remind_date
@@ -50,6 +55,7 @@ from deploy_hub.sources.web_push import WebPush
 HERE = Path(__file__).parent
 
 ensure_private_dirs()  # données et configuration des clients jamais dans un dossier que git pourrait pousser
+first_launch.note_folders()  # dossiers trouvés sur la machine (orchestrator, Flow Digger, InteCG) : notés dans .env, une fois
 settings = load_settings()
 fiches = FicheSource(settings.deployments_dir, clients_dir())
 airflow = AirflowSource.from_env()
@@ -58,6 +64,7 @@ claude = ClaudeRunner.from_env(settings.orchestrator_dir, notifications, data_di
 # Synchro Notion sans jeton : le bouton « Rafraîchir depuis Notion » fait suivre sync/routine.md à Claude Code (claude -p).
 sync_routine = SyncRoutine(notifications)
 client_directory = ClientDirectory()
+descriptions = DescriptionReader()  # description d'une demande BAU (corps de sa page Notion), lue à son ouverture
 pulls = PullRequests(settings.orchestrator_dir)  # PR ouvertes de l'orchestrator (gh), gardées cinq minutes
 # Suivi des runs lancés (air.py d'Arthur) ; les suivis en cours au démarrage reprennent si Airflow est configuré.
 dag_watch = DagWatcher(data_dir() / "airflow", notifications, airflow.air_env())
@@ -67,6 +74,9 @@ dag_source = DagSource(settings.orchestrator_dir, dag_catalogue.LOCAL)
 dag_chains = ChainRunner(data_dir() / "airflow" / "chaines.json",
                          lambda dag_id, padoa_env, slug, card: _launch_watched(dag_id, padoa_env, fiches.get_deployment(slug), card), notifications)
 dag_watch.on_end = dag_chains.watch_ended
+# InteCG (jeu de cartes de l'équipe, dépôt à part) : un DAG ou un agent lancé ici rapporte un booster dans le jeu.
+boosters = intecg.Boosters(notifications)
+claude.on_launch = lambda run: boosters.earned("agent", run.id, run.started_at, "Agent lancé", run.client)
 web_push = WebPush(data_dir() / "push")  # notifications du Mac même onglet fermé (voir sources/web_push.py)
 personal = PersonalStore(data_dir() / "perso.json")  # épingles, notes et rappels : à moi seul, jamais dans Notion
 _refresh_lock = threading.Lock()  # un seul rafraîchissement Notion à la fois
@@ -74,17 +84,12 @@ _refresh_lock = threading.Lock()  # un seul rafraîchissement Notion à la fois
 log = logging.getLogger("uvicorn.error")  # mêmes lignes que celles de uvicorn
 
 
-def _airflow_problem() -> str:
-    """Raison pour laquelle les identifiants Airflow (op://) n'ont pas pu être lus ; "" sinon."""
-    return " ; ".join(f"{n} : {e}" for n in ("AIRFLOW_USER", "AIRFLOW_PASSWORD") if (e := secret_problem(n)))
-
-
 @asynccontextmanager
 async def lifespan(_app):
     # Au lancement : Airflow et Notion sont-ils vraiment joignables ? (une lecture chacun, dans le terminal de Jarvis)
     checks = await asyncio.gather(
-        asyncio.to_thread(connections.airflow_status, airflow, _airflow_problem()),
-        asyncio.to_thread(connections.notion_status, notion_api.load_token(), secret_problem("NOTION_TOKEN")),
+        asyncio.to_thread(connections.airflow_status, airflow),
+        asyncio.to_thread(connections.notion_status, notion_api.load_token()),
         asyncio.to_thread(_check_claude_login, True))  # écrit sa propre ligne : avertissement s'il faut se reconnecter
     for line in connections.lines(*checks[:2]):
         log.info(line)
@@ -94,6 +99,7 @@ async def lifespan(_app):
     yield
     pusher.cancel()
     dag_watch.shutdown()  # à l'arrêt (rechargement compris) : coupe les air.py, que le Jarvis suivant reprendra
+    running_code.exec_if_requested()  # bouton « Redémarrer » : le processus se relance lui-même, ici, une fois tout arrêté
 
 
 PUSH_EVERY = 60  # secondes, comme le panneau des notifications
@@ -142,14 +148,76 @@ def _check_restart() -> None:
     if not newer:
         _restart = ()
         return
-    disk = running_code.version()
-    if disk and _version_started and disk != _version_started:
-        _restart = (f"v{disk}", f"v{_version_started}")
-    else:  # numéro pas monté (ou illisible) : les commits, faute de mieux
-        _restart = (newer, _code_started[:7])
+    _restart = _labels(running_code.version(), newer)
     detail = f"La version {_restart[0]} est installée, mais c'est encore la {_restart[1]} qui tourne : relance le serveur pour l'appliquer."
     if notifications.add(f"relance:{newer}", "sync", "urgent", "Jarvis est à relancer", detail, "/sources"):  # clé déjà vue : rien
         log.warning(f"Jarvis est à relancer. {detail}")
+
+
+PUBLISHED_EVERY_S = 600  # git fetch toutes les 10 minutes : une nouvelle version publiée se voit sans git pull
+_published = running_code.Published()  # dernière version publiée vue (rien : à jour, ou pas encore regardé)
+_published_checked = time.monotonic() - PUBLISHED_EVERY_S  # premier regard au premier tour de la boucle de fond
+_boot = secrets.token_hex(4)  # change à chaque démarrage : la page qui attend le redémarrage sait quand recharger
+_updating = threading.Lock()  # un seul « Mettre à jour et redémarrer » à la fois
+
+
+def _labels(version: str, commit: str) -> tuple[str, str]:
+    """(nouvelle, en service) : les numéros de version (« v0.9.0 », « v0.8.1 ») s'ils diffèrent ; sinon les commits
+    (correction ajoutée à la version en cours, ou numéro illisible), faute de mieux."""
+    if version and _version_started and version != _version_started:
+        return f"v{version}", f"v{_version_started}"
+    return commit[:7], _code_started[:7]
+
+
+def _check_published() -> None:
+    """Toutes les 10 minutes : la branche suivie (main sur GitHub) a-t-elle du code que le dossier n'a pas ? Regardé à
+    part (git fetch, réseau), pour ne pas retarder la boucle de fond ; puis _look_published."""
+    global _published_checked
+    if time.monotonic() - _published_checked >= PUBLISHED_EVERY_S:
+        _published_checked = time.monotonic()
+        threading.Thread(target=_guarded, args=("Nouvelle version publiée", _look_published), name="jarvis-version",
+                         daemon=True).start()
+
+
+def _look_published() -> None:
+    """Bandeau « Nouvelle version disponible » sur toutes les pages et notification, une fois par commit publié."""
+    global _published
+    _published = found = running_code.published()
+    if found.error:
+        log.info(f"Nouvelle version de Jarvis : pas pu regarder ({found.error}).")
+    new, running = _labels(found.version, found.commit)
+    if found.commit and notifications.add(f"publiee:{found.commit}", "sync", "info", "Nouvelle version de Jarvis disponible",
+                                          f"La version {new} est publiée, c'est encore la {running} qui tourne : "
+                                          "« Mettre à jour et redémarrer » en haut de chaque page.", "/"):
+        log.info(f"Nouvelle version de Jarvis disponible : {new}.")
+
+
+def update_for() -> dict:
+    """Code de Jarvis, pour le bandeau du haut de page (base.html) et État des systèmes : à relancer après un git pull,
+    sinon nouvelle version publiée ; vide s'il est à jour."""
+    if _restart:
+        return {"kind": "restart", "new": _restart[0], "running": _restart[1]}
+    if _published.commit:
+        new, running = _labels(_published.version, _published.commit)
+        return {"kind": "published", "new": new, "running": running}
+    return {}
+
+
+def _sync_running() -> bool:
+    """Une synchro Notion tourne : routine Claude Code, ou rafraîchissement par l'API."""
+    return sync_routine.running or _refresh_lock.locked()
+
+
+def _restart_blockers() -> list[str]:
+    """Ce qu'un redémarrage couperait en route : refusé tant que ça tourne."""
+    out = []
+    if agents := sum(r.running and not r.simulated for r in claude.runs):
+        out.append(f"{agents} agent{'s' if agents > 1 else ''} Claude en cours")
+    if _sync_running():
+        out.append("une synchro Notion")
+    if client_directory.running:
+        out.append("la lecture de l'annuaire des clients")
+    return out
 
 
 SYNC_EVERY_MIN = 60  # réglage JARVIS_SYNC_EVERY_MIN (minutes ; 0 : jamais)
@@ -170,16 +238,19 @@ def auto_sync_plan() -> tuple[list[str], datetime | None]:
     main compte, et un redémarrage de Jarvis ne remet rien à zéro. Jamais avant _auto_sync_next."""
     every = auto_sync_every()
     wanted = [c.slug for c in client_config.active_configs() if c.auto_sync] if every else []
+    if every and bau.enabled() and bau.auto_sync():  # demandes BAU en synchro auto (bouton de la page BAU)
+        wanted.append(bau.KEY)
     if not wanted:
         return [], None
     return wanted, max(sync_notion.next_check(every, wanted), _auto_sync_next)
 
 
-def auto_sync_note(d: Deployment) -> str:
+def auto_sync_note(d) -> str:
     """« prochaine vers 14:15 », à côté de la dernière synchro d'une fiche : l'heure prévue de la synchro automatique de
-    ce client. Vide s'il ne l'a pas demandée, si rien n'est prévu, ou pendant qu'une synchro tourne (règle d'affichage :
-    le bouton « Rafraîchir » porte alors l'avancement)."""
-    if not d.auto_sync or sync_routine.running or _refresh_lock.locked():
+    ce client (ou des demandes BAU : bau.SPACE et bau.auto_sync()). Vide s'il ne l'a pas demandée, si rien n'est prévu,
+    ou pendant qu'une synchro tourne (règle d'affichage : le bouton « Rafraîchir » porte alors l'avancement)."""
+    on = bau.auto_sync() if d.slug == bau.KEY else d.auto_sync
+    if not on or _sync_running():
         return ""
     wanted, due = auto_sync_plan()
     if due is None or d.slug not in wanted:
@@ -198,9 +269,13 @@ def _auto_sync() -> None:
     wanted, due = auto_sync_plan()
     if due is None or due > datetime.now():
         return
-    if notion_api.load_token():
-        threading.Thread(target=_refresh, args=(wanted,), name="jarvis-sync-auto", daemon=True).start()
+    clients = [slug for slug in wanted if slug != bau.KEY]
+    if notion_api.load_token() and clients:  # les demandes BAU ne se lisent que par la routine (notion_api ne les connaît pas)
+        threading.Thread(target=_refresh, args=(clients,), name="jarvis-sync-auto", daemon=True).start()
         started, message = True, "lancée par l'API"
+        if bau.KEY in wanted:
+            r = sync_routine.start([bau.KEY], auto=True)
+            message += f" ; demandes BAU : {r.message}"
     else:
         r = sync_routine.start(wanted, auto=True)
         started, message = r.ok, r.message
@@ -220,6 +295,17 @@ def _push_round() -> None:
     _guarded("Connexion de Claude Code", _check_claude_login)
     _guarded("Code à jour", _check_restart)
     _guarded("Synchro Notion automatique", _auto_sync)
+    _guarded("Descriptions des demandes BAU", _bau_descriptions)
+    _guarded("Rangement des agents", claude.tidy)  # une fois par jour : archives, journaux anciens, worktrees
+    _guarded("Nouvelle version publiée", _check_published)
+
+
+def _bau_descriptions() -> None:
+    """Descriptions des demandes BAU lues en fond (lots enchaînés), une fois la synchro terminée (elle charge d'abord les
+    demandes) : jusqu'à ce que toutes les demandes ouvertes soient à jour, puis seulement celles qui changent. Regardé
+    chaque minute."""
+    if bau.enabled() and not sync_routine.running and (board := bau.load()).synced:
+        descriptions.catch_up(board.demandes)
 
 
 async def _push_loop() -> None:
@@ -235,7 +321,11 @@ async def _push_loop() -> None:
 
 app = FastAPI(title="Jarvis", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
-templates = Jinja2Templates(directory=HERE / "templates")
+# Choix d'affichage de ce navigateur, connus de tous les gabarits, fragments htmx compris : `plain`, la vue classique (cookie
+# STYLE_COOKIE) ; `still`, animations coupées (MOTION_COOKIE). Un gabarit relu sur le disque avant la relance, par un processus
+# qui ne les fournit pas encore, les voit faux : vue originale, animations actives.
+templates = Jinja2Templates(directory=HERE / "templates", context_processors=[lambda request: {
+    "plain": request.cookies.get(STYLE_COOKIE) == "sobre", "still": request.cookies.get(MOTION_COOKIE) == "off"}])
 def when_text(moment: datetime | None) -> str:
     """« aujourd'hui à 14:04 », « hier à 16:00 », « le 12/11 à 09:03 » (« le 12/11/2025 à … » une autre année)."""
     if not moment:
@@ -248,20 +338,21 @@ def when_text(moment: datetime | None) -> str:
 
 templates.env.filters["quand"] = when_text
 # Réglages cités dans un message (« renseigne ORCHESTRATOR_DIR dans Réglages ») → lien vers leur champ de la page Réglages ;
-# « 1Password » → sa section de connexion. Le plus long d'abord : JARVIS_AGENT_MAX ne doit pas couper JARVIS_AGENT_MAX_TURNS.
-SETTING_MENTION = re.compile(r"\b(" + "|".join(sorted(map(re.escape, env_file.BY_KEY), key=len, reverse=True)) + r")\b|\b1Password\b")
+# Le plus long d'abord : JARVIS_AGENT_MAX ne doit pas couper JARVIS_AGENT_MAX_TURNS.
+SETTING_MENTION = re.compile(r"\b(" + "|".join(sorted(map(re.escape, env_file.BY_KEY), key=len, reverse=True)) + r")\b")
 
 
 def settings_links(text) -> Markup:
-    """Message en texte (échappé ici) → même texte, réglages et 1Password en liens vers la page Réglages."""
+    """Message en texte (échappé ici) → même texte, chaque réglage cité en lien vers son champ de la page Réglages."""
     def link(m: re.Match) -> str:
-        href = f"/reglages#reglage-{m.group(1)}" if m.group(1) else "/reglages#1password"
-        return f'<a href="{href}">{m.group(0)}</a>'
+        return f'<a href="/reglages#reglage-{m.group(1)}">{m.group(0)}</a>'
     return Markup(SETTING_MENTION.sub(link, str(escape(text or ""))))
 
 
 templates.env.filters["reglages"] = settings_links
 templates.env.filters["duree"] = duration_text
+templates.env.filters["agent_group"] = lambda status: status_group(status, AGENT_STATUSES)  # passages d'un agent
+templates.env.filters["agent_report"] = report_of  # compte rendu sans le bloc de questions en JSON
 templates.env.filters["tokens"] = tokens_text
 
 
@@ -286,13 +377,15 @@ templates.env.filters["md"] = md
 templates.env.filters["md_inline"] = md_inline
 templates.env.globals["status_group"] = lambda s: status_group(s, INJECTION_STATUSES)
 templates.env.globals["kanban_columns"] = kanban_columns
+templates.env.filters["group_counts"] = group_counts  # [groupe, …] → {groupe: nombre} (barre de répartition)
 templates.env.globals["auto_sync_every"] = auto_sync_every  # bouton « Synchro auto » d'une fiche
 templates.env.globals["auto_sync_note"] = auto_sync_note
 templates.env.tests["drive"] = client_config.is_drive  # {% if l.url is drive %} : logo Google Drive dans le dock
 templates.env.tests["notion"] = client_config.is_notion  # {% if l.url is notion %} : logo Notion dans le dock
+templates.env.globals["intecg_url"] = intecg.url  # lien InteCG du pied de page et animation du booster gagné (base.html)
 templates.env.globals["jarvis_version"] = _version_started  # pied de page ; historique dans CHANGELOG.md
 templates.env.globals["jarvis_commit"] = _code_started[:7]
-templates.env.globals["restart_for"] = lambda: _restart  # bandeau « Jarvis est à relancer » (base.html)
+templates.env.globals["update_for"] = update_for  # bandeau « à relancer » ou « nouvelle version » (base.html)
 templates.env.globals["ACTION_STATUSES"] = ACTION_STATUSES
 templates.env.globals["RETOUR_STATUSES"] = RETOUR_STATUSES
 templates.env.globals["console_commands"] = list(console.COMMANDS)  # complétion par Tab dans la console
@@ -320,9 +413,19 @@ PAGES = [
     ("/clients", "Clients"),
     ("/deadlines", "Deadlines"),
     ("/agents", "Agents"),
+    ("/bau", "BAU"),
 ]
-NAV_PAGES = [p for p in PAGES if p[0] != "/clients"]
+NAV_PAGES = [p for p in PAGES if p[0] != "/clients"]  # « BAU » toujours : la page de l'équipe intégration est suivie par défaut
+
+
 CLIENT_COOKIE = "jarvis_client"  # client en cours : celui de la dernière fiche ouverte
+# Deux vues, choisies dans Réglages ou en pied de page. « sobre » : même squelette, couleurs neutres, formes plus carrées, ni
+# armures, ni Noël (sobre.css, branches `plain` des gabarits). Les animations se règlent à part, dans les deux vues (MOTION_COOKIE,
+# `still`, data-motion="off" dans style.css). Gardés dans des cookies, pas dans le navigateur seul : le serveur rend la page
+# telle quelle dès le premier affichage. Les noms affichés des vues ne sont écrits qu'ici : « sobre » (cookie, data-style,
+# sobre.css) et `plain` (gabarits) désignent la vue « Classique » de l'écran ; l'identifiant reste, pour les cookies déjà posés.
+STYLE_COOKIE, MOTION_COOKIE = "jarvis_affichage", "jarvis_animations"
+templates.env.globals["style_names"] = {"jarvis": "Originale", "sobre": "Classique"}  # pied de page, Réglages
 # Vues tous clients, proposées sur la page Clients (et toujours joignables par leur URL).
 CROSS_PAGES = [
     ("/injections", "Injections"),
@@ -409,6 +512,19 @@ def _keep(response, cookie: str, value: str):
     return response
 
 
+@app.post("/affichage")
+def display_style(affichage: str = Form(""), animations: str = Form(""), vers: str = Form("")):
+    """Vue (« jarvis » ou « sobre ») et animations (« on » ou « off »), pour ce navigateur ; un choix absent du formulaire
+    ne change pas. Retour à la page d'où vient le choix."""
+    response = RedirectResponse(_local_path(vers, "/reglages#affichage"), status_code=303)
+    for choice, cookie, kept in ((affichage, STYLE_COOKIE, "sobre"), (animations, MOTION_COOKIE, "off")):
+        if choice == kept:
+            _keep(response, cookie, kept)
+        elif choice:  # le choix par défaut ne laisse pas de cookie
+            response.delete_cookie(cookie)
+    return response
+
+
 def _remember(response, slug: str):
     return _keep(response, CLIENT_COOKIE, slug)
 
@@ -420,6 +536,8 @@ def _render(request: Request, template: str, active: str, **context) -> HTMLResp
         {
             "pages": NAV_PAGES,
             "current": _current(request),
+            # Dock de l'équipe BAU (ses liens) : sur ses pages, et partout quand aucun client n'est suivi (sinon : celui du client).
+            "bau_dock": bau.load_links() if bau.enabled() and (active == "/bau" or _current(request) is None) else None,
             "shell_token": shell.TOKEN if shell.enabled() else "",  # onglet « Shell » de la console (JARVIS_SHELL=1, VM)
             "cross_pages": CROSS_PAGES,
             "clients": _deployments(request),
@@ -508,7 +626,8 @@ def today_page(request: Request):
         links=links,
         ko_url=ko_url,
         milestones=[i for i in items if i["kind"] == "Jalon" and today <= i["date"] <= today + timedelta(days=21)],
-        pins=_pinned(current) if current else [],
+        pins=(_pinned(current) if current else []) + _bau_pins(),
+        bau_board=bau.load(),
         **_reminders_context(current.slug if current else ""),
     )
 
@@ -824,12 +943,33 @@ def agents(request: Request):
     """Historique des lancements : agents, et une carte par run de DAG (suivis, enchaînements, lancements sans suivi)."""
     for run in claude.runs:
         claude.refresh_context(run)  # agents en cours : où en est leur contexte
-    return _render(request, "agents.html", "/agents", runs=claude.runs,
-                   cards=board(dag_watch, dag_chains.chains, airflow.runs), usage=usage(claude.runs))
+    runs = [r for _, r in sorted(enumerate(claude.runs), key=lambda p: (not p[1].pinned, p[1].rank is None, p[1].rank or 0, p[0]))]  # épinglés, ordre choisi, récents
+    archived = claude.archived()
+    # Agents qui attendent une réponse : (agent, ses questions, la suite qui traite déjà la réponse ou None s'il reste à répondre)
+    asking = [(r, agent_questions(r.summary)[1], None if claude.can_reply(r, reply) else reply)
+              for r in runs if r.status == WAITING for reply in [claude.follow_up(r.id)]]
+    return _render(request, "agents.html", "/agents", runs=runs, archived_count=len(archived), asking=asking,
+                   cards=board(dag_watch, dag_chains.chains, airflow.runs), usage=usage(claude.runs + archived))
+
+
+@app.get("/agents/archives", response_class=HTMLResponse)
+def agents_archives(request: Request):
+    """Agents archivés (à la main ou par le rangement automatique) : lisibles, et qu'on peut ressortir."""
+    return _render(request, "agents_archives.html", "/agents", runs=claude.archived(), archive_days=claude.archive_days,
+                   log_days=claude.log_days)
+
+
+@app.post("/agents/ordre")
+async def agents_order(request: Request):
+    """Ordre d'une colonne du schéma après un glisser-déposer : « ids » = numéros dans l'ordre voulu."""
+    form = await request.form()
+    ids = [int(x) for x in str(form.get("ids", "")).split(",") if x.strip().isdigit()]
+    claude.reorder(ids)
+    return Response(status_code=204)
 
 
 def _run_or_404(run_id: int):
-    run = claude.get(run_id)
+    run = claude.find(run_id)  # suivi ou archivé
     if not run:
         raise HTTPException(404, f"Agent #{run_id} inconnu")
     return run
@@ -845,7 +985,7 @@ def _agent_context(run) -> dict:
     intro, questions = agent_questions(run.summary) if waiting else ("", [])  # contexte écrit par l'agent, puis ses questions
     return {"relaunch": relaunch, "relaunchable": run.group == KO and (relaunch is None or relaunch.group == KO),  # relance en échec : on peut réessayer
             "run": run, "log": read_log(path), "review": None if run.running or run.simulated else agent_review.build(run, path),
-            "follow_up": follow_up, "waiting": waiting, "intro": intro, "questions": questions}
+            "follow_up": follow_up, "waiting": waiting, "intro": intro, "questions": questions, "archivable": claude.archivable(run)}
 
 
 @app.get("/agents/{run_id}", response_class=HTMLResponse)
@@ -861,32 +1001,66 @@ def agent_journal(request: Request, run_id: int):
     return templates.TemplateResponse(request, "_agent_log.html", _agent_context(run))
 
 
-def _open_new_agent(request: Request, result: ActionResult, new_agent) -> HTMLResponse:
-    """Refus affiché sous le bouton ; sinon la page du nouvel agent s'ouvre."""
+def _open_agent(request: Request, result: ActionResult) -> HTMLResponse:
+    """Refus affiché sous le bouton ; sinon la page de l'agent qui repart s'ouvre (la même fiche, ou une nouvelle pour un ancien agent)."""
     if not result.ok:
         return _result(request, result)
-    return HTMLResponse("", headers={"HX-Redirect": f"/agents/{new_agent().id}"})
+    return HTMLResponse("", headers={"HX-Redirect": f"/agents/{result.run_id}"})
 
 
 @app.post("/agents/{run_id}/repondre")
 async def agent_reply(request: Request, run_id: int):
     """« Répondre et relancer » : par question, l'option cochée (choix_1…) et une réponse libre (reponse_1…), plus une précision
     libre (reponse), assemblées
-    question par question ; elles partent à un nouvel agent sur la même branche, ouvert dès son lancement."""
+    question par question ; l'agent repart avec elles, sur la même fiche et la même branche."""
     run = _run_or_404(run_id)
     form = await request.form()
     _, questions = agent_questions(run.summary)
     answers = [chosen_answer(q, str(form.get(f"choix_{i}", "")), str(form.get(f"reponse_{i}", ""))) for i, q in enumerate(questions, 1)]
     answer = answer_text(questions, answers, str(form.get("reponse", "")))
     result = await asyncio.to_thread(claude.reply, run_id, answer)  # git (vérifs, worktree) : hors de la boucle
-    return _open_new_agent(request, result, lambda: claude.follow_up(run_id))
+    return _open_agent(request, result)
 
 
 @app.post("/agents/{run_id}/relancer")
 def agent_relaunch(request: Request, run_id: int):
-    """Relance d'un agent fini en erreur, quelle qu'elle soit : même branche, même brief."""
+    """Relance d'un agent fini en erreur, quelle qu'elle soit : même fiche, même branche, même brief."""
     _run_or_404(run_id)
-    return _open_new_agent(request, claude.relaunch(run_id), lambda: claude.relaunched(run_id))
+    return _open_agent(request, claude.relaunch(run_id))
+
+
+@app.post("/agents/{run_id}/archiver")
+def agent_archive(request: Request, run_id: int):
+    """Bouton « Archiver » de la page d'un agent, ou agent déposé sur la zone d'archive du schéma : refus en 409, lisible."""
+    _run_or_404(run_id)
+    result = claude.archive(run_id)
+    if not result.ok:
+        return HTMLResponse(result.message, status_code=409)
+    return HTMLResponse(result.message, headers={"HX-Redirect": "/agents"})
+
+
+@app.post("/agents/{run_id}/renommer")
+def agent_rename(request: Request, run_id: int, titre: str = Form("")):
+    """Nom de l'agent, modifié depuis sa page ; vide : il reprend son sujet."""
+    _run_or_404(run_id)
+    claude.rename(run_id, titre)
+    return RedirectResponse(f"/agents/{run_id}", status_code=303)
+
+
+@app.post("/agents/{run_id}/epingler")
+def agent_pin(request: Request, run_id: int):
+    """Épingle ou désépingle depuis la page de l'agent (retour sur la page d'où vient le clic)."""
+    _run_or_404(run_id)
+    claude.toggle_pin(run_id)
+    back = request.headers.get("referer") or f"/agents/{run_id}"
+    return RedirectResponse(back if back.startswith(str(request.base_url)) or back.startswith("/") else f"/agents/{run_id}", status_code=303)
+
+
+@app.post("/agents/{run_id}/ressortir")
+def agent_unarchive(request: Request, run_id: int):
+    _run_or_404(run_id)
+    result = claude.unarchive(run_id)
+    return _result(request, result) if not result.ok else HTMLResponse("", headers={"HX-Redirect": f"/agents/{run_id}"})
 
 
 @app.post("/agents/{run_id}/arreter")
@@ -929,10 +1103,9 @@ def dag_watch_stop(watch_id: int):
 
 @app.get("/sources", response_class=HTMLResponse)
 def sources(request: Request):
-    return _render(request, "sources.html", "/sources", externals=external_statuses(notion_api.load_token() is not None,
-                                                                         secret_problem("NOTION_TOKEN")), settings=settings,
+    return _render(request, "sources.html", "/sources", externals=external_statuses(notion_api.load_token() is not None), settings=settings,
                    claude_login=_claude_login or connections.claude_status(sync_routine.claude_bin),  # dernier contrôle (une heure au plus)
-                   airflow_message="" if airflow.live else connections.airflow_status(airflow, _airflow_problem())[1])
+                   airflow_message="" if airflow.live else connections.airflow_status(airflow)[1])
 
 
 @app.get("/deploiements/{slug}")
@@ -959,6 +1132,48 @@ def _from_jarvis(request: Request) -> bool:
     return bool(origin) and urlsplit(origin).netloc == request.headers.get("host", "")
 
 
+@app.post("/jarvis/mise-a-jour", response_class=HTMLResponse)
+def jarvis_update(request: Request):
+    """Bouton du bandeau : met le dossier à jour (avance rapide de la branche suivie, comme pour Flow Digger ; rien à
+    tirer après un git pull fait à la main), synchronise les dépendances, puis redémarre Jarvis. Refusé tant qu'un agent,
+    une synchro ou la lecture de l'annuaire tourne."""
+    global _published
+    if not _from_jarvis(request):
+        raise HTTPException(403, "Mise à jour refusée : la demande ne vient pas de Jarvis.")
+
+    def answer(error: str = ""):
+        return templates.TemplateResponse(request, "_update_result.html", {"error": error, "boot": _boot})
+
+    if blockers := _restart_blockers():
+        return answer(f"Pas maintenant : {', '.join(blockers)}, que le redémarrage couperait. Réessaie quand ce sera fini.")
+    if not _updating.acquire(blocking=False):
+        return answer("Une mise à jour est déjà en cours.")
+    try:
+        if running_code.restarting():
+            return answer()  # déjà demandé (autre onglet, second clic) : on attend le même redémarrage
+        if not _restart:  # sinon le code est déjà sur le disque (git pull fait à la main) : le redémarrage suffit
+            ok, moved = flow_digger.update(PROJECT_ROOT)  # avance rapide seulement : jamais de fusion ni de mise à jour forcée
+            if not ok:
+                return answer(f"Mise à jour impossible : {moved}.")
+            if moved:
+                log.info(f"Jarvis mis à jour depuis l'app : {moved}.")
+        if error := running_code.sync_dependencies(_code_started):
+            return answer(f"Code mis à jour, mais pas les dépendances ({error}) : Jarvis n'est pas redémarré.")
+        _published = running_code.Published()
+        if not running_code.reloads_itself():  # avec « uvicorn --reload », le surveillant relance déjà le serveur
+            log.warning("Redémarrage de Jarvis demandé depuis l'app.")
+            running_code.restart()
+        return answer()
+    finally:
+        _updating.release()
+
+
+@app.get("/jarvis/demarrage")
+def jarvis_boot():
+    """Identifiant de ce démarrage : la page qui attend le redémarrage recharge dès qu'il change."""
+    return {"boot": _boot}
+
+
 @app.get("/outils/flow-digger")
 def flow_digger_reloaded():
     """Onglet rechargé : rien n'est lancé par un GET, retour à l'accueil."""
@@ -979,13 +1194,30 @@ def open_flow_digger(request: Request, forcer: str = Form(""), relancer: str = F
     return _render(request, "outil.html", "", tool="Flow Digger", launch=launch, action="/outils/flow-digger")
 
 
-# ---- Réglages : .env, connexions et 1Password depuis l'app -------------------------------------------------------
+@app.get("/outils/intecg")
+def intecg_reloaded():
+    """Onglet rechargé : rien n'est lancé par un GET, retour à l'accueil."""
+    return RedirectResponse("/", status_code=303)
+
+
+@app.post("/outils/intecg")
+def open_intecg(request: Request, forcer: str = Form("")):
+    """Démarre InteCG (le jeu de cartes de l'équipe) sur la machine de Jarvis s'il ne tourne pas, dépôt mis à jour
+    d'abord, puis y emmène. forcer=1 (page d'échec) : lance la version déjà présente, sans mise à jour."""
+    if not _from_jarvis(request):
+        raise HTTPException(403, "Lancement refusé : la demande ne vient pas de Jarvis.")
+    launch = intecg.start(force=forcer == "1")
+    if launch.url:
+        return RedirectResponse(launch.url, status_code=303)
+    return _render(request, "outil.html", "", tool="InteCG", launch=launch, action="/outils/intecg")
+
+
+# ---- Réglages : .env et connexions depuis l'app ----------------------------------------------------------------------
 
 def _reload_connections() -> None:
-    """Après un changement de réglages ou une connexion à 1Password : secrets relus, Airflow reconstruit (historique gardé),
-    réglages des agents Claude appliqués aux prochains lancements."""
+    """Après un changement de réglages : Airflow reconstruit (historique gardé), réglages des agents Claude appliqués aux
+    prochains lancements."""
     global airflow
-    forget_secrets()
     claude.reconfigure()
     fresh = AirflowSource.from_env()
     fresh.runs = airflow.runs
@@ -994,17 +1226,16 @@ def _reload_connections() -> None:
 
 
 def _guard_settings(request: Request) -> None:
-    """Réglages et mot de passe 1Password : seulement en local, et depuis une page de Jarvis."""
+    """Réglages : seulement en local, et depuis une page de Jarvis."""
     if not request.client or request.client.host not in shell.LOCAL_HOSTS:
         raise HTTPException(403, "Réglages : connexions locales seulement (transfert de port).")
     if not _from_jarvis(request):
         raise HTTPException(403, "Réglages : la demande ne vient pas de Jarvis.")
 
 
-def _settings_page(request: Request, message: str = "", error: str = "", op_error: str = "") -> HTMLResponse:
-    op = onepassword.status()
-    return _render(request, "reglages.html", "/reglages", fields=env_file.view(), sections=env_file.SECTIONS, env_path=env_file.path(), op=op,
-                   message=message, error=error, op_error=op_error or op.get("error", ""))
+def _settings_page(request: Request, message: str = "", error: str = "") -> HTMLResponse:
+    return _render(request, "reglages.html", "/reglages", fields=env_file.view(), sections=env_file.SECTIONS, env_path=env_file.path(),
+                   message=message, error=error)
 
 
 @app.get("/reglages", response_class=HTMLResponse)
@@ -1038,27 +1269,9 @@ async def settings_save(request: Request):
 async def settings_test(request: Request):
     _guard_settings(request)
     checks = await asyncio.gather(
-        asyncio.to_thread(connections.airflow_status, airflow, _airflow_problem()),
-        asyncio.to_thread(connections.notion_status, notion_api.load_token(), secret_problem("NOTION_TOKEN")))
+        asyncio.to_thread(connections.airflow_status, airflow),
+        asyncio.to_thread(connections.notion_status, notion_api.load_token()))
     return templates.TemplateResponse(request, "_reglages_tests.html", {"checks": zip(("Airflow", "Notion"), checks)})
-
-
-@app.post("/reglages/1password/connexion", response_class=HTMLResponse)
-async def settings_op_signin(request: Request, password: str = Form("")):
-    _guard_settings(request)
-    status = await asyncio.to_thread(onepassword.signin, password)
-    del password  # jamais gardé ni journalisé
-    if status.get("signed_in"):
-        await asyncio.to_thread(_reload_connections)
-        return _settings_page(request, message="Connecté à 1Password : les références op:// sont relues. Lance « Tester ».")
-    return _settings_page(request, op_error=status.get("error") or "Connexion refusée.")
-
-
-@app.post("/reglages/1password/deconnexion", response_class=HTMLResponse)
-async def settings_op_signout(request: Request):
-    _guard_settings(request)
-    await asyncio.to_thread(onepassword.signout)
-    return _settings_page(request, message="Déconnecté de 1Password. Les secrets déjà lus restent en mémoire jusqu'au prochain changement ou redémarrage.")
 
 
 # Pages globales qui restent ouvertes quand on change de client dans le menu : leur client par défaut est celui du menu.
@@ -1160,6 +1373,7 @@ def _launch_watched(dag_id: str, padoa_env: str, d: Deployment | None = None, ca
             next((c["customer"] for c in dag_catalogue.ced_for(customers) if c["dag_id"] == dag_id), "")  # client du catalogue
         w = dag_watch.start(d.slug if d else "", d.client if d else "", customer, dag_id, result.run_id, padoa_env, card)
         result.message += f" · suivi #{w.id} lancé (relances automatiques, rapport à la fin) : Agents → DAG"
+        boosters.earned("dag", w.id, w.started_at, "DAG lancé", w.client)
     return result, w
 
 
@@ -1253,7 +1467,17 @@ TICKET_KINDS = ("retour", "action")
 
 
 def ticket_url(slug: str, kind: str, ref: str) -> str:
-    return f"/deploiements/{slug}/ticket/{kind}/{ref}"
+    return f"/bau/demande/{ref}" if slug == bau.KEY else f"/deploiements/{slug}/ticket/{kind}/{ref}"
+
+
+def run_origin(run) -> str:
+    """D'où vient un agent : la demande BAU qu'il traite, ou la recette de son client."""
+    if run.slug == bau.KEY:
+        return f"/bau/demande/{run.subject.removeprefix('demande ')}" if run.subject.startswith("demande ") else "/bau"
+    return f"/deploiements/{run.slug}/recette"
+
+
+templates.env.globals["run_origin"] = run_origin
 
 
 templates.env.globals["ticket_url"] = ticket_url
@@ -1266,7 +1490,9 @@ def _find_ticket(d: Deployment, kind: str, ref: str):
 
 
 def _ticket_item(slug: str, kind: str, ref: str):
-    """(fiche, retour ou carte) ; 404 si le type, le client ou le ticket est inconnu."""
+    """(fiche, retour ou carte) ; 404 si le type, le client ou le ticket est inconnu. Une demande BAU (slug bau.KEY) : (bau.SPACE, demande)."""
+    if slug == bau.KEY:
+        return bau.SPACE, _demande(ref)
     if kind not in TICKET_KINDS:
         raise HTTPException(404, f"Type inconnu : {kind}")
     d = _get(slug)
@@ -1285,6 +1511,8 @@ def ticket(request: Request, slug: str, kind: str, ref: str, agent: bool = False
     """Tout ce qu'on sait d'un retour ou d'une carte d'action : fiche, contenu, agents, historique.
     Panneau latéral quand la page l'appelle (htmx), page entière sinon (lien ouvert dans un nouvel onglet).
     agent=1 (commande « >agent » de la palette) : le bloc « Lancer un agent » arrive déplié, brief chargé, et prend le focus."""
+    if slug == bau.KEY:  # une demande BAU a sa propre page
+        return RedirectResponse(ticket_url(slug, kind, ref))
     d, item = _ticket_item(slug, kind, ref)
     history = [c for c in changes_since(d, settings.deployments_dir, datetime.min) if c.notion_url == notion_link(item.notion_url)]
     runs = [r for r in claude.runs if r.slug == slug and r.subject == f"retour {ref.upper()}"] if kind == "retour" else []
@@ -1298,13 +1526,19 @@ def ticket(request: Request, slug: str, kind: str, ref: str, agent: bool = False
 def agent_brief(request: Request, slug: str, retour_id: str):
     """Formulaire de l'agent, brief pré-rempli : chargé à l'ouverture du bloc pour ne pas alourdir la page."""
     d, r = _retour(slug, retour_id)
-    # Ce qui empêcherait le lancement, et l'agent déjà lancé sur ce retour : dits avant le clic, pas après.
     branch = claude.retour_branch(d, r)
+    return _agent_form(request, retour_prompt(d, r, branch=branch), branch, f"agent-{d.slug}-{r.id}",
+                       f"/actions/agent-retour/{d.slug}/{r.id}", f"le retour {r.id}", "ce retour")
+
+
+def _agent_form(request: Request, brief_text: str, branch: str, out: str, post_url: str, what: str, this: str) -> HTMLResponse:
+    """Formulaire de lancement d'un agent (retour de recette ou demande BAU). Ce qui empêcherait le lancement, et l'agent
+    déjà lancé sur la branche, sont dits avant le clic, pas après. out : id du bloc de résultat ; what : « le retour R-02 »."""
     previous, problem = claude.latest_on(branch), claude.problem()
     blocker = problem or (f"Un agent travaille déjà sur la branche {branch} : attends sa fin ou arrête-le." if previous and previous.running else "")
     return templates.TemplateResponse(request, "_agent_form.html", {
-        "d": d, "r": r, "brief": retour_prompt(d, r, branch=branch), "to_fill": TO_FILL, "branch": branch, "problem": problem, "blocker": blocker,
-        "previous": previous, "waiting": bool(previous) and previous.status == WAITING})
+        "brief": brief_text, "to_fill": TO_FILL, "branch": branch, "problem": problem, "blocker": blocker, "out": out, "post_url": post_url,
+        "what": what, "this": this, "previous": previous, "waiting": bool(previous) and previous.status == WAITING})
 
 
 @app.post("/actions/agent-retour/{slug}/{retour_id}", response_class=HTMLResponse)
@@ -1393,6 +1627,128 @@ def refresh_one(request: Request, slug: str):
     if ok:
         response.headers["HX-Refresh"] = "true"
     return response
+
+
+# ============================================================ BAU : demandes de l'équipe (bau.py)
+def _bau_fiches(request: Request, board: bau.Board) -> dict[str, str]:
+    """Client lié à une demande (son nom de domaine Padoa) → identifiant de sa fiche, quand ce client est suivi ici."""
+    slugs = {d.slug for d in _deployments(request)}
+    names = {name for x in board.demandes for name in x.clients}
+    return {name: slug for name in names if (slug := client_config.slugify(name.split(".")[0])) in slugs}
+
+
+@app.get("/bau", response_class=HTMLResponse)
+def bau_page(request: Request):
+    """Demandes de la page BAU suivie (base Notion « Equipes OPS - Actions internes »), en liste ou en kanban."""
+    board = bau.load()
+    view = _list_view(request, "bau")
+    # Squad choisie (vue Notion de la squad, lue par la synchro) ; gardée comme Liste / Kanban, à part : « ?squad= » = toute l'équipe.
+    squad = board.squad(_views(request, "bau", "squad")["squad"])
+    demandes = squad[1] if squad else board.demandes
+    columns = kanban_columns([(None, x) for x in demandes], bau.STATUSES) if view["vue"] == "kanban" else []
+    return _render(request, "bau.html", "/bau", board=board, demandes=demandes, space=_bau_space(),
+                   descriptions_progress=descriptions.progress(board.demandes), squad=squad[0] if squad else "",
+                   squads=[(bau.squad_slug(name), name) for name in board.squads], columns=columns,
+                   fiche_of=_bau_fiches(request, board), bau_ready=sync_routine.problem() is None, setting=bau.SETTING,
+                   pins=_bau_pins(), **view)
+
+
+def _demande(ref: str) -> bau.Demande:
+    x = bau.load().get(ref)
+    if x is None:
+        raise HTTPException(404, f"Demande {ref} introuvable")
+    return x
+
+
+def _bau_pins() -> list[dict]:
+    """Demandes épinglées ; « item » vaut None quand la demande n'est plus dans la page BAU (reste à désépingler)."""
+    board = bau.load()
+    return [{**p, "item": (x := board.get(p["ref"])), "label": x.title if x else p["ref"]} for p in personal.pins(bau.KEY)]
+
+
+@app.get("/bau/demande/{ref}", response_class=HTMLResponse)
+def bau_demande(request: Request, ref: str):
+    """Ce qu'on sait d'une demande : panneau latéral quand la page l'appelle (htmx), page entière sinon."""
+    x = _demande(ref)
+    runs = [r for r in claude.runs if r.slug == bau.KEY and r.subject == f"demande {x.ref}"]
+    context = {"x": x, "fiche_of": _bau_fiches(request, bau.load()), "today": date.today(),
+               "d": bau.SPACE, "kind": "demande", "ref": x.ref, "runs": runs}  # d, kind, ref : épingle et rappels
+    if request.headers.get("HX-Request"):
+        return templates.TemplateResponse(request, "_demande.html", context)
+    return _render(request, "demande.html", "/bau", **context)
+
+
+def _bau_links_page(request: Request, links: bau.Links, vers: str, error: str = "", form: dict | None = None) -> HTMLResponse:
+    return _render(request, "bau_links.html", "/bau", links=links, vers=vers, error=error, form=form or {})
+
+
+@app.get("/bau/liens", response_class=HTMLResponse)
+def bau_links(request: Request, vers: str = ""):
+    """Liens de l'équipe BAU (Drive, pages Notion, autres) : ce que porte la fiche d'un client, pour une équipe sans client."""
+    return _bau_links_page(request, bau.load_links(), _local_path(vers, "/bau"))
+
+
+@app.post("/bau/liens", response_class=HTMLResponse)
+async def bau_links_save(request: Request):
+    form = dict(await request.form())
+    vers = _local_path(str(form.get("vers") or ""), "/bau")
+    try:
+        bau.save_links(bau.links_from_form(form))
+    except client_config.ConfigError as e:
+        return _bau_links_page(request, bau.load_links(), vers, str(e), form)
+    return RedirectResponse(vers, status_code=303)
+
+
+@app.get("/bau/demande/{ref}/description", response_class=HTMLResponse)
+def bau_description(request: Request, ref: str, relire: bool = False):
+    """Description de la demande (corps de sa page Notion) : celle gardée si elle est à jour, sinon Jarvis la fait lire
+    et la page redemande toutes les 3 secondes jusqu'à ce qu'elle arrive. relire : relit même si elle est à jour."""
+    x = _demande(ref)
+    descriptions.ensure(x, again=relire)
+    return templates.TemplateResponse(request, "_demande_description.html", {
+        "x": x, "saved": descriptions.saved(x.ref), "fresh": descriptions.is_fresh(x), "reading": descriptions.reading(x.ref),
+        "problem": descriptions.problem()})
+
+
+@app.get("/bau/demande/{ref}/brief", response_class=HTMLResponse)
+def bau_agent_brief(request: Request, ref: str):
+    """Formulaire de l'agent sur une demande, brief pré-rempli (avec sa description si Jarvis l'a lue) : chargé à
+    l'ouverture du bloc, comme pour un retour."""
+    x = _demande(ref)
+    branch = claude.demande_branch(x)
+    return _agent_form(request, demande_prompt(x, descriptions.text(x), branch=branch), branch, f"agent-bau-{x.ref}", f"/bau/demande/{x.ref}/agent",
+                       f"la demande {x.ref}", "cette demande")
+
+
+@app.post("/bau/demande/{ref}/agent", response_class=HTMLResponse)
+def launch_agent_on_demande(request: Request, ref: str, description: str = Form(""), prompt: str = Form("")):
+    x = _demande(ref)
+    if not x.is_open:
+        return _result(request, ActionResult(False, f"Demande {x.ref} déjà close ({x.status})", simulated=False))
+    description = description.strip() or descriptions.text(x)
+    if TO_FILL in (prompt.strip() or demande_prompt(x, description)):
+        return _result(request, ActionResult(False, f"Le brief contient encore « {TO_FILL} » : colle le détail de la demande avant de lancer.", simulated=False))
+    return _result(request, claude.launch_demande(x, description, prompt))
+
+
+@app.post("/bau/synchro-auto", response_class=HTMLResponse)
+def bau_auto_sync(request: Request, actif: str = Form("")):
+    """Bouton « Synchro auto » de la page BAU : Jarvis relit les demandes tout seul, ou non (non par défaut)."""
+    bau.set_auto_sync(actif == "1")
+    return templates.TemplateResponse(request, "_auto_sync.html", {"d": _bau_space()})
+
+
+def _bau_space():
+    """Ce que le bouton « Synchro auto » attend d'un client (_auto_sync.html), pour les demandes BAU."""
+    return SimpleNamespace(slug=bau.KEY, client="les demandes BAU", auto_sync=bau.auto_sync())
+
+
+@app.post("/bau/rafraichir", response_class=HTMLResponse)
+def bau_refresh(request: Request):
+    """Relit les demandes dans Notion, elles seules. Toujours par la routine Claude Code : un jeton Notion ne lit que les
+    bases du déploiement (notion_api)."""
+    r = sync_routine.start(bau.KEY, "les demandes BAU")
+    return _sync_status(request, r.ok and not r.simulated, r.ok, r.message, r.simulated)
 
 
 # ============================================================ Perso : brief, épingles, notes, rappels
@@ -1518,7 +1874,7 @@ def reminder_done(reminder_id: int):
 
 def _reminder_notes(deployments: list[Deployment], today: date) -> list[dict]:
     """Rappels arrivés à échéance : une notification chacun, qui mène au ticket (ou à l'accueil pour un rappel libre)."""
-    names = {d.slug: d.client for d in deployments}
+    names = {d.slug: d.client for d in deployments} | ({bau.KEY: bau.LABEL} if bau.enabled() else {})
     return [{"key": f"rappel:{r.id}:{r.due.isoformat()}", "kind": "rappel", "level": "info", "title": f"Rappel : {r.label}",
              "detail": names.get(r.slug, ""), "link": ticket_url(r.slug, r.kind, r.ref) if r.kind else "/", "client": names.get(r.slug, "")}
             for r in personal.due(today) if not r.slug or r.slug in names]  # rappel libre, ou d'un client suivi (pas archivé)

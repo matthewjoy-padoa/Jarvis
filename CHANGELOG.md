@@ -11,6 +11,61 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.8.7] · 2026-11-27
+
+- 1Password retiré de Jarvis, pour l'instant : plus de partie « 1Password » dans Réglages (connexion, déconnexion), plus de lecture des références `op://`. Les identifiants Airflow et le jeton Notion s'enregistrent tels quels dans `.env` (droits 600, hors git) ; la page Réglages ne les réaffiche jamais et les marque « enregistré ». **À faire en mettant à jour** : un secret encore enregistré sous la forme `op://…` n'est plus lu. Il vaut « non renseigné » (rien n'est envoyé à sa place, et la synchro Notion repasse par la routine), et Réglages le marque « à remplacer » : saisis-y la valeur elle-même. Les processus lancés par Jarvis (agents, shell, Flow Digger) ne reçoivent toujours pas une session de gestionnaire de mots de passe héritée du terminal.
+
+## [0.8.6] · 2026-11-27
+
+- Plus besoin de régler les dossiers de l'orchestrator, de Flow Digger et d'InteCG : au premier lancement, chaque dossier resté vide (`ORCHESTRATOR_DIR`, `FLOW_DIGGER_DIR`, `INTECG_DIR`) est cherché sur la machine, parmi les dépôts git du dossier personnel (cinq niveaux) dont l'origine nomme ce dépôt, le plus récemment mis à jour s'il y en a plusieurs. Il n'y a plus d'emplacement « habituel » pour Flow Digger et InteCG : chacun range ses dépôts où il veut. Le dossier trouvé est noté dans `.env` : Réglages → Dossiers l'affiche déjà rempli, et le choix, fait une fois, ne change plus tout seul. Un dossier déjà renseigné (dans `.env` ou hors `.env`, comme `vm.conf`) n'est jamais remplacé ; un dossier introuvable reste vide.
+
+## [0.8.5] · 2026-11-27
+
+- README allégé : ce qu'est Jarvis, installer, premiers pas, mises à jour, où lire la suite. Le détail de chaque fonction passe dans [`docs/guide.md`](docs/guide.md), les réglages et les secrets dans [`docs/reglages.md`](docs/reglages.md), sans rien retirer.
+- Animations réglables à part, dans les deux vues : Réglages → Affichage → Animations (« Activées » ou « Désactivées »), pour ce navigateur. Désactivées, plus rien ne bouge ni ne glisse (logo, survols, ouvertures, booster InteCG), et la page Agents passe en compteurs et tableau, sans armures, avec les agents en attente de réponse listés en tête, quelle que soit la vue ; restent l'indicateur d'attente et l'avancement d'une synchro. La vue auparavant dite « sobre » ne coupe donc plus les animations d'elle-même : elle les retrouve, booster InteCG compris. Les deux vues changent de nom : « Originale » (ex-« animé ») et « Classique » (ex-« sobre ») ; le lien du pied de page devient « Vue classique » / « Vue originale ».
+
+## [0.8.4] · 2026-11-27
+
+- Affichage sobre, pour qui préfère un outil de travail plus neutre : à choisir dans Réglages → Affichage ou par le lien en pied de page, pour ce navigateur seulement ; l'affichage animé reste celui par défaut. Même menu en haut, même dock des liens et mêmes boutons Notes et Console, mais tout est plus carré : gris neutres et un seul bleu, en clair comme en nuit ; angles peu arrondis, traits fins, pas d'ombre, rien qui bouge (logo fixe, environnements Padoa en liste et non en éventail, libellés Notes et Console toujours écrits) ; onglets soulignés, compteurs en bande, tableaux plus denses. Accueil en « Tableau de bord », sans salutation. Page Agents en compteurs et tableau, sans schéma ni armures (un agent s'archive depuis sa page) ; les agents qui attendent une réponse sont listés en tête, avec leur question et un bouton « Répondre » qui arrive sur le formulaire. Pas de thème Noël, ni au bouton de thème, ni imposé en décembre. Les informations et les fonctions sont les mêmes.
+## [0.8.3] · 2026-11-27
+
+- InteCG, le jeu de cartes de l'équipe (dépôt `intecg`, à part), relié à Jarvis dès que son dépôt est sur la machine (`~/Dev/Apps/intecg`, ou `INTECG_DIR`). Lien « InteCG ↗ » en pied de page : met le dépôt du jeu à jour, installe ses paquets au besoin, le démarre s'il ne tourne pas et l'ouvre dans sa propre fenêtre. Un DAG ou un agent lancé dans Jarvis demande un booster bonus au jeu (`POST /api/credits/jarvis`), en tâche de fond : c'est InteCG qui décide, par tirage au sort à chaque lancement (chance faible, réglée dans le jeu), sans compter un lancement deux fois et avec un maximum par jour. Booster gagné : un sachet tombe au milieu de l'écran avec un bouton « Ouvrir InteCG », et une notification reste dans la cloche. Jeu arrêté ou injoignable : le lancement se fait quand même, sans booster. Réglages `INTECG_DIR` et `INTECG_URL` (**Réglages → Dossiers et liens**).
+
+## [0.8.2] · 2026-11-24
+
+- Mises à jour depuis l'app, plus de `git pull` à la main : toutes les dix minutes, Jarvis regarde sur GitHub (`git fetch`) si une nouvelle version est publiée ; bandeau « Nouvelle version de Jarvis disponible » sur toutes les pages, et notification. Le bouton **Mettre à jour et redémarrer** fait lui-même le `git pull` (avance rapide), `uv sync`, puis relance Jarvis (même terminal, même service) ; la page se recharge sur la nouvelle version. Refusé tant qu'un agent, une synchro Notion ou la lecture de l'annuaire tourne.
+- Pour passer à cette version-ci, une dernière fois à la main : `git pull`, puis relancer le serveur (le Jarvis d'avant n'a pas encore le bouton). Les versions suivantes passent par le bouton.
+
+## [0.8.1] · 2026-11-24
+
+- Agents : toute la carte d'un agent l'ouvre. Ligne du tableau de la page Agents et des archives, ligne d'un agent sur la page d'un retour : un clic n'importe où (hors autre lien ou bouton) ouvre l'agent, Cmd/Ctrl-clic dans un nouvel onglet. Sur le schéma, la bulle de détail ne disparaît plus quand la souris la rejoint et s'ouvre au clic.
+## [0.8.0] · 2026-11-24
+
+- Page BAU sans réglage : « BAU » est toujours dans la barre du haut et suit « BAU équipe intégration - TECHNIQUE », la même page pour toute l'équipe ; `JARVIS_NOTION_BAU` ne sert plus qu'à suivre une autre page. Tout passage complet de la synchro (« Tout rafraîchir », tâche planifiée) relit donc aussi les demandes BAU.
+- Page « BAU » : Jarvis suit aussi les demandes d'une page projet ou BAU de Notion (base « Equipes OPS - Actions internes »), pour l'équipe qui les traite. Le lien de la page se colle dans Réglages (`JARVIS_NOTION_BAU`) ; les demandes s'affichent en liste ou en kanban, par priorité puis échéance, avec filtres (statut, priorité, responsable, référent inté) et panneau de détail, et l'accueil dit combien sont ouvertes et en retard. Elles suivent la synchro existante (routine Claude Code, lecture seule) : relues avec les clients par « Tout rafraîchir », seules par le bouton de la page. Aucun client n'est nécessaire pour s'en servir.
+- Demande BAU : sa description (corps de la page Notion) est affichée dans le panneau et reprise dans le brief de l'agent. La synchro charge d'abord les demandes ; les descriptions se lisent ensuite en fond (lots de 15 enchaînés), puis seulement celles des demandes modifiées ; une demande pas encore à jour la fait lire à son ouverture.
+- Page BAU : bouton « Synchro auto », comme sur la fiche d'un client : les demandes se relisent toutes seules, seulement ce qui a changé.
+- Page BAU : liens de l'équipe (Drive, pages Notion, autres adresses) à ajouter soi-même, affichés sous le titre et dans les raccourcis à droite, comme ceux d'un client.
+- Page BAU : une vue par squad (« Squad SPSTA », « Squad Plateform »), lue telle quelle dans les vues « Action squad » de Notion à chaque synchro.
+- Demandes BAU traitées comme des retours de recette : « Lancer un agent » sur une demande ouverte (brief pré-rempli, à compléter du détail de la demande, que Jarvis ne lit pas dans Notion), suivi dans Agents et dans le panneau de la demande, épingle et rappels.
+
+## [0.7.2] · 2026-11-24
+
+- Page Agents : attraper un agent le fait s'envoler comme une armure d'Iron Man. Il garde son armure et ses couleurs, réacteurs allumés et halo qui pulse, suit la souris (ou le doigt) avec un léger retard, se penche dans le sens du vol et laisse une traînée de fumée. Lâché ailleurs dans sa colonne, il atterrit à la nouvelle place (ses voisins glissent pour lui faire place, ordre gardé) ; lâché sur « Archiver », qui s'éveille pendant le vol, il plonge dedans en vrille ; refusé (agent en cours ou en attente) ou lâché ailleurs, il rentre se poser chez lui et la zone secoue la tête. Échap (ou quitter la fenêtre) le renvoie chez lui ; un nouveau vol peut partir pendant qu'un autre atterrit. Un simple clic ouvre toujours l'agent ; rien ne bouge si le système demande moins d'animations.
+
+## [0.7.1] · 2026-11-24
+
+- Agents : on peut renommer un agent (son sujet « retour 1B7052 » reste en dessous et sert toujours de lien au retour) et l'épingler. Un agent épinglé passe en tête de sa colonne, porte une épingle sur le schéma et n'est jamais archivé par le rangement automatique. Nom et épingle se règlent depuis la page de l'agent, aussi pour un agent archivé.
+
+## [0.7.0] · 2026-11-24
+
+- Agents : le suivi ne grandit plus sans fin. Un rangement automatique, une fois par jour, archive les agents finis depuis plus de 30 jours (leur worktree est retiré s'il est propre, la branche reste) et efface après 90 jours le journal détaillé (la fiche garde compte rendu, coût, tokens et PR). Seuils dans Réglages (JARVIS_AGENT_ARCHIVE_DAYS, JARVIS_AGENT_LOG_DAYS). Un agent qui travaille ou attend ta réponse n'est jamais archivé.
+- Page Agents : glisser un agent dans sa colonne change sa place (ordre gardé) ; le déposer sur « Archiver » le range. Bouton « Archiver » sur la page d'un agent fini, page « Archivés » d'où l'on peut le ressortir ; le bilan des tokens compte aussi les archivés.
+
+## [0.6.0] · 2026-11-24
+
+- Agents : répondre aux questions d'un agent ou le relancer après une erreur fait repartir la même fiche, au lieu d'en créer une nouvelle qui laissait la première « en attente ». La fiche garde son numéro, son journal (un repère « réponse » ou « relance » marque chaque reprise), et additionne tours, coût et tokens ; sa durée compte le travail, pas l'attente de ta réponse. Les passages précédents (état, durée, compte rendu, ta réponse) se déplient sur la page de l'agent. Les anciennes fiches (une par réponse) restent lisibles telles quelles.
+
 ## [0.5.7] · 2026-11-23
 
 - Thèmes « Noël » : deux choix de plus au bouton de thème (Auto → Nuit → Clair → Noël nuit → Noël clair) et dans la commande « Changer de thème » de la palette. Nuit de sapin à l'accent or, ou matin de neige à l'accent sapin ; statuts gardés lisibles dans les deux (KO en rouge). Neige derrière le contenu, guirlande qui scintille sous la barre, bonnet sur le logo, « Joyeuses fêtes » en pied de page. Décor sans animation si le Mac demande moins de mouvement. À partir du 1er décembre 2026, Noël s'impose une fois à chaque navigateur, quel que soit le thème choisi avant (nuit si on était en Nuit, clair si on était en Clair, selon le Mac en Auto) ; on peut ensuite l'enlever au bouton : tout choix est retenu, Auto compris, et Noël ne revient pas.
