@@ -34,27 +34,36 @@
 <form class="{{ '' if collapsed else 'panel ' }}client-form" method="post" action="/clients/enregistrer">
   {% if not new %}<input type="hidden" name="existing_slug" value="{{ cfg.slug }}">{% endif %}
   {# L'essentiel d'abord : nom, fiche, dashboard, clés orchestrator. Le reste, facultatif, est replié à l'ajout ; ouvert en
-     modification, ou quand l'enregistrement a échoué (l'erreur peut porter sur un champ replié, comme l'identifiant). #}
+     modification, ou quand l'enregistrement a échoué (l'erreur peut porter sur un champ replié, comme l'identifiant).
+     Client choisi dans l'annuaire : sa fiche et son dashboard, trouvés dans Notion, sont repliés eux aussi ; restent visibles
+     s'ils manquent (le message « À compléter » les nomme). #}
+  {% set from_directory = new and chosen and not error %}
+  {% set fiche_found = from_directory and v.get('page_id') %}
+  {% set dashboard_found = from_directory and v.get('notion_url') %}
+  {% set fiche_field %}<label class="field"><span>Fiche du client dans « Clients en déploiement » <span class="req">obligatoire</span></span>
+    <input name="page_id" required value="{{ val('page_id', cfg.page_id if cfg else '') }}" placeholder="adresse de la page ou son id (32 caractères)"{% if fiches %} list="fiches-notion"{% endif %}>
+    {% if fiches %}<datalist id="fiches-notion">{% for f in fiches %}<option value="{{ f.url }}" label="{{ f.nom }}">{% endfor %}</datalist>{% endif %}
+    <small class="muted">Son lien : ••• → Copier le lien, sur la fiche. Elle relie les actions, la recette et les règles du client.</small></label>{% endset %}
+  {% set dashboard_field %}<label class="field">Dashboard intégration du client
+    <input name="notion_url" type="url" value="{{ val('notion_url', cfg.notion_url if cfg else '') }}" placeholder="https://app.notion.com/p/…"></label>{% endset %}
   <div class="field-row">
     <label class="field"><span>Nom <span class="req">obligatoire</span></span>
       <input name="client" required value="{{ val('client', cfg.client if cfg else '') }}" placeholder="ex. Acme Santé au travail"></label>
     <label class="field">Logiciel(s) d'origine
       <input name="software" value="{{ val('software', cfg.software if cfg else '') }}" placeholder="ex. Preventiel, Pulse + Uegar"></label>
   </div>
-  <label class="field"><span>Fiche du client dans « Clients en déploiement » <span class="req">obligatoire</span></span>
-    <input name="page_id" required value="{{ val('page_id', cfg.page_id if cfg else '') }}" placeholder="adresse de la page ou son id (32 caractères)"{% if fiches %} list="fiches-notion"{% endif %}>
-    {% if fiches %}<datalist id="fiches-notion">{% for f in fiches %}<option value="{{ f.url }}" label="{{ f.nom }}">{% endfor %}</datalist>{% endif %}
-    <small class="muted">Son lien : ••• → Copier le lien, sur la fiche. Elle relie les actions, la recette et les règles du client.</small></label>
-  <label class="field">Dashboard intégration du client
-    <input name="notion_url" type="url" value="{{ val('notion_url', cfg.notion_url if cfg else '') }}" placeholder="https://app.notion.com/p/…"></label>
+  {% if not fiche_found %}{{ fiche_field }}{% endif %}
+  {% if not dashboard_found %}{{ dashboard_field }}{% endif %}
   <label class="field">Clés client de l'orchestrator
     <input name="orchestrator" list="orchestrator-keys" value="{{ val('orchestrator', cfg.orchestrator | join(', ') if cfg else '') }}" placeholder="facultatif, ex. acme-uegar, acme-pulse">
     <datalist id="orchestrator-keys">{% for k in suggestions %}<option value="{{ k }}">{% endfor %}</datalist>
     <small class="muted">Elles proposent les DAGs de chaque carte d'injection.</small></label>
 
   <details class="fold more-settings"{{ ' open' if not new or error }}>
-    <summary>Autres réglages <span class="muted">· facultatifs{{ ', modifiables ensuite' if new }}</span></summary>
+    <summary>Autres réglages <span class="muted">· {{ 'liens Notion déjà remplis, réglages ' if fiche_found or dashboard_found }}facultatifs{{ ', modifiables ensuite' if new }}</span></summary>
     <div class="more-settings-body">
+      {% if fiche_found %}{{ fiche_field }}{% endif %}
+      {% if dashboard_found %}{{ dashboard_field }}{% endif %}
       <div class="field-row">
         <label class="field">Identifiant
           <input name="slug" value="{{ val('slug', cfg.slug if cfg else '') }}" {% if not new %}readonly{% endif %} pattern="[a-z0-9][a-z0-9-]*" placeholder="déduit du nom : acme-sante-au-travail">

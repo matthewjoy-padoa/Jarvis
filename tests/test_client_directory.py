@@ -207,6 +207,9 @@ def test_choosing_a_client_fills_the_form_at_once(app, tmp_path):
                   'name="orchestrator" list="orchestrator-keys" value="acme1234"', "Formation | https://app.notion.com/p/ccc1",
                   '<option value="https://app.notion.com/p/padoa/D-ploiement-ACME-12-34-0123456789abcdef0123456789abcdef" label="Déploiement ACME 12-34">'):
         assert value in form, value
+    folded = form.split('<details class="fold more-settings"', 1)[1].split("</details>", 1)[0]
+    assert folded.startswith(">") and 'name="page_id"' in folded and 'name="notion_url"' in folded  # trouvés : repliés
+    assert "liens Notion déjà remplis" in folded and 'name="orchestrator"' not in folded
     app.post("/clients/enregistrer", data={"client": "ACME 12-34", "slug": "acme1234", "page_id": FICHE})
     assert client_config.load("acme1234").page_id == "0123456789abcdef0123456789abcdef"
     after = unescape(app.get("/clients/nouveau").text)
