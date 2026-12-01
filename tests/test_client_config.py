@@ -295,7 +295,13 @@ def test_a_client_added_before_the_orchestrator_gets_its_keys_when_the_catalogue
     catalogue = {"acme": {"logiciel": "medtra_4"}, "acme-uegar": {"logiciel": "uegar"}, "acmes": {"logiciel": "pulse"},
                  "bolt": {"logiciel": "preventiel"}}
     monkeypatch.setattr(main.dag_catalogue, "catalogue", lambda: {"clients": catalogue})
-    main._complete_orchestrator_keys()
+    main._complete_orchestrator_keys(["bolt"])
+    assert client_config.load("acme").orchestrator == []  # seulement les clients rafraîchis
+    monkeypatch.setattr(main.notion_api, "load_token", lambda: "")
+    started = []
+    monkeypatch.setattr(main.sync_routine, "start", lambda *a, **k: started.append(a) or main.ActionResult(True, "", simulated=True))
+    app.post("/actions/rafraichir/acme")  # « Rafraîchir » sur sa fiche (routine, sans jeton Notion)
+    assert started == [("acme", "Acme")]
     acme = client_config.load("acme")
     assert acme.orchestrator == ["acme", "acme-uegar"] and acme.software == "Medtra + Uegar"  # pas « acmes », un autre client
     bolt = client_config.load("bolt")
