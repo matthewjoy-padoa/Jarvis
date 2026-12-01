@@ -119,12 +119,14 @@ Le bouton **Flow Digger ↗** de la barre ouvre [integration-flow-digger](https:
 
 ## InteCG
 
-InteCG est le jeu de cartes à collectionner de l'équipe, dans son propre dépôt (`intecg`). Quand ce dépôt est cloné sur la machine de Jarvis (par exemple `~/Dev/Apps/intecg` sur la VM) :
-- **Lien « InteCG ↗ » en pied de page** : ouvre le jeu dans sa propre fenêtre. S'il ne tourne pas, Jarvis met d'abord son dépôt à jour (avance rapide seulement), installe les paquets npm s'ils manquent ou ont changé, puis le démarre (`npm run dev`). Déjà lancé, il y emmène sans toucher au dépôt. Prérequis : Node, npm et `gh` connecté, comme le demande le README du jeu.
-- **Une chance de booster à chaque lancement** : un DAG ou un agent lancé dans Jarvis demande un booster bonus au jeu (`POST /api/credits/jarvis`). C'est InteCG qui décide : il tire au sort (chance faible, réglée dans le jeu), ne compte un lancement qu'une fois et fixe le maximum du jour ; il doit tourner à ce moment-là.
-- **Booster gagné** : un sachet tombe au milieu de l'écran, avec un bouton pour ouvrir le jeu, et une notification reste dans la cloche.
+InteCG est le jeu de cartes à collectionner de l'équipe, dans son propre dépôt (`intecg`). Il n'y a rien à régler dans Jarvis, et Jarvis n'a besoin ni du dépôt du jeu ni d'un droit dessus :
+- **Une chance de booster à chaque lancement** : un DAG ou un agent lancé dans Jarvis a 5 % de chances de rapporter un booster bonus, 5 par jour au plus. Jarvis tire au sort lui-même, tout de suite.
+- **Booster gagné** : un sachet tombe au milieu de l'écran, avec un bouton « Récupérer dans InteCG », et une notification reste dans la cloche.
+- **Lien « InteCG ↗ » en pied de page** : ouvre le jeu dans sa propre fenêtre et lui porte les boosters gagnés (le lien dit combien attendent). C'est le jeu qui les encaisse : il refait le tirage, ne compte un lancement qu'une fois et applique son maximum du jour. Un booster gagné reste récupérable une semaine.
+- **Où tourne le jeu** : par défaut sur ton poste (`http://localhost:5173`, après `npm run dev` dans le dépôt du jeu). Autre adresse : `INTECG_URL` dans Réglages.
+- **Dépôt du jeu sur la machine de Jarvis** (par exemple `~/Dev/Apps/intecg` sur la VM) : le lien démarre alors le jeu s'il ne tourne pas. Jarvis met d'abord son dépôt à jour (avance rapide seulement), installe les paquets npm s'ils manquent ou ont changé, puis lance `npm run dev`. Prérequis : Node, npm et `gh` connecté, comme le demande le README du jeu.
 
-Sans dépôt du jeu ni adresse réglée, il n'y a ni lien ni booster. Code : [`sources/intecg.py`](../src/deploy_hub/sources/intecg.py), [`static/booster.js`](../src/deploy_hub/static/booster.js).
+`INTECG_URL=aucun` : ni lien ni booster. Code : [`sources/intecg.py`](../src/deploy_hub/sources/intecg.py), [`static/booster.js`](../src/deploy_hub/static/booster.js).
 
 
 ## Mises à jour

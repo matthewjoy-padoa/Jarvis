@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.8.8] · 2026-12-01
+
+- InteCG : les boosters marchent pour tout le monde, sans réglage, sans dépôt du jeu sur la machine de Jarvis et sans droit d'écriture sur le jeu. Jarvis tire au sort lui-même au lancement d'un DAG ou d'un agent (5 %, 5 par jour au plus) et montre le sachet tout de suite ; il garde le booster gagné, et le lien « InteCG ↗ » du pied de page (ou le bouton « Récupérer dans InteCG » du sachet) ouvre le jeu sur ton poste, qui l'encaisse. Le lien dit combien de boosters attendent ; un booster reste récupérable une semaine. Jarvis n'appelle plus le serveur du jeu et n'écrit rien chez lui. `INTECG_URL` vide vaut maintenant `http://localhost:5173` même sans dépôt du jeu ; `INTECG_URL=aucun` coupe le lien et les boosters. Demande la version du jeu qui lit le lien (intecg, « boosters Jarvis par lien »).
+
 ## [0.8.7] · 2026-11-27
 
 - 1Password retiré de Jarvis, pour l'instant : plus de partie « 1Password » dans Réglages (connexion, déconnexion), plus de lecture des références `op://`. Les identifiants Airflow et le jeton Notion s'enregistrent tels quels dans `.env` (droits 600, hors git) ; la page Réglages ne les réaffiche jamais et les marque « enregistré ». **À faire en mettant à jour** : un secret encore enregistré sous la forme `op://…` n'est plus lu. Il vaut « non renseigné » (rien n'est envoyé à sa place, et la synchro Notion repasse par la routine), et Réglages le marque « à remplacer » : saisis-y la valeur elle-même. Les processus lancés par Jarvis (agents, shell, Flow Digger) ne reçoivent toujours pas une session de gestionnaire de mots de passe héritée du terminal.
