@@ -38,7 +38,7 @@ INSTALL_TIMEOUT = 300  # s, « npm install »
 # Règles du jeu (intecg : src/game/config.ts, JARVIS_DROP_CHANCE et JARVIS_DAILY_MAX), à garder accordées : c'est le
 # jeu qui tranche, un écart ferait seulement annoncer ici un booster qu'il refuse.
 CHANCE = 0.05
-DAILY_MAX = 5
+DAILY_MAX = 2
 KEPT_DAYS = 7  # une clé gagnante est renvoyée au jeu pendant une semaine (maximum du jour dépassé, jeu fermé…)
 _starting = threading.Lock()  # deux clics rapprochés : le second attend le premier au lieu de lancer un second serveur
 

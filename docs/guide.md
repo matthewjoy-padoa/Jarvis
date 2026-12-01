@@ -120,7 +120,7 @@ Le bouton **Flow Digger ↗** de la barre ouvre [integration-flow-digger](https:
 ## InteCG
 
 InteCG est le jeu de cartes à collectionner de l'équipe, dans son propre dépôt (`intecg`). Il n'y a rien à régler dans Jarvis, et Jarvis n'a besoin ni du dépôt du jeu ni d'un droit dessus :
-- **Une chance de booster à chaque lancement** : un DAG ou un agent lancé dans Jarvis a 5 % de chances de rapporter un booster bonus, 5 par jour au plus. Jarvis tire au sort lui-même, tout de suite.
+- **Une chance de booster à chaque lancement** : un DAG ou un agent lancé dans Jarvis a 5 % de chances de rapporter un booster bonus, 2 par jour au plus. Jarvis tire au sort lui-même, tout de suite.
 - **Booster gagné** : un sachet tombe au milieu de l'écran, avec un bouton « Récupérer dans InteCG », et une notification reste dans la cloche.
 - **Lien « InteCG ↗ » en pied de page** : ouvre le jeu dans sa propre fenêtre et lui porte les boosters gagnés (le lien dit combien attendent). C'est le jeu qui les encaisse : il refait le tirage, ne compte un lancement qu'une fois et applique son maximum du jour. Un booster gagné reste récupérable une semaine.
 - **Où tourne le jeu** : par défaut sur ton poste (`http://localhost:5173`, après `npm run dev` dans le dépôt du jeu). Autre adresse : `INTECG_URL` dans Réglages.

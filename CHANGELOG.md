@@ -13,7 +13,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 ## [0.8.8] · 2026-12-01
 
-- InteCG : les boosters marchent pour tout le monde, sans réglage, sans dépôt du jeu sur la machine de Jarvis et sans droit d'écriture sur le jeu. Jarvis tire au sort lui-même au lancement d'un DAG ou d'un agent (5 %, 5 par jour au plus) et montre le sachet tout de suite ; il garde le booster gagné, et le lien « InteCG ↗ » du pied de page (ou le bouton « Récupérer dans InteCG » du sachet) ouvre le jeu sur ton poste, qui l'encaisse. Le lien dit combien de boosters attendent ; un booster reste récupérable une semaine. Jarvis n'appelle plus le serveur du jeu et n'écrit rien chez lui. `INTECG_URL` vide vaut maintenant `http://localhost:5173` même sans dépôt du jeu ; `INTECG_URL=aucun` coupe le lien et les boosters. Demande la version du jeu qui lit le lien (intecg, « boosters Jarvis par lien »).
+- InteCG : les boosters marchent pour tout le monde, sans réglage, sans dépôt du jeu sur la machine de Jarvis et sans droit d'écriture sur le jeu. Jarvis tire au sort lui-même au lancement d'un DAG ou d'un agent (5 %, 2 par jour au plus) et montre le sachet tout de suite ; il garde le booster gagné, et le lien « InteCG ↗ » du pied de page (ou le bouton « Récupérer dans InteCG » du sachet) ouvre le jeu sur ton poste, qui l'encaisse. Le lien dit combien de boosters attendent ; un booster reste récupérable une semaine. Jarvis n'appelle plus le serveur du jeu et n'écrit rien chez lui. `INTECG_URL` vide vaut maintenant `http://localhost:5173` même sans dépôt du jeu ; `INTECG_URL=aucun` coupe le lien et les boosters. Demande la version du jeu qui lit le lien (intecg, « boosters Jarvis par lien »).
 
 ## [0.8.7] · 2026-11-27
 

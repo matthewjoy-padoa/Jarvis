@@ -59,6 +59,7 @@ def test_adresse_du_jeu_par_defaut_sur_le_poste_et_coupure(monkeypatch, tmp_path
 
 def test_booster_gagne_garde_annonce_et_porte_au_jeu_par_le_lien(monkeypatch, tmp_path):
     monkeypatch.setenv("INTECG_URL", GAME)
+    monkeypatch.setattr(intecg, "DAILY_MAX", 5)  # trois gains le même jour, pour suivre une clé gagnée après un clic
     notes = NotificationStore(tmp_path / "notifications.json")
     boosters = intecg.Boosters(notes, tmp_path / "b.json", chance=1)
     assert boosters.claim_url() == GAME and boosters.waiting() == 0  # rien gagné : le lien ouvre le jeu, sans clé
