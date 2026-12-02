@@ -277,8 +277,19 @@ def _client_items(d: Deployment, tabs) -> list[Item]:
     return [card] + [Item("page", f"{d.client} · {label}", f"/deploiements/{d.slug}/{tab}", slug=d.slug) for tab, label in tabs]
 
 
+CHRISTMAS_ENDS = date(2027, 1, 1)  # premier jour sans thème Noël ; la même date est dans le script du <head> de base.html
+
+
+def christmas(today: date) -> bool:
+    """Le thème Noël existe encore ce jour-là : au bouton de thème, dans la palette, dans les Réglages."""
+    return today < CHRISTMAS_ENDS
+
+
+def _theme_command(today: date) -> tuple[str, str, str]:
+    return ("Changer de thème : auto, nuit, clair" + (", Noël nuit, Noël clair" if christmas(today) else ""), "#", "theme")
+
+
 COMMANDS = [
-    ("Changer de thème : auto, nuit, clair, Noël nuit, Noël clair", "#", "theme"),
     ("Ajouter un client", "/clients/nouveau", ""),
     ("Kanban des retours de recette", "/recette?vue=kanban", ""),
     ("Kanban des actions", "/actions?vue=kanban", ""),
@@ -303,7 +314,7 @@ class Index:
     def __init__(self, deployments: list[Deployment], runs, today: date, pages, tabs, ticket_url):
         self.deployments, self.today = deployments, today
         self.items = [Item("page", label, path) for path, label in pages]
-        self.items += [Item("commande", title, url, action=action) for title, url, action in COMMANDS]
+        self.items += [Item("commande", title, url, action=action) for title, url, action in [_theme_command(today)] + COMMANDS]
         for d in deployments:
             self.items += _client_items(d, tabs) + _retour_items(d, today, ticket_url) + _action_items(d, today, ticket_url)
             self.items += [Item("regle", g.title, f"/deploiements/{d.slug}/regles", slug=d.slug, badge=g.status,
