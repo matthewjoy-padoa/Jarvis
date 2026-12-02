@@ -344,13 +344,18 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
         guard let body = message.body as? [String: String], let type = body["type"] else { return }
         if type == "permission" {
             // macOS pose la question dans une bannière : la réponse peut venir bien après, on la guette deux minutes.
+            // Déjà refusées : macOS ne repose pas la question, on ouvre son réglage des notifications de Jarvis.
             center.requestAuthorization(options: [.alert, .sound]) { _, _ in
                 DispatchQueue.main.async {
+                    if self.permission == "denied", let id = Bundle.main.bundleIdentifier,
+                       let settings = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)") {
+                        NSWorkspace.shared.open(settings)
+                    }
                     self.refreshPermission(force: true)
                     var checks = 0
                     Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { timer in
                         checks += 1
-                        if checks >= 60 || self.permission != "default" { timer.invalidate() } else { self.refreshPermission() }
+                        if checks >= 60 || self.permission == "granted" { timer.invalidate() } else { self.refreshPermission() }
                     }
                 }
             }

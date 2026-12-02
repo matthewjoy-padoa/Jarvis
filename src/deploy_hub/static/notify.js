@@ -73,13 +73,13 @@
       let [label, group, help] = STATES[permission];
       if (permission === "granted" && NATIVE) help = "Elles arrivent tant que Jarvis.app tourne, même fenêtre fermée.";
       else if (permission === "granted" && !pushActive) { label = "activées, onglet ouvert"; help = "Sans Web Push dans ce navigateur, elles n'arrivent que tant qu'un onglet Jarvis est ouvert."; }
-      if (permission === "denied" && NATIVE) help = "macOS les a refusées pour Jarvis : autorise-les dans Réglages Système → Notifications → Jarvis. L'état se met à jour ici tout seul.";
+      if (permission === "denied" && NATIVE) help = "macOS les a coupées pour Jarvis : le bouton ouvre son réglage, active « Autoriser les notifications ». L'état se met à jour ici tout seul.";
       const badge = box.querySelector("[data-notifs-state]"), text = box.querySelector("[data-notifs-help]"), btn = box.querySelector("[data-enable-browser-notifs]");
       badge.textContent = label;
       badge.className = "badge" + (group ? " " + group : "");
       text.textContent = help;
       text.hidden = !help;
-      btn.hidden = permission !== "default";
+      btn.hidden = !(permission === "default" || (permission === "denied" && NATIVE)); // l'app ouvre le réglage de macOS
     });
   }
   document.addEventListener("click", (e) => {
