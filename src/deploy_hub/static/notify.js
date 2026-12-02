@@ -65,12 +65,15 @@
     default: ["à activer", "", ""],
     none: ["indisponibles", "g-ko", "Ce navigateur ne sait pas afficher de notifications."],
   };
+  const NATIVE = !!window.__jarvisNative; // Jarvis.app (deploy/mac/Jarvis.swift) : macOS décide, pas un navigateur
   function showState(root) {
     const permission = "Notification" in window ? Notification.permission : "none";
     root.querySelectorAll("[data-notifs-todo]").forEach((el) => { el.hidden = permission !== "default"; });
     root.querySelectorAll("[data-browser-notifs]").forEach((box) => {
       let [label, group, help] = STATES[permission];
-      if (permission === "granted" && !pushActive) { label = "activées, onglet ouvert"; help = "Sans Web Push dans ce navigateur, elles n'arrivent que tant qu'un onglet Jarvis est ouvert."; }
+      if (permission === "granted" && NATIVE) help = "Elles arrivent tant que Jarvis.app tourne, même fenêtre fermée.";
+      else if (permission === "granted" && !pushActive) { label = "activées, onglet ouvert"; help = "Sans Web Push dans ce navigateur, elles n'arrivent que tant qu'un onglet Jarvis est ouvert."; }
+      if (permission === "denied" && NATIVE) help = "macOS les a refusées pour Jarvis : autorise-les dans Réglages Système → Notifications → Jarvis. L'état se met à jour ici tout seul.";
       const badge = box.querySelector("[data-notifs-state]"), text = box.querySelector("[data-notifs-help]"), btn = box.querySelector("[data-enable-browser-notifs]");
       badge.textContent = label;
       badge.className = "badge" + (group ? " " + group : "");
@@ -84,6 +87,7 @@
     if (btn && "Notification" in window) Notification.requestPermission().then(subscribePush).then(() => showState(document));
   });
   document.addEventListener("htmx:afterSwap", (e) => { if (e.target.querySelectorAll) showState(e.target); });
+  document.addEventListener("jarvis:permission", () => showState(document)); // Jarvis.app : permission changée dans macOS
 
   async function poll() {
     const last = get();

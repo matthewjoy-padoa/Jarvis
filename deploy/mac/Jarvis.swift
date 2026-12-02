@@ -36,7 +36,11 @@ func notificationShim(permission: String) -> String {
       JarvisNotification.permission = "\(permission)";
       window.Notification = JarvisNotification;
       window.__jarvisNative = {
-        permission(p) { JarvisNotification.permission = p; waiting.splice(0).forEach((resolve) => resolve(p)); },
+        permission(p) {
+          JarvisNotification.permission = p;
+          waiting.splice(0).forEach((resolve) => resolve(p));
+          document.dispatchEvent(new CustomEvent("jarvis:permission"));
+        },
         clicked(id) { const n = live[id]; if (n && n.onclick) n.onclick(); },
       };
     })();
@@ -59,6 +63,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
     var tunnel: Process?
     var probe: Timer?
     var pending = home  // page à ouvrir dès que Jarvis répond
+    var permission = "default"  // notifications : celle de macOS, telle que les pages la voient
     let configuration = WKWebViewConfiguration()
     let center = UNUserNotificationCenter.current()
 
@@ -85,6 +90,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
     }
 
     func applicationWillTerminate(_ notification: Notification) { tunnel?.terminate() }
+
+    func applicationDidBecomeActive(_ notification: Notification) { refreshPermission() }  // changée dans Réglages Système ?
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
@@ -313,8 +320,21 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
         }
     }
 
+    /// Relit la permission dans macOS ; si elle a changé (ou `force` : une page attend la réponse), la page l'apprend.
+    func refreshPermission(force: Bool = false) {
+        center.getNotificationSettings { settings in
+            DispatchQueue.main.async {
+                let now = Self.permission(settings.authorizationStatus)
+                guard force || now != self.permission else { return }
+                self.installShim(now)
+                self.webView?.evaluateJavaScript("window.__jarvisNative && __jarvisNative.permission('\(now)')")
+            }
+        }
+    }
+
     /// L'API est posée avant les scripts de chaque page, avec la permission du moment.
     func installShim(_ permission: String) {
+        self.permission = permission
         let controller = configuration.userContentController
         controller.removeAllUserScripts()
         controller.addUserScript(WKUserScript(source: notificationShim(permission: permission), injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -323,12 +343,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: String], let type = body["type"] else { return }
         if type == "permission" {
+            // macOS pose la question dans une bannière : la réponse peut venir bien après, on la guette deux minutes.
             center.requestAuthorization(options: [.alert, .sound]) { _, _ in
-                self.center.getNotificationSettings { settings in
-                    DispatchQueue.main.async {
-                        let permission = Self.permission(settings.authorizationStatus)
-                        self.installShim(permission)
-                        self.webView.evaluateJavaScript("__jarvisNative.permission('\(permission)')")
+                DispatchQueue.main.async {
+                    self.refreshPermission(force: true)
+                    var checks = 0
+                    Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { timer in
+                        checks += 1
+                        if checks >= 60 || self.permission != "default" { timer.invalidate() } else { self.refreshPermission() }
                     }
                 }
             }
