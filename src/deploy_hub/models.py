@@ -99,6 +99,25 @@ def kanban_columns(cards: list[tuple], statuses: dict[str, str]) -> list[dict]:
     return sorted(columns.values(), key=rank)
 
 
+def actions_by_urgency(deployments) -> list[tuple]:
+    """(fiche, action) dans l'ordre où les traiter : échéance la plus ancienne d'abord (donc les retards en tête), puis les
+    actions sans date, les terminées en dernier. À échéance égale, l'ordre des fiches et de Notion est gardé."""
+    cards = [(d, a) for d in deployments for a in d.actions]
+    return sorted(cards, key=lambda c: (c[1].group == DONE, c[1].due is None, c[1].due or date.max))
+
+
+def due_gap(due: date | None, today: date) -> tuple[str, str]:
+    """Écart d'une échéance au jour : (ton, texte). « late » en retard, « soon » sous 7 jours, sinon rien à dire."""
+    if due is None:
+        return "", ""
+    days = (due - today).days
+    if days < 0:
+        return "late", f"{-days} j de retard"
+    if days <= 7:
+        return "soon", ("aujourd'hui", "demain")[days] if days < 2 else f"dans {days} j"
+    return "", ""
+
+
 NOTION_PAGE = re.compile(r"^https://(?:app\.notion\.com|www\.notion\.so)/(?:p/)?([0-9a-f]{32})$")
 
 
@@ -159,9 +178,12 @@ class Action:
 
     @property
     def is_active(self) -> bool:
-        """Action à suivre : vigilance, date clé, échéance proche (J-7 à J+30), ou travail en cours (action ou injection)."""
+        """Action à suivre, jamais une action terminée : vigilance, date clé, échéance passée ou dans les 30 jours, ou travail en
+        cours (action ou injection)."""
+        if self.group == DONE:
+            return False
         return bool(self.vigilance or self.event
-                    or (self.due and -7 <= (self.due - date.today()).days <= 30)
+                    or (self.due and (self.due - date.today()).days <= 30)
                     or self.group == IN_PROGRESS
                     or self.injection_group in (IN_PROGRESS, KO))
 
