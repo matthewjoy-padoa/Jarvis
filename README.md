@@ -17,6 +17,20 @@ uv run uvicorn deploy_hub.main:app --port 8765
 
 Ouvre http://localhost:8765. Aucun réglage n'est nécessaire pour démarrer : Jarvis crée tout seul son dossier `data/`.
 
+## Jarvis sur ta VM, dans une app sur ton Mac
+
+Pour que les agents travaillent sans ton poste, Jarvis tourne sur ta VM et tu l'ouvres dans **Jarvis.app** : sa propre fenêtre, son icône dans le Dock, et la connexion à la VM qui se refait toute seule.
+
+1. **Sur la VM** : installe Jarvis en service, en suivant [docs/vm.md](docs/vm.md).
+2. **Sur ton Mac**, une seule fois (il te faut `swiftc` : `xcode-select --install`) :
+   ```bash
+   git clone git@github.com:matthewjoy-padoa/Jarvis.git && sh Jarvis/deploy/mac/jarvis-app.sh <vm>
+   ```
+   `<vm>` est le nom de ta VM dans `~/.ssh/config`, celui que tu utilises dans VS Code Remote-SSH (par exemple `vm-inte-prenom`).
+3. **Ouvre Jarvis** : l'app est dans `~/Applications`. Glisse-la dans le Dock, puis clique dessus.
+
+Tu n'as plus de transfert de port à faire dans VS Code : retire ceux de 8765, 8888 et 4004 de son onglet **Ports**. Tu préfères le navigateur ? Les autres façons d'ouvrir Jarvis sont dans [docs/vm.md](docs/vm.md#ouvrir-jarvis-depuis-ton-poste).
+
 ## Ce qu'on y trouve
 
 | | |
@@ -54,7 +68,6 @@ Le bouton attend qu'aucun agent, aucune synchro ni aucune lecture de l'annuaire 
 | Tous les réglages, et les secrets | [docs/reglages.md](docs/reglages.md) |
 | Synchro Notion : routine, tâche planifiée, journal | [docs/routine-synchro.md](docs/routine-synchro.md) |
 | Faire tourner Jarvis sur une VM | [docs/vm.md](docs/vm.md) |
-| Jarvis.app : Jarvis dans sa propre fenêtre sur le Mac, quand il tourne sur une VM | [docs/vm.md](docs/vm.md#ouvrir-jarvis-depuis-ton-poste) |
 
 ## Développer
 
