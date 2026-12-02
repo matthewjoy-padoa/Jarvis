@@ -24,9 +24,10 @@ from deploy_hub import client_config
 from deploy_hub.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
 from deploy_hub.models import (ACTION_STATUSES, DONE, INJECTION_STATUSES, KO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
                                group_counts, kanban_columns, notion_link, status_group)
-from deploy_hub import bau, brief, console, env_file, first_launch, shell, sync_notion
+from deploy_hub import bau, brief, console, env_file, first_launch, report, shell, sync_notion
 from deploy_hub.search import Index
 from deploy_hub.sources import ActionResult
+from deploy_hub.sources import brochures
 from deploy_hub.sources import dags as dag_catalogue
 from deploy_hub.sources.airflow import CONFIRM_PROD, PADOA_ENVS, AirflowSource
 from deploy_hub.rendu import md, md_inline
@@ -1247,12 +1248,12 @@ def _reload_connections() -> None:
     dag_watch.airflow_env = fresh.air_env()
 
 
-def _guard_settings(request: Request) -> None:
-    """Réglages : seulement en local, et depuis une page de Jarvis."""
+def _guard_settings(request: Request, what: str = "Réglages") -> None:
+    """Réglages, et tout ce qui reçoit un secret ou un chemin de la machine : seulement en local, et depuis une page de Jarvis."""
     if not request.client or request.client.host not in shell.LOCAL_HOSTS:
-        raise HTTPException(403, "Réglages : connexions locales seulement (transfert de port).")
+        raise HTTPException(403, f"{what} : connexions locales seulement (transfert de port).")
     if not _from_jarvis(request):
-        raise HTTPException(403, "Réglages : la demande ne vient pas de Jarvis.")
+        raise HTTPException(403, f"{what} : la demande ne vient pas de Jarvis.")
 
 
 def _settings_page(request: Request, message: str = "", error: str = "") -> HTMLResponse:
@@ -1355,6 +1356,105 @@ def deployment_pull_history(request: Request, slug: str, logiciel: bool = False,
     return templates.TemplateResponse(request, "_pr_history.html", {"d": d, "prs": prs, "error": error, "since": since,
                                                                     "softwares": sorted(softwares), "logiciel": logiciel, "tous": tous,
                                                                     "updating": updating})
+
+
+# ---- Plaquettes de prévention : dépôt des fichiers et injection depuis la fiche du client (sources/brochures.py) ------
+
+CLIENT_KEY = re.compile(r"[a-z0-9][a-z0-9-]*")  # nom du client dans l'adresse de sa stack : une étiquette de nom d'hôte, rien d'autre
+
+
+def _brochures_panel(request: Request, d: Deployment, message: str = "", error: str = "") -> HTMLResponse:
+    try:
+        api, api_problem = brochures.portal_api(settings.orchestrator_dir), ""
+    except brochures.BrochureError as e:
+        api, api_problem = None, str(e)
+    return templates.TemplateResponse(request, "_plaquettes.html", {
+        "api": api, "api_problem": api_problem,
+        "d": d, "found": brochures.source(d.slug), "envs": brochures.envs(), "prod": brochures.PROD, "prod_setting": brochures.PROD_SETTING,
+        "message": message, "error": error, "last": (last := brochures.last_report(d.slug)),
+        # Valeurs par défaut : celles de la dernière injection de ce client, sinon ce que Jarvis sait de lui et du script
+        "client_key": (last and last.client) or (d.orchestrator or [d.slug])[0], "cookie": (last and last.cookie) or (api.cookie_name if api else ""),
+        "env": last.env if last and last.env in brochures.envs() else brochures.envs()[0]})
+
+
+@app.get("/deploiements/{slug}/plaquettes", response_class=HTMLResponse)
+def brochures_panel(request: Request, slug: str):
+    """Bloc « Plaquettes de prévention », ouvert en fenêtre depuis l'onglet Injections : ce qui est déposé pour ce client,
+    et l'injection. Ouvert seul (nouvel onglet), on arrive sur l'onglet Injections."""
+    d = _get(slug)
+    if "hx-request" not in request.headers:
+        return RedirectResponse(f"/deploiements/{d.slug}/injections", status_code=303)
+    return _brochures_panel(request, d)
+
+
+@app.post("/deploiements/{slug}/plaquettes/fichiers", response_class=HTMLResponse)
+async def brochures_store(request: Request, slug: str):
+    """Fichiers glissés sur la fiche (CSV et fichiers, ou un zip), ou dossier de la machine à retenir. Le formulaire n'est
+    lu qu'après la garde et le contrôle de taille : un envoi refusé ne remplit pas le disque."""
+    _guard_settings(request, "Plaquettes")
+    d = _get(slug)
+    declared = request.headers.get("content-length", "")
+    if not declared.isdigit() or int(declared) > brochures.MAX_BYTES:
+        return _brochures_panel(request, d, error=f"Envoi trop gros : {brochures.MAX_BYTES // 1024 ** 2} Mo au plus.")
+    form = await request.form(max_files=brochures.MAX_FILES + 1)
+    dropped = [f for f in form.getlist("fichiers") if getattr(f, "filename", "")]
+    try:
+        if dropped:  # lus depuis le disque temporaire, jamais chargés d'un bloc en mémoire
+            await asyncio.to_thread(brochures.save_files, d.slug, [(f.filename, f.size or 0, f.file) for f in dropped])
+        else:
+            await asyncio.to_thread(brochures.use_folder, d.slug, str(form.get("dossier", "")))
+    except brochures.BrochureError as e:
+        return _brochures_panel(request, d, error=str(e))
+    return _brochures_panel(request, d, message="Fichiers pris en compte.")
+
+
+@app.post("/deploiements/{slug}/plaquettes/supprimer", response_class=HTMLResponse)
+def brochures_forget(request: Request, slug: str):
+    _guard_settings(request, "Plaquettes")
+    d = _get(slug)
+    brochures.forget(d.slug)
+    return _brochures_panel(request, d, message="Plaquettes oubliées.")
+
+
+@app.post("/deploiements/{slug}/plaquettes/injecter", response_class=HTMLResponse)
+def brochures_inject(request: Request, slug: str, env: str = Form(""), client: str = Form(""), token: str = Form(""),
+                     cookie: str = Form(""), partiel: str = Form(""), confirmation: str = Form("")):
+    """Envoie au Portal de l'environnement choisi les plaquettes du client qui n'y sont pas encore. Le token n'est gardé
+    nulle part ; la prod n'est possible que si le réglage l'autorise, et en retapant le nom du client."""
+    _guard_settings(request, "Plaquettes")
+    d = _get(slug)
+    found, client = brochures.source(d.slug), client.strip().lower()
+    problem = ("Rien à injecter : dépose d'abord le CSV et ses fichiers." if not found or not found.ready
+               else f"Environnement inconnu ou non autorisé : {env or '(vide)'}." if env not in brochures.envs()
+               else "Nom du client dans l'adresse : lettres minuscules, chiffres et tirets seulement." if not CLIENT_KEY.fullmatch(client)
+               else f"Il manque {len(found.missing)} fichier(s) du CSV : dépose-les, ou coche la case pour injecter sans eux." if found.missing and not partiel
+               else "Colle le token du Portal." if not token.strip()
+               else f"Injection en prod annulée : retape « {client} » pour confirmer." if env == brochures.PROD and confirmation.strip() != client
+               else "")
+    if problem:
+        return _result(request, ActionResult(False, problem))
+    try:
+        api = brochures.portal_api(settings.orchestrator_dir).with_cookie(cookie)
+        with brochures.injecting(d.slug):
+            report = brochures.inject(found, api, client, env, token)
+            brochures.keep_report(d.slug, report)  # relisible dans le bloc si cette réponse se perd (requête coupée)
+    except brochures.BrochureError as e:
+        return _result(request, ActionResult(False, str(e)))
+    return templates.TemplateResponse(request, "_plaquettes_result.html", {"report": report})
+
+
+# ---- État des lieux et bilan final d'un déploiement : deux pages à part, faites pour être imprimées (report.py) ------------
+
+@app.get("/deploiements/{slug}/rapport/{kind}", response_class=HTMLResponse)
+def deployment_report(request: Request, slug: str, kind: str):
+    """État des lieux (à tout moment) ou bilan final (mis en avant sur la fiche une fois le déploiement terminé) : la fiche
+    déjà synchronisée et les runs de DAG suivis, rien n'est relu dans Notion. Ouvrir la page ne change pas le client en cours."""
+    if kind not in report.KINDS:
+        raise HTTPException(404, f"Rapport inconnu : {kind}")
+    d = _get(slug)
+    built = report.build(d, [w for w in dag_watch.watches if w.slug == d.slug], kind)
+    return templates.TemplateResponse(request, "rapport.html", {"r": built, "kinds": report.KINDS, "blocking": d.blocking_points,
+                                                                "soon": report.SOON, "top": report.TOP})
 
 
 @app.get("/deploiements/{slug}/{tab}", response_class=HTMLResponse)

@@ -88,10 +88,12 @@ def _runner(repo: Path, claude: Path, tmp_path: Path, **kw) -> ClaudeRunner:
 
 def _wait(runner: ClaudeRunner, run_id: int, timeout: float = 20) -> None:
     end = time.time() + timeout
-    # Fin complète : statut final ET notification envoyée (finished() enregistre l'état avant de notifier).
+    # Fin complète : statut final ET notification de CE passage envoyée (finished() enregistre l'état avant de notifier).
+    # Après une reprise, la notification du passage d'avant existe déjà : l'accepter rendait la main avant l'enregistrement.
     def done() -> bool:
-        return not runner.get(run_id).running and (
-            not runner.notifications or any(n.key.startswith(f"agent:{run_id}:") for n in runner.notifications.all()))
+        run = runner.get(run_id)
+        key = f"agent:{run_id}:{(run.passage_started_at or run.started_at).isoformat()}"
+        return not run.running and (not runner.notifications or any(n.key == key for n in runner.notifications.all()))
     while not done() and time.time() < end:
         time.sleep(0.05)
     assert done(), "l'agent ne s'est pas terminé"

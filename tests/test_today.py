@@ -221,7 +221,9 @@ def test_deadlines_calendar_and_client_choice(app, acme):
     m.fiches.list_deployments = lambda: [d, other]
     html = app.get("/deadlines?vue=calendrier").text
     month = date.today().strftime("%Y-%m")
-    assert 'class="cal-grid"' in html and "Préparer le COPIL" in html and "Livrer le mapping" not in html  # client en cours
+    assert 'class="cal-grid"' in html and "Livrer le mapping" not in html  # client en cours
+    late = date.today() - timedelta(days=2)  # « Préparer le COPIL » : dans le mois d'avant les 1er et 2 du mois
+    assert "Préparer le COPIL" in app.get(f"/deadlines?vue=calendrier&mois={late:%Y-%m}").text
     assert 'data-ticket>Retour 0001AB' in html  # chaque échéance ouvre son ticket
     assert "vue=calendrier" in html and f"mois={month}" in html
     everyone = app.get("/deadlines?vue=calendrier&client=tous").text
