@@ -2000,8 +2000,13 @@ def reminder_add(request: Request, quand: str = Form(""), jour: str = Form(""), 
 
 
 @app.post("/perso/rappel/{reminder_id}/fait", response_class=HTMLResponse)
-def reminder_done(reminder_id: int):
+def reminder_done(request: Request, reminder_id: int, fiche: bool = False):
+    """fiche : le retrait vient du menu de la cloche d'un ticket, qui se redessine (la cloche ne garde pas la date retirée)."""
+    removed = next((r for r in personal.reminders() if r.id == reminder_id), None)
     personal.remove_reminder(reminder_id)
+    if fiche and removed and removed.kind:
+        d, _ = _ticket_item(removed.slug, removed.kind, removed.ref)
+        return templates.TemplateResponse(request, "_ticket_remind.html", {"d": d, "kind": removed.kind, "ref": removed.ref, "today": date.today()})
     return HTMLResponse("")
 
 

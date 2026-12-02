@@ -1310,9 +1310,31 @@ html { overscroll-behavior-y: none; }
 .notes-bar .save-status { margin-left: auto; }
 .notes-bar .save-status + button.notes-close { margin-left: 0; }
 .my-notes .save-status { display: block; min-height: 1.4em; margin-top: 4px; text-align: right; }
-.pin-btn.on { border-color: var(--accent); color: var(--accent); }
+/* Barre d'outils d'une fiche (ticket, demande) : des icônes à droite, leur nom en info-bulle ; seul « Lancer un agent » garde son texte. */
+.ticket-tools { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.tool-btn, button.tool-btn, details > summary.tool-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-width: 32px; min-height: 32px; height: 32px; margin: 0; padding: 0 7px; border: var(--line) solid var(--border); border-radius: 999px;
+  background: var(--surface); color: var(--muted); font-size: 12.5px; font-weight: 600; line-height: 1; box-shadow: none; cursor: pointer; list-style: none; }
+summary.tool-btn::-webkit-details-marker { display: none; }
+.tool-btn .ic { width: 16px; height: 16px; }
+.tool-btn:hover, button.tool-btn:hover:not(:disabled), .remind-menu[open] > summary.tool-btn { color: var(--text); border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface)); transform: none; box-shadow: none; }
+.tool-btn.on, button.tool-btn.on { border-color: var(--accent); color: var(--accent); }
+.tool-btn[data-tip]::after { content: attr(data-tip); position: absolute; top: calc(100% + 6px); right: 0; z-index: 5; padding: 4px 8px; border-radius: 6px;
+  background: var(--text); color: var(--surface); font-size: 12px; font-weight: 500; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .12s; }
+.tool-btn[data-tip]:hover::after, .tool-btn[data-tip]:focus-visible::after { opacity: 1; transition-delay: .25s; }
+.remind-menu[open] > summary.tool-btn::after { display: none; }
+.ticket-expand { display: none; }
+.drawer-body .ticket-expand { display: inline-flex; }  /* « Ouvrir en grand » n'a de sens que dans le tiroir */
+details.remind-menu { position: relative; display: inline-block; }
+.remind-pop { position: absolute; top: calc(100% + 6px); right: 0; z-index: 6; width: max-content; max-width: min(320px, 80vw); padding: 10px 12px;
+  border: var(--line) solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-lift); display: grid; gap: 8px; }
+.remind-pop .remind-form { display: grid; gap: 6px; justify-items: stretch; }
+.remind-title { margin: 0; font-size: 12px; }
+.remind-date { display: flex; gap: 6px; align-items: center; }
+.remind-date input { flex: 1; min-width: 0; }
 .remind, .remind-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.remind { margin: 4px 0 8px; font-size: 13px; }
+.remind { font-size: 13px; }
 .remind .result { flex-basis: 100%; }
 .remind-form button, button.remind-done { min-height: 0; padding: 3px 10px; font-size: 12.5px; }
 .remind-form input, .remind-form select { font-size: 13px; padding: 4px 8px; border: 2px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); }

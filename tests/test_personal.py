@@ -271,3 +271,19 @@ def test_every_page_says_when_an_action_did_not_go_through(client):
     assert "note-out" not in panel and 'hx-swap="none"' in panel  # plus d'état sous chaque note
     script = client.get("/static/errors.js").text
     assert "htmx:afterRequest" in script and "Non pris en compte" in script
+
+
+def test_a_ticket_keeps_one_text_button_and_icons_for_the_rest(client):
+    """Fiche d'un ticket : l'épingle, le rappel et « ouvrir en grand » sont des icônes nommées (info-bulle, aria-label) ;
+    les choix du rappel sont dans le menu de la cloche, qui montre la date du rappel posé."""
+    page = client.get(TICKET).text
+    assert "Nouvel onglet ↗" not in page and 'data-tip="Ouvrir en grand"' in page and 'data-tip="Épingler"' in page
+    assert '<details class="remind remind-menu">' in page and 'data-tip="Me le rappeler"' in page and "remind-next" not in page
+    slug, kind, ref = TICKET.strip("/").split("/")[1], TICKET.split("/")[-2], TICKET.split("/")[-1]
+    reminded = client.post("/perso/rappel", data={"quand": "demain", "slug": slug, "kind": kind, "ref": ref}).text
+    assert '<details class="remind remind-menu">' in reminded and 'class="remind-next"' in reminded and "Rappel le" in reminded  # menu refermé
+    posted = main.personal.reminders_for(slug, kind, ref)[0]
+    dropped = client.post(f"/perso/rappel/{posted.id}/fait?fiche=1").text  # retiré depuis le menu : la cloche perd sa date
+    assert '<details class="remind remind-menu">' in dropped and "remind-next" not in dropped and "Rappel le" not in dropped
+    late = client.post("/perso/rappel", data={"quand": "date", "jour": "2020-01-01", "slug": slug, "kind": kind, "ref": ref}).text
+    assert '<details class="remind remind-menu" open>' in late and "Choisis une date à venir." in late  # l'erreur garde le menu ouvert
