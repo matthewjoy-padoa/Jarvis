@@ -175,6 +175,9 @@ def test_mac_notifications_are_turned_on_from_the_settings_not_the_bell():
     assert "data-enable-browser-notifs" not in panel and 'href="/reglages#notifications"' in panel
     script = client.get("/static/notify.js").text
     assert "[data-browser-notifs]" in script and "Notification.requestPermission()" in script
+    # Désactiver sur ce navigateur : le bouton est dans la page, et le script retire l'abonnement côté serveur
+    assert "data-disable-browser-notifs" in page and "data-disable-browser-notifs" not in panel
+    assert "[data-disable-browser-notifs]" in script and "/notifications/push/desabonnement" in script
 
 
 def test_agent_engine_and_effort_go_to_the_claude_command(env):

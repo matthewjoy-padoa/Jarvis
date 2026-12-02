@@ -10,7 +10,28 @@
   const toBytes = (b64) => Uint8Array.from(atob(b64.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - b64.length % 4) % 4)), (c) => c.charCodeAt(0));
   const sameKey = (buf, bytes) => !!buf && buf.byteLength === bytes.length && new Uint8Array(buf).every((b, i) => b === bytes[i]);
 
+  // « Désactiver sur ce navigateur » (Réglages) : ni Web Push ni notification d'onglet, jusqu'à « Activer ». La permission
+  // du navigateur ne se retire pas par une page : c'est ce choix, gardé ici, qui coupe les notifications.
+  const OFF = "jarvis-notifs-off";
+  const off = () => { try { return localStorage.getItem(OFF) === "1"; } catch (e) { return false; } };
+  const setOff = (value) => { try { value ? localStorage.setItem(OFF, "1") : localStorage.removeItem(OFF); } catch (e) {} };
+
+  async function unsubscribePush() {
+    setOff(true);
+    pushActive = false;
+    try {
+      const reg = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration("/") : null;
+      const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+      if (!sub) return;
+      await fetch("/notifications/push/desabonnement", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) });
+      await sub.unsubscribe();
+    } catch (e) {
+      console.warn("Désabonnement des notifications du Mac incomplet :", e);
+    }
+  }
+
   async function subscribePush() {
+    if (off()) return false;
     if (!("serviceWorker" in navigator) || !("PushManager" in window) || Notification.permission !== "granted") return false;
     try {
       const reg = await navigator.serviceWorker.register("/sw.js");
@@ -71,20 +92,26 @@
     root.querySelectorAll("[data-notifs-todo]").forEach((el) => { el.hidden = permission !== "default"; });
     root.querySelectorAll("[data-browser-notifs]").forEach((box) => {
       let [label, group, help] = STATES[permission];
+      const stopped = permission === "granted" && off();
       if (permission === "granted" && NATIVE) help = "Elles arrivent tant que Jarvis.app tourne, même fenêtre fermée.";
       else if (permission === "granted" && !pushActive) { label = "activées, onglet ouvert"; help = "Sans Web Push dans ce navigateur, elles n'arrivent que tant qu'un onglet Jarvis est ouvert."; }
       if (permission === "denied" && NATIVE) help = "macOS les a coupées pour Jarvis : le bouton ouvre son réglage, active « Autoriser les notifications ». L'état se met à jour ici tout seul.";
+      if (stopped) { label = "désactivées"; group = ""; help = NATIVE ? "Désactivées dans Jarvis.app." : "Désactivées sur ce navigateur."; }
       const badge = box.querySelector("[data-notifs-state]"), text = box.querySelector("[data-notifs-help]"), btn = box.querySelector("[data-enable-browser-notifs]");
+      const stop = box.querySelector("[data-disable-browser-notifs]");
+      if (stop) { stop.hidden = !(permission === "granted" && !stopped); if (NATIVE) stop.textContent = "Désactiver dans Jarvis.app"; }
       badge.textContent = label;
       badge.className = "badge" + (group ? " " + group : "");
       text.textContent = help;
       text.hidden = !help;
-      btn.hidden = !(permission === "default" || (permission === "denied" && NATIVE)); // l'app ouvre le réglage de macOS
+      btn.hidden = !(permission === "default" || stopped || (permission === "denied" && NATIVE)); // l'app ouvre le réglage de macOS
     });
   }
   document.addEventListener("click", (e) => {
     const btn = e.target.closest && e.target.closest("[data-enable-browser-notifs]");
-    if (btn && "Notification" in window) Notification.requestPermission().then(subscribePush).then(() => showState(document));
+    if (btn && "Notification" in window) { setOff(false); Notification.requestPermission().then(subscribePush).then(() => showState(document)); }
+    const stop = e.target.closest && e.target.closest("[data-disable-browser-notifs]");
+    if (stop) unsubscribePush().then(() => showState(document));
   });
   document.addEventListener("htmx:afterSwap", (e) => { if (e.target.querySelectorAll) showState(e.target); });
   document.addEventListener("jarvis:permission", () => showState(document)); // Jarvis.app : permission changée dans macOS
@@ -98,7 +125,7 @@
     if (last === null) return; // premier passage : on mémorise sans notifier
     htmx.trigger(document.body, "notifs-changed");
     document.dispatchEvent(new CustomEvent("jarvis:notifs", { detail: items })); // booster.js : booster InteCG gagné
-    if (pushActive || !("Notification" in window) || Notification.permission !== "granted") return;
+    if (pushActive || off() || !("Notification" in window) || Notification.permission !== "granted") return;
     items.slice(-5).forEach((n) => {
       const note = new Notification(n.title, { body: n.detail, tag: n.key, requireInteraction: n.level === "urgent" });
       note.onclick = () => { window.focus(); if (n.link) location.href = n.link; note.close(); };

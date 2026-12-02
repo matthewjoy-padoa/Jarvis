@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.9.4] · 2026-12-02
+
+- Réglages → Notifications du Mac : bouton « Désactiver sur ce navigateur » (« Désactiver dans Jarvis.app » dans l'app). Il retire l'abonnement Web Push de ce navigateur côté Jarvis et coupe aussi les notifications d'onglet ; le badge passe à « désactivées » et « Activer » les rétablit. Avant, un navigateur abonné continuait de recevoir les notifications sans moyen de l'arrêter depuis Jarvis, y compris après le passage à Jarvis.app. Le choix vaut pour ce navigateur.
+
 ## [0.9.2] · 2026-12-02
 
 - Jarvis.app lance Jarvis sur la VM quand il n'y tourne pas : à l'ouverture, si rien ne répond sur son port, elle démarre le service `jarvis` s'il est installé, sinon `uv run uvicorn jarvis.main:app` dans une session `tmux` nommée `jarvis` (`tmux attach -t jarvis` pour voir sa sortie). Il lui faut le dossier de Jarvis sur la VM, donné à la fabrication (`sh deploy/mac/jarvis-app.sh <vm> <dossier>`, la commande du README le fait) ; une app fabriquée sans dossier se comporte comme avant. Les options de lancement (`JARVIS_SHELL=1`) se mettent dans le `.env` de Jarvis.
