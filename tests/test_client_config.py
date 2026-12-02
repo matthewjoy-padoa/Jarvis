@@ -4,8 +4,8 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from deploy_hub import client_config, main
-from deploy_hub.client_config import ClientConfig, ConfigError, from_form, parse_stacks, slugify
+from jarvis import client_config, main
+from jarvis.client_config import ClientConfig, ConfigError, from_form, parse_stacks, slugify
 
 PAGE = "0123456789abcdef0123456789abcdef"
 
@@ -121,12 +121,12 @@ def test_retire_confirmation_survives_an_apostrophe(app):
 
 
 def test_page_id_of_a_titled_notion_url():
-    from deploy_hub.sync_notion import _page_id
+    from jarvis.sync_notion import _page_id
     assert _page_id("https://www.notion.so/Retour-Acme-" + PAGE) == PAGE and _page_id("https://example.com") == ""
 
 
 def test_two_clients_cannot_share_a_notion_page(tmp_path):
-    from deploy_hub.client_config import ClientConfig, save
+    from jarvis.client_config import ClientConfig, save
     save(ClientConfig(slug="acme", client="Acme", page_id="a" * 32), tmp_path, new=True)
     with pytest.raises(ConfigError, match="déjà celle du client « Acme »"):
         save(ClientConfig(slug="acme2", client="Acme bis", page_id="a" * 32), tmp_path, new=True)
@@ -152,8 +152,8 @@ def test_only_google_drive_addresses_are_accepted(line):
 
 
 def test_drive_links_are_shown_as_links_and_never_given_to_agents(app):
-    from deploy_hub.models import Deployment, Link, RetourRecette
-    from deploy_hub.sources.claude_runner import retour_prompt
+    from jarvis.models import Deployment, Link, RetourRecette
+    from jarvis.sources.claude_runner import retour_prompt
     app.post("/clients/enregistrer", data={"client": "Acme", "page_id": PAGE, "drive": f"Dossier client | {DRIVE}"})
     fiche = app.get("/deploiements/acme/synthese").text
     assert f'href="{DRIVE}" target="_blank" rel="noopener noreferrer" data-tip="Drive · Dossier client ↗"' in fiche  # dans le dock
@@ -294,7 +294,7 @@ def test_a_client_not_synced_yet_can_be_opened_from_the_clients_page(app, monkey
 
 def test_automatic_sync_is_off_by_default_and_toggled_from_the_fiche(app, tmp_path, monkeypatch):
     """Bouton « Synchro auto » de la fiche : non par défaut ; un clic l'active pour ce client seulement, noté dans son yaml."""
-    from deploy_hub import client_config
+    from jarvis import client_config
     monkeypatch.setattr(main, "_sync_new_client", lambda slug, background: None)
     app.post("/clients/enregistrer", data={"client": "Acme", "page_id": PAGE})
     yaml_file = tmp_path / "config" / "clients" / "acme.yaml"
@@ -323,7 +323,7 @@ def test_the_other_notion_dashboards_of_a_client_are_in_the_dock(app):
 
 
 def test_drive_and_notion_addresses_among_the_other_links_get_their_logo():
-    from deploy_hub.models import Deployment, Link
+    from jarvis.models import Deployment, Link
     d = Deployment(slug="acme", client="Acme", software="Pulse", links=[Link("Drive client", DRIVE), Link("Catalogue", f"https://www.notion.so/{PAGE}"),
                                                                        Link("Wiki", "https://exemple.invalid/wiki")])
     page = main.templates.env.from_string(  # les tests « drive » et « notion » qu'utilise le dock (base.html) pour choisir l'icône
@@ -333,7 +333,7 @@ def test_drive_and_notion_addresses_among_the_other_links_get_their_logo():
 
 def test_a_client_added_before_the_orchestrator_gets_its_keys_when_the_catalogue_has_them(app, monkeypatch):
     """Client créé dans Jarvis avant de l'être dans l'orchestrator : clés et logiciel arrivent avec le catalogue des DAGs."""
-    from deploy_hub.sources.client_directory import orchestrator_keys_of
+    from jarvis.sources.client_directory import orchestrator_keys_of
     client_config.save(ClientConfig(slug="acme", client="Acme", page_id=PAGE), new=True)
     client_config.save(ClientConfig(slug="bolt", client="Bolt", page_id="b" * 32, orchestrator=["bolt-v2"], software="Pulse"), new=True)
     monkeypatch.setattr(main.dag_catalogue, "catalogue", lambda: {"clients": {}})

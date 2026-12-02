@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-import deploy_hub.sync_notion as sn
-from deploy_hub import bau
-from deploy_hub.sources.sync_routine import SyncRoutine, routine_text
+import jarvis.sync_notion as sn
+from jarvis import bau
+from jarvis.sources.sync_routine import SyncRoutine, routine_text
 
 FIXTURES = Path(__file__).parent / "fixtures" / "notion" / "demo"
 SESSION = "session-routine"
@@ -233,7 +233,7 @@ def test_the_routine_tells_the_model_to_run_queries_together_and_leave_the_answe
 
 def test_jarvis_opens_the_passage_itself_so_the_model_starts_with_the_first_query(tmp_path, monkeypatch):
     """Bouton de l'app : « preparer » est fait par Jarvis avant de lancer Claude, sa sortie part avec la consigne."""
-    from deploy_hub.sources import sync_routine
+    from jarvis.sources import sync_routine
     received = tmp_path / "consigne.txt"
     script = tmp_path / "claude"
     script.write_text(f"#!/bin/sh\ncat > {received}\necho 'acme : inchangé'\n", encoding="utf-8")
@@ -303,7 +303,7 @@ def frozen_clock(monkeypatch, main, start: datetime) -> list[datetime]:
 
 def test_jarvis_syncs_by_itself_the_clients_that_asked_for_it(monkeypatch):
     from types import SimpleNamespace as Config
-    from deploy_hub import main
+    from jarvis import main
     started, answer_ok, asked, due = [], [True], [], [True]
     on = {"acme": False, "bolt": False, "calme": False}  # synchro automatique : à personne par défaut
     monkeypatch.setattr(main.client_config, "active_configs", lambda *a: [Config(slug=s, auto_sync=v) for s, v in on.items()])
@@ -363,7 +363,7 @@ def test_the_next_check_is_due_one_interval_after_the_oldest_one(root):
 
 def test_the_fiche_tells_when_the_next_automatic_sync_is_due(monkeypatch):
     from types import SimpleNamespace as Config
-    from deploy_hub import main
+    from jarvis import main
     on = {"acme": True, "bolt": False}
     monkeypatch.setattr(main.client_config, "active_configs", lambda *a: [Config(slug=s, auto_sync=v) for s, v in on.items()])
     monkeypatch.delenv("JARVIS_SYNC_EVERY_MIN", raising=False)
@@ -394,7 +394,7 @@ def test_the_fiche_tells_when_the_next_automatic_sync_is_due(monkeypatch):
 
 
 def test_a_failing_automatic_sync_is_notified_once_a_day(tmp_path):
-    from deploy_hub.sources.notifications import NotificationStore
+    from jarvis.sources.notifications import NotificationStore
     script = tmp_path / "claude"
     script.write_text("#!/bin/sh\ncat > /dev/null\necho 'ÉCHEC tous : étape 2 : connecteur Notion absent'\nexit 1\n", encoding="utf-8")
     script.chmod(0o755)

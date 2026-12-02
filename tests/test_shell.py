@@ -12,8 +12,8 @@ from websockets.sync.client import connect
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from deploy_hub import shell
-from deploy_hub.main import app
+from jarvis import shell
+from jarvis.main import app
 
 ORIGIN = {"origin": "http://testserver"}  # la page de Jarvis elle-même (hôte du TestClient)
 

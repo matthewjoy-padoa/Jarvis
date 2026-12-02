@@ -6,10 +6,10 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from deploy_hub import client_config, main, sync_notion
-from deploy_hub.client_config import ClientConfig, ConfigError
-from deploy_hub.sources import notion_api
-from deploy_hub.sources.fiches import FicheSource
+from jarvis import client_config, main, sync_notion
+from jarvis.client_config import ClientConfig, ConfigError
+from jarvis.sources import notion_api
+from jarvis.sources.fiches import FicheSource
 
 PAGE = "0123456789abcdef0123456789abcdef"
 OTHER = "fedcba9876543210fedcba9876543210"

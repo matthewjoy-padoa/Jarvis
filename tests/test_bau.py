@@ -7,13 +7,13 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-import deploy_hub.sync_notion as sn
-from deploy_hub import bau, main
-from deploy_hub.config import data_dir
+import jarvis.sync_notion as sn
+from jarvis import bau, main
+from jarvis.config import data_dir
 
-from deploy_hub.sources import ActionResult
-from deploy_hub.sources.claude_runner import TO_FILL, AgentRun, demande_branch
-from deploy_hub.sources.personal import PersonalStore
+from jarvis.sources import ActionResult
+from jarvis.sources.claude_runner import TO_FILL, AgentRun, demande_branch
+from jarvis.sources.personal import PersonalStore
 from test_sync_passage import FINGERPRINT, SESSION, answer, run
 
 PAGE = "5" * 32
@@ -281,7 +281,7 @@ def test_refresh_starts_the_routine_for_the_requests_only(board, monkeypatch):
 
 
 def test_the_page_setting_is_in_the_settings_page():
-    from deploy_hub import env_file
+    from jarvis import env_file
     assert env_file.BY_KEY[bau.SETTING].section == env_file.NOTION
 
 
@@ -442,7 +442,7 @@ def test_a_hand_broken_links_file_shows_no_link_instead_of_an_error(tmp_path):
 
 
 # ------------------------------------------------------------------------------------- description (corps de la page)
-from deploy_hub.sources import bau_details  # noqa: E402
+from jarvis.sources import bau_details  # noqa: E402
 
 FETCHED = json.dumps({"metadata": {"type": "page"}, "text": (
     '<page url="https://app.notion.com/p/x">\n<properties>{"Nom":"Demande"}</properties>\n<content>\n'

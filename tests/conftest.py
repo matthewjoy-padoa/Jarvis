@@ -1,15 +1,15 @@
 import os
 import tempfile
 
-# Avant tout import de deploy_hub : le .env du développeur ne doit pas influencer les tests.
+# Avant tout import de jarvis : le .env du développeur ne doit pas influencer les tests.
 os.environ["JARVIS_ENV_FILE"] = os.devnull
 
-from deploy_hub.config import PROJECT_ROOT  # noqa: E402
+from jarvis.config import PROJECT_ROOT  # noqa: E402
 
 # Les tests lisent les fiches fictives, jamais data/ (fiches réelles synchronisées depuis Notion).
-os.environ.setdefault("DEPLOY_HUB_DEPLOYMENTS_DIR", str(PROJECT_ROOT / "demo" / "deploiements"))
+os.environ.setdefault("JARVIS_DEPLOYMENTS_DIR", str(PROJECT_ROOT / "demo" / "deploiements"))
 # Les notifications des tests vont dans un dossier temporaire, jamais dans demo/ ni data/.
-os.environ.setdefault("DEPLOY_HUB_NOTIFICATIONS", str(__import__("pathlib").Path(tempfile.mkdtemp()) / "notifications.json"))
+os.environ.setdefault("JARVIS_NOTIFICATIONS", str(__import__("pathlib").Path(tempfile.mkdtemp()) / "notifications.json"))
 # Données écrites par l'app (historique et journaux des agents…) : dossier temporaire, jamais data/.
 os.environ.setdefault("JARVIS_DATA_DIR", tempfile.mkdtemp())
 # Configuration des clients : dossier temporaire vide, jamais config/ (les vrais clients du développeur).
@@ -44,7 +44,7 @@ def instant_agents(runner):
 
 @pytest.fixture(autouse=True)
 def _agents_finish_at_once(monkeypatch):
-    from deploy_hub import main
+    from jarvis import main
     monkeypatch.setattr(main.claude, "problem", lambda: None)
     monkeypatch.setattr(main.claude, "_start", lambda run: main.claude.finished(run, "terminé"))
     # Jamais de « git fetch » du dossier de Jarvis quand un test fait tourner la boucle de fond : rien de publié.
@@ -112,7 +112,7 @@ class FakeAirflow:
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 
     def source(self, user="user", password="secret"):
-        from deploy_hub.sources.airflow import AirflowSource
+        from jarvis.sources.airflow import AirflowSource
         return AirflowSource(self.url, user, password)
 
     def posted_runs(self, dag_id):
@@ -141,9 +141,9 @@ def airflow_server():
 def fake_airflow(monkeypatch, tmp_path):
     """Airflow configuré mais factice, pour les tests du parcours dans Jarvis : tout lancement réussit (run manual__1) sans
     lancer air.py (testé contre un faux Airflow HTTP dans test_dags.py et test_stacks.py) ; le suivi du run ne lance rien."""
-    from deploy_hub import main
-    from deploy_hub.sources.airflow import AirflowSource
-    from deploy_hub.sources.dag_watch import DagWatcher
+    from jarvis import main
+    from jarvis.sources.airflow import AirflowSource
+    from jarvis.sources.dag_watch import DagWatcher
 
     airflow = AirflowSource("http://airflow.test", "user", "secret")
     monkeypatch.setattr(airflow, "_air_run", lambda dag_id, padoa_env, launch, prod_authorized=False:

@@ -2,8 +2,8 @@
 
 from fastapi.testclient import TestClient
 
-from deploy_hub import env_file, main
-from deploy_hub.sources.pulls import PullRequests
+from jarvis import env_file, main
+from jarvis.sources.pulls import PullRequests
 
 
 def test_settings_named_in_a_message_become_links_to_their_field():

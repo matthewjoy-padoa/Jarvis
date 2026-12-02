@@ -6,14 +6,14 @@ from datetime import date
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub import main
-from deploy_hub.config import PROJECT_ROOT
-from deploy_hub.main import CROSS_PAGES, DEPLOYMENT_TABS, PAGES, app, ticket_url
-from deploy_hub.models import Deployment
-from deploy_hub.sources import dags as dag_catalogue
-from deploy_hub.sources.airflow import AirflowSource
-from deploy_hub.search import Index, fold, parse, segments
-from deploy_hub.sources.fiches import FicheSource
+from jarvis import main
+from jarvis.config import PROJECT_ROOT
+from jarvis.main import CROSS_PAGES, DEPLOYMENT_TABS, PAGES, app, ticket_url
+from jarvis.models import Deployment
+from jarvis.sources import dags as dag_catalogue
+from jarvis.sources.airflow import AirflowSource
+from jarvis.search import Index, fold, parse, segments
+from jarvis.sources.fiches import FicheSource
 
 client = TestClient(app)
 TODAY = date(2026, 11, 14)  # « Préparer la recette 2 » tombe ce jour ; R-02, le mapping AMT et le cadrage sont en retard

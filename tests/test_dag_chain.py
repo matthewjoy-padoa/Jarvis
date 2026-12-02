@@ -8,11 +8,11 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub import main
-from deploy_hub.models import Deployment
-from deploy_hub.sources.dag_chain import ChainRunner
-from deploy_hub.sources.dag_watch import DagWatcher
-from deploy_hub.sources.notifications import NotificationStore
+from jarvis import main
+from jarvis.models import Deployment
+from jarvis.sources.dag_chain import ChainRunner
+from jarvis.sources.dag_watch import DagWatcher
+from jarvis.sources.notifications import NotificationStore
 
 DAGS = ["acme-etl-firm", "acme-etl-employee", "acme-etl-visit"]
 

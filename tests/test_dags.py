@@ -6,10 +6,10 @@ import pytest
 from conftest import airflow
 from fastapi.testclient import TestClient
 
-from deploy_hub import main
-from deploy_hub.models import Action, Deployment
-from deploy_hub.sources import dags as dag_catalogue
-from deploy_hub.sources.airflow import AirflowSource
+from jarvis import main
+from jarvis.models import Action, Deployment
+from jarvis.sources import dags as dag_catalogue
+from jarvis.sources.airflow import AirflowSource
 
 CATALOGUE = {"clients": {
     "acme-uegar": {"logiciel": "uegar", "dags": {
@@ -82,7 +82,7 @@ def test_a_card_with_several_resources_is_under_each_of_them(app, monkeypatch):
 
 def test_a_line_shows_its_last_runs_and_leads_to_their_watch(app, monkeypatch, tmp_path):
     from datetime import datetime, timedelta
-    from deploy_hub.sources.dag_watch import DagWatch, DagWatcher
+    from jarvis.sources.dag_watch import DagWatch, DagWatcher
     watcher = DagWatcher(tmp_path / "airflow", None, {})
     now = datetime.now()
     watcher.watches = [
@@ -127,7 +127,7 @@ def test_prod_is_disabled(app):
 
 def test_prod_needs_typed_confirmation_once_enabled(app, monkeypatch, fake_airflow):
     monkeypatch.setattr(main, "PADOA_ENVS", ("integration", "snap", "recette", "prod"))
-    monkeypatch.setattr("deploy_hub.sources.airflow.PADOA_ENVS", ("integration", "snap", "recette", "prod"))
+    monkeypatch.setattr("jarvis.sources.airflow.PADOA_ENVS", ("integration", "snap", "recette", "prod"))
     data = {"dag_id": "acme-uegar-etl-firm", "padoa_env": "prod"}
     assert "tape PROD pour confirmer" in app.post("/actions/injection/acme", data=data).text
     assert "sur prod" in app.post("/actions/injection/acme", data=data, headers={"HX-Prompt": "PROD"}).text
@@ -186,14 +186,14 @@ def test_unreachable_airflow_is_named():
 
 def test_credentials_never_on_the_command_line(airflow_server, monkeypatch):
     monkeypatch.setenv("NOTION_TOKEN", "jeton-test")
-    monkeypatch.setattr("deploy_hub.config.ENV_FILE_KEYS", set())
+    monkeypatch.setattr("jarvis.config.ENV_FILE_KEYS", set())
     seen = {}
 
     def spy(args, **kwargs):
         seen["args"], seen["env"] = args, kwargs["env"]
         raise OSError("arrêt du test")
 
-    monkeypatch.setattr("deploy_hub.sources.airflow.subprocess.run", spy)
+    monkeypatch.setattr("jarvis.sources.airflow.subprocess.run", spy)
     airflow_server().source(password="mot-de-passe-test").trigger_dag("acme-uegar-etl-firm", "snap")
     assert "mot-de-passe-test" not in " ".join(seen["args"]) and seen["env"]["AIRFLOW_PASSWORD"] == "mot-de-passe-test"
     assert seen["args"][-5:] == ["run", "--yes", "--", "acme-uegar-etl-firm", "snap"]
@@ -213,7 +213,7 @@ def test_prod_needs_the_typed_authorization_down_to_air_py(airflow_server):
     server = airflow_server()
     source = server.source()
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr("deploy_hub.sources.airflow.PADOA_ENVS", ("integration", "snap", "recette", "prod"))
+        mp.setattr("jarvis.sources.airflow.PADOA_ENVS", ("integration", "snap", "recette", "prod"))
         refused = source.trigger_dag("acme-uegar-etl-firm", "prod")
         allowed = source.trigger_dag("acme-uegar-etl-firm", "prod", prod_authorized=True)
     assert not refused.ok and "Refusé" in refused.message and allowed.ok

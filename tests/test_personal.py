@@ -5,9 +5,9 @@ from datetime import date, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub import brief, main
-from deploy_hub.models import Action, Deployment, RetourRecette
-from deploy_hub.sources.personal import PersonalStore, remind_date
+from jarvis import brief, main
+from jarvis.models import Action, Deployment, RetourRecette
+from jarvis.sources.personal import PersonalStore, remind_date
 
 SLUG, REF = "client-demo", "R-01"
 TICKET = f"/deploiements/{SLUG}/ticket/retour/{REF}"

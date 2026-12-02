@@ -11,12 +11,12 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub import air, main
-from deploy_hub.config import data_dir
-from deploy_hub.models import Deployment
-from deploy_hub.sources.airflow import AirflowSource
-from deploy_hub.sources.dag_watch import DagWatcher, report_name
-from deploy_hub.sources.notifications import NotificationStore
+from jarvis import air, main
+from jarvis.config import data_dir
+from jarvis.models import Deployment
+from jarvis.sources.airflow import AirflowSource
+from jarvis.sources.dag_watch import DagWatcher, report_name
+from jarvis.sources.notifications import NotificationStore
 
 AIRFLOW_ENV = {"AIRFLOW_URL": "http://airflow.test", "AIRFLOW_USER": "user", "AIRFLOW_PASSWORD": "secret"}
 
@@ -26,11 +26,11 @@ def notif(msg):
 
 
 def fake_air(tmp_path, lines, code=0, sleep=0.0):
-    """Faux `python -m deploy_hub.air` : note chaque appel (arguments, environnement), imprime les lignes, écrit le rapport."""
+    """Faux `python -m jarvis.air` : note chaque appel (arguments, environnement), imprime les lignes, écrit le rapport."""
     script = tmp_path / "fake_air.py"
     script.write_text(textwrap.dedent(f"""
         import json, os, sys, time
-        from deploy_hub.sources.dag_watch import report_name
+        from jarvis.sources.dag_watch import report_name
         state = os.environ["AIR_STATE_DIR"]
         with open(os.path.join(state, "appels.jsonl"), "a") as f:
             f.write(json.dumps({{"argv": sys.argv[1:], "env": {{k: os.environ.get(k) for k in
@@ -84,7 +84,7 @@ def test_air_classifies_failures_like_arthur(log, kind):
 
 def test_air_watch_accepts_every_option_jarvis_and_arthur_use():
     """Le vrai parseur d'air.py : --client (Jarvis) n'a pas fait disparaître --max-clears, --interval, --clear-killed."""
-    help_text = subprocess.run([sys.executable, "-m", "deploy_hub.air", "watch", "--help"], capture_output=True, text=True, check=True).stdout
+    help_text = subprocess.run([sys.executable, "-m", "jarvis.air", "watch", "--help"], capture_output=True, text=True, check=True).stdout
     for option in ("--client", "--max-clears", "--interval", "--clear-killed"):
         assert option in help_text
 
@@ -97,7 +97,7 @@ def test_air_notify_prints_one_json_line_in_jarvis(monkeypatch, capsys):
 
 
 def test_air_writes_state_and_journal_in_jarvis_data(tmp_path):
-    code = "from deploy_hub import air; print(air.STATE); print(air.RUNS); print(air.JOURNAL)"
+    code = "from jarvis import air; print(air.STATE); print(air.RUNS); print(air.JOURNAL)"
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True,
                          env={**os.environ, "AIR_STATE_DIR": str(tmp_path)}).stdout.split()
     assert out == [str(tmp_path), str(tmp_path / "air"), str(tmp_path / "airflow-runs.md")]

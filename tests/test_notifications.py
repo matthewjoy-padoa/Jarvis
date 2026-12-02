@@ -5,11 +5,11 @@ from datetime import date, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub import main
-from deploy_hub.models import Action, Deployment, RetourRecette
-from deploy_hub.sources.claude_runner import ClaudeRunner
-from deploy_hub.sources.notifications import NotificationStore
-from deploy_hub.sync_notion import sync_notes
+from jarvis import main
+from jarvis.models import Action, Deployment, RetourRecette
+from jarvis.sources.claude_runner import ClaudeRunner
+from jarvis.sources.notifications import NotificationStore
+from jarvis.sync_notion import sync_notes
 from conftest import instant_agents
 
 R = "https://app.notion.com/" + "a" * 26 + "01db10"

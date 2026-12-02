@@ -35,7 +35,7 @@ cp "$here/jarvis-tunnel.sh" "$work/Jarvis.app/Contents/Resources/"
 # Icône : le logo de Jarvis
 mkdir "$work/Jarvis.iconset"
 for size in 16 32 128 256 512; do
-    sips -z $size $size "$root/src/deploy_hub/static/jarvis-512.png" --out "$work/Jarvis.iconset/icon_${size}x${size}.png" >/dev/null
+    sips -z $size $size "$root/src/jarvis/static/jarvis-512.png" --out "$work/Jarvis.iconset/icon_${size}x${size}.png" >/dev/null
 done
 iconutil -c icns -o "$work/Jarvis.app/Contents/Resources/Jarvis.icns" "$work/Jarvis.iconset"
 

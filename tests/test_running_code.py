@@ -12,10 +12,10 @@ import urllib.request
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub import main
-from deploy_hub.config import START_ENVIRON
-from deploy_hub.sources import running_code
-from deploy_hub.sources.running_code import (
+from jarvis import main
+from jarvis.config import START_ENVIRON
+from jarvis.sources import running_code
+from jarvis.sources.running_code import (
     published,  # la vraie : conftest la remplace dans les autres tests
 )
 
@@ -60,7 +60,7 @@ def test_git_missing_is_not_an_error(tmp_path, monkeypatch):
 
 def test_the_version_is_read_from_pyproject_on_disk(tmp_path):
     assert running_code.version(tmp_path) == ""  # pas de pyproject.toml
-    (tmp_path / "pyproject.toml").write_text('[project]\nname = "deploy-hub"\nversion = "0.3.0"\n', encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "jarvis"\nversion = "0.3.0"\n', encoding="utf-8")
     assert running_code.version(tmp_path) == "0.3.0"
     (tmp_path / "pyproject.toml").write_text("[project\n", encoding="utf-8")
     assert running_code.version(tmp_path) == ""  # illisible
@@ -106,7 +106,7 @@ def clone(tmp_path):
     git(tmp_path, "init", "-q", "--bare", "-b", "main", str(remote))
     git(tmp_path, "clone", "-q", str(remote), str(work))
     git(work, "checkout", "-q", "-b", "main")
-    commit(work, "pyproject.toml", '[project]\nname = "deploy-hub"\nversion = "0.8.1"\n')
+    commit(work, "pyproject.toml", '[project]\nname = "jarvis"\nversion = "0.8.1"\n')
     git(work, "push", "-q", "origin", "main")
     git(tmp_path, "clone", "-q", str(remote), str(folder))
 
@@ -123,7 +123,7 @@ def test_a_published_version_is_seen_without_git_pull(clone, tmp_path):
     publish("CHANGELOG.md", "une ligne")
     assert published(folder).commit == ""  # ni le code ni les dépendances : rien à proposer
     publish("src/app.py", "v2")
-    seen = publish("pyproject.toml", '[project]\nname = "deploy-hub"\nversion = "0.9.0"\n')
+    seen = publish("pyproject.toml", '[project]\nname = "jarvis"\nversion = "0.9.0"\n')
     assert published(folder) == running_code.Published(commit=seen, version="0.9.0")
     assert running_code.head(folder) != seen and not (folder / "src").exists()  # rien n'est tiré
     git(folder, "pull", "-q")
@@ -286,7 +286,7 @@ APP = '''
 import os, secrets
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
-from deploy_hub.sources import running_code
+from jarvis.sources import running_code
 
 BOOT = secrets.token_hex(4)
 

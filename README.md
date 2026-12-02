@@ -12,7 +12,7 @@ Il te faut [uv](https://docs.astral.sh/uv/), un accès au Notion Padoa et, pour 
 ```bash
 git clone git@github.com:matthewjoy-padoa/Jarvis.git && cd Jarvis
 uv sync
-uv run uvicorn deploy_hub.main:app --port 8765
+uv run uvicorn jarvis.main:app --port 8765
 ```
 
 Ouvre http://localhost:8765. Aucun réglage n'est nécessaire pour démarrer : Jarvis crée tout seul son dossier `data/`.
@@ -25,7 +25,7 @@ Pour que les agents travaillent sans ton poste, Jarvis tourne sur ta VM et tu l'
 2. **Sur ton Mac**, une seule fois, colle ces deux lignes après avoir rempli la première :
    ```bash
    vm=<vm> dossier=<dossier de Jarvis sur la VM>
-   d=$(mktemp -d) && ssh $vm "tar -C $dossier -c deploy/mac src/deploy_hub/static/jarvis-512.png pyproject.toml" | tar -x -C "$d" && sh "$d/deploy/mac/jarvis-app.sh" $vm
+   d=$(mktemp -d) && ssh $vm "tar -C $dossier -c deploy/mac src/jarvis/static/jarvis-512.png pyproject.toml" | tar -x -C "$d" && sh "$d/deploy/mac/jarvis-app.sh" $vm
    ```
    `<vm>` est le nom SSH de ta VM, `<dossier de Jarvis sur la VM>` son chemin complet (par exemple `/home/padoa/Jarvis`). Il te faut `swiftc` : `xcode-select --install`.
 3. **Ouvre Jarvis** : l'app est dans `~/Applications`. Glisse-la dans le Dock, puis clique dessus.
@@ -74,9 +74,9 @@ Le bouton attend qu'aucun agent, aucune synchro ni aucune lecture de l'annuaire 
 
 ```bash
 uv run pytest
-uv run uvicorn deploy_hub.main:app --port 8765 --reload --reload-dir src
+uv run uvicorn jarvis.main:app --port 8765 --reload --reload-dir src
 ```
 
-- Routes dans `src/deploy_hub/main.py`, pages dans `templates/` et `static/`, sources (Notion, Airflow, agents, PR, perso, notifications) dans `sources/`.
+- Routes dans `src/jarvis/main.py`, pages dans `templates/` et `static/`, sources (Notion, Airflow, agents, PR, perso, notifications) dans `sources/`.
 - Synchro Notion dans `sync_notion.py` ; consigne de la routine dans `sync/routine.md`, lanceur dans `sources/sync_routine.py`.
 - Chaque PR monte le numéro de version, sauf une correction : la règle est en tête du [CHANGELOG.md](CHANGELOG.md).

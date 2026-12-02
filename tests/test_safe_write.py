@@ -7,8 +7,8 @@ from datetime import datetime
 
 import pytest
 
-from deploy_hub import safe_write
-from deploy_hub.safe_write import write_json, write_text
+from jarvis import safe_write
+from jarvis.safe_write import write_json, write_text
 
 
 def test_writes_json_with_accents_and_creates_the_folder(tmp_path):

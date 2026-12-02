@@ -7,8 +7,8 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub.sources import connections
-from deploy_hub.sources.airflow import AirflowSource
+from jarvis.sources import connections
+from jarvis.sources.airflow import AirflowSource
 
 
 def airflow_answering(status: int) -> AirflowSource:
@@ -65,7 +65,7 @@ def test_lines_are_short_and_marked():
 
 
 def test_the_lines_are_printed_when_jarvis_starts(caplog, monkeypatch):
-    from deploy_hub import main
+    from jarvis import main
     monkeypatch.setattr(connections, "notion_status", lambda token: (False, "pas de NOTION_TOKEN"))
     with caplog.at_level(logging.INFO, logger="uvicorn.error"):
         with TestClient(main.app):  # démarrage (lifespan) puis arrêt
@@ -118,8 +118,8 @@ def test_an_unreadable_state_is_said_but_is_not_an_alert(tmp_path):
 
 
 def test_jarvis_warns_at_startup_then_every_hour_and_notifies_once_a_day(tmp_path, monkeypatch, caplog):
-    from deploy_hub import main
-    from deploy_hub.sources.notifications import NotificationStore
+    from jarvis import main
+    from jarvis.sources.notifications import NotificationStore
     notes = NotificationStore(tmp_path / "notifications.json")
     monkeypatch.setattr(main, "notifications", notes)
     state = [connections.ClaudeLogin(False, "déconnecté : lance « claude auth login »", alert=True, word="déconnecté")]
@@ -153,7 +153,7 @@ def test_jarvis_warns_at_startup_then_every_hour_and_notifies_once_a_day(tmp_pat
 
 def test_the_sources_page_shows_the_claude_code_login(monkeypatch):
     from fastapi.testclient import TestClient
-    from deploy_hub import main
+    from jarvis import main
     monkeypatch.setattr(main, "_claude_login", connections.ClaudeLogin(False, "déconnecté : lance « claude auth login »", alert=True, word="déconnecté"))
     monkeypatch.setattr(main.connections, "claude_status", lambda claude_bin: pytest.fail("claude ne doit pas être relancé à chaque affichage"))
     page = TestClient(main.app).get("/sources").text

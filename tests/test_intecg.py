@@ -12,9 +12,9 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub import main
-from deploy_hub.sources import intecg
-from deploy_hub.sources.notifications import NotificationStore
+from jarvis import main
+from jarvis.sources import intecg
+from jarvis.sources.notifications import NotificationStore
 
 GAME = "http://localhost:5173"
 WHEN = datetime(2026, 11, 27, 10, 30)

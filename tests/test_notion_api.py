@@ -7,10 +7,10 @@ from pathlib import Path
 import httpx
 import pytest
 
-from deploy_hub.sources import notion_api
-from deploy_hub.sources.notion_api import NotionClient, refresh
-from deploy_hub.sources.fiches import parse_deployment
-from deploy_hub.sync_notion import SyncError, plan_client
+from jarvis.sources import notion_api
+from jarvis.sources.notion_api import NotionClient, refresh
+from jarvis.sources.fiches import parse_deployment
+from jarvis.sync_notion import SyncError, plan_client
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = "0123456789abcdef0123456789abcdef"
@@ -172,8 +172,8 @@ def test_an_image_icon_is_downloaded_without_the_notion_token_and_served(root, m
     assert "Signature" not in (root / "data" / "deploiements" / "acme.md").read_text()  # l'adresse signée n'est pas gardée
 
     from fastapi.testclient import TestClient
-    from deploy_hub import main
-    from deploy_hub.sources.fiches import FicheSource
+    from jarvis import main
+    from jarvis.sources.fiches import FicheSource
     monkeypatch.setattr(main, "fiches", FicheSource(root / "data" / "deploiements"))
     r = TestClient(main.app).get("/icones/acme")
     assert r.status_code == 200 and r.content == PNG and r.headers["content-type"] == "image/png"

@@ -5,7 +5,7 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub.main import CLIENT_COOKIE, app
+from jarvis.main import CLIENT_COOKIE, app
 
 
 def fresh() -> TestClient:
@@ -113,7 +113,7 @@ def test_the_dock_gives_the_padoa_environments_of_the_current_client(monkeypatch
 
 def test_without_any_client_every_page_offers_to_add_one(monkeypatch):
     """Sans client, pas de sélecteur (il portait le seul lien vers Clients) : la barre et l'accueil proposent d'en ajouter un."""
-    from deploy_hub import main
+    from jarvis import main
     monkeypatch.setattr(main.fiches, "list_deployments", lambda: [])
     c = TestClient(app)
     for path in ("/", "/deadlines", "/agents"):

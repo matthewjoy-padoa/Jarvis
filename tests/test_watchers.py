@@ -5,10 +5,10 @@ from datetime import date, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub import main
-from deploy_hub.models import Action, Deployment, RetourRecette
-from deploy_hub.sources import watchers
-from deploy_hub.sources.notifications import NotificationStore
+from jarvis import main
+from jarvis.models import Action, Deployment, RetourRecette
+from jarvis.sources import watchers
+from jarvis.sources.notifications import NotificationStore
 
 MONDAY_14H = datetime(2026, 11, 9, 14, 0)
 

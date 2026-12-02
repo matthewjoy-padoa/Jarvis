@@ -6,8 +6,8 @@ import sys
 
 import pytest
 
-from deploy_hub import air_jarvis, config
-from deploy_hub.config import data_dir
+from jarvis import air_jarvis, config
+from jarvis.config import data_dir
 
 
 @pytest.fixture(autouse=True)
@@ -55,7 +55,7 @@ def test_entry_point_runs_air_with_jarvis_state_dir(tmp_path):
     env |= {"JARVIS_ENV_FILE": str(tmp_path / "absent.env"), "JARVIS_DATA_DIR": str(tmp_path)}
     env.pop("AIR_STATE_DIR", None)
 
-    out = subprocess.run([sys.executable, "-m", "deploy_hub.air_jarvis", "client", "client-test"],
+    out = subprocess.run([sys.executable, "-m", "jarvis.air_jarvis", "client", "client-test"],
                          check=False, capture_output=True, text=True, env=env, timeout=60)
 
     assert out.returncode == 0, out.stderr

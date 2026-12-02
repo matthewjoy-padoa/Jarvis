@@ -7,10 +7,10 @@ from datetime import date, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub import history, main, report
-from deploy_hub.models import Action, Deployment, RetourRecette
-from deploy_hub.sources.claude_runner import duration_text
-from deploy_hub.sources.dag_watch import DagWatch
+from jarvis import history, main, report
+from jarvis.models import Action, Deployment, RetourRecette
+from jarvis.sources.claude_runner import duration_text
+from jarvis.sources.dag_watch import DagWatch
 
 SLUG = "client-demo"
 FICHE = f"/deploiements/{SLUG}"

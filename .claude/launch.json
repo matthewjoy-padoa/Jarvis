@@ -4,7 +4,7 @@
     {
       "name": "jarvis",
       "runtimeExecutable": "uv",
-      "runtimeArgs": ["run", "uvicorn", "deploy_hub.main:app", "--port", "8765"],
+      "runtimeArgs": ["run", "uvicorn", "jarvis.main:app", "--port", "8765"],
       "port": 8765
     }
   ]

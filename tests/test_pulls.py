@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub import main
-from deploy_hub.sources.pulls import GREEN, NO_CI, PENDING, RED, UNKNOWN, PullRequests, ci_state
+from jarvis import main
+from jarvis.sources.pulls import GREEN, NO_CI, PENDING, RED, UNKNOWN, PullRequests, ci_state
 
 TODAY = date(2026, 11, 13)
 
@@ -188,7 +188,7 @@ def test_history_reads_an_agent_pr_by_its_link_and_reports_a_gh_failure():
 
 
 def test_the_software_comes_from_the_fiche_and_the_dag_catalogue(tmp_path):
-    from deploy_hub.sources.dags import softwares_of
+    from jarvis.sources.dags import softwares_of
     catalogue = tmp_path / "catalogue.json"
     catalogue.write_text(json.dumps({"clients": {"pst35": {"logiciel": "medtra_4"}, "bio": {"logiciel": "preventiel_postgres"}}}))
     assert softwares_of(["pst35", "bio", "inconnu"], catalogue) == {"medtra_4", "medtra", "preventiel_postgres", "preventiel"}

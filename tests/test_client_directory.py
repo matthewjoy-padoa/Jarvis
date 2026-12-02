@@ -7,10 +7,10 @@ from html import unescape
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub import client_config, main
-from deploy_hub.client_config import ClientConfig, ConfigError, parse_dashboards
-from deploy_hub.sources import client_directory
-from deploy_hub.sources.client_directory import (CLIENTS_DS, DASHBOARDS_PAGE, ClientDirectory, build, client_of, dashboards_of,
+from jarvis import client_config, main
+from jarvis.client_config import ClientConfig, ConfigError, parse_dashboards
+from jarvis.sources import client_directory
+from jarvis.sources.client_directory import (CLIENTS_DS, DASHBOARDS_PAGE, ClientDirectory, build, client_of, dashboards_of,
                                                  fiches_of, name_key, form_of, prompt, read_session)
 
 from test_sync_routine import fake_claude
@@ -73,7 +73,7 @@ def test_the_dashboards_page_is_read_by_section_and_client():
     # section de test et modèle « Nom du Client » ignorés
     assert name_key("ACME 12/34") == name_key("ACME12-34") == name_key("Acme 12-34 (lot 2)") == "acme1234"
     assert client_of("Deployment dashboard - Bêta") == "Bêta" and client_of("Sans séparateur") == ""
-    from deploy_hub.sources.client_directory import fiche_key
+    from jarvis.sources.client_directory import fiche_key
     assert fiche_key("Déploiement ACME 12-34") == fiche_key("Deployment ACME 12-34") == fiche_key("ACME 12-34") == "acme1234"
 
 
@@ -271,13 +271,13 @@ def test_a_refresh_with_a_list_already_shown_keeps_it_usable(app, tmp_path):
 
 def test_links_are_complete_like_notions_copy_link():
     """« Copier le lien » de Notion donne https://app.notion.com/p/<espace>/<Titre>-<id> : la lecture ne donne que l'id."""
-    from deploy_hub.sources.client_directory import full_link
+    from jarvis.sources.client_directory import full_link
     assert full_link("Déploiement ACME 12-34", FICHE) == "https://app.notion.com/p/padoa/D-ploiement-ACME-12-34-0123456789abcdef0123456789abcdef"
     assert full_link("Dashboard intégration - ACME12-34 🇩🇪", "https://app.notion.com/p/" + "a" * 32) == (
         "https://app.notion.com/p/padoa/Dashboard-int-gration-ACME12-34-" + "a" * 32)
     assert full_link("", "https://app.notion.com/" + "b" * 32) == "https://app.notion.com/p/padoa/" + "b" * 32
     assert full_link("Sans id", "https://app.notion.com/p/aaa1") == "https://app.notion.com/p/aaa1"  # rien à compléter
-    from deploy_hub.queries import page_id_of
+    from jarvis.queries import page_id_of
     assert page_id_of("https://app.notion.com/p/padoa/D-ploiement-ACME-12-34-0123456789abcdef0123456789abcdef") == "0123456789abcdef0123456789abcdef"  # le formulaire n'en garde que l'id
 
 
@@ -323,7 +323,7 @@ def test_only_followed_clients_without_an_icon_are_read_in_a_separate_task(tmp_p
         if not directory.icons_running:
             break
         time.sleep(0.05)
-    from deploy_hub.sync_notion import saved_icon
+    from jarvis.sync_notion import saved_icon
     assert saved_icon(tmp_path / "notion" / "acme1234")["emoji"] == "🦇"
     args, _, stdin, _ = eval((tmp_path / "recu.txt").read_text())
     assert args[args.index("--allowedTools") + 1:] == ["mcp__claude_ai_Notion"] and DASHBOARD in stdin and "ICONE" in stdin
@@ -352,13 +352,13 @@ def test_a_page_without_icon_is_noted_and_not_read_again(tmp_path, monkeypatch):
         if not directory.icons_running:
             break
         time.sleep(0.05)
-    from deploy_hub.sync_notion import saved_icon
+    from jarvis.sync_notion import saved_icon
     assert saved_icon(tmp_path / "notion" / "acme1234") == {"emoji": "", "icone": ""} and directory.missing_icons() == {}
 
 
 def test_the_icon_is_kept_for_the_client_and_shown_on_its_fiche(tmp_path):
-    from deploy_hub.sources.fiches import parse_deployment
-    from deploy_hub.sync_notion import saved_icon
+    from jarvis.sources.fiches import parse_deployment
+    from jarvis.sync_notion import saved_icon
     directory = ClientDirectory(folder=tmp_path / "data" / "notion")
     followed = {DASHBOARD: "acme1234"}
     directory._save_icons({DASHBOARD: {"type": "emoji", "emoji": "🦇"}, "f" * 32: {"type": "emoji", "emoji": "🐙"}}, followed)
@@ -374,13 +374,13 @@ def test_the_icon_is_kept_for_the_client_and_shown_on_its_fiche(tmp_path):
 
 def test_icons_written_in_the_answer_cover_small_pages():
     """Une petite page revient directement à Claude (pas de fichier rangé) : son icône vient de la ligne ICONE de sa réponse."""
-    from deploy_hub.sources.client_directory import answered_icons
+    from jarvis.sources.client_directory import answered_icons
     answer = (f"fini\nICONE https://app.notion.com/p/{DASHBOARD} 🦖\nICONE https://app.notion.com/p/{'f' * 32} https://img.test/a.png\n"
               f"ICONE https://app.notion.com/p/{'1' * 32} aucune\nICONE https://app.notion.com/p/{'2' * 32} mot\nICONE pas-une-page 🐙")
     assert answered_icons(answer) == {DASHBOARD: {"type": "emoji", "emoji": "🦖"},
                                       "f" * 32: {"type": "external", "external": {"url": "https://img.test/a.png"}},
                                       "1" * 32: {}, "2" * 32: {}}  # « aucune » ou un mot : lue, sans icône
-    from deploy_hub.sources.client_directory import icons_prompt
+    from jarvis.sources.client_directory import icons_prompt
     assert "ICONE <adresse de la page> <icône>" in icons_prompt([f"https://app.notion.com/p/{DASHBOARD}"])
 
 

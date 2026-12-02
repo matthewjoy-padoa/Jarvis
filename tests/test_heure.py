@@ -3,7 +3,7 @@ import os
 import time
 from datetime import datetime, timezone
 
-from deploy_hub import config
+from jarvis import config
 
 
 def test_jarvis_is_on_french_time_whatever_the_server_clock(monkeypatch):

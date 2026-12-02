@@ -5,12 +5,12 @@ from datetime import date, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub.config import PROJECT_ROOT
-from deploy_hub.main import app, claude
-from deploy_hub.models import Deployment, ResourceInjection
-from deploy_hub.search import CHRISTMAS_ENDS
-from deploy_hub.sources.claude_runner import retour_prompt
-from deploy_hub.sources.fiches import FicheSource
+from jarvis.config import PROJECT_ROOT
+from jarvis.main import app, claude
+from jarvis.models import Deployment, ResourceInjection
+from jarvis.search import CHRISTMAS_ENDS
+from jarvis.sources.claude_runner import retour_prompt
+from jarvis.sources.fiches import FicheSource
 
 client = TestClient(app)
 DEMO_DIR = PROJECT_ROOT / "demo" / "deploiements"
@@ -191,7 +191,7 @@ def test_dates_sort_on_iso_value():
 
 def test_actions_table_puts_late_ones_first_and_drops_empty_columns():
     from datetime import date, timedelta
-    from deploy_hub.models import Action, Deployment, actions_by_urgency, due_gap
+    from jarvis.models import Action, Deployment, actions_by_urgency, due_gap
     today = date.today()
     d = Deployment("acme", "Acme", "Kenora", actions=[
         Action("Sans date"), Action("Finie", status="Terminé", due=today - timedelta(days=40)),
@@ -207,7 +207,7 @@ def test_actions_table_puts_late_ones_first_and_drops_empty_columns():
 
 def test_a_done_action_is_never_active_and_a_late_one_stays():
     from datetime import date, timedelta
-    from deploy_hub.models import Action
+    from jarvis.models import Action
     today = date.today()
     assert not Action("Finie", status="Terminé", due=today, vigilance=True, event=True).is_active
     assert Action("Vieux retard", due=today - timedelta(days=90)).is_active
@@ -355,7 +355,7 @@ def test_christmas_is_gone_on_the_first_of_january_and_gives_the_previous_theme_
 
 def test_the_palette_and_the_settings_stop_naming_christmas_on_the_first_of_january(monkeypatch):
     """Les jours sont donnés, pas lus à l'horloge : ce test ne change pas de résultat le 1er janvier."""
-    from deploy_hub import main, search
+    from jarvis import main, search
 
     def theme_command(day):
         return next(i.title for i in search.Index([], [], day, [], [], lambda ref: "").items if i.action == "theme")
@@ -443,7 +443,7 @@ def test_agent_brief_without_content_must_be_completed():
     ("https://example.com/prod", "https://example.com/prod"),
 ])
 def test_notion_links_are_openable(stored, shown):
-    from deploy_hub.models import notion_link
+    from jarvis.models import notion_link
     assert notion_link(stored) == shown
 
 
@@ -471,7 +471,7 @@ def test_fiches_are_cached_until_the_file_changes(tmp_path):
 
 
 def test_env_file_settings_are_read(tmp_path, monkeypatch):
-    from deploy_hub.config import load_env_file
+    from jarvis.config import load_env_file
     monkeypatch.delenv("JARVIS_DATA_DIR", raising=False)
     (tmp_path / ".env").write_text("JARVIS_DATA_DIR=/tmp/ailleurs  # commentaire\n")
     load_env_file(tmp_path / ".env")
@@ -492,7 +492,7 @@ def test_agent_page_shows_status_brief_and_log():
 
 
 def test_an_agent_with_questions_can_be_answered_from_its_page():
-    from deploy_hub.sources.claude_runner import WAITING
+    from jarvis.sources.claude_runner import WAITING
     claude.runs.clear()
     client.post("/actions/agent-retour/client-demo/R-03", data={"prompt": "Brief initial"})
     run = claude.runs[0]
@@ -521,7 +521,7 @@ def test_an_agent_with_questions_can_be_answered_from_its_page():
 
 
 def test_each_agent_draws_a_head_and_keeps_it():
-    from deploy_hub.main import pick
+    from jarvis.main import pick
     heads = ["a", "b"]
     drawn = [pick(heads, agent_id) for agent_id in range(1, 40)]
     assert set(drawn) == {"a", "b"} and drawn == [pick(heads, agent_id) for agent_id in range(1, 40)]  # au hasard, mais sans retirage
@@ -541,7 +541,7 @@ def test_kanban_views(path):
 
 def test_kanban_columns_follow_notion_order():
     from types import SimpleNamespace as S
-    from deploy_hub.models import RETOUR_STATUSES, kanban_columns, status_group
+    from jarvis.models import RETOUR_STATUSES, kanban_columns, status_group
     def r(status):
         return S(status=status, group=status_group(status, RETOUR_STATUSES))
     cols = kanban_columns([(None, r("Validé")), (None, r("INTE - En cours")), (None, r("À faire")), (None, r("À faire"))], RETOUR_STATUSES)
@@ -571,7 +571,7 @@ def test_charts_are_readable_and_lead_to_the_tickets_they_count():
 
 
 def test_agent_tokens_are_read_from_the_result_event_and_shown(tmp_path):
-    from deploy_hub.sources.claude_runner import AgentRun, read_tokens, tokens_text, usage
+    from jarvis.sources.claude_runner import AgentRun, read_tokens, tokens_text, usage
 
     run = AgentRun(1, "client-demo", "Client Démo", "retour R-01", "fix-r-01", "brief", datetime(2026, 11, 17, 9), "terminé",
                    ended_at=datetime(2026, 11, 17, 9, 10), category="Adhérents")
@@ -589,8 +589,8 @@ def test_agent_tokens_are_read_from_the_result_event_and_shown(tmp_path):
 
 def test_agents_page_shows_tokens_chart(monkeypatch):
     """Page Agents : bilan des tokens (un seul anneau), schéma des agents par état, onglet DAG ; ni coût en argent ni exemples."""
-    import deploy_hub.main as main
-    from deploy_hub.sources.claude_runner import AgentRun, read_tokens
+    import jarvis.main as main
+    from jarvis.sources.claude_runner import AgentRun, read_tokens
 
     def agent(n, status, tokens, pr=""):
         run = AgentRun(n, "client-demo", "Client Démo", f"retour R-0{n}", f"fix-r-0{n}", "brief", datetime(2026, 11, 17, 9), status,
@@ -613,7 +613,7 @@ def test_agents_page_shows_tokens_chart(monkeypatch):
 def test_context_is_read_from_the_journal_even_while_the_agent_runs():
     import json
 
-    from deploy_hub.sources.claude_runner import AgentRun, read_context
+    from jarvis.sources.claude_runner import AgentRun, read_context
 
     def turn(tokens, parent=None):
         return json.dumps({"type": "assistant", "parent_tool_use_id": parent, "message": {"content": [], "usage": {
@@ -630,7 +630,7 @@ def test_context_is_read_from_the_journal_even_while_the_agent_runs():
 
 
 def test_footer_shows_version_from_pyproject():
-    from deploy_hub.sources import running_code
+    from jarvis.sources import running_code
     assert f"v{running_code.version()}</a></footer>" in client.get("/").text
 
 
@@ -662,7 +662,7 @@ def test_the_agent_form_says_before_the_click_why_no_agent_would_start(monkeypat
 
 def test_the_agent_form_points_to_the_agent_already_on_this_retour():
     from html import unescape
-    from deploy_hub.sources.claude_runner import WAITING
+    from jarvis.sources.claude_runner import WAITING
     claude.runs.clear()
     assert "Un agent existe déjà" not in client.get("/deploiements/client-demo/recette/R-03/brief").text
     client.post("/actions/agent-retour/client-demo/R-03", data={"prompt": "Brief"})
@@ -676,7 +676,7 @@ def test_the_agent_form_points_to_the_agent_already_on_this_retour():
 
 
 def test_the_agent_summary_is_formatted_and_its_html_is_never_interpreted():
-    from deploy_hub.sources.claude_runner import WAITING
+    from jarvis.sources.claude_runner import WAITING
     claude.runs.clear()
     client.post("/actions/agent-retour/client-demo/R-03", data={"prompt": "Brief"})
     run = claude.runs[0]
@@ -693,7 +693,7 @@ def test_the_agent_summary_is_formatted_and_its_html_is_never_interpreted():
 def test_structured_questions_offer_their_options_with_the_recommendation_checked():
     import json
     from html import unescape
-    from deploy_hub.sources.claude_runner import WAITING
+    from jarvis.sources.claude_runner import WAITING
     claude.runs.clear()
     client.post("/actions/agent-retour/client-demo/R-03", data={"prompt": "Brief"})
     run = claude.runs[0]
@@ -713,7 +713,7 @@ def test_structured_questions_offer_their_options_with_the_recommendation_checke
 
 def test_retour_statuses_put_the_ball_where_it_is():
     """« À faire » = ce que l'Inté doit faire ; un statut inconnu (« Autre ») va dans « À classer », plus dans « À faire »."""
-    from deploy_hub.models import DONE, IN_PROGRESS, OTHER, TODO, RetourRecette, group_counts
+    from jarvis.models import DONE, IN_PROGRESS, OTHER, TODO, RetourRecette, group_counts
     group = lambda s: RetourRecette(id="X", status=s).group
     assert [group(s) for s in ("À faire", "INTE - En cours", "INTE - Fait > à faire en prod")] == [TODO] * 3
     assert [group(s) for s in ("INTE - En attente donnée client", "OPS - Validation à faire en SNAP", "Non vérifié par le client")] == [IN_PROGRESS] * 3
@@ -773,7 +773,7 @@ def test_dragging_an_agent_is_animated_and_calm_when_motion_is_reduced():
     assert "const flip = " in page and "is-dragging-agent" in page and "is-swallowing" in page  # voisins, zone éveillée, archive
     assert "takeOff" in page and "im-jets" in page and "bot-puff" in page  # il s'envole, réacteurs allumés, fumée
     assert 'matchMedia("(prefers-reduced-motion: reduce)")' in page
-    css = (__import__("pathlib").Path(__file__).parents[1] / "src" / "deploy_hub" / "static" / "style.css").read_text()
+    css = (__import__("pathlib").Path(__file__).parents[1] / "src" / "jarvis" / "static" / "style.css").read_text()
     assert "@keyframes archive-ready" in css and "@keyframes archive-swallow" in css
 
 
@@ -787,7 +787,7 @@ def test_the_whole_agent_card_opens_the_agent():
     assert f'class="ticket-run" data-ticket-card' in client.get("/deploiements/client-demo/ticket/retour/R-03").text
     claude.archive(run.id)
     assert f'<a href="/agents/{run.id}" data-row-link>' in client.get("/agents/archives").text
-    css = (__import__("pathlib").Path(__file__).parents[1] / "src" / "deploy_hub" / "static" / "style.css").read_text()
+    css = (__import__("pathlib").Path(__file__).parents[1] / "src" / "jarvis" / "static" / "style.css").read_text()
     assert ".flow-tip::before" in css  # la bulle du schéma reste ouverte quand la souris la rejoint
 
 
@@ -888,7 +888,7 @@ def test_sober_agents_page_is_counters_and_a_table_without_suits():
 def test_sober_agents_page_lists_waiting_agents_first_with_a_link_to_the_reply_form():
     """En sobre, les agents qui attendent une réponse sont listés en tête de page Agents : la question posée et un lien
     qui arrive sur le formulaire de réponse. Sans agent en attente, le bloc n'existe pas."""
-    from deploy_hub.sources.claude_runner import WAITING
+    from jarvis.sources.claude_runner import WAITING
     claude.runs.clear()
     client.post("/actions/agent-retour/client-demo/R-03", data={"prompt": "Brief"})
     run = claude.runs[0]
