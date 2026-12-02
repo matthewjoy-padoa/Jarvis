@@ -13,6 +13,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 ## [0.8.13] · 2026-12-02
 
+- Page « Actions » (tous les clients, et l'onglet d'un client) plus lisible : le tableau commence par les actions en retard, la plus ancienne en premier, puis suit les échéances ; les actions sans date viennent ensuite, les terminées en dernier. Sous la date, l'écart est écrit en clair (« 12 j de retard », « demain », « dans 3 j ») et une action en retard porte un trait rouge à gauche. Les colonnes Équipe, Injection et Responsable ne s'affichent que si au moins une action les renseigne. La colonne « Deadline » s'appelle « Échéance ».
 - État des lieux et bilan final : le rapport montre maintenant une évolution, plus seulement l'état du jour. Jarvis garde les chiffres de chaque client à chaque synchro qui réécrit sa fiche, une ligne par jour (`data/notion/<client>/chiffres.json` : retours et injections par statut, actions ouvertes, points de vigilance ; des nombres seulement, aucun texte de retour). L'état des lieux en tire « Ce qui a bougé » depuis une semaine (retours ouverts, KO, traités, injections terminées, vigilance, avec l'avant et l'après) ; le bilan, le jour où les retours ouverts ont été les plus nombreux. Les deux affichent la courbe des retours ouverts et des KO, jour après jour, et le tableau de ses chiffres. L'historique part de la première synchro après la mise à jour : avant, la page dit simplement qu'il n'y a pas encore d'évolution à montrer.
 
 ## [0.8.12] · 2026-12-02
