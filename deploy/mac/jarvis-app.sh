@@ -2,13 +2,13 @@
 # Fabrique Jarvis.app sur un Mac : Jarvis dans sa propre fenêtre (deploy/mac/Jarvis.swift), avec son tunnel SSH vers la VM.
 #   sh deploy/mac/jarvis-app.sh <hôte ssh> [port...]
 # <hôte ssh> : le nom de la VM dans ~/.ssh/config (celui de VS Code Remote-SSH), connexion sans mot de passe.
-# Ports : 8765 (Jarvis), 8888 (Airflow), 4004 (Flow Digger) par défaut ; le premier est celui de Jarvis.
+# Ports : 8765 (Jarvis), 8888 (Airflow), 4004 (Flow Digger), 5173 (InteCG) par défaut ; le premier est celui de Jarvis.
 # L'app va dans ~/Applications (ou JARVIS_APP=<chemin>.app) ; la relancer remplace l'app existante.
 set -eu
 host=${1:-}
 [ -n "$host" ] || { echo "usage : sh $0 <hôte ssh> [port...]" >&2; exit 2; }
 shift
-ports=${*:-8765 8888 4004}
+ports=${*:-8765 8888 4004 5173}
 case "$host" in *[!A-Za-z0-9._@-]*) echo "hôte ssh invalide : $host" >&2; exit 2 ;; esac
 for port in $ports; do
     case "$port" in '' | *[!0-9]*) echo "port invalide : $port" >&2; exit 2 ;; esac

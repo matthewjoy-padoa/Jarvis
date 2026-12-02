@@ -39,9 +39,9 @@ d=$(mktemp -d) && ssh $vm "tar -C $dossier -c deploy/mac src/deploy_hub/static/j
 - Rien à cloner sur ton poste : la commande prend sur la VM les fichiers qui fabriquent l'app (`deploy/mac/`). `<dossier de Jarvis sur la VM>` : son chemin complet (par exemple `/home/padoa/Jarvis`). Depuis un clone sur ton poste : `sh deploy/mac/jarvis-app.sh <vm>`.
 - `<vm>` : le nom de la VM dans `~/.ssh/config`, celui de VS Code Remote-SSH. La connexion doit marcher sans mot de passe (clé SSH, trousseau).
 - Il faut `swiftc` (outils d'Apple : `xcode-select --install`). L'app arrive dans `~/Applications/Jarvis.app` : glisse-la dans le Dock.
-- Ports 8765 (Jarvis), 8888 (Airflow) et 4004 (Flow Digger) ; d'autres en arguments après `<vm>`.
+- Ports 8765 (Jarvis), 8888 (Airflow), 4004 (Flow Digger) et 5173 (InteCG) ; d'autres en arguments après `<vm>`.
 - Le tunnel se reconnecte seul après une coupure ou la veille ; tant que Jarvis ne répond pas, la fenêtre attend, puis reprend la page. Un port déjà transféré par VS Code lui est laissé, puis repris dès qu'il se libère.
-- Mêmes fonctions que dans le navigateur : liens externes (Notion, Drive, Airflow) dans ton navigateur par défaut, Flow Digger dans une fenêtre à part, dépôt de fichiers, Shell VM, notifications du Mac (à activer dans **Réglages**, comme dans le navigateur).
+- Mêmes fonctions que dans le navigateur : liens externes (Notion, Drive, Airflow) dans ton navigateur par défaut, Flow Digger et InteCG dans une fenêtre à part, dépôt de fichiers, Shell VM, notifications du Mac (à activer dans **Réglages**, comme dans le navigateur).
 - Fermer la fenêtre la cache : les notifications continuent, un clic sur l'icône la rouvre. **Quitter** (`Cmd+Q`) arrête le tunnel et les notifications.
 - Journal du tunnel : `~/Library/Logs/jarvis-tunnel.log`. Après une mise à jour de Jarvis qui touche `deploy/mac/`, refais la commande.
 
@@ -50,12 +50,14 @@ d=$(mktemp -d) && ssh $vm "tar -C $dossier -c deploy/mac src/deploy_hub/static/j
 "remote.SSH.defaultForwardedPorts": [
     {"name": "Jarvis", "localPort": 8765, "remotePort": 8765},
     {"name": "Airflow", "localPort": 8888, "remotePort": 8888},
-    {"name": "Flow Digger", "localPort": 4004, "remotePort": 4004}
+    {"name": "Flow Digger", "localPort": 4004, "remotePort": 4004},
+    {"name": "InteCG", "localPort": 5173, "remotePort": 5173}
 ],
 "remote.portsAttributes": {
     "8765": {"label": "Jarvis", "requireLocalPort": true},
     "8888": {"label": "Airflow", "requireLocalPort": true},
-    "4004": {"label": "Flow Digger", "requireLocalPort": true}
+    "4004": {"label": "Flow Digger", "requireLocalPort": true},
+    "5173": {"label": "InteCG", "requireLocalPort": true}
 }
 ```
 - Remote-SSH ouvre ces ports à chaque connexion à la VM, quel que soit le dossier ouvert : plus rien à refaire dans l'onglet **Ports**. Retire de cet onglet les transferts faits à la main.

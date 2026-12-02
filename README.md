@@ -33,7 +33,7 @@ Pour que les agents travaillent sans ton poste, Jarvis tourne sur ta VM et tu l'
    Rien à cloner sur le Mac : les fichiers qui fabriquent l'app sont pris sur la VM. Il te faut `swiftc` (`xcode-select --install`).
 3. **Ouvre Jarvis** : l'app est dans `~/Applications`. Glisse-la dans le Dock, puis clique dessus.
 
-Tu n'as plus de transfert de port à faire dans VS Code : retire ceux de 8765, 8888 et 4004 de son onglet **Ports**. Tu préfères le navigateur ? Les autres façons d'ouvrir Jarvis sont dans [docs/vm.md](docs/vm.md#ouvrir-jarvis-depuis-ton-poste).
+Tu n'as plus de transfert de port à faire dans VS Code : retire ceux de 8765, 8888, 4004 et 5173 de son onglet **Ports**. Tu préfères le navigateur ? Les autres façons d'ouvrir Jarvis sont dans [docs/vm.md](docs/vm.md#ouvrir-jarvis-depuis-ton-poste).
 
 ## Ce qu'on y trouve
 
