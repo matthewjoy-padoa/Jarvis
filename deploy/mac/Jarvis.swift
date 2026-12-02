@@ -152,6 +152,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
         pipe.fileHandleForReading.readabilityHandler = { reader in
             let data = reader.availableData
             guard !data.isEmpty else { reader.readabilityHandler = nil; return }
+            handle?.seekToEndOfFile()  // le journal peut avoir été vidé entre-temps
             handle?.write(data)
             rest += String(decoding: data, as: UTF8.self)
             var lines = rest.components(separatedBy: "\n")

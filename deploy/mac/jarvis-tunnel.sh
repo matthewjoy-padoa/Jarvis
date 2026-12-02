@@ -50,7 +50,8 @@ echo "✗ Jarvis ne répond pas : regarde sa sortie sur la VM (tmux attach -t ja
 REMOTE
     return 0
 }
-start_jarvis "$1"
+jarvis_port=$1
+start_jarvis "$jarvis_port"
 
 free() { ! lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }  # sans s'y connecter
 
@@ -69,8 +70,12 @@ while :; do
     ssh -N -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
         -o ExitOnForwardFailure=yes $forwards "$host" &
     child=$!
+    silent=0
     while kill -0 "$child" 2>/dev/null; do  # un port laissé à un autre se libère : on reconnecte pour le prendre
         sleep 5
+        # Jarvis ne répond plus depuis 15 s (arrêté, planté) : on le relance, sans toucher à un Jarvis en train de redémarrer.
+        if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$jarvis_port/"; then silent=0; else silent=$((silent + 1)); fi
+        [ $silent -ge 3 ] && { silent=0; start_jarvis "$jarvis_port"; }
         for port in $taken; do
             free "$port" && { kill "$child" 2>/dev/null; break; }
         done
