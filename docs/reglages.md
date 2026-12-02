@@ -18,7 +18,7 @@ Tous facultatifs. La page **Réglages** (accessible seulement en local, par exem
 | `ORCHESTRATOR_DIR` | Clone local de l'orchestrator : DAGs proposés, agents Claude, PR (vide au premier lancement : cherché sous le dossier personnel, puis noté dans `.env`) |
 | `CLAUDE_BIN`, `JARVIS_AGENT_*` | Agents Claude |
 | `FLOW_DIGGER_DIR`, `FLOW_DIGGER_PORT`, `FLOW_DIGGER_URL` | Bouton Flow Digger (dossier, vide au premier lancement : cherché sur la machine, puis noté dans `.env` ; port 4004 ; adresse si le transfert de port en change) |
-| `INTECG_DIR`, `INTECG_URL` | InteCG, le jeu de cartes de l'équipe : dossier de son dépôt (vide au premier lancement : cherché sur la machine, puis noté dans `.env`) et son adresse (vide : `http://localhost:5173` si le dépôt est sur la machine, sinon pas de lien). Voir [InteCG](guide.md#intecg) |
+| `INTECG_DIR`, `INTECG_URL` | InteCG, le jeu de cartes de l'équipe : dossier de son dépôt (vide au premier lancement : cherché sur la machine, puis noté dans `.env`) s'il est sur la machine de Jarvis, facultatif, et adresse du jeu vue depuis ton navigateur (vide : `http://localhost:5173`, le jeu sur ton poste ; `aucun` : ni lien ni booster). Voir [InteCG](guide.md#intecg) |
 | `PADOA_ENV_URL` | Bouton Environnements du dock (snap, snap-recette, integration) : modèle d'adresse avec `[stack]` et `[client]`, vide : `https://[stack]-[client].aodap-staging.fr/support` ; `[client]` = nom du client dans Jarvis (son slug) |
 | `JARVIS_PLAQUETTES_PROD` | Plaquettes de prévention : vide, la fiche d'un client ne propose pas la prod pour les injecter ; `oui`, elle la propose et demande de retaper le nom du client |
 

@@ -1,37 +1,45 @@
-"""InteCG, le jeu de cartes à collectionner de l'équipe (dépôt intecg, à part) : un DAG ou un agent lancé dans Jarvis
-rapporte un booster bonus au joueur de cette machine.
+"""InteCG, le jeu de cartes à collectionner de l'équipe (dépôt intecg, à part) : un DAG ou un agent lancé dans Jarvis a
+une chance de rapporter un booster bonus.
 
-Jarvis ne fait que prévenir le serveur du jeu (POST <adresse>/api/credits/jarvis, {cle, motif}) : c'est InteCG qui
-décide (tirage au sort à chaque lancement), qui ne compte une clé qu'une fois et qui plafonne les boosters du jour. L'appel part en tâche de fond et
-n'échoue jamais : un jeu arrêté ne doit ni ralentir ni empêcher un lancement.
+Jarvis n'écrit jamais dans le jeu et n'a besoin ni de son dépôt ni d'un droit dessus. Il tire au sort au lancement
+(roll, le même calcul que le jeu), annonce le gain tout de suite et garde la clé du lancement gagnant (Boosters). Le
+lien InteCG ouvre ensuite le jeu avec ces clés dans l'adresse (« ?jarvis=cle1,cle2 ») : c'est le jeu du joueur, là où
+il tourne (son Mac, le plus souvent), qui refait le tirage, écarte une clé déjà comptée, applique le maximum du jour et
+crédite. Jarvis ne sait donc pas ce que le jeu a retenu : il renvoie ses clés pendant KEPT_DAYS jours, sans risque.
 
-Le lien InteCG du pied de page démarre le jeu s'il ne tourne pas (start) : dépôt mis à jour en avance rapide, paquets
-npm installés s'ils manquent ou ont changé, puis « npm run dev », détaché, comme le fait Flow Digger. Jeu déjà lancé :
-Jarvis y emmène sans toucher à son dépôt (le jeu commite et pousse sa base lui-même, et se met à jour au passage).
+Le lien InteCG du pied de page démarre aussi le jeu quand son dépôt est sur la machine de Jarvis (start) : dépôt mis à
+jour en avance rapide, paquets npm installés s'ils manquent ou ont changé, puis « npm run dev », détaché, comme le fait
+Flow Digger. Jeu déjà lancé : Jarvis y emmène sans toucher à son dépôt. Sans dépôt sur la machine, le lien ouvre
+l'adresse du jeu telle quelle : au joueur de l'avoir démarré sur son poste.
 
-Sans dépôt du jeu sur la machine ni INTECG_URL (Réglages), il n'y a ni lien ni booster.
+INTECG_URL=aucun (Réglages) : ni lien ni booster.
 """
 
-import logging
+import hashlib
+import json
 import os
+import secrets
 import socket
 import subprocess
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import httpx
-
 from deploy_hub.config import child_environment, data_dir
+from deploy_hub.safe_write import write_json
 from deploy_hub.sources import flow_digger
 from deploy_hub.sources.flow_digger import Launch
 
-TIMEOUT_S = 60  # le jeu commite et pousse sa base (git) avant de répondre
-DEFAULT_URL = "http://localhost:5173"  # port par défaut de « npm run dev » (Vite)
+DEFAULT_URL = "http://localhost:5173"  # port par défaut de « npm run dev » (Vite), vu depuis le navigateur du joueur
+OFF = "aucun"  # INTECG_URL=aucun : pas de lien avec InteCG
 INSTALL_TIMEOUT = 300  # s, « npm install »
-log = logging.getLogger("uvicorn.error")
+# Règles du jeu (intecg : src/game/config.ts, JARVIS_DROP_CHANCE et JARVIS_DAILY_MAX), à garder accordées : c'est le
+# jeu qui tranche, un écart ferait seulement annoncer ici un booster qu'il refuse.
+CHANCE = 0.05
+DAILY_MAX = 2
+KEPT_DAYS = 7  # une clé gagnante est renvoyée au jeu pendant une semaine (maximum du jour dépassé, jeu fermé…)
 _starting = threading.Lock()  # deux clics rapprochés : le second attend le premier au lieu de lancer un second serveur
 
 
@@ -43,12 +51,12 @@ def folder() -> Path | None:
 
 
 def url() -> str:
-    """Adresse du jeu, vue depuis la machine de Jarvis comme depuis le navigateur : INTECG_URL, sinon celle de
-    « npm run dev » si le dépôt du jeu est sur la machine. Vide : pas de lien avec InteCG."""
+    """Adresse du jeu vue depuis le navigateur du joueur : INTECG_URL, sinon celle de « npm run dev » sur son poste.
+    Vide (INTECG_URL=aucun, ou adresse qui n'est pas http) : pas de lien avec InteCG."""
     value = os.getenv("INTECG_URL", "").strip().rstrip("/")
-    if value:
-        return value if value.startswith(("http://", "https://")) else ""
-    return DEFAULT_URL if folder() else ""
+    if not value:
+        return DEFAULT_URL
+    return value if value.startswith(("http://", "https://")) else ""
 
 
 def _address() -> tuple[str, int]:
@@ -118,44 +126,70 @@ def _start(wait: float, force: bool) -> Launch:
     return Launch(error=f"InteCG ne répond pas sur le port {_address()[1]} après {wait:.0f} s : son journal est dans {journal}.")
 
 
-def credit(key: str, label: str, post=httpx.post) -> dict | None:
-    """Demande un booster pour l'événement `key` (« dag:12:20261127103000 ») de libellé `label` (« DAG lancé »).
-    Renvoie la réponse du jeu ({credited, message, bonusBoosters}), None si le lien est coupé ou le jeu injoignable."""
-    base = url()
-    if not base:
-        return None
-    try:
-        response = post(f"{base}/api/credits/jarvis", json={"cle": key, "motif": label}, timeout=TIMEOUT_S)
-        answer = response.json()
-        if response.status_code != 200 or not isinstance(answer, dict):
-            raise ValueError((isinstance(answer, dict) and answer.get("error")) or f"réponse {response.status_code} inattendue")
-    except Exception as e:  # noqa: BLE001 : jeu arrêté, route absente, réponse illisible… jamais bloquant
-        log.info(f"InteCG : pas de booster pour « {label} » ({e})")
-        return None
-    log.info(f"InteCG : {label} · {answer.get('message', '')}")
-    return answer
+def roll(key: str) -> float:
+    """Tirage d'un lancement, de 0 (inclus) à 1 (exclu), toujours le même pour une clé : celui du jeu (intecg,
+    server/dbPlugin.ts, jarvisRoll), qui le refait avant de créditer."""
+    return int.from_bytes(hashlib.sha256(key.encode()).digest()[:4], "big") / 2**32
 
 
 class Boosters:
-    """Prévient InteCG en tâche de fond et annonce le booster gagné dans les notifications de Jarvis."""
+    """Boosters gagnés ici, gardés dans data/intecg-boosters.json ([{key, won, sent}]) jusqu'à ce que le jeu les
+    encaisse par le lien InteCG."""
 
-    def __init__(self, notifications=None, credit=credit):
-        self.notifications, self.credit = notifications, credit
+    def __init__(self, notifications=None, path: Path | None = None, chance: float = CHANCE):
+        self.notifications, self._path, self.chance = notifications, path, chance
+        self._lock = threading.Lock()
 
-    def earned(self, kind: str, number: int, started: datetime, label: str, client: str = "") -> threading.Thread | None:
+    @property
+    def path(self) -> Path:
+        return self._path or data_dir() / "intecg-boosters.json"
+
+    def _kept(self, now: datetime) -> list[dict]:
+        """Clés encore renvoyées au jeu : gagnées depuis moins de KEPT_DAYS jours. Fichier illisible : aucune."""
+        try:
+            items = json.loads(self.path.read_text(encoding="utf-8")) if self.path.is_file() else []
+            return [i for i in items if datetime.fromisoformat(i["won"]) > now - timedelta(days=KEPT_DAYS)]
+        except (OSError, ValueError, KeyError, TypeError):
+            return []
+
+    def earned(self, kind: str, number: int, started: datetime, label: str, client: str = "") -> bool:
         """Un lancement vient d'avoir lieu : kind (dag ou agent, aussi l'icône de la notification), son numéro dans
-        Jarvis et son heure, qui font la clé de l'événement (« dag:12:20261127103000 », unique même si la numérotation
-        de Jarvis repart de 1). Renvoie la tâche lancée."""
+        Jarvis et son heure, qui font la clé avec un aléa (« dag:12:20261127103000:a3f9c2e1 » : unique d'un Jarvis à
+        l'autre, impossible à deviner). Vrai si le tirage est gagnant et le maximum du jour pas atteint : le booster
+        est alors gardé et annoncé. N'échoue jamais : un souci ici ne doit pas gêner un lancement."""
         if not url():
-            return None
-        key = f"{kind}:{number}:{started:%Y%m%d%H%M%S}"
-        thread = threading.Thread(target=self._work, args=(key, label, kind, client), name=f"intecg-{key}", daemon=True)
-        thread.start()
-        return thread
+            return False
+        key = f"{kind}:{number}:{started:%Y%m%d%H%M%S}:{secrets.token_hex(4)}"
+        if roll(key) >= self.chance:
+            return False
+        now = datetime.now()
+        try:
+            with self._lock:
+                kept = self._kept(now)
+                if sum(datetime.fromisoformat(i["won"]).date() == now.date() for i in kept) >= DAILY_MAX:
+                    return False
+                write_json(self.path, [*kept, {"key": key, "won": now.isoformat(timespec="seconds"), "sent": False}])
+            if self.notifications:
+                self.notifications.add(f"intecg:{key}", kind, "info", f"InteCG · booster gagné ({label})",
+                                       "À récupérer en ouvrant InteCG par son lien, en bas de page.", "", client)
+        except Exception:  # noqa: BLE001 : disque plein, fichier illisible… le lancement, lui, a eu lieu
+            return False
+        return True
 
-    def _work(self, key: str, label: str, kind: str, client: str) -> None:
-        answer = self.credit(key, label)
-        if answer and answer.get("credited") and self.notifications:
-            left = answer.get("bonusBoosters")
-            self.notifications.add(f"intecg:{key}", kind, "info", f"InteCG · booster gagné ({label})",
-                                   f"{left} booster(s) bonus à ouvrir dans le jeu." if left else "", url(), client)
+    def waiting(self) -> int:
+        """Boosters gagnés que le lien InteCG n'a pas encore portés au jeu."""
+        return sum(not i.get("sent") for i in self._kept(datetime.now()))
+
+    def claim_url(self) -> str:
+        """Adresse du jeu avec les clés à encaisser, toutes marquées « portées » : le jeu ignore celles qu'il a déjà
+        comptées, et celles que le maximum du jour écarte repartiront au prochain clic."""
+        base = url()
+        with self._lock:
+            kept = self._kept(datetime.now())
+            if not base or not kept:
+                return base
+            try:
+                write_json(self.path, [{**i, "sent": True} for i in kept])
+            except OSError:
+                pass
+        return f"{base}/?jarvis={','.join(i['key'] for i in kept)}"

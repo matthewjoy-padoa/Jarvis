@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.8.11] · 2026-12-02
+
+- InteCG : les boosters marchent pour tout le monde, sans réglage, sans dépôt du jeu sur la machine de Jarvis et sans droit d'écriture sur le jeu. Jarvis tire au sort lui-même au lancement d'un DAG ou d'un agent (5 %, 2 par jour au plus) et montre le sachet tout de suite ; il garde le booster gagné, et le lien « InteCG ↗ » du pied de page (ou le bouton « Récupérer dans InteCG » du sachet) ouvre le jeu sur ton poste, qui l'encaisse. Le lien dit combien de boosters attendent ; un booster reste récupérable une semaine. Jarvis n'appelle plus le serveur du jeu et n'écrit rien chez lui. `INTECG_URL` vide vaut maintenant `http://localhost:5173` même sans dépôt du jeu ; `INTECG_URL=aucun` coupe le lien et les boosters. Demande la version du jeu qui lit le lien (intecg, « boosters Jarvis par lien »).
+
 ## [0.8.10] · 2026-12-02
 
 - « Ajouter un client » allégé : seuls le nom, le logiciel, la fiche « Clients en déploiement », le dashboard intégration et les clés orchestrator restent visibles. L'identifiant, le statut, les autres dashboards, les valeurs « Client » de la recette, les stacks et les liens Drive passent dans « Autres réglages », replié à l'ajout (ouvert en modification, ou si l'enregistrement échoue). Client choisi dans la liste : son logiciel est rempli d'après le catalogue des DAGs (logiciel de ses clés orchestrator, sans la version : « medtra_4 » → Medtra) ; ce logiciel, sa fiche et son dashboard intégration trouvés dans Notion sont repliés aussi. Ce qui n'est pas trouvé reste visible, à compléter. La pastille « obligatoire » reste à côté de son libellé, et le formulaire ne déborde plus dans une fenêtre étroite.

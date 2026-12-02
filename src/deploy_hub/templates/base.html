@@ -48,7 +48,7 @@
   <script src="/static/limit.js?v=2" defer></script>
   <script src="/static/notify.js?v=5" defer></script>
   {% set intecg = intecg_url() %}{# une seule lecture par page : script du booster ici, lien en pied de page #}
-  {% if intecg %}<script src="/static/booster.js?v=2" defer></script>{% endif %}
+  {% if intecg %}<script src="/static/booster.js?v=3" defer></script>{% endif %}
   <script src="/static/drawer.js?v=7" defer></script>
   <script src="/static/palette.js?v=7" defer></script>
   <script src="/static/console.js?v=4" defer></script>
@@ -318,7 +318,7 @@
       </form>
     </div>
   </section>
-  <footer class="footer muted">{% if plain %}Jarvis · outil de l'équipe Integration{% else %}Jarvis · <em>Just A Rather Very Intelligent System</em>, au service de l'équipe Integration{% endif %} · <a href="/sources">État des systèmes</a>{% if intecg %}{# InteCG (jeu de cartes de l'équipe, dépôt intecg) : mis à jour et démarré au besoin, ouvert dans sa propre fenêtre. #} · <form method="post" action="/outils/intecg" target="intecg" class="footer-tool" data-own-window><button type="submit" title="Ouvrir InteCG, le jeu de cartes de l'équipe, dans une autre fenêtre (le met à jour et le démarre s'il ne tourne pas)">InteCG ↗</button></form>{% endif %}
+  <footer class="footer muted">{% if plain %}Jarvis · outil de l'équipe Integration{% else %}Jarvis · <em>Just A Rather Very Intelligent System</em>, au service de l'équipe Integration{% endif %} · <a href="/sources">État des systèmes</a>{% if intecg %}{# InteCG (jeu de cartes de l'équipe, dépôt intecg) : ouvert dans sa propre fenêtre, avec les boosters gagnés ici à encaisser. #}{% set waiting = intecg_waiting() %} · <form method="post" action="/outils/intecg" target="intecg" class="footer-tool" data-own-window><button type="submit" title="Ouvrir InteCG, le jeu de cartes de l'équipe, dans une autre fenêtre{% if waiting %} : il y encaisse {{ waiting }} booster{{ 's' if waiting > 1 }} gagné{{ 's' if waiting > 1 }} ici{% endif %}">InteCG ↗{% if waiting %} · {{ waiting }} booster{{ 's' if waiting > 1 }} à récupérer{% endif %}</button></form>{% endif %}
     · <form method="post" action="/affichage" class="footer-style"><input type="hidden" name="vers" value="{{ request.url.path }}{{ '?' ~ request.url.query if request.url.query }}">
       <button type="submit" name="affichage" value="{{ 'jarvis' if plain else 'sobre' }}" class="link-button" title="Changer de vue, pour ce navigateur ; aussi dans Réglages, avec les animations">Vue {{ (style_names.jarvis if plain else style_names.sobre) | lower }}</button></form>{% if jarvis_version %} · <a href="https://github.com/matthewjoy-padoa/Jarvis/blob/main/CHANGELOG.md" title="Historique des versions{% if jarvis_commit %} · commit {{ jarvis_commit }}{% endif %}">v{{ jarvis_version }}</a>{% endif %}</footer>
   {# Raccourcis du client en cours : dock de boutons ronds au bord droit, nom du lien en bulle au survol.

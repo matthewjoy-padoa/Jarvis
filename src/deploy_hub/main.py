@@ -75,7 +75,8 @@ dag_source = DagSource(settings.orchestrator_dir, dag_catalogue.LOCAL)
 dag_chains = ChainRunner(data_dir() / "airflow" / "chaines.json",
                          lambda dag_id, padoa_env, slug, card: _launch_watched(dag_id, padoa_env, fiches.get_deployment(slug), card), notifications)
 dag_watch.on_end = dag_chains.watch_ended
-# InteCG (jeu de cartes de l'équipe, dépôt à part) : un DAG ou un agent lancé ici rapporte un booster dans le jeu.
+# InteCG (jeu de cartes de l'équipe, dépôt à part) : un DAG ou un agent lancé ici a une chance de rapporter un booster,
+# gardé ici jusqu'à ce que le lien InteCG le porte au jeu.
 boosters = intecg.Boosters(notifications)
 claude.on_launch = lambda run: boosters.earned("agent", run.id, run.started_at, "Agent lancé", run.client)
 web_push = WebPush(data_dir() / "push")  # notifications du Mac même onglet fermé (voir sources/web_push.py)
@@ -407,6 +408,7 @@ templates.env.globals["auto_sync_note"] = auto_sync_note
 templates.env.tests["drive"] = client_config.is_drive  # {% if l.url is drive %} : logo Google Drive dans le dock
 templates.env.tests["notion"] = client_config.is_notion  # {% if l.url is notion %} : logo Notion dans le dock
 templates.env.globals["intecg_url"] = intecg.url  # lien InteCG du pied de page et animation du booster gagné (base.html)
+templates.env.globals["intecg_waiting"] = boosters.waiting  # boosters gagnés ici, pas encore portés au jeu
 templates.env.globals["jarvis_version"] = _version_started  # pied de page ; historique dans CHANGELOG.md
 templates.env.globals["jarvis_commit"] = _code_started[:7]
 templates.env.globals["update_for"] = update_for  # bandeau « à relancer » ou « nouvelle version » (base.html)
@@ -1235,13 +1237,16 @@ def intecg_reloaded():
 
 @app.post("/outils/intecg")
 def open_intecg(request: Request, forcer: str = Form("")):
-    """Démarre InteCG (le jeu de cartes de l'équipe) sur la machine de Jarvis s'il ne tourne pas, dépôt mis à jour
-    d'abord, puis y emmène. forcer=1 (page d'échec) : lance la version déjà présente, sans mise à jour."""
+    """Ouvre InteCG (le jeu de cartes de l'équipe) avec les boosters gagnés ici, qu'il encaisse. Si son dépôt est sur la
+    machine de Jarvis, le démarre d'abord s'il ne tourne pas, dépôt mis à jour ; forcer=1 (page d'échec) : lance la
+    version déjà présente, sans mise à jour. Sans dépôt ici, le jeu tourne sur le poste du joueur : on y va tel quel."""
     if not _from_jarvis(request):
         raise HTTPException(403, "Lancement refusé : la demande ne vient pas de Jarvis.")
-    launch = intecg.start(force=forcer == "1")
+    if not intecg.url():
+        raise HTTPException(404, "InteCG est coupé (INTECG_URL=aucun dans Réglages).")
+    launch = intecg.start(force=forcer == "1") if intecg.folder() else intecg.Launch(url=intecg.url())
     if launch.url:
-        return RedirectResponse(launch.url, status_code=303)
+        return RedirectResponse(boosters.claim_url(), status_code=303)
     return _render(request, "outil.html", "", tool="InteCG", launch=launch, action="/outils/intecg")
 
 

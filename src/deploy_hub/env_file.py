@@ -66,10 +66,11 @@ FIELDS = (
     Field("JARVIS_TZ", "Fuseau horaire", "text", "Vide : Europe/Paris, quelle que soit l'heure du serveur (la VM est en UTC). "
           "Nom IANA, ex. Europe/Paris", live=False, section=FOLDERS),
     Field("INTECG_DIR", "Dossier d'InteCG (jeu de cartes)", "path",
-          "Dépôt intecg : le lien InteCG du pied de page le met à jour et le démarre, et un DAG ou un agent lancé ici y rapporte un booster. "
-          "Vide au premier lancement : cherché sur la machine, puis noté ici", section=FOLDERS),
-    Field("INTECG_URL", "Adresse d'InteCG", "url",
-          "Vide : http://localhost:5173 si le dépôt du jeu est sur cette machine, sinon pas de lien avec InteCG", section=FOLDERS),
+          "Dépôt intecg, s'il est sur cette machine : le lien InteCG du pied de page le met à jour et le démarre. Facultatif : "
+          "sans lui, le lien ouvre le jeu là où il tourne. Vide au premier lancement : cherché sur la machine, puis noté ici", section=FOLDERS),
+    Field("INTECG_URL", "Adresse d'InteCG", "text",
+          "Où ton navigateur trouve le jeu, qui encaisse les boosters gagnés ici. Vide : http://localhost:5173 (le jeu sur ton poste). "
+          "« aucun » : ni lien ni booster", section=FOLDERS),
     Field("PADOA_ENV_URL", "Adresse des environnements Padoa", "text",
           "Bouton Environnements du dock. Modèle avec [stack] et [client] ; vide : https://[stack]-[client].aodap-staging.fr/support",
           section=FOLDERS),

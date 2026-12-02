@@ -1,6 +1,6 @@
 // Booster gagné dans InteCG (jeu de cartes de l'équipe) : quand un DAG ou un agent lancé ici en rapporte un, sa
 // notification (clé « intecg:… », relevée par notify.js) fait tomber un sachet au milieu de l'écran, avec un bouton
-// qui ouvre le jeu. Se ferme seul, au clic à côté ou avec Échap. Sans mouvement si le Mac en demande moins (style.css).
+// qui ouvre le jeu, où le booster est encaissé (/outils/intecg y porte la clé du lancement). Se ferme seul, au clic à côté ou avec Échap. Sans mouvement si le Mac en demande moins (style.css).
 // Le sachet est celui du jeu, repris tel quel (intecg : src/components/BoosterPack.tsx) : film métallisé violet → orange,
 // contour encre, soudures crantées, formes pop, logo InteCG en autocollant. Le garder accordé au jeu s'il y change.
 (function () {
@@ -47,7 +47,7 @@
     box.innerHTML = '<div class="booster-won-card" role="status">' +
       '<div class="booster-pack-wrap"><span class="booster-burst" aria-hidden="true"></span>' + PACK + "</div>" +
       '<p class="booster-won-title"></p><p class="booster-won-detail muted"></p>' +
-      '<form method="post" action="/outils/intecg" target="intecg"><button type="submit">Ouvrir InteCG</button></form>' +
+      '<form method="post" action="/outils/intecg" target="intecg"><button type="submit">Récupérer dans InteCG</button></form>' +
       '<button type="button" class="booster-won-close secondary" aria-label="Fermer">✕</button></div>';
     box.querySelector(".booster-won-title").textContent = note.title || "InteCG · booster gagné";
     box.querySelector(".booster-won-detail").textContent = note.detail || "";
@@ -60,11 +60,11 @@
     if (won.length) show(won[won.length - 1]);
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
-  // Après un lancement (DAG, agent), on n'attend pas la minute du relevé : le booster arrive en quelques secondes.
+  // Après un lancement (DAG, agent), on n'attend pas la minute du relevé : le tirage est fait dès le lancement.
   document.addEventListener("htmx:afterRequest", (e) => {
     const sent = e.detail && e.detail.requestConfig;
     if (sent && sent.verb === "post" && /^\/(actions|agents)\//.test(sent.path)) {
-      [4000, 12000, 30000].forEach((ms) => setTimeout(() => document.dispatchEvent(new Event("jarvis:poll-notifs")), ms));
+      [1500, 6000, 20000].forEach((ms) => setTimeout(() => document.dispatchEvent(new Event("jarvis:poll-notifs")), ms));
     }
   });
   window.jarvisBoosterWon = show;  // aperçu à la main : jarvisBoosterWon({title: "…", detail: "…"})
