@@ -54,6 +54,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
     WKScriptMessageHandler, WKDownloadDelegate, UNUserNotificationCenterDelegate {
     var window: NSWindow!
     var webView: WKWebView!
+    var titles: [ObjectIdentifier: NSKeyValueObservation] = [:]
     var children: [NSWindow] = []  // fenêtres à part ouvertes par la page (Flow Digger, Cmd+clic)
     var tunnel: Process?
     var probe: Timer?
@@ -143,6 +144,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
                             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         made.title = "Jarvis"
         made.contentView = content
+        titles[ObjectIdentifier(made)] = content.observe(\.title) { [weak made] view, _ in  // le titre de la page (Flow Digger, InteCG, fiche…)
+            made?.title = (view.title ?? "").isEmpty ? "Jarvis" : view.title!
+        }
         made.center()
         made.delegate = self
         return made
@@ -150,7 +154,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
 
     func windowWillClose(_ notification: Notification) {
         guard let closed = notification.object as? NSWindow else { return }
+        guard closed !== window else { return }  // la fenêtre principale est seulement cachée
         children.removeAll { $0 === closed }
+        titles[ObjectIdentifier(closed)] = nil
     }
 
     func buildMenu() {
