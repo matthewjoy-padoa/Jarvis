@@ -13,7 +13,9 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 ## [0.9.4] · 2026-12-02
 
-- Réglages → Notifications du Mac : bouton « Désactiver sur ce navigateur » (« Désactiver dans Jarvis.app » dans l'app). Il retire l'abonnement Web Push de ce navigateur côté Jarvis et coupe aussi les notifications d'onglet ; le badge passe à « désactivées » et « Activer » les rétablit. Avant, un navigateur abonné continuait de recevoir les notifications sans moyen de l'arrêter depuis Jarvis, y compris après le passage à Jarvis.app. Le choix vaut pour ce navigateur.- Jarvis.app : Flow Digger et InteCG n'ouvrent plus une fenêtre vide « Jarvis » avant la leur ; ils s'ouvrent dans un onglet de la fenêtre de Jarvis, au nom de leur page, et un second clic sur le même outil remplace son onglet.
+- Icône d'application : Jarvis.app prend une icône au format macOS (carré arrondi bleu nuit avec une marge, l'anneau du logo qui luit), nette dans le Dock en taille simple et double, au lieu du logo rond de l'onglet posé tel quel. L'application installée depuis le navigateur reçoit aussi une icône plein cadre (`purpose: maskable`), que le système découpe à sa forme sans bord blanc. Le dessin du logo ne change pas. Pour la voir dans le Dock, refabriquer l'app avec `deploy/mac/jarvis-app.sh` ; les deux images se redessinent avec `deploy/mac/icone.py`.
+- Réglages → Notifications du Mac : bouton « Désactiver sur ce navigateur » (« Désactiver dans Jarvis.app » dans l'app). Il retire l'abonnement Web Push de ce navigateur côté Jarvis et coupe aussi les notifications d'onglet ; le badge passe à « désactivées » et « Activer » les rétablit. Avant, un navigateur abonné continuait de recevoir les notifications sans moyen de l'arrêter depuis Jarvis, y compris après le passage à Jarvis.app. Le choix vaut pour ce navigateur.
+- Jarvis.app : Flow Digger et InteCG n'ouvrent plus une fenêtre vide « Jarvis » avant la leur ; ils s'ouvrent dans un onglet de la fenêtre de Jarvis, au nom de leur page, et un second clic sur le même outil remplace son onglet.
 
 ## [0.9.3] · 2026-12-02
 

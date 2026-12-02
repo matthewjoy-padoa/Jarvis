@@ -19,7 +19,6 @@ for port in $ports; do
 done
 command -v swiftc >/dev/null || { echo "swiftc introuvable : installe les outils d'Apple avec « xcode-select --install »." >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/../.." && pwd)
 app=${JARVIS_APP:-$HOME/Applications/Jarvis.app}
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/pyproject.toml" | head -n 1)
 
@@ -36,10 +35,12 @@ mkdir -p "$work/Jarvis.app/Contents/MacOS" "$work/Jarvis.app/Contents/Resources"
 swiftc -O -swift-version 5 "$here/Jarvis.swift" -o "$work/Jarvis.app/Contents/MacOS/Jarvis"
 cp "$here/jarvis-tunnel.sh" "$work/Jarvis.app/Contents/Resources/"
 
-# Icône : le logo de Jarvis
+# Icône : le logo de Jarvis au format d'une icône macOS (carré arrondi, marge autour ; dessinée par deploy/mac/icone.py),
+# en taille simple et double pour rester nette dans le Dock.
 mkdir "$work/Jarvis.iconset"
 for size in 16 32 128 256 512; do
-    sips -z $size $size "$root/src/jarvis/static/jarvis-512.png" --out "$work/Jarvis.iconset/icon_${size}x${size}.png" >/dev/null
+    sips -z $size $size "$here/jarvis-icon.png" --out "$work/Jarvis.iconset/icon_${size}x${size}.png" >/dev/null
+    sips -z $((size * 2)) $((size * 2)) "$here/jarvis-icon.png" --out "$work/Jarvis.iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns -o "$work/Jarvis.app/Contents/Resources/Jarvis.icns" "$work/Jarvis.iconset"
 

@@ -157,6 +157,7 @@ def test_jarvis_can_be_installed_as_an_app_with_its_logo():
     manifest = client.get("/static/manifest.json").json()
     assert manifest["name"] == "Jarvis" and manifest["display"] == "standalone" and manifest["start_url"] == "/"
     assert {i["sizes"] for i in manifest["icons"]} == {"192x192", "512x512"}
+    assert [i["src"] for i in manifest["icons"] if i.get("purpose") == "maskable"] == ["/static/jarvis-maskable-512.png"]
     for icon in manifest["icons"]:
         png = client.get(icon["src"])
         assert png.status_code == 200 and png.headers["content-type"] == "image/png" and png.content.startswith(b"\x89PNG")
