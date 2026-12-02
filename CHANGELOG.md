@@ -13,7 +13,8 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 ## [0.9.4] · 2026-12-02
 
-- Réglages → Notifications du Mac : bouton « Désactiver sur ce navigateur » (« Désactiver dans Jarvis.app » dans l'app). Il retire l'abonnement Web Push de ce navigateur côté Jarvis et coupe aussi les notifications d'onglet ; le badge passe à « désactivées » et « Activer » les rétablit. Avant, un navigateur abonné continuait de recevoir les notifications sans moyen de l'arrêter depuis Jarvis, y compris après le passage à Jarvis.app. Le choix vaut pour ce navigateur.
+- Réglages → Notifications du Mac : bouton « Désactiver sur ce navigateur » (« Désactiver dans Jarvis.app » dans l'app). Il retire l'abonnement Web Push de ce navigateur côté Jarvis et coupe aussi les notifications d'onglet ; le badge passe à « désactivées » et « Activer » les rétablit. Avant, un navigateur abonné continuait de recevoir les notifications sans moyen de l'arrêter depuis Jarvis, y compris après le passage à Jarvis.app. Le choix vaut pour ce navigateur.- Jarvis.app : Flow Digger et InteCG n'ouvrent plus une fenêtre vide « Jarvis » avant la leur ; un second clic sur le même outil remplace sa fenêtre au lieu d'en ajouter une.
+
 ## [0.9.3] · 2026-12-02
 
 - Jarvis.app : un écran de chargement pendant le lancement. Il liste les étapes au fil de l'eau : connexion à la VM, lancement de Jarvis, puis les vérifications que Jarvis affiche à son démarrage, relues dans sa sortie sur la VM (« ✓ Claude Code : connecté », « ✗ Airflow : injoignable »…), et l'ouverture du tunnel. Si Jarvis ne démarre pas, l'écran le dit et renvoie vers sa sortie (`tmux attach -t jarvis`). Refaire la commande du README pour l'avoir.

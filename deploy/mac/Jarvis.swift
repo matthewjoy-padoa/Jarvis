@@ -89,6 +89,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
     var window: NSWindow!
     var webView: WKWebView!
     var titles: [ObjectIdentifier: NSKeyValueObservation] = [:]
+    var openedFrom: [ObjectIdentifier: URL] = [:]  // adresse qui a ouvert chaque fenêtre à part
     var children: [NSWindow] = []  // fenêtres à part ouvertes par la page (Flow Digger, Cmd+clic)
     var tunnel: Process?
     var probe: Timer?
@@ -221,6 +222,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
         guard closed !== window else { return }  // la fenêtre principale est seulement cachée
         children.removeAll { $0 === closed }
         titles[ObjectIdentifier(closed)] = nil
+        openedFrom[ObjectIdentifier(closed)] = nil
     }
 
     func buildMenu() {
@@ -311,19 +313,25 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
     // MARK: Ce que la page demande au navigateur : fenêtres, dialogues, fichiers
 
     /// `target="_blank"` et `window.open` : une autre adresse que Jarvis part dans le navigateur par défaut ; une page de
-    /// Jarvis, ou une fenêtre vide où un formulaire s'envoie (Flow Digger), s'ouvre dans une fenêtre de l'app.
+    /// Jarvis, ou un formulaire envoyé dans sa propre fenêtre (Flow Digger, InteCG), s'ouvre dans une fenêtre de l'app.
+    /// `window.open("")` (fenêtre vide que base.html prépare avant d'y envoyer le formulaire) est refusé : la vue web ne
+    /// retrouve pas cette fenêtre par son nom et en ouvrait une seconde pour le formulaire, la première restant vide.
+    /// Un second clic sur le même outil remplace sa fenêtre au lieu d'en empiler une autre.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
                  windowFeatures: WKWindowFeatures) -> WKWebView? {
         let url = action.request.url
         let blank = url == nil || url!.absoluteString.isEmpty || url!.scheme == "about"
-        if let url, !blank, !Self.isJarvis(url) {
+        guard let url, !blank else { return nil }
+        if !Self.isJarvis(url) {
             NSWorkspace.shared.open(url)
             return nil
         }
+        children.filter { openedFrom[ObjectIdentifier($0)] == url }.forEach { $0.close() }
         let child = makeWebView(configuration)
-        let size = NSSize(width: windowFeatures.width?.doubleValue ?? 1200, height: windowFeatures.height?.doubleValue ?? 800)
+        let size = NSSize(width: windowFeatures.width?.doubleValue ?? 1440, height: windowFeatures.height?.doubleValue ?? 900)
         let opened = makeWindow(child, size: size)
         opened.isReleasedWhenClosed = false
+        openedFrom[ObjectIdentifier(opened)] = url
         children.append(opened)
         opened.makeKeyAndOrderFront(nil)
         return child
