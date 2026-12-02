@@ -902,3 +902,12 @@ def test_sober_agents_page_lists_waiting_agents_first_with_a_link_to_the_reply_f
     assert 'class="stat stat-todo stat-link" href="#en-attente"' in page  # le compteur y mène
     assert '<section class="panel agent-waiting" id="repondre">' in sober.get(f"/agents/{run.id}").text
     assert 'id="en-attente"' not in TestClient(app).get("/agents").text  # l'affichage animé garde ses armures « ? »
+
+
+def test_controls_share_three_heights_set_in_one_place():
+    from jarvis.config import PROJECT_ROOT
+    css = (PROJECT_ROOT / "src" / "jarvis" / "static" / "style.css").read_text()
+    assert ":root { --ctl-lg: 34px; --ctl-md: 28px; --ctl-sm: 24px;" in css
+    sizes = css[css.index("Tailles communes des commandes"):]  # le bloc est le dernier de la feuille : rien ne le reprend après
+    for selector in (".toolbar input[type=search]", ".toolbar button:not(.multi-all)", "td.actions button", ".field select", ".segmented a"):
+        assert selector in sizes

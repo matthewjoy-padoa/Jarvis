@@ -2042,3 +2042,32 @@ a.brochures-open .ic { width: 14px; height: 14px; }
 .actions-table tr.is-late td:first-child { box-shadow: inset 3px 0 0 var(--st-ko); }
 .actions-table td.action-title { font-weight: 550; }
 .actions-table tr.done td.action-title, .actions-table td.action-title .muted { font-weight: 400; }
+
+/* --- Tailles communes des commandes ------------------------------------------------------------------------------------
+   Trois hauteurs, pas une de plus : --ctl-lg pour une action de page ou un champ de formulaire, --ctl-md pour ce qui vit
+   dans une barre d'outils (recherche, filtres, listes, bascules), --ctl-sm pour un bouton dans une ligne de tableau.
+   Texte à 13 px partout. Ce bloc est en fin de feuille : une nouvelle commande prend une de ces trois tailles ici, pas un
+   padding à elle. --ctl-seg : un onglet segmenté (la vue Classique le resserre, sobre.css). */
+:root { --ctl-lg: 34px; --ctl-md: 28px; --ctl-sm: 24px; --ctl-seg: 30px; }
+html { scrollbar-gutter: stable; }  /* le contenu ne se décale pas entre une page qui défile et une qui tient à l'écran */
+button, .btn-primary, .btn-link { font-size: 13px; }
+.links-add { min-height: var(--ctl-lg); }
+.field input:not([type=checkbox], [type=radio], [type=file]), .field select, .settings-form select, .link-row input, .client-pick select {
+  box-sizing: border-box; height: var(--ctl-lg); padding-block: 0; }
+.toolbar input[type=search], .toolbar select, .toolbar button:not(.multi-all), .toolbar .multi > summary, .inj-stack select,
+.tabs-view button, .auto-sync, .btn-link, .remind-form input, .remind-form select, .remind-form button {
+  box-sizing: border-box; height: var(--ctl-md); min-height: 0; padding-block: 0; font-size: 13px; }
+.toolbar .multi > summary { display: flex; align-items: center; }
+td.actions button, td.actions select, .dag-form select, .dag-form button, button.remind-done, button.pr-refresh,
+.todo-pane .more-bar button, .pal-back {
+  box-sizing: border-box; height: var(--ctl-sm); min-height: 0; padding-block: 0; font-size: 13px; }
+.segmented a, .segmented button { box-sizing: border-box; display: inline-flex; align-items: center; height: var(--ctl-seg); min-height: 0;
+  padding-block: 0; font-size: 13px; }
+/* Hors d'une ligne de tableau, le formulaire d'un DAG suit ses voisins : choix de la stack dans la barre d'outils, « Lancer »
+   d'une carte de ressource. Un lien-bouton à côté d'un bouton d'action prend sa hauteur. */
+.inj-stack.dag-form select, .inj-go .dag-form select, .inj-go button { height: var(--ctl-md); min-height: 0; padding-block: 0; }
+.form-actions .btn-link, .page-head .btn-link { height: var(--ctl-lg); }
+.toolbar details.filter.multi { height: var(--ctl-md); }
+/* Titre de page à la même hauteur partout : avec ou sans encadré .page-head, avec ou sans onglets à sa droite. */
+main > h1:first-child { margin-top: 0; }
+.page-head > .segmented { margin: 0; }
