@@ -316,7 +316,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
     /// Jarvis, ou un formulaire envoyé dans sa propre fenêtre (Flow Digger, InteCG), s'ouvre dans une fenêtre de l'app.
     /// `window.open("")` (fenêtre vide que base.html prépare avant d'y envoyer le formulaire) est refusé : la vue web ne
     /// retrouve pas cette fenêtre par son nom et en ouvrait une seconde pour le formulaire, la première restant vide.
-    /// Un second clic sur le même outil remplace sa fenêtre au lieu d'en empiler une autre.
+    /// Ces fenêtres sont des onglets de la fenêtre de Jarvis ; un second clic sur le même outil remplace son onglet.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
                  windowFeatures: WKWindowFeatures) -> WKWebView? {
         let url = action.request.url
@@ -333,6 +333,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
         opened.isReleasedWhenClosed = false
         openedFrom[ObjectIdentifier(opened)] = url
         children.append(opened)
+        // Un onglet de la fenêtre de Jarvis (onglets de macOS), au nom de sa page, plutôt qu'une fenêtre de plus.
+        let host = webView.window ?? window!
+        host.tabbingMode = .preferred
+        opened.tabbingMode = .preferred
+        host.addTabbedWindow(opened, ordered: .above)
         opened.makeKeyAndOrderFront(nil)
         return child
     }

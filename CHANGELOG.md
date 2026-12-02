@@ -13,7 +13,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 ## [0.9.4] · 2026-12-02
 
-- Réglages → Notifications du Mac : bouton « Désactiver sur ce navigateur » (« Désactiver dans Jarvis.app » dans l'app). Il retire l'abonnement Web Push de ce navigateur côté Jarvis et coupe aussi les notifications d'onglet ; le badge passe à « désactivées » et « Activer » les rétablit. Avant, un navigateur abonné continuait de recevoir les notifications sans moyen de l'arrêter depuis Jarvis, y compris après le passage à Jarvis.app. Le choix vaut pour ce navigateur.- Jarvis.app : Flow Digger et InteCG n'ouvrent plus une fenêtre vide « Jarvis » avant la leur ; un second clic sur le même outil remplace sa fenêtre au lieu d'en ajouter une.
+- Réglages → Notifications du Mac : bouton « Désactiver sur ce navigateur » (« Désactiver dans Jarvis.app » dans l'app). Il retire l'abonnement Web Push de ce navigateur côté Jarvis et coupe aussi les notifications d'onglet ; le badge passe à « désactivées » et « Activer » les rétablit. Avant, un navigateur abonné continuait de recevoir les notifications sans moyen de l'arrêter depuis Jarvis, y compris après le passage à Jarvis.app. Le choix vaut pour ce navigateur.- Jarvis.app : Flow Digger et InteCG n'ouvrent plus une fenêtre vide « Jarvis » avant la leur ; ils s'ouvrent dans un onglet de la fenêtre de Jarvis, au nom de leur page, et un second clic sur le même outil remplace son onglet.
 
 ## [0.9.3] · 2026-12-02
 
