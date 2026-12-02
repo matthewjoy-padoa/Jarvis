@@ -1,5 +1,5 @@
 {% import "_icons.html" as ic %}
-{# Attend : deployments, show_client, show_all. Notion : « Actions de déploiement » ; par défaut les actives (vigilance, dates clés, échéances à J-7/J+30, en cours). #}
+{# Attend : deployments, show_client, show_all. Notion : « Actions de déploiement » ; par défaut les actives (non terminées : vigilance, dates clés, en retard ou échéance sous 30 jours, en cours). #}
 {% import "_charts.html" as charts with context %}
 {% import "_kanban.html" as kb %}
 {% set ns = namespace(late=0, week=0, vig=0, evt=0) %}
@@ -14,7 +14,7 @@
 {% set q_vue = "&vue=kanban" if kanban else "" %}
 <div class="view-bar">
   <div class="segmented" role="group" aria-label="Actions affichées">
-    <a href="{{ base }}{{ '?vue=kanban' if kanban }}" class="{{ 'active' if not show_all }}" title="Vigilance, dates clés, en cours, échéance entre J-7 et J+30" data-view="actions.tous:false">Actives</a><a href="{{ base }}?tous=true{{ q_vue }}" class="{{ 'active' if show_all }}" data-view="actions.tous:true">Toutes</a>
+    <a href="{{ base }}{{ '?vue=kanban' if kanban }}" class="{{ 'active' if not show_all }}" title="Non terminées : vigilance, dates clés, en cours, en retard ou à échéance sous 30 jours" data-view="actions.tous:false">Actives</a><a href="{{ base }}?tous=true{{ q_vue }}" class="{{ 'active' if show_all }}" data-view="actions.tous:true">Toutes</a>
   </div>
   <div class="segmented" role="group" aria-label="Présentation">
     <a href="{{ base }}{{ '?tous=true' if show_all }}" class="{{ 'active' if not kanban }}" data-view="actions.vue:tableau">Tableau</a><a href="{{ base }}?vue=kanban{{ '&tous=true' if show_all }}" class="{{ 'active' if kanban }}" data-view="actions.vue:kanban">Kanban</a>

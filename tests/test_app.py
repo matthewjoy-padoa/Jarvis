@@ -204,6 +204,16 @@ def test_actions_table_puts_late_ones_first_and_drops_empty_columns():
     assert "<th data-filter>Responsable</th>" in page  # une colonne renseignée reste
 
 
+def test_a_done_action_is_never_active_and_a_late_one_stays():
+    from datetime import date, timedelta
+    from deploy_hub.models import Action
+    today = date.today()
+    assert not Action("Finie", status="Terminé", due=today, vigilance=True, event=True).is_active
+    assert Action("Vieux retard", due=today - timedelta(days=90)).is_active
+    assert Action("Bientôt", due=today + timedelta(days=30)).is_active
+    assert not Action("Loin", due=today + timedelta(days=31)).is_active and not Action("Sans date").is_active
+
+
 def test_actions_show_active_by_default_and_all_on_demand():
     default, everything = client.get("/actions").text, client.get("/actions?tous=true").text
     assert ' hidden data-out data-group="done"' in _tag(default, "extraction complète")  # terminée, hors fenêtre : masquée

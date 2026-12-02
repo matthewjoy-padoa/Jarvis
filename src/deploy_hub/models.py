@@ -178,9 +178,12 @@ class Action:
 
     @property
     def is_active(self) -> bool:
-        """Action à suivre : vigilance, date clé, échéance proche (J-7 à J+30), ou travail en cours (action ou injection)."""
+        """Action à suivre, jamais une action terminée : vigilance, date clé, échéance passée ou dans les 30 jours, ou travail en
+        cours (action ou injection)."""
+        if self.group == DONE:
+            return False
         return bool(self.vigilance or self.event
-                    or (self.due and -7 <= (self.due - date.today()).days <= 30)
+                    or (self.due and (self.due - date.today()).days <= 30)
                     or self.group == IN_PROGRESS
                     or self.injection_group in (IN_PROGRESS, KO))
 
