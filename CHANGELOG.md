@@ -20,6 +20,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 ## [0.9.2] · 2026-12-02
 
+- Tailles des boutons et des champs harmonisées, dans les deux vues : trois hauteurs seulement, 34 px pour une action de page ou un champ de formulaire, 28 px dans une barre d'outils (recherche, « Filtres », « Effacer les filtres », listes, bascules de vue, formulaire de rappel), 24 px pour un bouton ou une liste dans une ligne de tableau ; texte des boutons à 13 px partout. Avant, on comptait huit hauteurs de bouton et une barre de filtres mêlait 26, 32 et 34 px. Dans Réglages et « Ajouter un client », champs et listes déroulantes ont la même hauteur (34 px au lieu de 42 et 39). Le titre d'une page commence à la même hauteur avec ou sans onglets à sa droite, et le contenu ne se décale plus entre une page qui défile et une page courte. Les tailles sont réglées à un seul endroit, en fin de `style.css` (`--ctl-lg`, `--ctl-md`, `--ctl-sm`).
 - Jarvis.app lance Jarvis sur la VM quand il n'y tourne pas : à l'ouverture, si rien ne répond sur son port, elle démarre le service `jarvis` s'il est installé, sinon `uv run uvicorn jarvis.main:app` dans une session `tmux` nommée `jarvis` (`tmux attach -t jarvis` pour voir sa sortie). Il lui faut le dossier de Jarvis sur la VM, donné à la fabrication (`sh deploy/mac/jarvis-app.sh <vm> <dossier>`, la commande du README le fait) ; une app fabriquée sans dossier se comporte comme avant. Les options de lancement (`JARVIS_SHELL=1`) se mettent dans le `.env` de Jarvis.
 
 ## [0.9.1] · 2026-12-02

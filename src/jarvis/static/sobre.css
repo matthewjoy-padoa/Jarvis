@@ -17,7 +17,7 @@ html:root[data-style="sobre"] {
   --st-ko: light-dark(#b3261e, #e58b82); --st-done: light-dark(#1d7044, #77c093);
   --pa-todo: light-dark(#faefd2, rgba(210, 165, 80, .18)); --pa-progress: light-dark(#e3ebf8, rgba(143, 176, 234, .18));
   --pa-ko: light-dark(#fae3e0, rgba(229, 139, 130, .18)); --pa-done: light-dark(#dbefe2, rgba(119, 192, 147, .18));
-  --radius: 6px; --line: 1px; --shadow: none; --shadow-card: none;
+  --ctl-seg: 24px; --radius: 6px; --line: 1px; --shadow: none; --shadow-card: none;
   --shadow-lift: 0 6px 16px -8px light-dark(rgba(16, 24, 40, .25), rgba(0, 0, 0, .5));
   --ring: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent);
 
@@ -99,7 +99,7 @@ html:root[data-style="sobre"] {
   .brochures-drop { border-style: dashed; }
   .brochures-num, .brochures-progress { border-radius: 4px; }
   .segmented { padding: 2px; border-radius: 6px; }
-  .segmented a, .segmented button { min-height: 0; padding: 3px 11px; border-radius: 4px; box-shadow: none; }
+  .segmented a, .segmented button { padding-inline: 11px; border-radius: 4px; box-shadow: none; }
   .segmented a.active, .segmented button.active, .nav-item.active { box-shadow: 0 0 0 1px var(--border); }
   .retour details.agent > summary, .ticket details.agent > summary, .ticket-agent-btn { border-radius: 6px; background: var(--accent); box-shadow: none; }
   .retour details.agent > summary:hover, .ticket details.agent > summary:hover { filter: none; box-shadow: none; }
@@ -114,7 +114,6 @@ html:root[data-style="sobre"] {
   .tabs a.active { background: none; color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
   .tabs.is-stuck { box-shadow: 0 0 0 100vmax var(--bg); clip-path: inset(0 -100vmax 0); border-bottom-color: var(--border); }
   .tabs-view { margin-bottom: 4px; }
-  .tabs-view button, .auto-sync { min-height: 26px; }
 
   /* ---- Cartes, tableaux, compteurs -------------------------------------------------------------------------------- */
   .card, .kpi, .stat, .chart, .panel, .retour, .run-card, table { border-width: 1px; border-radius: var(--radius); box-shadow: none; }
