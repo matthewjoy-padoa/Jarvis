@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.8.15] · 2026-12-02
+
+- Onglet Recette d'une fiche : « Doublons possibles ». Jarvis rapproche les retours ouverts du même type de données (et du même logiciel, quand il est précisé) dont le commentaire du client et le titre partagent au moins la moitié de leurs mots utiles (accents, pluriels, mots vides et nombres mis de côté). Chaque groupe montre ses retours, leur statut, la part de mots communs et ces mots. Ce ne sont que des propositions, repliées par défaut : Jarvis ne ferme, ne fusionne et ne modifie rien, le rapprochement se fait dans Notion. Un retour sans vrai commentaire du client n'est jamais rapproché : le titre seul est la ligne du cahier de recette, que des retours distincts partagent.
+
 ## [0.8.13] · 2026-12-02
 
 - État des lieux et bilan final : le rapport montre maintenant une évolution, plus seulement l'état du jour. Jarvis garde les chiffres de chaque client à chaque synchro qui réécrit sa fiche, une ligne par jour (`data/notion/<client>/chiffres.json` : retours et injections par statut, actions ouvertes, points de vigilance ; des nombres seulement, aucun texte de retour). L'état des lieux en tire « Ce qui a bougé » depuis une semaine (retours ouverts, KO, traités, injections terminées, vigilance, avec l'avant et l'après) ; le bilan, le jour où les retours ouverts ont été les plus nombreux. Les deux affichent la courbe des retours ouverts et des KO, jour après jour, et le tableau de ses chiffres. L'historique part de la première synchro après la mise à jour : avant, la page dit simplement qu'il n'y a pas encore d'évolution à montrer.

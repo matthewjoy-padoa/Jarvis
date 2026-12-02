@@ -95,6 +95,10 @@ Dans l'onglet **Injections** de la fiche d'un client, le petit bouton **Plaquett
 - Dépôt et injection ne sont possibles qu'en local (transfert de port), comme les Réglages.
 - La route du Portal et le nom de son cookie ne sont pas dans Jarvis (dépôt public) : il les lit dans `scripts/inject_brochures.py` du clone local de l'orchestrator (`ORCHESTRATOR_DIR`). Sans ce script, le bloc le dit et n'injecte rien.
 
+## Repérer les doublons de retours
+
+Sur l'onglet **Recette** d'une fiche, « Doublons possibles » liste les retours ouverts qui se ressemblent : même type de données, et au moins la moitié des mots utiles en commun entre leurs commentaires et leurs titres. C'est une proposition, pas un verdict : deux retours aux mots proches peuvent décrire deux problèmes différents, et deux doublons écrits avec d'autres mots ne seront pas vus. Jarvis ne modifie rien ; à toi de vérifier, puis de rapprocher les retours dans Notion.
+
 ## Imprimer l'état des lieux et le bilan final
 
 En haut de la fiche d'un client, **État des lieux** ouvre une page à part, faite pour être imprimée ou enregistrée en PDF (bouton « Imprimer », ou ⌘P) : chiffres clés, jalons, où ça coince, injections par ressource, recette par type de données, qui a la balle, échéances proches et runs de DAG suivis.
