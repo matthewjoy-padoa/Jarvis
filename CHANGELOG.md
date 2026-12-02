@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.8.14] · 2026-12-02
+
+- État des lieux et bilan final : une frise des runs de DAG, par carte d'injection. Une ligne par carte (ou par DAG, pour un run lancé hors d'une carte), dans l'ordre de leur premier run ; un repère par run, placé à sa date dans la période des runs suivis : rond vert, losange pour un échec ou un arrêt, anneau pour un run en cours (la forme le dit autant que la couleur). Au survol : date, DAG, stack, statut, durée. L'état des lieux garde les 12 cartes qui ont tourné le plus récemment, le bilan les montre toutes.
+
 ## [0.8.13] · 2026-12-02
 
 - État des lieux et bilan final : le rapport montre maintenant une évolution, plus seulement l'état du jour. Jarvis garde les chiffres de chaque client à chaque synchro qui réécrit sa fiche, une ligne par jour (`data/notion/<client>/chiffres.json` : retours et injections par statut, actions ouvertes, points de vigilance ; des nombres seulement, aucun texte de retour). L'état des lieux en tire « Ce qui a bougé » depuis une semaine (retours ouverts, KO, traités, injections terminées, vigilance, avec l'avant et l'après) ; le bilan, le jour où les retours ouverts ont été les plus nombreux. Les deux affichent la courbe des retours ouverts et des KO, jour après jour, et le tableau de ses chiffres. L'historique part de la première synchro après la mise à jour : avant, la page dit simplement qu'il n'y a pas encore d'évolution à montrer.

@@ -1,6 +1,6 @@
 <!doctype html>
 {# État des lieux et bilan final d'un déploiement (report.py) : page à part, sans la barre ni le dock de Jarvis, faite pour
-   être imprimée (rapport.css). Attend : r (Report, dont r.trend : l'évolution), kinds (pages), blocking (« où ça coince » de la fiche), top et soon (constantes de report.py). #}
+   être imprimée (rapport.css). Attend : lanes (lignes de la frise des runs dans l'état des lieux), r (Report, dont r.trend : l'évolution), kinds (pages), blocking (« où ça coince » de la fiche), top et soon (constantes de report.py). #}
 {% set d = r.d %}{% set fiche = "/deploiements/" ~ d.slug %}{% set pages = fiche ~ "/rapport/" %}
 <html lang="fr">
 <head>
@@ -20,7 +20,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
-  <link rel="stylesheet" href="/static/rapport.css?v=2">
+  <link rel="stylesheet" href="/static/rapport.css?v=3">
 </head>
 <body>
 {# Répartition par statut : ratio, barre segmentée, légende. #}
@@ -222,7 +222,20 @@
       <li><b>{{ runs.clears }}</b><span>relances automatiques</span><small>tâches relancées par le suivi</small></li>
       <li><b>{{ runs.spent | duree }}</b><span>de runs cumulés</span></li>
     </ul>
-    <div class="cols">
+    {# Frise : une ligne par carte d'injection, un repère par run, placé à sa date dans la période des runs suivis. #}
+    {% set shown = runs.lanes if r.final else runs.latest_lanes(lanes) %}
+    <h3>Les runs dans le temps, par carte d'injection</h3>
+    <div class="keys"><span><i class="mk m-done"></i>vert</span><span><i class="mk m-ko"></i>en échec ou arrêté</span><span><i class="mk m-in_progress"></i>en cours</span></div>
+    <div class="tbl"><table class="frise">
+      <thead><tr><th>Carte</th><th class="n">Runs</th><th class="n">Échecs</th><th class="axis"><span>{{ runs.first.strftime("%d/%m/%Y") }}</span><span>{{ runs.last.strftime("%d/%m/%Y") }}</span></th><th class="n">Dernier</th></tr></thead>
+      <tbody>{% for lane in shown %}
+      <tr><td>{% if lane.card %}{{ lane.label }}{% else %}<code>{{ lane.label }}</code> <small>hors carte</small>{% endif %}</td><td class="n">{{ lane.marks | length }}</td><td class="n{{ ' ko' if lane.failed }}">{{ lane.failed or "—" }}</td>
+        <td class="track"><div class="lane" role="img" aria-label="{{ lane.marks | length }} run(s), dont {{ lane.failed }} en échec">{% for at, kind, text in lane.marks %}<i class="mk m-{{ kind }}" style="left: {{ at }}%" title="{{ text }}"></i>{% endfor %}</div></td>
+        <td class="n">{{ lane.last.strftime("%d/%m") }}</td></tr>{% endfor %}
+      </tbody>
+    </table></div>
+    {% if runs.lanes | length > shown | length %}<p class="hint">+ {{ runs.lanes | length - shown | length }} autre(s) carte(s) plus ancienne(s), dans le bilan.</p>{% endif %}
+    <div class="cols gap">
       <div>
         <h3>Par DAG</h3>
         <div class="tbl"><table>

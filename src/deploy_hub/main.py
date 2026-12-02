@@ -1489,7 +1489,7 @@ def deployment_report(request: Request, slug: str, kind: str):
     built = report.build(d, [w for w in dag_watch.watches if w.slug == d.slug], kind,
                          points=history.load(history.path(settings.deployments_dir, d.slug)))
     return templates.TemplateResponse(request, "rapport.html", {"r": built, "kinds": report.KINDS, "blocking": d.blocking_points,
-                                                                "soon": report.SOON, "top": report.TOP})
+                                                                "soon": report.SOON, "top": report.TOP, "lanes": report.LANES})
 
 
 @app.get("/deploiements/{slug}/{tab}", response_class=HTMLResponse)
