@@ -15,6 +15,10 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 - Onglet Recette d'une fiche : « Doublons possibles ». Jarvis rapproche les retours ouverts du même type de données (et du même logiciel, quand il est précisé) dont le commentaire du client et le titre partagent au moins la moitié de leurs mots utiles (accents, pluriels, mots vides et nombres mis de côté). Chaque groupe montre ses retours, leur statut, la part de mots communs et ces mots. Ce ne sont que des propositions, repliées par défaut : Jarvis ne ferme, ne fusionne et ne modifie rien, le rapprochement se fait dans Notion. Un retour sans vrai commentaire du client n'est jamais rapproché : le titre seul est la ligne du cahier de recette, que des retours distincts partagent.
 
+## [0.8.14] · 2026-12-02
+
+- État des lieux et bilan final : une frise des runs de DAG, par carte d'injection. Une ligne par carte (ou par DAG, pour un run lancé hors d'une carte), dans l'ordre de leur premier run ; un repère par run, placé à sa date dans la période des runs suivis : rond vert, losange pour un échec ou un arrêt, anneau pour un run en cours (la forme le dit autant que la couleur). Au survol : date, DAG, stack, statut, durée. L'état des lieux garde les 12 cartes qui ont tourné le plus récemment, le bilan les montre toutes.
+
 ## [0.8.13] · 2026-12-02
 
 - Thème Noël : il a maintenant une fin. Du 1er janvier 2027, il disparaît : il ne s'impose plus, le bouton de thème et la commande « Changer de thème » de la palette ne le proposent plus, et un navigateur resté en Noël retrouve son thème d'avant (celui qu'il avait quand Noël s'est imposé ; à défaut, Nuit ou Clair selon le Noël affiché). Ses couleurs restent dans la feuille de style, sans effet. Détail : pas de nouveau numéro.
