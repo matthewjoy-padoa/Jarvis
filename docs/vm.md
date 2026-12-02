@@ -33,9 +33,10 @@ Suivi : `systemctl --user status jarvis`, `journalctl --user -u jarvis -f`. Mise
 
 **Jarvis.app (Mac)** : Jarvis dans sa propre fenêtre, avec son icône dans le Dock. Jarvis tourne toujours sur la VM : l'app ouvre le tunnel SSH, puis affiche la page. À fabriquer une fois, sur ton poste :
 ```bash
-d=$(mktemp -d) && ssh <vm> 'cd "$(readlink /proc/$(pgrep -of deploy_hub.main:app)/cwd)" && tar -c deploy/mac src/deploy_hub/static/jarvis-512.png pyproject.toml' | tar -x -C "$d" && sh "$d/deploy/mac/jarvis-app.sh" <vm>
+vm=<vm> dossier=<dossier de Jarvis sur la VM>
+d=$(mktemp -d) && ssh $vm "tar -C $dossier -c deploy/mac src/deploy_hub/static/jarvis-512.png pyproject.toml" | tar -x -C "$d" && sh "$d/deploy/mac/jarvis-app.sh" $vm
 ```
-- Rien à cloner sur ton poste : la commande prend sur la VM, dans le dossier du Jarvis qui tourne, les fichiers qui fabriquent l'app (`deploy/mac/`). Depuis un clone sur ton poste : `sh deploy/mac/jarvis-app.sh <vm>`.
+- Rien à cloner sur ton poste : la commande prend sur la VM les fichiers qui fabriquent l'app (`deploy/mac/`). `<dossier de Jarvis sur la VM>` : son chemin complet (par exemple `/home/padoa/Jarvis`). Depuis un clone sur ton poste : `sh deploy/mac/jarvis-app.sh <vm>`.
 - `<vm>` : le nom de la VM dans `~/.ssh/config`, celui de VS Code Remote-SSH. La connexion doit marcher sans mot de passe (clé SSH, trousseau).
 - Il faut `swiftc` (outils d'Apple : `xcode-select --install`). L'app arrive dans `~/Applications/Jarvis.app` : glisse-la dans le Dock.
 - Ports 8765 (Jarvis), 8888 (Airflow) et 4004 (Flow Digger) ; d'autres en arguments après `<vm>`.

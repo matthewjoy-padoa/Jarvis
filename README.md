@@ -22,11 +22,15 @@ Ouvre http://localhost:8765. Aucun réglage n'est nécessaire pour démarrer : J
 Pour que les agents travaillent sans ton poste, Jarvis tourne sur ta VM et tu l'ouvres dans **Jarvis.app** : sa propre fenêtre, son icône dans le Dock, et la connexion à la VM qui se refait toute seule.
 
 1. **Sur la VM** : installe Jarvis en service, en suivant [docs/vm.md](docs/vm.md).
-2. **Sur ton Mac**, une seule fois, colle cette commande en remplaçant les deux `<vm>` par le nom de ta VM dans `~/.ssh/config` (celui de VS Code Remote-SSH, par exemple `vm-inte-prenom`) :
+2. **Sur ton Mac**, une seule fois, colle ces deux lignes après avoir rempli la première :
    ```bash
-   d=$(mktemp -d) && ssh <vm> 'cd "$(readlink /proc/$(pgrep -of deploy_hub.main:app)/cwd)" && tar -c deploy/mac src/deploy_hub/static/jarvis-512.png pyproject.toml' | tar -x -C "$d" && sh "$d/deploy/mac/jarvis-app.sh" <vm>
+   vm=<vm> dossier=<dossier de Jarvis sur la VM>
+   d=$(mktemp -d) && ssh $vm "tar -C $dossier -c deploy/mac src/deploy_hub/static/jarvis-512.png pyproject.toml" | tar -x -C "$d" && sh "$d/deploy/mac/jarvis-app.sh" $vm
    ```
-   Rien à cloner sur le Mac : la commande prend sur la VM, dans le dossier du Jarvis qui tourne, les fichiers qui fabriquent l'app. Il te faut `swiftc` (`xcode-select --install`).
+   - `<vm>` : le nom de ta VM dans `~/.ssh/config`, celui de VS Code Remote-SSH (par exemple `vm-inte-prenom`) ;
+   - `<dossier de Jarvis sur la VM>` : son chemin complet (par exemple `/home/padoa/Jarvis`).
+
+   Rien à cloner sur le Mac : les fichiers qui fabriquent l'app sont pris sur la VM. Il te faut `swiftc` (`xcode-select --install`).
 3. **Ouvre Jarvis** : l'app est dans `~/Applications`. Glisse-la dans le Dock, puis clique dessus.
 
 Tu n'as plus de transfert de port à faire dans VS Code : retire ceux de 8765, 8888 et 4004 de son onglet **Ports**. Tu préfères le navigateur ? Les autres façons d'ouvrir Jarvis sont dans [docs/vm.md](docs/vm.md#ouvrir-jarvis-depuis-ton-poste).
