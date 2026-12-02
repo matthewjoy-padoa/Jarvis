@@ -8,14 +8,14 @@ Jarvis tourne sur la VM, les agents travaillent sans ton poste. Tu l'ouvres sur 
 # cloner
 gh repo clone <organisation>/Jarvis && cd Jarvis && uv sync
 
-# installer le service (remplace les <…> ; JARVIS_AGENT_ADD_DIRS est facultatif)
+# installer le service
 mkdir -p ~/.config/systemd/user/jarvis.service.d && cp deploy/jarvis.service ~/.config/systemd/user/
-printf '[Service]\nWorkingDirectory=%s\nEnvironment=ORCHESTRATOR_DIR=<dossier de integration-orchestrator>\nEnvironment=CLAUDE_BIN=%s/deploy/claude-vscode.sh\nEnvironment=JARVIS_AGENT_ADD_DIRS=<dossier de notes>\nEnvironment=AIRFLOW_BASE_URL=http://localhost:8888\n' "$PWD" "$PWD" > ~/.config/systemd/user/jarvis.service.d/vm.conf
+printf '[Service]\nWorkingDirectory=%s\n' "$PWD" > ~/.config/systemd/user/jarvis.service.d/vm.conf
 systemctl --user daemon-reload && systemctl --user enable --now jarvis
 loginctl enable-linger $USER   # le service continue après la déconnexion SSH
 ```
 
-- **Secrets** : `AIRFLOW_USER`, `AIRFLOW_PASSWORD` et, si besoin, `NOTION_TOKEN` dans le `.env` de Jarvis, puis `systemctl --user restart jarvis`.
+- **Réglages** : tout le reste se règle dans l'app, page **Réglages** (Airflow, jeton Notion, orchestrator, Claude).
 - **Reprendre tes données** de ton poste : `rsync -a --exclude agents/ config data <vm>:<dossier de Jarvis>/`.
 - **« Lancer un agent » refuse** : le `.claude` de l'orchestrator appartient à `root`. Jarvis affiche la commande `chown` à lancer.
 - **Suivi** : `systemctl --user status jarvis`, `journalctl --user -u jarvis -f`.
@@ -47,6 +47,6 @@ Sans l'app, dans le navigateur : `ssh -N -L 8765:localhost:8765 <vm>`, puis http
 
 ## Bon à savoir
 
-- **Claude** : sans Claude Code sur la VM, `deploy/claude-vscode.sh` prend celui de l'extension VS Code. Claude doit être connecté sur la VM.
+- **Claude** : il doit être connecté sur la VM. Sans Claude Code installé, indique `deploy/claude-vscode.sh` comme programme claude dans **Réglages** : il prend celui de l'extension VS Code.
 - **Synchro Notion** : sur la VM, utilise « Rafraîchir depuis Notion » (jeton). La routine de ton poste n'écrit que sur ton poste.
 - **Shell VM** (onglet de la console) : désactivé par défaut. Ajoute `Environment=JARVIS_SHELL=1` dans `vm.conf`, puis relance le service. Connexions locales seulement ; pour un travail long, `tmux`.
