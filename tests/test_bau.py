@@ -406,8 +406,10 @@ def test_the_team_saves_its_own_links_and_finds_them_on_its_page_and_in_the_dock
     before = path.read_text(encoding="utf-8") if path.is_file() else None
     try:
         assert "+ Ajouter des liens" in client.get("/bau").text
-        form = {"drive": "Dossier équipe | https://drive.google.com/drive/folders/abc", "notion": "Process | https://app.notion.com/p/123",
-                "other": "https://padoa.slack.com/archives/C123\nAirflow | https://airflow.example.test", "vers": "/bau?vue=kanban"}
+        form = {"drive_label": "Dossier équipe", "drive_url": "https://drive.google.com/drive/folders/abc",
+                "notion_label": "Process", "notion_url": "https://app.notion.com/p/123",
+                "other_label": ["", "Airflow"], "other_url": ["https://padoa.slack.com/archives/C123", "https://airflow.example.test"],
+                "vers": "/bau?vue=kanban"}
         saved = client.post("/bau/liens", data=form, follow_redirects=False)
         assert saved.status_code == 303 and saved.headers["location"] == "/bau?vue=kanban"
         links = bau.load_links()
@@ -416,11 +418,11 @@ def test_the_team_saves_its_own_links_and_finds_them_on_its_page_and_in_the_dock
         assert 'href="https://drive.google.com/drive/folders/abc"' in page and "Raccourcis de l'équipe BAU" in page  # rangée et dock
         assert "Raccourcis de l'équipe BAU" not in client.get("/").text  # ailleurs, un client est suivi : son dock à lui
         form_page = client.get("/bau/liens").text
-        assert "Airflow | https://airflow.example.test" in form_page
-        refused = client.post("/bau/liens", data={**form, "drive": "https://example.test/pas-drive"})
+        assert 'value="Airflow"' in form_page and 'value="https://airflow.example.test"' in form_page  # une ligne par lien
+        refused = client.post("/bau/liens", data={**form, "drive_url": "https://example.test/pas-drive"})
         assert "drive.google.com" in refused.text and bau.load_links() == links  # rien d'écrit, la saisie reste dans le formulaire
         assert "pas-drive" in refused.text
-        assert client.post("/bau/liens", data={"other": "ftp://x"}).status_code == 200 and bau.load_links() == links
+        assert client.post("/bau/liens", data={"other_label": "", "other_url": "ftp://x"}).status_code == 200 and bau.load_links() == links
         assert client.post("/bau/liens", data={**form, "vers": "https://ailleurs.test"}, follow_redirects=False).headers["location"] == "/bau"
     finally:
         path.write_text(before, encoding="utf-8") if before is not None else path.unlink(missing_ok=True)

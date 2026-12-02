@@ -289,6 +289,7 @@ class Deployment:
     icone: str = ""  # ou son image, téléchargée dans data/notion/<slug>/ (servie par /icones/<slug>)
     orchestrator: list[str] = field(default_factory=list)  # clés client de l'orchestrator (configuration du client)
     notion_url: str = ""
+    notion_label: str = ""  # libellé du dashboard intégration (configuration) ; vide : « Dashboard »
     synced_at: str = ""  # fiche réécrite (données changées), « JJ/MM/AAAA HH:MM »
     checked_at: str = ""  # dernière vérification dans Notion, même sans changement (data/notion/verifications.json)
     injection_counts: dict[str, int] = field(default_factory=dict)  # synchro Notion : nb de cartes par statut

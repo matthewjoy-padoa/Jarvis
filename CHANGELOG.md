@@ -11,9 +11,13 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
-## [0.8.12] · 2026-12-02
+## [0.8.13] · 2026-12-02
 
 - État des lieux et bilan final : le rapport montre maintenant une évolution, plus seulement l'état du jour. Jarvis garde les chiffres de chaque client à chaque synchro qui réécrit sa fiche, une ligne par jour (`data/notion/<client>/chiffres.json` : retours et injections par statut, actions ouvertes, points de vigilance ; des nombres seulement, aucun texte de retour). L'état des lieux en tire « Ce qui a bougé » depuis une semaine (retours ouverts, KO, traités, injections terminées, vigilance, avec l'avant et l'après) ; le bilan, le jour où les retours ouverts ont été les plus nombreux. Les deux affichent la courbe des retours ouverts et des KO, jour après jour, et le tableau de ses chiffres. L'historique part de la première synchro après la mise à jour : avant, la page dit simplement qu'il n'y a pas encore d'évolution à montrer.
+
+## [0.8.12] · 2026-12-02
+
+- Page « Liens » (le « + » des raccourcis à droite, pour un client comme pour l'équipe BAU) refaite : un groupe par sorte de lien (Google Drive, Notion, stacks ; pour BAU : Drive, pages Notion, autres), avec son logo ; un lien par ligne (environnement, libellé, adresse) au lieu d'un texte « libellé | adresse » à taper ; ↗ ouvre le lien, ✕ le retire (« Remettre » tant que rien n'est enregistré), « + Ajouter » ajoute une ligne, une ligne laissée vide est ignorée. « Modifications non enregistrées » s'affiche à côté du bouton « Enregistrer », qui reste visible en bas de l'écran. Le dashboard intégration est la première ligne du groupe Notion, un lien comme les autres : son libellé se change (il passe dans la bulle du dock, gardé en `notion_label`), son adresse aussi, et ✕ le retire. Les liens lus dans la fiche Notion du client sont listés à part, avec comment les retirer (dans Notion, puis « Rafraîchir »). Une saisie refusée revient ligne par ligne, telle quelle.
 
 ## [0.8.11] · 2026-12-02
 
