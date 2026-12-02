@@ -188,6 +188,32 @@ def test_dates_sort_on_iso_value():
     assert 'data-sort="2026-11-14"' in client.get("/actions").text
 
 
+def test_actions_table_puts_late_ones_first_and_drops_empty_columns():
+    from datetime import date, timedelta
+    from deploy_hub.models import Action, Deployment, actions_by_urgency, due_gap
+    today = date.today()
+    d = Deployment("acme", "Acme", "Kenora", actions=[
+        Action("Sans date"), Action("Finie", status="Terminé", due=today - timedelta(days=40)),
+        Action("Bientôt", due=today + timedelta(days=3)), Action("En retard", due=today - timedelta(days=5))])
+    assert [a.title for _, a in actions_by_urgency([d])] == ["En retard", "Bientôt", "Sans date", "Finie"]
+    assert due_gap(today - timedelta(days=5), today) == ("late", "5 j de retard")
+    assert [due_gap(today + timedelta(days=n), today)[1] for n in (0, 1, 3, 8)] == ["aujourd'hui", "demain", "dans 3 j", ""]
+    page = client.get("/actions?tous=true").text
+    assert page.index("Mapping des codes AMT") < page.index("Préparer la recette 2") < page.index("extraction complète")
+    assert "j de retard" in page and "<th data-filter>Injection</th>" not in page and ">Équipe</th>" not in page
+    assert "<th data-filter>Responsable</th>" in page  # une colonne renseignée reste
+
+
+def test_a_done_action_is_never_active_and_a_late_one_stays():
+    from datetime import date, timedelta
+    from deploy_hub.models import Action
+    today = date.today()
+    assert not Action("Finie", status="Terminé", due=today, vigilance=True, event=True).is_active
+    assert Action("Vieux retard", due=today - timedelta(days=90)).is_active
+    assert Action("Bientôt", due=today + timedelta(days=30)).is_active
+    assert not Action("Loin", due=today + timedelta(days=31)).is_active and not Action("Sans date").is_active
+
+
 def test_actions_show_active_by_default_and_all_on_demand():
     default, everything = client.get("/actions").text, client.get("/actions?tous=true").text
     assert ' hidden data-out data-group="done"' in _tag(default, "extraction complète")  # terminée, hors fenêtre : masquée

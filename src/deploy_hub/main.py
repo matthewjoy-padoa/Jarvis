@@ -23,7 +23,7 @@ from markupsafe import Markup, escape
 from deploy_hub import client_config
 from deploy_hub.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
 from deploy_hub.models import (ACTION_STATUSES, DONE, INJECTION_STATUSES, KO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
-                               group_counts, kanban_columns, notion_link, status_group)
+                               actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
 from deploy_hub import bau, brief, console, duplicates, env_file, first_launch, history, report, shell, sync_notion
 from deploy_hub.search import Index
 from deploy_hub.sources import ActionResult
@@ -402,6 +402,8 @@ templates.env.filters["md"] = md
 templates.env.filters["md_inline"] = md_inline
 templates.env.globals["status_group"] = lambda s: status_group(s, INJECTION_STATUSES)
 templates.env.globals["kanban_columns"] = kanban_columns
+templates.env.globals["actions_by_urgency"] = actions_by_urgency  # tableau des actions : retards en tête
+templates.env.globals["due_gap"] = due_gap
 templates.env.filters["group_counts"] = group_counts  # [groupe, …] → {groupe: nombre} (barre de répartition)
 templates.env.globals["auto_sync_every"] = auto_sync_every  # bouton « Synchro auto » d'une fiche
 templates.env.globals["auto_sync_note"] = auto_sync_note
