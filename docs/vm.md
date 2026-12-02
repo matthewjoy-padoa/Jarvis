@@ -1,6 +1,6 @@
 # Faire tourner Jarvis sur une VM
 
-Jarvis tourne en service systemd utilisateur sur la VM (les agents travaillent sans ton poste) ; tu l'ouvres depuis ton poste par un transfert de port, par l'app Jarvis.app, un réglage VS Code ou `ssh -L` ([Ouvrir Jarvis depuis ton poste](#ouvrir-jarvis-depuis-ton-poste)).
+Jarvis tourne en service systemd utilisateur sur la VM (les agents travaillent sans ton poste) ; tu l'ouvres depuis ton poste par un transfert de port, par l'app Jarvis.app ([Ouvrir Jarvis depuis ton poste](#ouvrir-jarvis-depuis-ton-poste)).
 
 ## Installation
 
@@ -25,7 +25,7 @@ Jarvis tourne en service systemd utilisateur sur la VM (les agents travaillent s
    ```
    Sans cela, « Lancer un agent » refuse et affiche cette commande.
 5. **Secrets** : `AIRFLOW_USER`, `AIRFLOW_PASSWORD` et, si besoin, `NOTION_TOKEN` dans le `.env` du dossier de Jarvis, puis `systemctl --user restart jarvis`.
-6. **Ouvrir**, depuis ton poste : Jarvis reste une page web (http://localhost:8765), ouverte par un transfert de port : trois façons au choix dans [Ouvrir Jarvis depuis ton poste](#ouvrir-jarvis-depuis-ton-poste).
+6. **Ouvrir**, depuis ton poste : Jarvis reste une page web (http://localhost:8765), ouverte par l'app Jarvis.app : voir [Ouvrir Jarvis depuis ton poste](#ouvrir-jarvis-depuis-ton-poste).
 
 Suivi : `systemctl --user status jarvis`, `journalctl --user -u jarvis -f`. Mise à jour : depuis l'app, rien à taper. Le bandeau « Nouvelle version de Jarvis disponible » (vérifié toutes les dix minutes par `git fetch`) et son bouton **Mettre à jour et redémarrer** font le `git pull`, le `uv sync` et le redémarrage ; le service garde son PID (le processus se relance lui-même). À la main, si besoin : `git pull && uv sync && systemctl --user restart jarvis`. Un `git pull` fait dans un terminal sans relancer, Jarvis le voit en une minute : bandeau « Jarvis est à relancer » sur toutes les pages, avec un bouton **Redémarrer**, et notification.
 
@@ -45,27 +45,7 @@ d=$(mktemp -d) && ssh $vm "tar -C $dossier -c deploy/mac src/deploy_hub/static/j
 - Fermer la fenêtre la cache : les notifications continuent, un clic sur l'icône la rouvre. **Quitter** (`Cmd+Q`) arrête le tunnel et les notifications.
 - Journal du tunnel : `~/Library/Logs/jarvis-tunnel.log`. Après une mise à jour de Jarvis qui touche `deploy/mac/`, refais la commande.
 
-**Réglage VS Code** : une fois pour toutes, dans les réglages de VS Code de ton poste (`Cmd+Shift+P` → « Preferences: Open User Settings (JSON) »), ajoute :
-```jsonc
-"remote.SSH.defaultForwardedPorts": [
-    {"name": "Jarvis", "localPort": 8765, "remotePort": 8765},
-    {"name": "Airflow", "localPort": 8888, "remotePort": 8888},
-    {"name": "Flow Digger", "localPort": 4004, "remotePort": 4004},
-    {"name": "InteCG", "localPort": 5173, "remotePort": 5173}
-],
-"remote.portsAttributes": {
-    "8765": {"label": "Jarvis", "requireLocalPort": true},
-    "8888": {"label": "Airflow", "requireLocalPort": true},
-    "4004": {"label": "Flow Digger", "requireLocalPort": true},
-    "5173": {"label": "InteCG", "requireLocalPort": true}
-}
-```
-- Remote-SSH ouvre ces ports à chaque connexion à la VM, quel que soit le dossier ouvert : plus rien à refaire dans l'onglet **Ports**. Retire de cet onglet les transferts faits à la main.
-- `requireLocalPort` : si un port est déjà pris sur ton poste, VS Code le dit au lieu de passer en silence sur un autre (8766…).
-- Après une coupure, si les pages ne répondent plus : `Cmd+Shift+P` → « Developer: Reload Window ».
-- Avec Jarvis.app, ce réglage est inutile : garde l'un ou l'autre.
-
-**Sans rien installer** : `ssh -N -L 8765:localhost:8765 -L 8888:localhost:8888 <vm>`, puis http://localhost:8765.
+**Sans l'app (navigateur)** : `ssh -N -L 8765:localhost:8765 <vm>` dans un terminal de ton poste, puis http://localhost:8765 tant que cette commande tourne.
 
 ## Bon à savoir
 
