@@ -1627,6 +1627,13 @@ details.fold { margin: 2px 0 12px; }
 details.fold > summary { width: max-content; max-width: 100%; cursor: pointer; padding: 4px 2px; font-size: 13.5px; font-weight: 600; color: var(--muted); }
 details.fold > summary:hover, details.fold[open] > summary { color: var(--text); }
 details.fold > .chart { margin-top: 6px; }
+/* Doublons possibles (onglet Recette d'une fiche) : un cadre en pointillé par groupe de retours qui se ressemblent, comme
+   tout ce qui n'est qu'une proposition */
+.dup-group { margin: 8px 0; padding: 8px 12px; background: var(--surface); border: 1px dashed var(--border); border-radius: var(--radius); }
+.dup-group > p { margin: 0 0 4px; }
+.dup-group ul { list-style: none; margin: 0; padding: 0; }
+.dup-group li { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; padding: 3px 0; font-size: 14px; }
+.dup-group li .btn-link { margin-left: auto; }
 .tl-fold { margin: 10px 0 0; }
 /* Panneau replié (Mes notes) : son titre sert de ligne à déplier, avec le début de la note */
 details.fold-panel > summary { cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }  /* triangle natif, comme les autres replis */

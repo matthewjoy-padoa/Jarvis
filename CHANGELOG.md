@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.8.15] · 2026-12-02
+
+- Onglet Recette d'une fiche : « Doublons possibles ». Jarvis rapproche les retours ouverts du même type de données (et du même logiciel, quand il est précisé) dont le commentaire du client et le titre partagent au moins la moitié de leurs mots utiles (accents, pluriels, mots vides et nombres mis de côté). Chaque groupe montre ses retours, leur statut, la part de mots communs et ces mots. Ce ne sont que des propositions, repliées par défaut : Jarvis ne ferme, ne fusionne et ne modifie rien, le rapprochement se fait dans Notion. Un retour sans vrai commentaire du client n'est jamais rapproché : le titre seul est la ligne du cahier de recette, que des retours distincts partagent.
+
 ## [0.8.14] · 2026-12-02
 
 - État des lieux et bilan final : une frise des runs de DAG, par carte d'injection. Une ligne par carte (ou par DAG, pour un run lancé hors d'une carte), dans l'ordre de leur premier run ; un repère par run, placé à sa date dans la période des runs suivis : rond vert, losange pour un échec ou un arrêt, anneau pour un run en cours (la forme le dit autant que la couleur). Au survol : date, DAG, stack, statut, durée. L'état des lieux garde les 12 cartes qui ont tourné le plus récemment, le bilan les montre toutes.

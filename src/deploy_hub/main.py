@@ -25,7 +25,7 @@ from deploy_hub import client_config
 from deploy_hub.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
 from deploy_hub.models import (ACTION_STATUSES, DONE, INJECTION_STATUSES, KO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
                                actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
-from deploy_hub import bau, brief, console, env_file, first_launch, history, report, shell, sync_notion
+from deploy_hub import bau, brief, console, duplicates, env_file, first_launch, history, report, shell, sync_notion
 from deploy_hub.search import Index, christmas
 from deploy_hub.sources import ActionResult
 from deploy_hub.sources import brochures
@@ -445,6 +445,7 @@ templates.env.globals["jarvis_commit"] = _code_started[:7]
 templates.env.globals["update_for"] = update_for  # bandeau « à relancer » ou « nouvelle version » (base.html)
 templates.env.globals["ACTION_STATUSES"] = ACTION_STATUSES
 templates.env.globals["RETOUR_STATUSES"] = RETOUR_STATUSES
+templates.env.globals["possible_duplicates"] = duplicates.possible_duplicates  # bloc « Doublons possibles » (onglet Recette d'une fiche)
 templates.env.globals["console_commands"] = list(console.COMMANDS)  # complétion par Tab dans la console
 
 
