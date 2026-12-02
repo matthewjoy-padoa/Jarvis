@@ -225,3 +225,42 @@ def test_pages_show_the_trend_once_days_are_kept(kept):
 def test_page_without_history_says_so_on_screen_only():
     page = TestClient(main.app).get(f"{FICHE}/rapport/etat-des-lieux").text
     assert '<p class="none no-print">Pas encore d\'évolution' in page and 'class="chart"' not in page
+
+
+# ---- Frise des runs : une ligne par carte d'injection, un repère par run, placé à sa date.
+
+def carded(n: int, card: str, status: str = "vert", minutes: int | None = 10, dag: str = "demo_visit") -> DagWatch:
+    return dataclasses.replace(watch(n, dag, status, minutes), card=card)
+
+
+def test_runs_are_laid_out_by_card_along_the_period():
+    watches = [carded(1, "Injection des visites"), carded(2, "Injection des vaccins", "arrêté"), carded(5, "Injection des visites", "en échec ou incomplet"),
+               carded(9, "", dag="demo_firm"), carded(11, "Injection des visites", "suivi en cours", None)]
+    lanes = report.build(deployment(), watches, report.FINAL, TODAY, datetime(2026, 11, 20, 12, 0)).runs.lanes
+    assert [(lane.label, lane.card, len(lane.marks), lane.failed) for lane in lanes] == [
+        ("Injection des visites", True, 3, 1), ("Injection des vaccins", True, 1, 1), ("demo_firm", False, 1, 0)]  # ordre du premier run
+    visits = lanes[0]
+    assert [(at, kind) for at, kind, _ in visits.marks] == [(0.0, "done"), (40.0, "ko"), (100.0, "in_progress")]  # jours 1, 5 et 11 sur 10
+    assert lanes[1].marks[0][1] == "ko"  # arrêté : compté en échec, comme dans les totaux
+    assert visits.marks[1][2] == "07/11/2026 09:00 · demo_visit · snap · en échec ou incomplet · 10 min"
+    assert visits.last == datetime(2026, 11, 13, 9, 0)
+
+
+def test_runs_launched_at_one_moment_sit_in_the_middle():
+    lanes = report.build(deployment(), [carded(1, "Injection des visites")], report.STATE, TODAY).runs.lanes
+    assert [at for at, _, _ in lanes[0].marks] == [50.0]
+
+
+def test_state_page_keeps_the_latest_lanes_in_their_order():
+    runs = report.build(deployment(), [carded(n, f"Carte {n}") for n in range(1, 6)] + [carded(8, "Carte 1")], report.STATE, TODAY).runs
+    assert [lane.label for lane in runs.latest_lanes(3)] == ["Carte 1", "Carte 4", "Carte 5"]  # la carte 1 a retourné en dernier
+    assert [lane.label for lane in runs.latest_lanes(12)] == [f"Carte {n}" for n in range(1, 6)]
+
+
+def test_report_page_draws_the_runs_by_card(monkeypatch):
+    monkeypatch.setattr(main.dag_watch, "watches", [carded(1, "Injection des visites"), carded(3, "", "en échec ou incomplet", dag="demo_firm")])
+    page = TestClient(main.app).get(f"{FICHE}/rapport/etat-des-lieux").text
+    assert "Les runs dans le temps, par carte d'injection" in page and '<i class="mk m-done" style="left: 0.0%"' in page
+    assert "<code>demo_firm</code> <small>hors carte</small>" in page and '<i class="mk m-ko" style="left: 100.0%"' in page
+    monkeypatch.setattr(main.dag_watch, "watches", [])
+    assert "Les runs dans le temps" not in TestClient(main.app).get(f"{FICHE}/rapport/etat-des-lieux").text

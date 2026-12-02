@@ -16,6 +16,7 @@ STATE, FINAL = KINDS
 TOP = 5  # lignes des classements (runs les plus longs, points qui coincent)
 SOON = 30  # jours : horizon des « actions à venir » de l'état des lieux
 UNASSIGNED = "Sans responsable"
+LANES = 12  # lignes de la frise des runs dans l'état des lieux (les dernières à avoir tourné) ; toutes dans le bilan
 WEEK = 7  # jours : recul de « ce qui a bougé » dans l'état des lieux
 
 
@@ -98,6 +99,16 @@ class DagRuns:
 
 
 @dataclass
+class Lane:
+    """Une ligne de la frise des runs : ceux d'une carte d'injection, ou d'un DAG lancé hors d'une carte."""
+    label: str
+    card: bool  # False : lancé hors d'une carte, la ligne porte alors le nom du DAG
+    marks: list[tuple[float, str, str]] = field(default_factory=list)  # (position en % de la période, done | ko | in_progress, infobulle)
+    failed: int = 0
+    last: datetime | None = None  # lancement du dernier run
+
+
+@dataclass
 class Runs:
     """Runs de DAG suivis par Jarvis pour ce client."""
     total: int = 0
@@ -110,11 +121,17 @@ class Runs:
     last: datetime | None = None
     by_dag: list[DagRuns] = field(default_factory=list)
     longest: list[tuple] = field(default_factory=list)  # (suivi, durée), les plus longs d'abord
+    lanes: list[Lane] = field(default_factory=list)  # frise : une ligne par carte, dans l'ordre de leur premier run
 
     @property
     def success(self) -> int:
         ended = self.green + self.failed
         return round(100 * self.green / ended) if ended else 0
+
+    def latest_lanes(self, count: int) -> list[Lane]:
+        """Les `count` lignes qui ont tourné le plus récemment, laissées dans l'ordre de la frise."""
+        keep = {id(lane) for lane in sorted(self.lanes, key=lambda lane: lane.last)[-count:]}
+        return [lane for lane in self.lanes if id(lane) in keep]
 
 
 @dataclass
@@ -243,10 +260,17 @@ def _holders(d: Deployment, today: date) -> list[Holder]:
 
 
 def _runs(watches, now: datetime) -> Runs:
-    runs, by_dag, spans = Runs(), {}, []
-    for w in sorted(watches, key=lambda w: w.started_at):
+    runs, by_dag, spans, lanes = Runs(), {}, [], {}
+    watches = sorted(watches, key=lambda w: w.started_at)
+    period = (watches[-1].started_at - watches[0].started_at).total_seconds() if watches else 0
+    for w in watches:
         dag = by_dag.setdefault(w.dag_id, DagRuns(w.dag_id))
         span = (w.ended_at or now) - w.started_at
+        lane = lanes.setdefault((w.card, "" if w.card else w.dag_id), Lane(w.card or w.dag_id, bool(w.card)))
+        kind = w.group if w.group in (DONE, IN_PROGRESS) else KO  # arrêté, interrompu, injoignable : comptés en échec, comme plus bas
+        at = round(100 * (w.started_at - watches[0].started_at).total_seconds() / period, 2) if period else 50.0  # un seul moment : au milieu
+        lane.marks.append((at, kind, f"{w.started_at:%d/%m/%Y %H:%M} · {w.dag_id} · {w.padoa_env} · {w.status} · {duration_text(span)}"))
+        lane.failed, lane.last = lane.failed + (kind == KO), w.started_at
         runs.total, dag.runs = runs.total + 1, dag.runs + 1
         runs.clears, dag.clears = runs.clears + w.clears, dag.clears + w.clears
         runs.first, runs.last, dag.last = runs.first or w.started_at, w.started_at, w.status
@@ -262,6 +286,7 @@ def _runs(watches, now: datetime) -> Runs:
             runs.failed, dag.failed = runs.failed + 1, dag.failed + 1
     runs.by_dag = sorted(by_dag.values(), key=lambda g: (-g.failed, -g.runs, g.dag_id))
     runs.longest = sorted(spans, key=lambda ws: ws[1], reverse=True)[:TOP]
+    runs.lanes = list(lanes.values())
     return runs
 
 
