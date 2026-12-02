@@ -25,7 +25,7 @@ from deploy_hub.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir,
 from deploy_hub.models import (ACTION_STATUSES, DONE, INJECTION_STATUSES, KO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
                                group_counts, kanban_columns, notion_link, status_group)
 from deploy_hub import bau, brief, console, env_file, first_launch, history, report, shell, sync_notion
-from deploy_hub.search import Index
+from deploy_hub.search import Index, christmas
 from deploy_hub.sources import ActionResult
 from deploy_hub.sources import brochures
 from deploy_hub.sources import dags as dag_catalogue
@@ -452,6 +452,7 @@ CLIENT_COOKIE = "jarvis_client"  # client en cours : celui de la dernière fiche
 # sobre.css) et `plain` (gabarits) désignent la vue « Classique » de l'écran ; l'identifiant reste, pour les cookies déjà posés.
 STYLE_COOKIE, MOTION_COOKIE = "jarvis_affichage", "jarvis_animations"
 templates.env.globals["style_names"] = {"jarvis": "Originale", "sobre": "Classique"}  # pied de page, Réglages
+templates.env.globals["christmas"] = lambda: christmas(date.today())  # le thème Noël existe encore (Réglages)
 # Vues tous clients, proposées sur la page Clients (et toujours joignables par leur URL).
 CROSS_PAGES = [
     ("/injections", "Injections"),
