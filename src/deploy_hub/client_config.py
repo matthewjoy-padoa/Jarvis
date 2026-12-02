@@ -276,6 +276,12 @@ def set_auto_sync(slug: str, on: bool, root: Path = PROJECT_ROOT) -> bool:
     return True
 
 
+def set_orchestrator(config: ClientConfig, keys: list[str], software: str, root: Path = PROJECT_ROOT) -> None:
+    """Clés orchestrator trouvées dans le catalogue des DAGs (et son logiciel) pour un client qui n'en avait pas. Seul son
+    yaml change, comme pour l'archivage : ni requêtes ni contrôles de save()."""
+    _write(clients_dir(root) / f"{config.slug}.yaml", replace(config, orchestrator=keys, software=software))
+
+
 def retire(slug: str, root: Path = PROJECT_ROOT) -> Path:
     """Retire un client du suivi : son yaml part dans config/clients/retires/ et sa fiche dans data/deploiements/retires/.
     Rien n'est supprimé ; caches et contenu restent dans data/notion/<slug>/."""

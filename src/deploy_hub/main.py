@@ -39,7 +39,7 @@ from deploy_hub.sources.dag_chain import MAX_STEPS, ChainRunner
 from deploy_hub.sources.dag_source import DagSource
 from deploy_hub.sources.dag_watch import DagWatcher
 from deploy_hub.sources.bau_details import DescriptionReader
-from deploy_hub.sources.client_directory import ClientDirectory, form_of, name_key
+from deploy_hub.sources.client_directory import ClientDirectory, form_of, name_key, orchestrator_keys_of, software_of
 from deploy_hub.sources.sync_routine import SyncRoutine
 from deploy_hub.sources import connections, flow_digger, notion_api, running_code
 from deploy_hub.sources.external import external_statuses
@@ -278,10 +278,33 @@ def _auto_sync() -> None:
             r = sync_routine.start([bau.KEY], auto=True)
             message += f" ; demandes BAU : {r.message}"
     else:
-        r = sync_routine.start(wanted, auto=True)
+        r = _start_routine(wanted, auto=True)
         started, message = r.ok, r.message
     _auto_sync_next = datetime.now() + timedelta(seconds=auto_sync_every() * 60 if started else SYNC_RETRY_S)
     log.info(f"Synchro Notion automatique : {message}")
+
+
+def _complete_orchestrator_keys(slugs=None) -> None:
+    """Client ajouté dans Jarvis avant d'exister dans l'orchestrator : à son rafraîchissement (API ou routine, à la main
+    ou automatique), s'il n'a encore aucune clé et que le catalogue des DAGs en a pour lui, sa configuration les prend,
+    avec son logiciel s'il n'en a pas, et une notification le dit. Un client qui a déjà des clés n'est jamais touché ;
+    ceux qui en ont ne coûtent qu'une lecture de leur configuration. slugs : les clients rafraîchis (None : tous)."""
+    catalogue = dag_catalogue.catalogue()["clients"]
+    if not catalogue:
+        return
+    configs = client_config.active_configs() if slugs is None else [c for c in map(client_config.load, slugs) if c and not c.archived]
+    for cfg in configs:
+        if cfg.orchestrator:
+            continue
+        keys = orchestrator_keys_of(name_key(cfg.slug), catalogue) or orchestrator_keys_of(name_key(cfg.client), catalogue)
+        if not keys:
+            continue
+        new_software = "" if cfg.software else software_of(keys, catalogue)
+        client_config.set_orchestrator(cfg, keys, cfg.software or new_software)
+        detail = f"Ajoutées à sa configuration : {', '.join(keys)}" + (f" ; logiciel : {new_software}." if new_software else ".")
+        notifications.add(f"cles-orchestrator:{cfg.slug}:{','.join(keys)}", "sync", "info",
+                          f"{cfg.client} · clés orchestrator trouvées", detail, f"/clients/{cfg.slug}/configuration", cfg.slug)
+        log.info(f"{cfg.slug} : clés orchestrator trouvées dans le catalogue ({', '.join(keys)})")
 
 
 def _push_round() -> None:
@@ -829,6 +852,15 @@ async def client_save(request: Request, background: BackgroundTasks):
     return RedirectResponse(_fiche_url(request, cfg.slug), status_code=303)
 
 
+def _start_routine(*args, **kwargs):
+    """sync_routine.start (mêmes arguments ; premier : les clients, vide : tous), précédé de la complétion des clés
+    orchestrator de ces clients : le pendant, pour la routine, de celle que _refresh fait pour l'API."""
+    slugs = args[0] if args else ""
+    wanted = [slugs] if isinstance(slugs, str) else slugs
+    _guarded("Clés orchestrator des clients rafraîchis", lambda: _complete_orchestrator_keys([s for s in wanted if s] or None))
+    return sync_routine.start(*args, **kwargs)
+
+
 def _sync_new_client(slug: str, background: BackgroundTasks) -> None:
     """Synchro lancée dès l'ajout d'un client, sans la faire attendre : par l'API avec un jeton Notion (juste après la réponse),
     sinon par la routine Claude Code, pour ce client seulement, dont sa fiche montre l'avancement. Une synchro déjà
@@ -836,7 +868,7 @@ def _sync_new_client(slug: str, background: BackgroundTasks) -> None:
     if notion_api.load_token():
         background.add_task(_refresh, [slug])
     else:
-        sync_routine.start(slug)  # lui seul : les autres clients n'ont pas à être relus pour un ajout
+        _start_routine(slug)  # lui seul : les autres clients n'ont pas à être relus pour un ajout
         client_directory.refresh_icons()  # sans jeton : son emoji (icône de son dashboard) est lu à part, tout de suite
 
 
@@ -1660,6 +1692,7 @@ def _refresh(slugs: list[str]) -> tuple[bool, str]:
     if not _refresh_lock.acquire(blocking=False):
         return False, "Un rafraîchissement est déjà en cours."
     try:
+        _guarded("Clés orchestrator des clients rafraîchis", lambda: _complete_orchestrator_keys(slugs))
         notion = notion_api.NotionClient(token)
         done, errors = [], []
         for slug in slugs:
@@ -1687,7 +1720,7 @@ def refresh_by_routine(request: Request, d: Deployment | None = None) -> HTMLRes
     """Sans jeton Notion : la routine, pour ce client seulement ou pour tous ceux de l'app ; None si un jeton permet l'API."""
     if notion_api.load_token():
         return None
-    r = sync_routine.start(d.slug, d.client) if d else sync_routine.start()
+    r = _start_routine(d.slug, d.client) if d else _start_routine()
     return _sync_status(request, r.ok and not r.simulated, r.ok, r.message, r.simulated)
 
 
