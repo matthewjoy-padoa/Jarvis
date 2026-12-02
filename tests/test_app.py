@@ -313,6 +313,16 @@ def test_christmas_is_forced_once_on_the_first_of_december_then_can_be_removed()
     assert 'localStorage.setItem("theme", next)' in html and 'removeItem("theme")' not in html  # Auto ("") est retenu, pas effacé
 
 
+def test_christmas_ends_after_the_sixth_of_january_and_gives_the_previous_theme_back():
+    """Du 7 janvier 2027, Noël ne s'impose plus à un navigateur qui ouvre Jarvis pour la première fois, et un navigateur resté en
+    Noël retrouve une fois son thème d'avant, gardé au moment où Noël s'est imposé. Le comportement du script est joué pour de
+    bon par `node` au moment de la PR ; ici, on vérifie que ses pièces sont en place."""
+    head = client.get("/").text.split("</head>")[0]
+    assert 'now >= new Date("2027-01-07T00:00")' in head and '} else if (!sober && now >= new Date("2026-12-01T00:00") && !season)' in head
+    assert 'localStorage.setItem("theme-avant-noel-2026", t || "")' in head  # le thème d'avant, Auto compris ("")
+    assert 'localStorage.getItem("theme-avant-noel-2026")' in head and 'localStorage.setItem("theme-noel-2026", "fini")' in head
+
+
 def test_navigation_shows_the_current_client_and_the_others_in_its_menu():
     """Un client à la fois : le client en cours dans la barre, les autres seulement dans le menu du sélecteur."""
     html = TestClient(app).get("/deploiements/client-demo/synthese").text
@@ -749,7 +759,7 @@ def test_sober_display_is_chosen_per_browser_and_has_no_christmas():
     assert '<html lang="fr" data-style="sobre">' in html and ">Vue originale</button>" in html and "/static/sobre.css?v=" in html
     assert "Just A Rather Very Intelligent System</em>" not in html and "outil de l'équipe Integration" in html
     head = html.split("</head>")[0]
-    assert '!sober && new Date() >= new Date("2026-12-01T00:00")' in head  # Noël jamais imposé en sobre
+    assert '!sober && now >= new Date("2026-12-01T00:00")' in head  # Noël jamais imposé en sobre
     assert '{ noel: "dark", "noel-clair": "light" }' in head  # un thème Noël retenu s'affiche en Nuit ou en Clair
     assert 'root.dataset.style === "sobre" ? ["", "dark", "light"]' in html  # bouton de thème sans Noël
     settings = browser.get("/reglages").text

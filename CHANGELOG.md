@@ -13,6 +13,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 ## [0.8.13] · 2026-12-02
 
+- Thème Noël : il a maintenant une fin. Du 7 janvier 2027, Noël ne s'impose plus à un navigateur qui ouvre Jarvis pour la première fois, et un navigateur resté en Noël retrouve une fois son thème d'avant (celui qu'il avait quand Noël s'est imposé ; à défaut, Nuit ou Clair selon le Noël affiché). Noël reste au bouton de thème pour qui veut le garder. Détail : pas de nouveau numéro.
 - État des lieux et bilan final : le rapport montre maintenant une évolution, plus seulement l'état du jour. Jarvis garde les chiffres de chaque client à chaque synchro qui réécrit sa fiche, une ligne par jour (`data/notion/<client>/chiffres.json` : retours et injections par statut, actions ouvertes, points de vigilance ; des nombres seulement, aucun texte de retour). L'état des lieux en tire « Ce qui a bougé » depuis une semaine (retours ouverts, KO, traités, injections terminées, vigilance, avec l'avant et l'après) ; le bilan, le jour où les retours ouverts ont été les plus nombreux. Les deux affichent la courbe des retours ouverts et des KO, jour après jour, et le tableau de ses chiffres. L'historique part de la première synchro après la mise à jour : avant, la page dit simplement qu'il n'y a pas encore d'évolution à montrer.
 
 ## [0.8.12] · 2026-12-02
