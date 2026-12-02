@@ -1,6 +1,6 @@
 # Faire tourner Jarvis sur une VM
 
-Jarvis tourne en service systemd utilisateur sur la VM (les agents travaillent sans ton poste) ; tu l'ouvres depuis ton poste par un transfert de port, réglé une fois dans VS Code (étape 6).
+Jarvis tourne en service systemd utilisateur sur la VM (les agents travaillent sans ton poste) ; tu l'ouvres depuis ton poste par un transfert de port, par l'app Jarvis.app, un réglage VS Code ou `ssh -L` ([Ouvrir Jarvis depuis ton poste](#ouvrir-jarvis-depuis-ton-poste)).
 
 ## Installation
 
@@ -25,26 +25,41 @@ Jarvis tourne en service systemd utilisateur sur la VM (les agents travaillent s
    ```
    Sans cela, « Lancer un agent » refuse et affiche cette commande.
 5. **Secrets** : `AIRFLOW_USER`, `AIRFLOW_PASSWORD` et, si besoin, `NOTION_TOKEN` dans le `.env` du dossier de Jarvis, puis `systemctl --user restart jarvis`.
-6. **Ouvrir**, depuis ton poste : une fois pour toutes, dans les réglages de VS Code de ton poste (`Cmd+Shift+P` → « Preferences: Open User Settings (JSON) »), ajoute :
-   ```jsonc
-   "remote.SSH.defaultForwardedPorts": [
-       {"name": "Jarvis", "localPort": 8765, "remotePort": 8765},
-       {"name": "Airflow", "localPort": 8888, "remotePort": 8888},
-       {"name": "Flow Digger", "localPort": 4004, "remotePort": 4004}
-   ],
-   "remote.portsAttributes": {
-       "8765": {"label": "Jarvis", "requireLocalPort": true},
-       "8888": {"label": "Airflow", "requireLocalPort": true},
-       "4004": {"label": "Flow Digger", "requireLocalPort": true}
-   }
-   ```
-   Puis http://localhost:8765.
-   - Remote-SSH ouvre ces ports à chaque connexion à la VM, quel que soit le dossier ouvert : plus rien à refaire dans l'onglet **Ports**. Retire de cet onglet les transferts faits à la main.
-   - `requireLocalPort` : si un port est déjà pris sur ton poste, VS Code le dit au lieu de passer en silence sur un autre (8766…).
-   - Après une coupure, si les pages ne répondent plus : `Cmd+Shift+P` → « Developer: Reload Window ».
-   - Sans VS Code : `ssh -N -L 8765:localhost:8765 -L 8888:localhost:8888 <vm>`.
+6. **Ouvrir**, depuis ton poste : Jarvis reste une page web (http://localhost:8765), ouverte par un transfert de port : trois façons au choix dans [Ouvrir Jarvis depuis ton poste](#ouvrir-jarvis-depuis-ton-poste).
 
 Suivi : `systemctl --user status jarvis`, `journalctl --user -u jarvis -f`. Mise à jour : depuis l'app, rien à taper. Le bandeau « Nouvelle version de Jarvis disponible » (vérifié toutes les dix minutes par `git fetch`) et son bouton **Mettre à jour et redémarrer** font le `git pull`, le `uv sync` et le redémarrage ; le service garde son PID (le processus se relance lui-même). À la main, si besoin : `git pull && uv sync && systemctl --user restart jarvis`. Un `git pull` fait dans un terminal sans relancer, Jarvis le voit en une minute : bandeau « Jarvis est à relancer » sur toutes les pages, avec un bouton **Redémarrer**, et notification.
+
+## Ouvrir Jarvis depuis ton poste
+
+**Jarvis.app (Mac)** : une icône dans le Dock. À l'ouverture, elle ouvre le tunnel SSH vers la VM, puis la page de Jarvis dans ton navigateur.
+```bash
+sh deploy/mac/jarvis-app.sh <vm>   # <vm> : le nom de la VM dans ~/.ssh/config, celui de VS Code Remote-SSH
+```
+- Depuis un clone de Jarvis sur ton poste. L'app arrive dans `~/Applications/Jarvis.app` : glisse-la dans le Dock.
+- Ports 8765 (Jarvis), 8888 (Airflow) et 4004 (Flow Digger) ; d'autres en arguments après `<vm>`.
+- Le tunnel se reconnecte seul après une coupure ou la veille. Clic sur l'icône : la page se rouvre. Quitter l'app : le tunnel s'arrête.
+- Un port déjà transféré par VS Code est laissé à VS Code, puis repris dès qu'il se libère.
+- La connexion doit marcher sans mot de passe (clé SSH, trousseau). Journal : `~/Library/Logs/jarvis-tunnel.log`.
+
+**Réglage VS Code** : une fois pour toutes, dans les réglages de VS Code de ton poste (`Cmd+Shift+P` → « Preferences: Open User Settings (JSON) »), ajoute :
+```jsonc
+"remote.SSH.defaultForwardedPorts": [
+    {"name": "Jarvis", "localPort": 8765, "remotePort": 8765},
+    {"name": "Airflow", "localPort": 8888, "remotePort": 8888},
+    {"name": "Flow Digger", "localPort": 4004, "remotePort": 4004}
+],
+"remote.portsAttributes": {
+    "8765": {"label": "Jarvis", "requireLocalPort": true},
+    "8888": {"label": "Airflow", "requireLocalPort": true},
+    "4004": {"label": "Flow Digger", "requireLocalPort": true}
+}
+```
+- Remote-SSH ouvre ces ports à chaque connexion à la VM, quel que soit le dossier ouvert : plus rien à refaire dans l'onglet **Ports**. Retire de cet onglet les transferts faits à la main.
+- `requireLocalPort` : si un port est déjà pris sur ton poste, VS Code le dit au lieu de passer en silence sur un autre (8766…).
+- Après une coupure, si les pages ne répondent plus : `Cmd+Shift+P` → « Developer: Reload Window ».
+- Avec Jarvis.app, ce réglage est inutile : garde l'un ou l'autre.
+
+**Sans rien installer** : `ssh -N -L 8765:localhost:8765 -L 8888:localhost:8888 <vm>`, puis http://localhost:8765.
 
 ## Bon à savoir
 
