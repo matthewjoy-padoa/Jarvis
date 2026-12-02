@@ -24,7 +24,7 @@ from deploy_hub import client_config
 from deploy_hub.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
 from deploy_hub.models import (ACTION_STATUSES, DONE, INJECTION_STATUSES, KO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
                                group_counts, kanban_columns, notion_link, status_group)
-from deploy_hub import bau, brief, console, env_file, first_launch, shell, sync_notion
+from deploy_hub import bau, brief, console, env_file, first_launch, report, shell, sync_notion
 from deploy_hub.search import Index
 from deploy_hub.sources import ActionResult
 from deploy_hub.sources import brochures
@@ -1419,6 +1419,20 @@ def brochures_inject(request: Request, slug: str, env: str = Form(""), client: s
     except brochures.BrochureError as e:
         return _result(request, ActionResult(False, str(e)))
     return templates.TemplateResponse(request, "_plaquettes_result.html", {"report": report})
+
+
+# ---- État des lieux et bilan final d'un déploiement : deux pages à part, faites pour être imprimées (report.py) ------------
+
+@app.get("/deploiements/{slug}/rapport/{kind}", response_class=HTMLResponse)
+def deployment_report(request: Request, slug: str, kind: str):
+    """État des lieux (à tout moment) ou bilan final (mis en avant sur la fiche une fois le déploiement terminé) : la fiche
+    déjà synchronisée et les runs de DAG suivis, rien n'est relu dans Notion. Ouvrir la page ne change pas le client en cours."""
+    if kind not in report.KINDS:
+        raise HTTPException(404, f"Rapport inconnu : {kind}")
+    d = _get(slug)
+    built = report.build(d, [w for w in dag_watch.watches if w.slug == d.slug], kind)
+    return templates.TemplateResponse(request, "rapport.html", {"r": built, "kinds": report.KINDS, "blocking": d.blocking_points,
+                                                                "soon": report.SOON, "top": report.TOP})
 
 
 @app.get("/deploiements/{slug}/{tab}", response_class=HTMLResponse)

@@ -322,6 +322,15 @@ class Deployment:
     def go_live(self) -> date | None:
         return self.milestones.get("deploiement")
 
+    def ended_on(self, today: date | None = None) -> date | None:
+        """Jour où le déploiement s'est terminé : sa dernière mise en service (« deploiement », « deploiement_lot2 »), une fois
+        passée ; sinon le jour de l'archivage. Un lot encore à venir, et le projet n'est pas fini."""
+        today = today or date.today()
+        lives = [day for key, day in self.milestones.items() if key.startswith("deploiement")]
+        if lives and max(lives) < today:
+            return max(lives)
+        return (self.archived_at or today) if self.archived else None
+
     @property
     def days_left(self) -> int | None:
         return (self.go_live - date.today()).days if self.go_live else None
