@@ -15,11 +15,13 @@
     </div>
     <div class="ticket-actions">
       {% if is_retour and item.is_open %}<button type="button" class="ticket-agent-btn" onclick="const a = this.closest('.ticket').querySelector('details.agent'); a.open = true; a.scrollIntoView({behavior: window.jarvisCalm ? 'auto' : 'smooth', block: 'start'})">{{ ic.icon("bot") }} Lancer un agent</button>{% endif %}
-      {% include "_pin_button.html" %}
-      {% if item.notion_url %}<a class="btn-link" href="{{ item.notion_url }}" target="_blank" rel="noopener">Ouvrir dans Notion ↗</a>{% endif %}
-      <a class="btn-link" href="{{ ticket_url(d.slug, kind, ref) }}" target="_blank" rel="noopener" title="Ouvrir ce ticket dans un nouvel onglet">Nouvel onglet ↗</a>
+      <span class="ticket-tools">
+        {% include "_pin_button.html" %}
+        {% include "_ticket_remind.html" %}
+        {% if item.notion_url %}<a class="tool-btn" href="{{ item.notion_url }}" target="_blank" rel="noopener" aria-label="Ouvrir dans Notion (nouvel onglet)" data-tip="Ouvrir dans Notion">{{ ic.icon("notion") }}</a>{% endif %}
+        <a class="tool-btn ticket-expand" href="{{ ticket_url(d.slug, kind, ref) }}" target="_blank" rel="noopener" aria-label="Ouvrir ce ticket en grand, dans un nouvel onglet" data-tip="Ouvrir en grand">{{ ic.icon("expand") }}</a>
+      </span>
     </div>
-    {% include "_ticket_remind.html" %}
   </header>
 
   <section class="ticket-section">

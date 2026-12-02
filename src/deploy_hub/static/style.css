@@ -498,12 +498,12 @@ button .ic { margin-right: 2px; }
 .card-config { position: relative; z-index: 1; display: inline-block; margin-top: 6px; font-size: 13px; font-weight: 600; }
 .pending-card { border-style: dashed; }
 .empty-state { text-align: center; padding: 28px 16px; }
-.client-form { display: grid; gap: 12px; max-width: 860px; }
+.client-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; max-width: 860px; }
 .client-form h2 { margin: 10px 0 0; }
-.field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px; }
 .field { display: flex; flex-direction: column; gap: 5px; font-weight: 600; font-size: 14px; }
-.field input, .field textarea { font: inherit; font-weight: 400; font-size: 14px; padding: 8px 12px; border: 2px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); }
-.field input:focus, .field textarea:focus { outline: none; border-color: var(--accent); }
+.field input, .field textarea, .field select { font: inherit; font-weight: 400; font-size: 14px; padding: 8px 12px; border: 2px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); }
+.field input:focus, .field textarea:focus, .field select:focus { outline: none; border-color: var(--accent); }
 .field input[readonly] { background: var(--bg); color: var(--muted); }
 .field small { font-weight: 400; }
 .req { font-size: 11px; font-weight: 600; color: var(--muted); background: var(--bg); border-radius: 999px; padding: 1px 7px; margin-left: 4px; }
@@ -1310,9 +1310,31 @@ html { overscroll-behavior-y: none; }
 .notes-bar .save-status { margin-left: auto; }
 .notes-bar .save-status + button.notes-close { margin-left: 0; }
 .my-notes .save-status { display: block; min-height: 1.4em; margin-top: 4px; text-align: right; }
-.pin-btn.on { border-color: var(--accent); color: var(--accent); }
+/* Barre d'outils d'une fiche (ticket, demande) : des icônes à droite, leur nom en info-bulle ; seul « Lancer un agent » garde son texte. */
+.ticket-tools { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.tool-btn, button.tool-btn, details > summary.tool-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-width: 32px; min-height: 32px; height: 32px; margin: 0; padding: 0 7px; border: var(--line) solid var(--border); border-radius: 999px;
+  background: var(--surface); color: var(--muted); font-size: 12.5px; font-weight: 600; line-height: 1; box-shadow: none; cursor: pointer; list-style: none; }
+summary.tool-btn::-webkit-details-marker { display: none; }
+.tool-btn .ic { width: 16px; height: 16px; }
+.tool-btn:hover, button.tool-btn:hover:not(:disabled), .remind-menu[open] > summary.tool-btn { color: var(--text); border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface)); transform: none; box-shadow: none; }
+.tool-btn.on, button.tool-btn.on { border-color: var(--accent); color: var(--accent); }
+.tool-btn[data-tip]::after { content: attr(data-tip); position: absolute; top: calc(100% + 6px); right: 0; z-index: 5; padding: 4px 8px; border-radius: 6px;
+  background: var(--text); color: var(--surface); font-size: 12px; font-weight: 500; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .12s; }
+.tool-btn[data-tip]:hover::after, .tool-btn[data-tip]:focus-visible::after { opacity: 1; transition-delay: .25s; }
+.remind-menu[open] > summary.tool-btn::after { display: none; }
+.ticket-expand { display: none; }
+.drawer-body .ticket-expand { display: inline-flex; }  /* « Ouvrir en grand » n'a de sens que dans le tiroir */
+details.remind-menu { position: relative; display: inline-block; }
+.remind-pop { position: absolute; top: calc(100% + 6px); right: 0; z-index: 6; width: max-content; max-width: min(320px, 80vw); padding: 10px 12px;
+  border: var(--line) solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-lift); display: grid; gap: 8px; }
+.remind-pop .remind-form { display: grid; gap: 6px; justify-items: stretch; }
+.remind-title { margin: 0; font-size: 12px; }
+.remind-date { display: flex; gap: 6px; align-items: center; }
+.remind-date input { flex: 1; min-width: 0; }
 .remind, .remind-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.remind { margin: 4px 0 8px; font-size: 13px; }
+.remind { font-size: 13px; }
 .remind .result { flex-basis: 100%; }
 .remind-form button, button.remind-done { min-height: 0; padding: 3px 10px; font-size: 12.5px; }
 .remind-form input, .remind-form select { font-size: 13px; padding: 4px 8px; border: 2px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); }
@@ -1730,12 +1752,14 @@ details.filter.multi { position: relative; font-size: 13px; }
 .agent-context code, .agent-context pre { background: var(--surface); }
 
 /* Ajouter un client en le choisissant dans l'annuaire Notion (client_form.html) */
-.client-pick select { flex: 1 1 320px; font: inherit; padding: 6px 10px; border: 2px solid var(--border); border-radius: 10px;
+.client-pick select { flex: 1 1 320px; min-width: 0; max-width: 100%; font: inherit; padding: 6px 10px; border: 2px solid var(--border); border-radius: 10px;
   background: var(--surface); color: var(--text); }
 .link-button { min-height: 0; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
 .lookup-wait { display: flex; align-items: center; gap: 8px; }
 .client-manual > summary { font-size: 14px; color: var(--text); margin: 0; }
 .client-manual[open] > summary { margin-bottom: 12px; }
+.client-form > details.more-settings { margin: 4px 0 0; }  /* réglages facultatifs, repliés à l'ajout */
+.more-settings-body { display: grid; gap: 12px; margin-top: 8px; }
 .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--border); border-top-color: var(--accent);
   border-radius: 50%; animation: lookup-spin .8s linear infinite; }
 @keyframes lookup-spin { to { transform: rotate(360deg); } }
@@ -1763,8 +1787,12 @@ details.filter.multi { position: relative; font-size: 13px; }
 .update-form .update-out:empty { display: none; }
 .update-form .btn-busy, .update-form.htmx-request .btn-idle { display: none; }
 .update-form.htmx-request .btn-busy { display: inline; }
-.archived-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 8px 0 12px; border-style: dashed; }
-.archived-note p { margin: 0; flex: 1 1 320px; }
+.archived-note, .ended-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 8px 0 12px; }
+.archived-note { border-style: dashed; }
+.archived-note p, .ended-note p { margin: 0; flex: 1 1 320px; }
+/* Fiche d'un client : liens vers les pages à imprimer (état des lieux, bilan final), et bandeau du déploiement terminé. */
+.report-links { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.ended-note { border-color: var(--accent); }
 
 /* ============================================================ Thèmes « Noël » (nuit et clair) : le décor (palettes en tête de fichier)
    Tout est décoratif et ne capte aucun clic : neige derrière le contenu (visible entre les cartes), guirlande sous la barre,
@@ -1899,3 +1927,61 @@ details.filter.multi { position: relative; font-size: 13px; }
   .btn-primary:hover, .btn-link:hover, .retour details.agent > summary:hover, .ticket details.agent > summary:hover, .card-linked:hover,
   a.kpi-link:hover, .kb-card:hover, .wn-item:hover, a.stat-link:hover, a.tl-mark:hover),
 :root[data-motion="off"] :is(.retour, .ticket) details.agent > summary:hover::after { transform: none; }  /* tout survol qui déplace : à compléter avec lui */
+
+/* Plaquettes de prévention d'un client : un petit bouton dans l'onglet Injections de sa fiche, qui ouvre en fenêtre
+   (drawer.js) un bloc en deux étapes (_plaquettes.html) : les fichiers (zone de glisser-déposer, plaquettes.js), puis l'injection. */
+.view-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+a.brochures-open { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-weight: 500; }
+a.brochures-open:hover { color: var(--text); text-decoration: none; }
+a.brochures-open .ic { width: 14px; height: 14px; }
+.brochures .panel-head { margin-right: 40px; }  /* la croix de la fenêtre */
+.brochures .panel-head h2 { display: flex; align-items: center; gap: 8px; margin: 4px 0; font-size: 17px; }
+.brochures .result { font-size: 13.5px; }
+.brochures-step { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 0 12px; margin-top: 14px; }
+.brochures-step + .brochures-step { padding-top: 14px; border-top: 1px solid var(--border); }
+.brochures-step h3 { margin: 2px 0 10px; font-size: 14.5px; }
+.brochures-num { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 700; }
+/* Zone de dépôt : grande tant qu'il n'y a rien, en une ligne une fois les fichiers là */
+.brochures-drop { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 26px 16px; border: 2px dashed var(--border); border-radius: 14px;
+  background: var(--bg); color: var(--muted); text-align: center; cursor: pointer; transition: border-color .15s, background .15s, color .15s; }
+.brochures-drop:hover, .brochures-drop:focus-within, .brochures-drop.is-over { border-color: var(--accent); color: var(--text); }
+.brochures-drop.is-over { background: var(--accent-soft); border-style: solid; }
+.brochures-drop.is-filled { flex-direction: row; flex-wrap: wrap; gap: 6px 12px; padding: 10px 14px; text-align: left; }
+.brochures-drop.is-sending { cursor: progress; }
+.brochures-drop.is-failed { border-color: var(--danger); }
+.brochures-drop-icon .ic { width: 28px; height: 28px; color: var(--accent); }
+.brochures-drop.is-filled .brochures-drop-icon .ic { width: 20px; height: 20px; }
+.brochures-drop-text { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.brochures-drop-text strong { color: var(--text); font-size: 15px; }
+.brochures-drop.is-filled .brochures-drop-text strong { font-size: 13.5px; }
+.brochures-drop-state { flex-basis: 100%; font-size: 13px; font-weight: 600; color: var(--text); }
+.brochures-drop-state:empty { display: none; }
+.brochures-drop.is-failed .brochures-drop-state { color: var(--danger); }
+.brochures-progress { flex-basis: 100%; align-self: stretch; height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; }
+.brochures-progress > span { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--accent); transition: width .2s; }
+.brochures-source { margin: 10px 0 6px; font-size: 13px; }
+.brochures-check { margin: 8px 0 0; }
+.brochures-partial { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; }
+.brochures-partial input { width: auto; margin: 0; }
+.brochures-facts { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; padding: 0; }
+.brochures-facts li { padding: 5px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); font-size: 13px; }
+.brochures-facts li.is-ok { border-color: var(--ok); } .brochures-facts li.is-ok strong { color: var(--ok); }
+.brochures-facts li.is-ko { border-color: var(--danger); } .brochures-facts li.is-ko strong { color: var(--danger); }
+.brochures-folder { margin: 10px 0 0; }
+.brochures form { display: flex; flex-direction: column; gap: 12px; margin: 8px 0 0; }
+.brochures form > button { align-self: flex-start; }
+.brochures .form-actions { flex-wrap: wrap; margin-top: 0; }
+/* Environnement : un choix en pastilles, la prod en rouge */
+.brochures-envs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; padding: 0; border: 0; }
+.brochures-envs legend { float: left; margin-right: 6px; padding: 0; font-size: 14px; font-weight: 600; }
+.brochures-envs label { position: relative; padding: 5px 14px; border: 2px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.brochures-envs input { position: absolute; opacity: 0; pointer-events: none; }
+.brochures-envs label:hover { color: var(--text); }
+.brochures-envs label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.brochures-envs label:has(input:focus-visible) { box-shadow: var(--ring); }
+.brochures-envs label.is-prod:has(input:checked) { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
+.brochures-note { margin: 0; font-size: 12.5px; }
+.brochures-confirm { display: none; }
+.brochures form:has(.is-prod input:checked) .brochures-confirm { display: flex; }
+.brochures-last { margin: 16px 0 0; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.brochures-report { margin-top: 8px; }

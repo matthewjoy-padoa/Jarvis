@@ -169,11 +169,32 @@ def build(dashboards: list[dict], fiches: list[dict]) -> list[dict]:
     return sorted(clients.values(), key=lambda e: e["client"].lower())
 
 
+def orchestrator_keys_of(cle: str, orchestrator_keys) -> list[str]:
+    """Clés orchestrator d'un client : la sienne, ou la sienne suivie d'un séparateur (acme1234, acme12-34, acme1234-uegar ;
+    jamais acme12345, la clé d'un autre client)."""
+    if not cle:
+        return []
+    def is_his(key: str) -> bool:
+        parts = re.split(r"[-_]", key.lower())
+        return any(name_key("".join(parts[:i])) == cle for i in range(1, len(parts) + 1))
+    return [k for k in sorted(orchestrator_keys) if is_his(k)]
+
+
+def software_of(keys, orchestrator_keys) -> str:
+    """Logiciel de ces clés dans le catalogue des DAGs ({clé: {"logiciel": …}}), sans version ni doublon
+    (« medtra_4 », « uegar » → « Medtra + Uegar ») ; "" sans catalogue."""
+    if not isinstance(orchestrator_keys, dict):
+        return ""
+    found = [str((orchestrator_keys.get(k) or {}).get("logiciel") or "") for k in keys]
+    return " + ".join(dict.fromkeys(name.split("_")[0].capitalize() for name in found if name))
+
+
 def form_of(entry: dict, orchestrator_keys=()) -> dict:
     """Valeurs du formulaire « Ajouter un client » pour un client de l'annuaire. Identifiant : le nom réduit à ses lettres et
     chiffres (« APST 26-07 » → apst2607), comme les clés de l'orchestrator ; clés orchestrator : celles du catalogue des DAGs
     qui commencent par lui (apst2607, apst2607-uegar…). Fiche : seulement si une seule fiche principale porte son nom (sinon
-    c'est à choisir). Premier dashboard intégration : le dashboard du client ; les autres : des liens."""
+    c'est à choisir). Premier dashboard intégration : le dashboard du client ; les autres : des liens. Logiciel : celui
+    de ces clés dans le catalogue (orchestrator_keys : ses clients, {clé: {"logiciel": …}}), sans sa version (« medtra_4 » → Medtra)."""
     by_family: dict[str, list[dict]] = {}
     for d in entry["dashboards"]:
         by_family.setdefault(d["famille"], []).append(d)
@@ -184,8 +205,9 @@ def form_of(entry: dict, orchestrator_keys=()) -> dict:
     exact = [f for f in main if fiche_key(f["nom"]) == entry["cle"]]  # « Déploiement Acme » pour « Acme »
     chosen = exact if len(exact) == 1 else main
     page_id = chosen[0]["url"] if len(chosen) == 1 else ""  # lien complet : le formulaire n'en garde que l'id
-    keys = [k for k in sorted(orchestrator_keys) if name_key(k).startswith(entry["cle"])]
+    keys = orchestrator_keys_of(entry["cle"], orchestrator_keys)
     return {"client": entry["client"], "slug": entry["cle"][:40], "page_id": page_id, "orchestrator": ", ".join(keys),
+            "software": software_of(keys, orchestrator_keys),
             "notion_url": integration[0]["url"] if integration else "",
             "dashboards": "\n".join(f"{label} | {url}" for label, url in links)}
 

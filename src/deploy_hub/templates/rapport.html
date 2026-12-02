@@ -1,0 +1,211 @@
+<!doctype html>
+{# État des lieux et bilan final d'un déploiement (report.py) : page à part, sans la barre ni le dock de Jarvis, faite pour
+   être imprimée (rapport.css). Attend : r (Report), kinds (pages), blocking (« où ça coince » de la fiche), top et soon (constantes de report.py). #}
+{% set d = r.d %}{% set fiche = "/deploiements/" ~ d.slug %}{% set pages = fiche ~ "/rapport/" %}
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ r.title }} · {{ d.client }} · Jarvis</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=4">
+  <script>
+    // Thème de Jarvis retenu dans ce navigateur : nuit ou clair (les thèmes de Noël suivent leur version). Rien : celui du système.
+    (function () {
+      let t = null;
+      try { t = localStorage.getItem("theme"); } catch (e) {}
+      const dark = t ? t === "dark" || t === "noel" : matchMedia("(prefers-color-scheme: dark)").matches;
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/static/rapport.css?v=1">
+</head>
+<body>
+{# Répartition par statut : ratio, barre segmentée, légende. #}
+{% macro metric(s, unit) %}
+<div class="metric">
+  <div class="lab"><span>{{ s.label }}</span><b>{{ s.done }}/{{ s.total }} {{ unit }} · {{ s.percent }} %</b></div>
+  <div class="bar" role="img" aria-label="{{ s.done }} sur {{ s.total }} {{ unit }}">{% for g, label, n, width in s.parts %}<span class="g-{{ g }}" style="width: {{ width }}%"></span>{% endfor %}</div>
+  <div class="keys">{% for g, label, n, width in s.parts %}<span><i class="g-{{ g }}"></i>{{ label }} <b>{{ n }}</b></span>{% endfor %}</div>
+</div>
+{% endmacro %}
+{# Tableau d'une répartition ligne par ligne (par ressource, par type de données, par logiciel). #}
+{% macro breakdown(rows, first) %}
+<div class="tbl"><table>
+  <thead><tr><th>{{ first }}</th><th class="n">Total</th><th class="n">Terminés</th><th class="n">Ouverts</th><th class="n">KO</th><th>Répartition</th></tr></thead>
+  <tbody>{% for s in rows %}
+  <tr><td>{{ s.label }}</td><td class="n">{{ s.total }}</td><td class="n{{ ' ok' if s.total and not s.open }}">{{ s.done }}</td><td class="n">{{ s.open }}</td><td class="n{{ ' ko' if s.ko }}">{{ s.ko or "—" }}</td>
+    <td class="wide"><div class="bar sm">{% for g, label, n, width in s.parts %}<span class="g-{{ g }}" style="width: {{ width }}%" title="{{ label }} : {{ n }}"></span>{% endfor %}</div></td></tr>{% endfor %}
+  </tbody>
+</table></div>
+{% endmacro %}
+{# Points de vigilance encore ouverts, sous un bloc. #}
+{% macro watchlist(title) %}
+{% if d.vigilance %}
+<h3 class="gap">{{ title }}</h3>
+<ul class="pts">{% for a in d.vigilance %}<li>{{ a.title }}{% if a.due %} <small>· {{ a.due.strftime("%d/%m") }}</small>{% endif %}{% if a.comment %} <small>· {{ a.comment }}</small>{% endif %}</li>{% endfor %}</ul>
+{% endif %}
+{% endmacro %}
+<div class="wrap">
+  <header>
+    <div class="top">
+      <span class="eyebrow">{{ r.title }} · Intégration et reprise de données</span>
+      <span class="tools no-print">
+        <a class="chip" href="{{ fiche }}">← Fiche de {{ d.client }}</a>
+        <button type="button" class="chip primary" onclick="window.print()">Imprimer</button>
+      </span>
+    </div>
+    <h1>{{ d.client }} <span>· {{ d.software }}</span></h1>
+    <p class="lede">{{ r.lede }}</p>
+    <div class="meta">
+      <span class="pill">{% if d.last_sync %}Données Notion lues {{ d.last_sync | quand }}{% else %}Jamais synchronisé avec Notion{% endif %}</span>
+      <span class="pill">Édité le {{ r.today.strftime("%d/%m/%Y") }}</span>
+      <span class="pill t-{{ d.health_level }}">{{ d.health_label }}</span>
+      {% if r.provisional %}<span class="pill draft">Bilan provisoire</span>{% endif %}
+      {% if d.archived %}<span class="pill">Client archivé</span>{% endif %}
+    </div>
+    <nav class="tabs no-print" aria-label="Pages du rapport">
+      {% for key, label in kinds.items() %}<a class="tab" href="{{ pages }}{{ key }}"{% if key == r.kind %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+    </nav>
+  </header>
+
+  <ul class="figures" aria-label="Chiffres clés">
+    {% for f in r.figures %}<li class="{{ 't-' ~ f.tone if f.tone }}"><b>{{ f.value }}</b><span>{{ f.label }}</span>{% if f.note %}<small>{{ f.note }}</small>{% endif %}</li>{% endfor %}
+  </ul>
+
+  {# ---- Dates : les prochains jalons (état des lieux) ou le déroulé complet avec les durées (bilan). #}
+  <div class="cols">
+    <section class="panel">
+      <h2>{{ "Le déploiement en dates" if r.final else "Jalons" }}</h2>
+      {% if r.milestones %}
+      <ol class="jalons">
+        {% for m in r.milestones %}
+        <li class="jl {{ m.state }}">
+          <span class="jd"><b>{{ m.day.strftime("%d") }}</b><span>{{ m.day.strftime("%m/%Y") }}</span></span>
+          <span>
+            <span class="jt">{{ m.label }} <span class="js">{% if m.delta == 0 %}aujourd'hui{% elif m.delta > 0 %}J-{{ m.delta }}{% else %}passé{% endif %}</span></span>
+            {% if r.final and m.gap is not none %}<span class="jx">{{ m.gap }} jour{{ "s" if m.gap > 1 }} après le jalon précédent</span>{% endif %}
+          </span>
+        </li>
+        {% endfor %}
+      </ol>
+      {% else %}<p class="none">Aucun jalon renseigné dans Notion.</p>{% endif %}
+    </section>
+
+    {% if r.final %}
+    <section class="panel">
+      <h2>Ce qui reste ouvert <small>{{ "après le déploiement" if r.ended else "à ce jour" }}</small></h2>
+      {% if r.left %}
+      <div class="tbl"><table><tbody>
+        {% for label, n, tab in r.left %}<tr><td><a href="{{ fiche }}/{{ tab }}">{{ label }}</a></td><td class="n"><b>{{ n }}</b></td></tr>{% endfor %}
+      </tbody></table></div>
+      {% else %}<div class="ns"><span class="ns-when">Rien à reprendre</span><span class="ns-what">Tout est terminé : aucun retour, aucune carte, aucun point de vigilance ouvert.</span></div>{% endif %}
+      {{ watchlist("Points de vigilance encore ouverts") }}
+    </section>
+    {% else %}
+    <section class="panel">
+      <h2>Où ça coince <small>les points avec le plus de KO</small></h2>
+      {% if blocking %}
+      <div class="tbl"><table>
+        <thead><tr><th>Point</th><th>Où</th><th class="n">KO</th><th class="n">Ouverts</th></tr></thead>
+        <tbody>{% for p in blocking[:top] %}<tr><td>{{ p.label }}</td><td>{{ "Injection" if p.kind == "injection" else "Recette" }}</td><td class="n ko">{{ p.counts["ko"] }}</td><td class="n">{{ p.open }} / {{ p.total }}</td></tr>{% endfor %}</tbody>
+      </table></div>
+      {% if blocking | length > top %}<p class="hint">+ {{ blocking | length - top }} autre(s) point(s) avec un KO.</p>{% endif %}
+      {% else %}<div class="ns"><span class="ns-when">Rien ne bloque</span><span class="ns-what">Aucun KO en injection ni en recette.</span></div>{% endif %}
+    </section>
+    {% endif %}
+  </div>
+
+  {# ---- Injections #}
+  <section class="panel">
+    <h2>Injections <small>{{ "cartes d'injection de Notion, par ressources liées" if d.injection_cards else "ressources de la fiche" }}</small></h2>
+    {{ metric(r.injections, "terminées") }}
+    {% if r.injection_rows %}{{ breakdown(r.injection_rows, "Ressource") }}{% else %}<p class="none">Aucune carte d'injection.</p>{% endif %}
+  </section>
+
+  {# ---- Recette #}
+  <section class="panel">
+    <h2>Recette <small>retours de recette, par type de données</small></h2>
+    {% if r.retours.total %}
+    {{ metric(r.retours, "traités") }}
+    {{ breakdown(r.retour_rows, "Type de données") }}
+    {% if r.softwares %}<h3 class="gap">Par logiciel</h3>{{ breakdown(r.softwares, "Logiciel") }}{% endif %}
+    {% else %}<p class="none">Aucun retour de recette.</p>{% endif %}
+  </section>
+
+  <div class="cols">
+    <section class="panel">
+      <h2>Qui a la balle <small>retours de recette ouverts, par responsable</small></h2>
+      {% if r.holders %}
+      <div class="tbl"><table>
+        <thead><tr><th>Responsable</th><th class="n">Ouverts</th><th class="n">KO</th><th class="n">Le plus ancien</th></tr></thead>
+        <tbody>{% for h in r.holders %}<tr><td>{{ h.name }}</td><td class="n"><b>{{ h.count }}</b></td><td class="n{{ ' ko' if h.ko }}">{{ h.ko or "—" }}</td><td class="n">{% if h.oldest is not none %}{{ h.oldest }} j{% else %}—{% endif %}</td></tr>{% endfor %}</tbody>
+      </table></div>
+      <p class="hint">Un retour partagé entre deux responsables compte pour chacun. L'ancienneté part de la date de création du retour.</p>
+      {% else %}<p class="none">Aucun retour ouvert.</p>{% endif %}
+    </section>
+
+    {% if not r.final %}
+    <section class="panel">
+      <h2>À venir <small>échéances des {{ soon }} prochains jours, et en retard</small></h2>
+      {% if r.upcoming %}
+      <div class="tbl"><table>
+        <thead><tr><th>Échéance</th><th>Action</th><th>Qui</th></tr></thead>
+        <tbody>{% for a in r.upcoming %}<tr><td class="{{ 'ko' if a.due < r.today }}">{{ a.due.strftime("%d/%m") }}</td><td>{{ a.title }}{% if a.vigilance %} <span class="pill t-warn">vigilance</span>{% endif %}</td><td>{{ a.owner or "—" }}</td></tr>{% endfor %}</tbody>
+      </table></div>
+      {% else %}<p class="none">Aucune échéance proche.</p>{% endif %}
+      {{ watchlist("Points de vigilance") }}
+    </section>
+    {% else %}
+    <section class="panel">
+      <h2>Règles et accompagnement</h2>
+      <h3>Règles de reprise <small>· {{ d.regles | length }}</small></h3>
+      {% if r.regles %}<ul class="pts">{% for label, n in r.regles %}<li>{{ label }} <small>· {{ n }}</small></li>{% endfor %}</ul>{% else %}<p class="none">Aucune règle dans la fiche.</p>{% endif %}
+      <h3 class="gap">Remontées <small>· {{ d.remontees | length }}</small></h3>
+      {% if r.remontees %}<ul class="pts">{% for label, n in r.remontees %}<li>{{ label }} <small>· {{ n }}</small></li>{% endfor %}</ul>{% else %}<p class="none">Aucune remontée dans la fiche.</p>{% endif %}
+    </section>
+    {% endif %}
+  </div>
+
+  {# ---- Runs de DAG suivis par Jarvis #}
+  <section class="panel">
+    <h2>Runs de DAG <small>ceux que Jarvis a suivis pour ce client</small></h2>
+    {% set runs = r.runs %}{% set dags = runs.by_dag if r.final else runs.by_dag[:8] %}{# état des lieux : les DAG qui ont le plus échoué #}
+    {% if runs.total %}
+    <ul class="figures inner">
+      <li><b>{{ runs.total }}</b><span>runs suivis</span><small>du {{ runs.first.strftime("%d/%m/%Y") }} au {{ runs.last.strftime("%d/%m/%Y") }}</small></li>
+      <li class="{{ 't-ok' if runs.green and not runs.failed }}"><b>{{ runs.green }}</b><span>verts</span><small>{{ runs.success }} % des runs terminés</small></li>
+      <li class="{{ 't-ko' if runs.failed }}"><b>{{ runs.failed }}</b><span>en échec ou arrêtés</span>{% if runs.running %}<small>{{ runs.running }} encore en cours</small>{% endif %}</li>
+      <li><b>{{ runs.clears }}</b><span>relances automatiques</span><small>tâches relancées par le suivi</small></li>
+      <li><b>{{ runs.spent | duree }}</b><span>de runs cumulés</span></li>
+    </ul>
+    <div class="cols">
+      <div>
+        <h3>Par DAG</h3>
+        <div class="tbl"><table>
+          <thead><tr><th>DAG</th><th class="n">Runs</th><th class="n">Échecs</th><th class="n">Relances</th><th class="n">Le plus long</th><th>Dernier</th></tr></thead>
+          <tbody>{% for g in dags %}<tr><td><code>{{ g.dag_id }}</code></td><td class="n">{{ g.runs }}</td><td class="n{{ ' ko' if g.failed }}">{{ g.failed or "—" }}</td><td class="n">{{ g.clears or "—" }}</td><td class="n">{{ g.longest | duree if g.longest else "—" }}</td><td>{{ g.last }}</td></tr>{% endfor %}</tbody>
+        </table></div>
+        {% if runs.by_dag | length > dags | length %}<p class="hint">+ {{ runs.by_dag | length - dags | length }} autre(s) DAG, dans le bilan.</p>{% endif %}
+      </div>
+      <div>
+        <h3>Les plus longs</h3>
+        <div class="tbl"><table>
+          <thead><tr><th>DAG</th><th>Stack</th><th>Lancé le</th><th class="n">Durée</th></tr></thead>
+          <tbody>{% for w, took in runs.longest %}<tr><td><code>{{ w.dag_id }}</code></td><td>{{ w.padoa_env }}</td><td>{{ w.started_at.strftime("%d/%m/%Y") }}</td><td class="n"><b>{{ took | duree }}</b></td></tr>{% endfor %}</tbody>
+        </table></div>
+      </div>
+    </div>
+    {% else %}<p class="none">Aucun run suivi par Jarvis pour ce client : les DAG lancés ailleurs (Airflow, terminal) ne sont pas comptés.</p>{% endif %}
+  </section>
+
+  <footer>
+    <p><strong>D'où viennent ces chiffres.</strong> Jalons, cartes d'injection, retours de recette, règles et remontées : la fiche du client dans Jarvis, telle que lue dans Notion à la dernière synchro. Runs de DAG : seulement ceux lancés ou suivis depuis Jarvis.</p>
+    <p>L'avancement est la part des cartes d'injection terminées ; l'avancement attendu va de 0 % à la réception des données à 100 % au freeze. {% if r.final %}Le déploiement est compté terminé le lendemain de sa dernière mise en service, ou à l'archivage du client.{% endif %}</p>
+    <p>Jarvis {{ jarvis_version }} · {{ r.title }} de {{ d.client }} · {{ r.today.strftime("%d/%m/%Y") }}</p>
+  </footer>
+</div>
+</body>
+</html>

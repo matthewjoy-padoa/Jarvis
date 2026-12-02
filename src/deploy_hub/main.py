@@ -24,9 +24,10 @@ from deploy_hub import client_config
 from deploy_hub.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
 from deploy_hub.models import (ACTION_STATUSES, DONE, INJECTION_STATUSES, KO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
                                group_counts, kanban_columns, notion_link, status_group)
-from deploy_hub import bau, brief, console, env_file, first_launch, shell, sync_notion
+from deploy_hub import bau, brief, console, env_file, first_launch, report, shell, sync_notion
 from deploy_hub.search import Index
 from deploy_hub.sources import ActionResult
+from deploy_hub.sources import brochures
 from deploy_hub.sources import dags as dag_catalogue
 from deploy_hub.sources.airflow import CONFIRM_PROD, PADOA_ENVS, AirflowSource
 from deploy_hub.rendu import md, md_inline
@@ -38,7 +39,7 @@ from deploy_hub.sources.dag_chain import MAX_STEPS, ChainRunner
 from deploy_hub.sources.dag_source import DagSource
 from deploy_hub.sources.dag_watch import DagWatcher
 from deploy_hub.sources.bau_details import DescriptionReader
-from deploy_hub.sources.client_directory import ClientDirectory, form_of, name_key
+from deploy_hub.sources.client_directory import ClientDirectory, form_of, name_key, orchestrator_keys_of, software_of
 from deploy_hub.sources.sync_routine import SyncRoutine
 from deploy_hub.sources import connections, flow_digger, notion_api, running_code
 from deploy_hub.sources.external import external_statuses
@@ -278,10 +279,33 @@ def _auto_sync() -> None:
             r = sync_routine.start([bau.KEY], auto=True)
             message += f" ; demandes BAU : {r.message}"
     else:
-        r = sync_routine.start(wanted, auto=True)
+        r = _start_routine(wanted, auto=True)
         started, message = r.ok, r.message
     _auto_sync_next = datetime.now() + timedelta(seconds=auto_sync_every() * 60 if started else SYNC_RETRY_S)
     log.info(f"Synchro Notion automatique : {message}")
+
+
+def _complete_orchestrator_keys(slugs=None) -> None:
+    """Client ajouté dans Jarvis avant d'exister dans l'orchestrator : à son rafraîchissement (API ou routine, à la main
+    ou automatique), s'il n'a encore aucune clé et que le catalogue des DAGs en a pour lui, sa configuration les prend,
+    avec son logiciel s'il n'en a pas, et une notification le dit. Un client qui a déjà des clés n'est jamais touché ;
+    ceux qui en ont ne coûtent qu'une lecture de leur configuration. slugs : les clients rafraîchis (None : tous)."""
+    catalogue = dag_catalogue.catalogue()["clients"]
+    if not catalogue:
+        return
+    configs = client_config.active_configs() if slugs is None else [c for c in map(client_config.load, slugs) if c and not c.archived]
+    for cfg in configs:
+        if cfg.orchestrator:
+            continue
+        keys = orchestrator_keys_of(name_key(cfg.slug), catalogue) or orchestrator_keys_of(name_key(cfg.client), catalogue)
+        if not keys:
+            continue
+        new_software = "" if cfg.software else software_of(keys, catalogue)
+        client_config.set_orchestrator(cfg, keys, cfg.software or new_software)
+        detail = f"Ajoutées à sa configuration : {', '.join(keys)}" + (f" ; logiciel : {new_software}." if new_software else ".")
+        notifications.add(f"cles-orchestrator:{cfg.slug}:{','.join(keys)}", "sync", "info",
+                          f"{cfg.client} · clés orchestrator trouvées", detail, f"/clients/{cfg.slug}/configuration", cfg.slug)
+        log.info(f"{cfg.slug} : clés orchestrator trouvées dans le catalogue ({', '.join(keys)})")
 
 
 def _push_round() -> None:
@@ -830,6 +854,15 @@ async def client_save(request: Request, background: BackgroundTasks):
     return RedirectResponse(_fiche_url(request, cfg.slug), status_code=303)
 
 
+def _start_routine(*args, **kwargs):
+    """sync_routine.start (mêmes arguments ; premier : les clients, vide : tous), précédé de la complétion des clés
+    orchestrator de ces clients : le pendant, pour la routine, de celle que _refresh fait pour l'API."""
+    slugs = args[0] if args else ""
+    wanted = [slugs] if isinstance(slugs, str) else slugs
+    _guarded("Clés orchestrator des clients rafraîchis", lambda: _complete_orchestrator_keys([s for s in wanted if s] or None))
+    return sync_routine.start(*args, **kwargs)
+
+
 def _sync_new_client(slug: str, background: BackgroundTasks) -> None:
     """Synchro lancée dès l'ajout d'un client, sans la faire attendre : par l'API avec un jeton Notion (juste après la réponse),
     sinon par la routine Claude Code, pour ce client seulement, dont sa fiche montre l'avancement. Une synchro déjà
@@ -837,7 +870,7 @@ def _sync_new_client(slug: str, background: BackgroundTasks) -> None:
     if notion_api.load_token():
         background.add_task(_refresh, [slug])
     else:
-        sync_routine.start(slug)  # lui seul : les autres clients n'ont pas à être relus pour un ajout
+        _start_routine(slug)  # lui seul : les autres clients n'ont pas à être relus pour un ajout
         client_directory.refresh_icons()  # sans jeton : son emoji (icône de son dashboard) est lu à part, tout de suite
 
 
@@ -1230,12 +1263,12 @@ def _reload_connections() -> None:
     dag_watch.airflow_env = fresh.air_env()
 
 
-def _guard_settings(request: Request) -> None:
-    """Réglages : seulement en local, et depuis une page de Jarvis."""
+def _guard_settings(request: Request, what: str = "Réglages") -> None:
+    """Réglages, et tout ce qui reçoit un secret ou un chemin de la machine : seulement en local, et depuis une page de Jarvis."""
     if not request.client or request.client.host not in shell.LOCAL_HOSTS:
-        raise HTTPException(403, "Réglages : connexions locales seulement (transfert de port).")
+        raise HTTPException(403, f"{what} : connexions locales seulement (transfert de port).")
     if not _from_jarvis(request):
-        raise HTTPException(403, "Réglages : la demande ne vient pas de Jarvis.")
+        raise HTTPException(403, f"{what} : la demande ne vient pas de Jarvis.")
 
 
 def _settings_page(request: Request, message: str = "", error: str = "") -> HTMLResponse:
@@ -1338,6 +1371,105 @@ def deployment_pull_history(request: Request, slug: str, logiciel: bool = False,
     return templates.TemplateResponse(request, "_pr_history.html", {"d": d, "prs": prs, "error": error, "since": since,
                                                                     "softwares": sorted(softwares), "logiciel": logiciel, "tous": tous,
                                                                     "updating": updating})
+
+
+# ---- Plaquettes de prévention : dépôt des fichiers et injection depuis la fiche du client (sources/brochures.py) ------
+
+CLIENT_KEY = re.compile(r"[a-z0-9][a-z0-9-]*")  # nom du client dans l'adresse de sa stack : une étiquette de nom d'hôte, rien d'autre
+
+
+def _brochures_panel(request: Request, d: Deployment, message: str = "", error: str = "") -> HTMLResponse:
+    try:
+        api, api_problem = brochures.portal_api(settings.orchestrator_dir), ""
+    except brochures.BrochureError as e:
+        api, api_problem = None, str(e)
+    return templates.TemplateResponse(request, "_plaquettes.html", {
+        "api": api, "api_problem": api_problem,
+        "d": d, "found": brochures.source(d.slug), "envs": brochures.envs(), "prod": brochures.PROD, "prod_setting": brochures.PROD_SETTING,
+        "message": message, "error": error, "last": (last := brochures.last_report(d.slug)),
+        # Valeurs par défaut : celles de la dernière injection de ce client, sinon ce que Jarvis sait de lui et du script
+        "client_key": (last and last.client) or (d.orchestrator or [d.slug])[0], "cookie": (last and last.cookie) or (api.cookie_name if api else ""),
+        "env": last.env if last and last.env in brochures.envs() else brochures.envs()[0]})
+
+
+@app.get("/deploiements/{slug}/plaquettes", response_class=HTMLResponse)
+def brochures_panel(request: Request, slug: str):
+    """Bloc « Plaquettes de prévention », ouvert en fenêtre depuis l'onglet Injections : ce qui est déposé pour ce client,
+    et l'injection. Ouvert seul (nouvel onglet), on arrive sur l'onglet Injections."""
+    d = _get(slug)
+    if "hx-request" not in request.headers:
+        return RedirectResponse(f"/deploiements/{d.slug}/injections", status_code=303)
+    return _brochures_panel(request, d)
+
+
+@app.post("/deploiements/{slug}/plaquettes/fichiers", response_class=HTMLResponse)
+async def brochures_store(request: Request, slug: str):
+    """Fichiers glissés sur la fiche (CSV et fichiers, ou un zip), ou dossier de la machine à retenir. Le formulaire n'est
+    lu qu'après la garde et le contrôle de taille : un envoi refusé ne remplit pas le disque."""
+    _guard_settings(request, "Plaquettes")
+    d = _get(slug)
+    declared = request.headers.get("content-length", "")
+    if not declared.isdigit() or int(declared) > brochures.MAX_BYTES:
+        return _brochures_panel(request, d, error=f"Envoi trop gros : {brochures.MAX_BYTES // 1024 ** 2} Mo au plus.")
+    form = await request.form(max_files=brochures.MAX_FILES + 1)
+    dropped = [f for f in form.getlist("fichiers") if getattr(f, "filename", "")]
+    try:
+        if dropped:  # lus depuis le disque temporaire, jamais chargés d'un bloc en mémoire
+            await asyncio.to_thread(brochures.save_files, d.slug, [(f.filename, f.size or 0, f.file) for f in dropped])
+        else:
+            await asyncio.to_thread(brochures.use_folder, d.slug, str(form.get("dossier", "")))
+    except brochures.BrochureError as e:
+        return _brochures_panel(request, d, error=str(e))
+    return _brochures_panel(request, d, message="Fichiers pris en compte.")
+
+
+@app.post("/deploiements/{slug}/plaquettes/supprimer", response_class=HTMLResponse)
+def brochures_forget(request: Request, slug: str):
+    _guard_settings(request, "Plaquettes")
+    d = _get(slug)
+    brochures.forget(d.slug)
+    return _brochures_panel(request, d, message="Plaquettes oubliées.")
+
+
+@app.post("/deploiements/{slug}/plaquettes/injecter", response_class=HTMLResponse)
+def brochures_inject(request: Request, slug: str, env: str = Form(""), client: str = Form(""), token: str = Form(""),
+                     cookie: str = Form(""), partiel: str = Form(""), confirmation: str = Form("")):
+    """Envoie au Portal de l'environnement choisi les plaquettes du client qui n'y sont pas encore. Le token n'est gardé
+    nulle part ; la prod n'est possible que si le réglage l'autorise, et en retapant le nom du client."""
+    _guard_settings(request, "Plaquettes")
+    d = _get(slug)
+    found, client = brochures.source(d.slug), client.strip().lower()
+    problem = ("Rien à injecter : dépose d'abord le CSV et ses fichiers." if not found or not found.ready
+               else f"Environnement inconnu ou non autorisé : {env or '(vide)'}." if env not in brochures.envs()
+               else "Nom du client dans l'adresse : lettres minuscules, chiffres et tirets seulement." if not CLIENT_KEY.fullmatch(client)
+               else f"Il manque {len(found.missing)} fichier(s) du CSV : dépose-les, ou coche la case pour injecter sans eux." if found.missing and not partiel
+               else "Colle le token du Portal." if not token.strip()
+               else f"Injection en prod annulée : retape « {client} » pour confirmer." if env == brochures.PROD and confirmation.strip() != client
+               else "")
+    if problem:
+        return _result(request, ActionResult(False, problem))
+    try:
+        api = brochures.portal_api(settings.orchestrator_dir).with_cookie(cookie)
+        with brochures.injecting(d.slug):
+            report = brochures.inject(found, api, client, env, token)
+            brochures.keep_report(d.slug, report)  # relisible dans le bloc si cette réponse se perd (requête coupée)
+    except brochures.BrochureError as e:
+        return _result(request, ActionResult(False, str(e)))
+    return templates.TemplateResponse(request, "_plaquettes_result.html", {"report": report})
+
+
+# ---- État des lieux et bilan final d'un déploiement : deux pages à part, faites pour être imprimées (report.py) ------------
+
+@app.get("/deploiements/{slug}/rapport/{kind}", response_class=HTMLResponse)
+def deployment_report(request: Request, slug: str, kind: str):
+    """État des lieux (à tout moment) ou bilan final (mis en avant sur la fiche une fois le déploiement terminé) : la fiche
+    déjà synchronisée et les runs de DAG suivis, rien n'est relu dans Notion. Ouvrir la page ne change pas le client en cours."""
+    if kind not in report.KINDS:
+        raise HTTPException(404, f"Rapport inconnu : {kind}")
+    d = _get(slug)
+    built = report.build(d, [w for w in dag_watch.watches if w.slug == d.slug], kind)
+    return templates.TemplateResponse(request, "rapport.html", {"r": built, "kinds": report.KINDS, "blocking": d.blocking_points,
+                                                                "soon": report.SOON, "top": report.TOP})
 
 
 @app.get("/deploiements/{slug}/{tab}", response_class=HTMLResponse)
@@ -1565,6 +1697,7 @@ def _refresh(slugs: list[str]) -> tuple[bool, str]:
     if not _refresh_lock.acquire(blocking=False):
         return False, "Un rafraîchissement est déjà en cours."
     try:
+        _guarded("Clés orchestrator des clients rafraîchis", lambda: _complete_orchestrator_keys(slugs))
         notion = notion_api.NotionClient(token)
         done, errors = [], []
         for slug in slugs:
@@ -1592,7 +1725,7 @@ def refresh_by_routine(request: Request, d: Deployment | None = None) -> HTMLRes
     """Sans jeton Notion : la routine, pour ce client seulement ou pour tous ceux de l'app ; None si un jeton permet l'API."""
     if notion_api.load_token():
         return None
-    r = sync_routine.start(d.slug, d.client) if d else sync_routine.start()
+    r = _start_routine(d.slug, d.client) if d else _start_routine()
     return _sync_status(request, r.ok and not r.simulated, r.ok, r.message, r.simulated)
 
 
@@ -1872,8 +2005,13 @@ def reminder_add(request: Request, quand: str = Form(""), jour: str = Form(""), 
 
 
 @app.post("/perso/rappel/{reminder_id}/fait", response_class=HTMLResponse)
-def reminder_done(reminder_id: int):
+def reminder_done(request: Request, reminder_id: int, fiche: bool = False):
+    """fiche : le retrait vient du menu de la cloche d'un ticket, qui se redessine (la cloche ne garde pas la date retirée)."""
+    removed = next((r for r in personal.reminders() if r.id == reminder_id), None)
     personal.remove_reminder(reminder_id)
+    if fiche and removed and removed.kind:
+        d, _ = _ticket_item(removed.slug, removed.kind, removed.ref)
+        return templates.TemplateResponse(request, "_ticket_remind.html", {"d": d, "kind": removed.kind, "ref": removed.ref, "today": date.today()})
     return HTMLResponse("")
 
 

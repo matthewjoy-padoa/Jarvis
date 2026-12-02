@@ -90,6 +90,9 @@ def test_each_client_gets_its_dashboards_and_its_fiche():
                                                "Dashboard intégration - ACME 12-34 (lot 2) | https://app.notion.com/p/bbb2",
                                                "Gestion financière | https://app.notion.com/p/ddd1"]
     assert parse_dashboards(form["dashboards"])[0]["label"] == "Déploiement"
+    assert form["software"] == ""  # clés sans catalogue : logiciel inconnu
+    catalogue = {"acme1234": {"logiciel": "medtra_4"}, "acme1234-uegar": {"logiciel": "uegar"}, "acme1234-bis": {"logiciel": "medtra"}}
+    assert form_of(acme, catalogue)["software"] == "Medtra + Uegar"  # sans version, sans doublon
     beta = form_of(entries["betasante"])
     assert beta["page_id"] == "https://app.notion.com/p/padoa/B-ta-Sant-3333333333333333cccccccccccccccc" and beta["notion_url"] == ""
 
@@ -193,7 +196,7 @@ def app(tmp_path, monkeypatch):
                                        "clients": build(dashboards_of(PAGE_TEXT), fiches_of(ROWS)),
                                        "fiches": [f for f in fiches_of(ROWS) if not f["parent"]]})
     monkeypatch.setattr(main, "client_directory", directory)
-    monkeypatch.setattr(main.dag_catalogue, "catalogue", lambda: {"clients": {"acme1234": {}}})
+    monkeypatch.setattr(main.dag_catalogue, "catalogue", lambda: {"clients": {"acme1234": {"logiciel": "preventiel_postgres"}}})
     return TestClient(main.app)
 
 
@@ -207,6 +210,10 @@ def test_choosing_a_client_fills_the_form_at_once(app, tmp_path):
                   'name="orchestrator" list="orchestrator-keys" value="acme1234"', "Formation | https://app.notion.com/p/ccc1",
                   '<option value="https://app.notion.com/p/padoa/D-ploiement-ACME-12-34-0123456789abcdef0123456789abcdef" label="Déploiement ACME 12-34">'):
         assert value in form, value
+    folded = form.split('<details class="fold more-settings"', 1)[1].split("</details>", 1)[0]
+    assert folded.startswith(">") and 'name="page_id"' in folded and 'name="notion_url"' in folded  # trouvés : repliés
+    assert 'name="software" value="Preventiel"' in folded  # logiciel de sa clé dans le catalogue des DAGs, sans sa version
+    assert "déjà remplis ou facultatifs" in folded and 'name="orchestrator"' not in folded
     app.post("/clients/enregistrer", data={"client": "ACME 12-34", "slug": "acme1234", "page_id": FICHE})
     assert client_config.load("acme1234").page_id == "0123456789abcdef0123456789abcdef"
     after = unescape(app.get("/clients/nouveau").text)

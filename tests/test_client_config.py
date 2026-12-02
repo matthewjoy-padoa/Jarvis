@@ -81,6 +81,22 @@ def test_form_shows_errors_and_keeps_values(app):
     assert "32 caractères" in r.text and 'value="Acme"' in r.text
 
 
+def test_optional_settings_are_folded_when_adding_and_open_when_editing_or_after_an_error(app):
+    """À l'ajout, seuls le nom, le logiciel, la fiche, le dashboard et les clés orchestrator sont visibles."""
+    fold = '<details class="fold more-settings"'
+    add = app.get("/clients/nouveau?client=absent").text
+    folded = add.split(fold, 1)[1].split("</details>", 1)[0]
+    assert add.count(fold) == 1 and folded.startswith(">")  # replié
+    for name in ("slug", "status", "dashboards", "recette_clients", "stacks", "drive"):
+        assert f'name="{name}"' in folded, name
+    for name in ("client", "software", "page_id", "notion_url", "orchestrator"):
+        assert f'name="{name}"' not in folded, name
+    error = app.post("/clients/enregistrer", data={"client": "Acme", "slug": "Pas Valide", "page_id": PAGE}).text
+    assert "Identifiant invalide" in error and f"{fold} open>" in error  # l'erreur porte sur un champ replié : on le montre
+    app.post("/clients/enregistrer", data={"client": "Acme", "page_id": PAGE})
+    assert f"{fold} open>" in app.get("/clients/acme/configuration").text
+
+
 def test_retire_also_sets_the_fiche_aside(tmp_path):
     client_config.save(ClientConfig(slug="acme", client="Acme", page_id=PAGE), tmp_path, new=True)
     fiche = tmp_path / "data" / "deploiements" / "acme.md"
@@ -266,3 +282,32 @@ def test_drive_and_notion_addresses_among_the_other_links_get_their_logo():
     page = main.templates.env.from_string(  # les tests « drive » et « notion » qu'utilise le dock (base.html) pour choisir l'icône
         "{% for l in d.links %}[{{ 'drive' if l.url is drive else ('notion' if l.url is notion else 'link') }}]{% endfor %}").render(d=d)
     assert page == "[drive][notion][link]"
+
+
+def test_a_client_added_before_the_orchestrator_gets_its_keys_when_the_catalogue_has_them(app, monkeypatch):
+    """Client créé dans Jarvis avant de l'être dans l'orchestrator : clés et logiciel arrivent avec le catalogue des DAGs."""
+    from deploy_hub.sources.client_directory import orchestrator_keys_of
+    client_config.save(ClientConfig(slug="acme", client="Acme", page_id=PAGE), new=True)
+    client_config.save(ClientConfig(slug="bolt", client="Bolt", page_id="b" * 32, orchestrator=["bolt-v2"], software="Pulse"), new=True)
+    monkeypatch.setattr(main.dag_catalogue, "catalogue", lambda: {"clients": {}})
+    main._complete_orchestrator_keys()
+    assert client_config.load("acme").orchestrator == []  # pas encore dans l'orchestrator : rien
+    catalogue = {"acme": {"logiciel": "medtra_4"}, "acme-uegar": {"logiciel": "uegar"}, "acmes": {"logiciel": "pulse"},
+                 "bolt": {"logiciel": "preventiel"}}
+    monkeypatch.setattr(main.dag_catalogue, "catalogue", lambda: {"clients": catalogue})
+    main._complete_orchestrator_keys(["bolt"])
+    assert client_config.load("acme").orchestrator == []  # seulement les clients rafraîchis
+    monkeypatch.setattr(main.notion_api, "load_token", lambda: "")
+    started = []
+    monkeypatch.setattr(main.sync_routine, "start", lambda *a, **k: started.append(a) or main.ActionResult(True, "", simulated=True))
+    app.post("/actions/rafraichir/acme")  # « Rafraîchir » sur sa fiche (routine, sans jeton Notion)
+    assert started == [("acme", "Acme")]
+    acme = client_config.load("acme")
+    assert acme.orchestrator == ["acme", "acme-uegar"] and acme.software == "Medtra + Uegar"  # pas « acmes », un autre client
+    bolt = client_config.load("bolt")
+    assert bolt.orchestrator == ["bolt-v2"] and bolt.software == "Pulse"  # clés déjà là : jamais touchées
+    found = [n for n in main.notifications.all() if n.key == "cles-orchestrator:acme:acme,acme-uegar"]
+    assert len(found) == 1 and found[0].link == "/clients/acme/configuration"
+    main._complete_orchestrator_keys()
+    assert len([n for n in main.notifications.all() if n.key.startswith("cles-orchestrator:acme:")]) == 1
+    assert orchestrator_keys_of("acme1234", ["acme12-34", "acme1234_v2", "acme12345", "xacme1234"]) == ["acme12-34", "acme1234_v2"]

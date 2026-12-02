@@ -74,6 +74,9 @@ FIELDS = (
     Field("PADOA_ENV_URL", "Adresse des environnements Padoa", "text",
           "Bouton Environnements du dock. Modèle avec [stack] et [client] ; vide : https://[stack]-[client].aodap-staging.fr/support",
           section=FOLDERS),
+    Field("JARVIS_PLAQUETTES_PROD", "Plaquettes de prévention : injection en prod", "choice",
+          "Vide : la fiche d'un client ne propose pas la prod pour injecter ses plaquettes. « oui » : elle la propose, et il faut "
+          "alors retaper le nom du client pour lancer", choices=("", "oui"), section=FOLDERS),
     Field("CLAUDE_BIN", "Programme claude", "bin", "Vide : « claude » dans le PATH", section=CLAUDE, group=ENGINE),
     Field("JARVIS_AGENT_MODEL", "Modèle", "text", "Vide : modèle par défaut de Claude Code. Un alias (opus, sonnet, haiku) ou un nom complet",
           section=CLAUDE, group=ENGINE),
