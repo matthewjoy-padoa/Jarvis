@@ -1,0 +1,85 @@
+{# Éditeur de liens (pages « Liens » d'un client et de l'équipe BAU) : un groupe par sorte de lien (Drive, Notion, stacks…),
+   un lien par ligne (environnement, libellé, adresse), ↗ pour l'ouvrir, ✕ pour le retirer (« Remettre » tant que rien
+   n'est enregistré), « + Ajouter » pour une ligne vide. Les lignes partent en champs répétés (drive_label, drive_url…),
+   lus par main._form_rows et vérifiés par client_config.checked_links.
+   Usage : {% from "_links_editor.html" import links_group, row_buttons, links_actions %} #}
+{% from "_dock_icons.html" import dock_icon %}
+
+{% macro row_buttons(url) -%}
+<a class="link-open{{ ' is-empty' if not url }}" href="{{ url or '#' }}" target="_blank" rel="noopener noreferrer" title="Ouvrir dans un nouvel onglet" aria-label="Ouvrir ce lien">↗</a>
+<button type="button" class="link-remove" data-remove title="Retirer ce lien" aria-label="Retirer ce lien">✕</button>
+<span class="link-removed-note muted">retiré à l'enregistrement</span>
+{%- endmacro %}
+
+{% macro link_row(group, r, env, example) -%}
+<li class="link-row{{ ' with-env' if env }}">
+  {% if env %}<input class="link-env" name="{{ group }}_env" value="{{ r.env }}" list="stack-envs" placeholder="env" aria-label="Environnement">{% endif %}
+  <input class="link-label" name="{{ group }}_label" value="{{ r.label }}" placeholder="{{ example[0] }}" aria-label="Libellé">
+  <input class="link-url" name="{{ group }}_url" type="url" value="{{ r.url }}" placeholder="{{ example[1] }}" aria-label="Adresse">
+  {{ row_buttons(r.url) }}
+</li>
+{%- endmacro %}
+
+{# example : (libellé, adresse) d'exemple pour les champs vides. Appelé en {% call %}, le contenu (ex. un lien au libellé
+   fixe, comme le dashboard intégration) passe avant les lignes. #}
+{% macro links_group(group, title, icon, rows, hint, example, env=False) %}
+<section class="panel links-group">
+  <div class="links-head">
+    <span class="links-logo">{{ dock_icon(icon) }}</span>
+    <div class="links-title">
+      <h2>{{ title }}</h2>
+      <p class="muted">{{ hint }}</p>
+    </div>
+  </div>
+  <ul class="links-rows">
+    {% if caller is defined %}{{ caller() }}{% endif %}
+    {% for r in rows %}{{ link_row(group, r, env, example) }}{% endfor %}
+    <li class="links-empty muted">Aucun lien pour l'instant.</li>
+  </ul>
+  <template>{{ link_row(group, {}, env, example) }}</template>
+  <button type="button" class="links-add" data-add>+ Ajouter</button>
+</section>
+{% endmacro %}
+
+{% macro links_actions(vers, config_href="") %}
+<div class="form-actions links-actions">
+  <button type="submit">Enregistrer</button>
+  <a class="btn-link" href="{{ vers }}">Annuler</a>
+  <span class="links-unsaved muted">Modifications non enregistrées</span>
+  {% if config_href %}<a class="links-more muted" href="{{ config_href }}">Toute la configuration du client →</a>{% endif %}
+</div>
+<datalist id="stack-envs"><option value="prod"><option value="recette"><option value="integration"><option value="snap"></datalist>
+<script>
+(() => {
+  const form = document.currentScript.closest("form");
+  const dirty = () => form.classList.add("dirty");
+  form.addEventListener("input", e => {
+    dirty();
+    if (!e.target.matches(".link-url")) return;
+    const open = e.target.closest(".link-row").querySelector(".link-open");
+    const url = e.target.value.trim();
+    open.classList.toggle("is-empty", !/^https?:\/\/\S+$/.test(url));
+    open.href = url || "#";
+  });
+  form.addEventListener("click", e => {
+    const add = e.target.closest("[data-add]");
+    if (add) {
+      const group = add.closest(".links-group");
+      const row = group.querySelector("template").content.firstElementChild.cloneNode(true);
+      group.querySelector(".links-rows").insertBefore(row, group.querySelector(".links-empty"));
+      row.querySelector(".link-label").focus();
+      return dirty();
+    }
+    const remove = e.target.closest("[data-remove]");
+    if (remove) {  // retiré : ses champs, désactivés, ne partent pas ; « Remettre » tant que rien n'est enregistré
+      const row = remove.closest(".link-row");
+      const removed = row.classList.toggle("removed");
+      row.querySelectorAll("input").forEach(i => i.disabled = removed);
+      remove.textContent = removed ? "Remettre" : "✕";
+      remove.title = remove.ariaLabel = removed ? "Garder ce lien" : "Retirer ce lien";
+      dirty();
+    }
+  });
+})();
+</script>
+{% endmacro %}

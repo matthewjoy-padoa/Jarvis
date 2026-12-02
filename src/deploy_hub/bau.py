@@ -185,33 +185,18 @@ class Links:
     def all(self) -> list[dict]:
         return self.drive + self.notion + self.other
 
-    @staticmethod
-    def text(links: list[dict]) -> str:
-        """Liens au format du formulaire : un par ligne, « libellé | adresse »."""
-        return "\n".join(f"{l['label']} | {l['url']}" for l in links)
-
 
 def links_path(root: Path = PROJECT_ROOT) -> Path:
     from deploy_hub.config import clients_dir
     return clients_dir(root).parent / LINKS_FILE
 
 
-def parse_other_links(text: str) -> list[dict]:
-    """Autres liens, un par ligne : « libellé | adresse » ou l'adresse seule ; seulement des adresses http(s)."""
-    from deploy_hub.client_config import _labelled_links
-    links = []
-    for line, label, url in _labelled_links(text):
-        if not url.startswith(("https://", "http://")):
-            raise ConfigError(f"Lien « {line} » : adresse https://… attendue")
-        links.append({"label": label or url.split("//", 1)[1].split("/", 1)[0], "url": url})
-    return links
-
-
-def links_from_form(form: dict) -> Links:
-    """Liens saisis dans la page « Liens de l'équipe » ; ConfigError si une adresse ne convient pas."""
-    from deploy_hub.client_config import parse_dashboards, parse_drive
-    return Links(drive=parse_drive(str(form.get("drive") or "")), notion=parse_dashboards(str(form.get("notion") or "")),
-                 other=parse_other_links(str(form.get("other") or "")))
+def links_from_rows(rows: dict[str, list[dict]]) -> Links:
+    """Liens saisis ligne par ligne dans la page « Liens de l'équipe » ({drive, notion, other: [{label, url}]}) ;
+    ConfigError si une adresse ne convient pas."""
+    from deploy_hub.client_config import checked_links
+    return Links(drive=checked_links(rows["drive"], "drive"), notion=checked_links(rows["notion"], "notion"),
+                 other=checked_links(rows["other"], "other"))
 
 
 def _settings(root: Path = PROJECT_ROOT) -> dict:

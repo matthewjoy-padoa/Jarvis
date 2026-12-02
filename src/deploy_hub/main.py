@@ -804,8 +804,23 @@ def _local_path(value: str, default: str) -> str:
     return value if value.startswith("/") and not value.startswith("//") else default
 
 
-def _links_page(request: Request, cfg, vers: str, error: str = "", form: dict | None = None) -> HTMLResponse:
-    return _render(request, "client_links.html", "/clients", cfg=cfg, vers=vers, error=error, form=form or {})
+def _links_page(request: Request, cfg, vers: str, error: str = "", rows: dict | None = None,
+                notion_url: str | None = None) -> HTMLResponse:
+    """rows, notion_url : la saisie refusée, à réafficher telle quelle ; sinon les liens de la configuration."""
+    fiche = next((d for d in _deployments(request) if d.slug == cfg.slug), None)  # ses liens à lui, lus dans Notion
+    return _render(request, "client_links.html", "/clients", cfg=cfg, vers=vers, error=error,
+                   rows=rows or {"drive": cfg.drive, "dashboards": cfg.dashboards, "stacks": cfg.stacks},
+                   notion_url=cfg.notion_url if notion_url is None else notion_url, fiche_links=fiche.links if fiche else [])
+
+
+def _form_rows(form, group: str) -> list[dict]:
+    """Lignes d'un groupe de la page « Liens » (champs répétés <groupe>_env, _label, _url), dans leur ordre ; une ligne
+    entièrement vide est ignorée. Aucune ligne (toutes retirées) : le groupe est vide."""
+    urls = form.getlist(f"{group}_url")
+    envs = form.getlist(f"{group}_env") or [""] * len(urls)
+    rows = [{"env": e.strip(), "label": l.strip(), "url": u.strip()}
+            for e, l, u in zip(envs, form.getlist(f"{group}_label"), urls, strict=True)]
+    return [r for r in rows if any(r.values())]
 
 
 @app.get("/clients/{slug}/liens", response_class=HTMLResponse)
@@ -822,18 +837,18 @@ async def client_links_save(request: Request, slug: str):
     cfg = client_config.load(slug)
     if cfg is None:
         raise HTTPException(404, f"Client sans configuration : {slug}")
-    form = dict(await request.form())
+    form = await request.form()
     vers = _local_path(str(form.get("vers") or ""), _fiche_url(request, slug))
+    rows = {group: _form_rows(form, group) for group in ("drive", "dashboards", "stacks")}
+    dashboard = str(form.get("notion_url") or "").strip()
     try:
-        dashboard = str(form.get("notion_url") or "").strip()
         if dashboard and not dashboard.startswith(("http://", "https://")):
             raise client_config.ConfigError("Le lien du dashboard Notion doit être une adresse https://")
-        updated = dataclasses.replace(cfg, notion_url=dashboard, drive=client_config.parse_drive(str(form.get("drive") or "")),
-                                      dashboards=client_config.parse_dashboards(str(form.get("dashboards") or "")),
-                                      stacks=client_config.parse_stacks(str(form.get("stacks") or "")))
-        client_config.save(updated)
+        check = client_config.checked_links
+        client_config.save(dataclasses.replace(cfg, notion_url=dashboard, drive=check(rows["drive"], "drive"),
+                                               dashboards=check(rows["dashboards"], "notion"), stacks=check(rows["stacks"], "stack")))
     except client_config.ConfigError as e:
-        return _links_page(request, cfg, vers, str(e), form)
+        return _links_page(request, cfg, vers, str(e), rows, dashboard)
     return RedirectResponse(vers, status_code=303)
 
 
@@ -1816,8 +1831,9 @@ def bau_demande(request: Request, ref: str):
     return _render(request, "demande.html", "/bau", **context)
 
 
-def _bau_links_page(request: Request, links: bau.Links, vers: str, error: str = "", form: dict | None = None) -> HTMLResponse:
-    return _render(request, "bau_links.html", "/bau", links=links, vers=vers, error=error, form=form or {})
+def _bau_links_page(request: Request, links: bau.Links, vers: str, error: str = "", rows: dict | None = None) -> HTMLResponse:
+    return _render(request, "bau_links.html", "/bau", vers=vers, error=error,
+                   rows=rows or {"drive": links.drive, "notion": links.notion, "other": links.other})
 
 
 @app.get("/bau/liens", response_class=HTMLResponse)
@@ -1828,12 +1844,13 @@ def bau_links(request: Request, vers: str = ""):
 
 @app.post("/bau/liens", response_class=HTMLResponse)
 async def bau_links_save(request: Request):
-    form = dict(await request.form())
+    form = await request.form()
     vers = _local_path(str(form.get("vers") or ""), "/bau")
+    rows = {group: _form_rows(form, group) for group in ("drive", "notion", "other")}
     try:
-        bau.save_links(bau.links_from_form(form))
+        bau.save_links(bau.links_from_rows(rows))
     except client_config.ConfigError as e:
-        return _bau_links_page(request, bau.load_links(), vers, str(e), form)
+        return _bau_links_page(request, bau.load_links(), vers, str(e), rows)
     return RedirectResponse(vers, status_code=303)
 
 

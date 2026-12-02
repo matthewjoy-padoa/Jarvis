@@ -116,18 +116,7 @@ def read_file(path: Path) -> ClientConfig | None:
 
 def parse_stacks(text: str) -> list[dict]:
     """Une stack par ligne : « env | libellé | adresse », « libellé | adresse » ou une adresse seule."""
-    stacks = []
-    for line in (text or "").splitlines():
-        parts = [p.strip() for p in line.split("|") if p.strip()]
-        if not parts:
-            continue
-        url = parts[-1]
-        if not url.startswith(("http://", "https://")):
-            raise ConfigError(f"Stack « {line.strip()} » : l'adresse doit commencer par https://")
-        label = parts[-2] if len(parts) >= 2 else url.split("//", 1)[1].split("/", 1)[0]
-        env = parts[0] if len(parts) >= 3 else ""
-        stacks.append({"env": env, "label": label, "url": url})
-    return stacks
+    return checked_links(text_rows(text, env=True), "stack")
 
 
 DRIVE_HOSTS = ("drive.google.com", "docs.google.com")
@@ -143,35 +132,63 @@ def is_notion(url: str) -> bool:
     return any(url.startswith(f"https://{host}/") for host in NOTION_HOSTS)
 
 
-def _labelled_links(text: str) -> list[tuple[str, str, str]]:
-    """Un lien par ligne : « libellé | adresse » ou l'adresse seule → (ligne, libellé ou "", adresse)."""
-    links = []
+def text_rows(text: str, env: bool = False) -> list[dict]:
+    """Liens saisis en texte, un par ligne : « libellé | adresse » (« env | libellé | adresse » pour une stack) ou l'adresse
+    seule → lignes {env, label, url, line}, comme celles de la page « Liens » (line : la ligne, pour les messages)."""
+    rows = []
     for line in (text or "").splitlines():
         parts = [p.strip() for p in line.split("|") if p.strip()]
         if parts:
-            links.append((line.strip(), parts[0] if len(parts) >= 2 else "", parts[-1]))
+            label = (parts[-2] if env else parts[0]) if len(parts) >= 2 else ""
+            rows.append({"env": parts[0] if env and len(parts) >= 3 else "", "label": label, "url": parts[-1], "line": line.strip()})
+    return rows
+
+
+def _host(url: str) -> str:
+    return url.split("//", 1)[1].split("/", 1)[0]
+
+
+def _is_web(url: str) -> bool:
+    return url.startswith(("http://", "https://"))
+
+
+# sorte de lien : (adresses acceptées, nom dans les messages, adresse attendue, libellé par défaut)
+LINK_KINDS = {
+    "drive": (is_drive, "Lien Drive", "adresse https://drive.google.com/… ou https://docs.google.com/… attendue", lambda url: "Drive"),
+    "notion": (is_notion, "Dashboard", "adresse https://app.notion.com/… attendue", lambda url: "Notion"),
+    "stack": (_is_web, "Stack", "l'adresse doit commencer par https://", _host),
+    "other": (_is_web, "Lien", "adresse https://… attendue", _host),
+}
+
+
+def checked_links(rows: list[dict], kind: str) -> list[dict]:
+    """Liens d'une sorte (LINK_KINDS) tels que la configuration les garde, {label, url} ({env, label, url} pour une stack),
+    à partir de lignes {env, label, url} (page « Liens », ou text_rows). Une ligne vide est ignorée ; ConfigError pour une
+    ligne sans adresse ou dont l'adresse ne convient pas. Drive : Jarvis n'en fait que des liens à ouvrir, jamais lus."""
+    accepts, name, expected, default_label = LINK_KINDS[kind]
+    links = []
+    for row in rows:
+        env, label, url = (str(row.get(k) or "").strip() for k in ("env", "label", "url"))
+        what = row.get("line") or label or env or url
+        if not url:
+            if what:
+                raise ConfigError(f"{name} « {what} » : il manque son adresse")
+            continue
+        if not accepts(url):
+            raise ConfigError(f"{name} « {what} » : {expected}")
+        links.append({"env": env, "label": label or default_label(url), "url": url} if kind == "stack"
+                     else {"label": label or default_label(url), "url": url})
     return links
 
 
 def parse_dashboards(text: str) -> list[dict]:
     """Autres dashboards Notion du client, un par ligne : « libellé | adresse ». Seulement des adresses Notion."""
-    links = []
-    for line, label, url in _labelled_links(text):
-        if not is_notion(url):
-            raise ConfigError(f"Dashboard « {line} » : adresse https://app.notion.com/… attendue")
-        links.append({"label": label or "Notion", "url": url})
-    return links
+    return checked_links(text_rows(text), "notion")
 
 
 def parse_drive(text: str) -> list[dict]:
-    """Un lien par ligne : « libellé | adresse » ou l'adresse seule. Seulement drive.google.com et docs.google.com :
-    Jarvis n'en fait que des liens à ouvrir dans le navigateur, il ne lit jamais le contenu."""
-    links = []
-    for line, label, url in _labelled_links(text):
-        if not is_drive(url):
-            raise ConfigError(f"Lien Drive « {line} » : adresse https://drive.google.com/… ou https://docs.google.com/… attendue")
-        links.append({"label": label or "Drive", "url": url})
-    return links
+    """Un lien par ligne : « libellé | adresse » ou l'adresse seule. Seulement drive.google.com et docs.google.com."""
+    return checked_links(text_rows(text), "drive")
 
 
 def from_form(form: dict, existing_slug: str | None = None) -> ClientConfig:
