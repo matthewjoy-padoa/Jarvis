@@ -10,10 +10,10 @@ import sys
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub import main
-from deploy_hub.models import Action, Deployment, ResourceInjection
-from deploy_hub.sources.airflow import PADOA_ENVS
-from deploy_hub.sources.dag_watch import DagWatcher
+from jarvis import main
+from jarvis.models import Action, Deployment, ResourceInjection
+from jarvis.sources.airflow import PADOA_ENVS
+from jarvis.sources.dag_watch import DagWatcher
 
 STACKS = ("integration", "snap", "recette")
 DAG = "acme-uegar-etl-firm"

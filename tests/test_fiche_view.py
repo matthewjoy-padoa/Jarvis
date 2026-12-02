@@ -4,7 +4,7 @@ import re
 
 from fastapi.testclient import TestClient
 
-from deploy_hub.main import TABS_COOKIE, app
+from jarvis.main import TABS_COOKIE, app
 
 FICHE = "/deploiements/client-demo"
 

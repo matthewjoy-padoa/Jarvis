@@ -10,10 +10,10 @@ from pathlib import Path
 
 import pytest
 
-from deploy_hub.sources.claude_runner import (INSTRUCTION, RESUME_INSTRUCTION, WAITING, AgentRun, ClaudeRunner, agent_branch,
+from jarvis.sources.claude_runner import (INSTRUCTION, RESUME_INSTRUCTION, WAITING, AgentRun, ClaudeRunner, agent_branch,
                                                agent_questions, answer_text, chosen_answer, find_pr, final_status, read_log,
                                                report_of, split_questions)
-from deploy_hub.sources.notifications import NotificationStore
+from jarvis.sources.notifications import NotificationStore
 
 from conftest import instant_agents
 
@@ -238,13 +238,13 @@ def test_a_claude_folder_owned_by_root_is_refused_with_the_chown_to_type(repo, f
 
 def test_jarvis_itself_is_never_taken_for_the_orchestrator(tmp_path, fake_claude):
     """Vu sur la VM : ORCHESTRATOR_DIR vide valait « . », le dossier de Jarvis ; l'agent a travaillé dans un clone de Jarvis."""
-    from deploy_hub.config import PROJECT_ROOT
+    from jarvis.config import PROJECT_ROOT
     result = _runner(PROJECT_ROOT, fake_claude, tmp_path).launch_retour(D, R, prompt="x")
     assert not result.ok and "n'est pas un clone de integration-orchestrator" in result.message
 
 
 def test_an_empty_orchestrator_setting_falls_back_to_the_default(monkeypatch):
-    from deploy_hub.config import load_settings
+    from jarvis.config import load_settings
     monkeypatch.setenv("ORCHESTRATOR_DIR", "")
     assert str(load_settings().orchestrator_dir).endswith("integration-orchestrator")
 
@@ -252,7 +252,7 @@ def test_an_empty_orchestrator_setting_falls_back_to_the_default(monkeypatch):
 def test_git_clones_are_found_under_the_home_folder_most_recently_fetched_first(tmp_path):
     """Les dépôts git dont l'origine est integration-orchestrator, le plus récemment mis à jour d'abord. Ni un autre dépôt,
     ni un worktree, ni un clone trop profond, ni node_modules ; un dossier personnel lui-même versionné ne bloque pas."""
-    from deploy_hub.config import git_clones
+    from jarvis.config import git_clones
 
     def make_clone(path, origin, fetched=None):
         path.mkdir(parents=True)
@@ -279,8 +279,8 @@ def test_git_clones_are_found_under_the_home_folder_most_recently_fetched_first(
 def test_log_events_whose_message_is_text_do_not_break_the_agent_page(tmp_path):
     """Claude Code 2.1.326 écrit des événements où « message » est un texte : la page de l'agent plantait (erreur 500)."""
     from datetime import datetime
-    from deploy_hub.sources import review
-    from deploy_hub.sources.claude_runner import AgentRun, message_of
+    from jarvis.sources import review
+    from jarvis.sources.claude_runner import AgentRun, message_of
     log = tmp_path / "1.jsonl"
     log.write_text("\n".join(json.dumps(e) for e in (
         {"type": "system", "message": "texte simple"},
@@ -415,7 +415,7 @@ def test_every_error_status_is_relaunchable(tmp_path, status):
     runner = ClaudeRunner(tmp_path, tmp_path / "agents")
     runner.problem = lambda: None
     runner._start = lambda run: None
-    runner.runs.append(__import__("deploy_hub.sources.claude_runner", fromlist=["AgentRun"]).AgentRun(
+    runner.runs.append(__import__("jarvis.sources.claude_runner", fromlist=["AgentRun"]).AgentRun(
         1, "acme", "Acme", "retour R-1", "fix-acme-r-1", "Brief", datetime(2026, 11, 18, 9), status))
     assert runner.relaunch(1).ok and len(runner.runs) == 1 and runner.get(1).prompt == "Brief" and runner.get(1).passages[0]["status"] == status
 
@@ -485,7 +485,7 @@ def test_an_invalid_or_missing_json_block_falls_back_to_the_text():
 
 
 def test_the_chosen_option_and_the_free_text_make_the_answer():
-    from deploy_hub.sources.claude_runner import Question
+    from jarvis.sources.claude_runner import Question
     q = Question("Client ou logiciel ?", options=[("client", ""), ("logiciel", "")])
     assert chosen_answer(q, "2", "") == "option « logiciel »"
     assert chosen_answer(q, "1", " et ajoute un test ") == "option « client » · et ajoute un test"
@@ -493,14 +493,14 @@ def test_the_chosen_option_and_the_free_text_make_the_answer():
 
 
 def test_an_agent_that_only_gives_json_questions_waits_for_an_answer():
-    from deploy_hub.sources.claude_runner import AgentRun
+    from jarvis.sources.claude_runner import AgentRun
     run = AgentRun(1, "acme", "Acme", "retour R-1", "fix-acme-r-1", "x", datetime(2026, 11, 18, 9), "en cours",
                    summary=_block({"questions": [{"question": "Quelle date de bascule"}]}))  # sans « ? » : seul le JSON la signale
     assert final_status(run) == "question en attente" and run.report == "J'ai lu `a.py`."
 
 
 def test_a_question_asked_as_a_heading_shows_without_its_markdown_and_takes_its_section():
-    from deploy_hub.sources.claude_runner import agent_questions
+    from jarvis.sources.claude_runner import agent_questions
     report = ("J'ai lu le ticket.\n\n## 1. Ce que j'ai vérifié\nLe transform lit la colonne.\n\n"
               "## 2. Blocage n°1 : quelle source ?\nDeux colonnes :\n- `a`\n- `b`\n\nLaquelle est la bonne ?\n\n"
               "## 3. Blocage n°2 : quel niveau de correctif ?\n**Recommandation** : le logiciel.\n\n## 4. Suite\nJe reprends ensuite.")
@@ -517,7 +517,7 @@ def test_a_question_asked_as_a_heading_shows_without_its_markdown_and_takes_its_
 def test_retour_branch_says_the_subject_without_numbers():
     """Branche d'un agent sur un retour : le sujet en clair, sans numéro ; même branche pour une reprise ; numéro en dernier recours."""
     from types import SimpleNamespace as S
-    from deploy_hub.sources.claude_runner import AgentRun, retour_branch
+    from jarvis.sources.claude_runner import AgentRun, retour_branch
     d = S(slug="presoa")
     r = S(id="23AA58", resource="", data_type="CED/GED", ligne="Factures multi version 2024 du salarié 200082222 et autres pièces")
     assert retour_branch(d, r) == "fix-presoa-ced-ged-factures-multi-version-du-salarie-et"

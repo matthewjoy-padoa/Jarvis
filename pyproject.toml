@@ -1,6 +1,6 @@
 [project]
-name = "deploy-hub"
-version = "0.9.0"
+name = "jarvis"
+version = "0.9.1"
 description = "Tableau de bord de déploiement client : injections, tâches, recettes, deadlines et actions"
 requires-python = ">=3.12"
 dependencies = [
@@ -23,7 +23,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/deploy_hub"]
+packages = ["src/jarvis", "src/deploy_hub"]  # deploy_hub : ancien nom, gardé pour les commandes en place
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -8,17 +8,17 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub import sync_notion
-from deploy_hub.config import PROJECT_ROOT
-from deploy_hub.sources import notion_api, sync_routine
-from deploy_hub.sources.sync_routine import SyncRoutine, routine_text
+from jarvis import sync_notion
+from jarvis.config import PROJECT_ROOT
+from jarvis.sources import notion_api, sync_routine
+from jarvis.sources.sync_routine import SyncRoutine, routine_text
 
 
 def test_the_routine_is_in_the_repository_without_anything_to_fill():
     text = routine_text()
     assert "<DOSSIER_JARVIS>" not in text and "<CANAL_SLACK>" not in text and "~/Documents" not in text
     for step in ("preparer", "suite", "utilisateurs"):
-        assert f"uv run python -m deploy_hub.sync_notion {step}" in text
+        assert f"uv run python -m jarvis.sync_notion {step}" in text
     command = (PROJECT_ROOT / ".claude" / "commands" / "jarvis-sync.md").read_text(encoding="utf-8")
     assert "sync/routine.md" in command and "$ARGUMENTS" in command  # /jarvis-sync [canal Slack]
     assert "sync/routine.md" in (PROJECT_ROOT / "docs" / "routine-synchro.md").read_text(encoding="utf-8")
@@ -38,7 +38,7 @@ def test_the_routine_queries_exactly_the_clients_configured_in_the_app(tmp_path)
 
 def test_without_token_the_refresh_button_runs_the_routine(monkeypatch, tmp_path):
     """Pas de mode démo : sans jeton, le bouton lance vraiment la routine (ici, un faux claude)."""
-    from deploy_hub import main
+    from jarvis import main
     monkeypatch.setattr(notion_api, "load_token", lambda root=None: None)
     claude = fake_claude(tmp_path, "print('client-demo : inchangé')")
     routine = SyncRoutine(folder=tmp_path / "notion", claude_bin=str(claude))
@@ -51,7 +51,7 @@ def test_without_token_the_refresh_button_runs_the_routine(monkeypatch, tmp_path
 
 
 def test_without_token_nor_claude_the_button_says_what_to_do(monkeypatch, tmp_path):
-    from deploy_hub import main
+    from jarvis import main
     monkeypatch.setattr(notion_api, "load_token", lambda root=None: None)
     monkeypatch.setattr(main, "sync_routine", SyncRoutine(folder=tmp_path / "notion", claude_bin=str(tmp_path / "absent")))
     page = TestClient(main.app).get("/deploiements/client-demo/synthese").text
@@ -92,7 +92,7 @@ def test_live_routine_runs_claude_in_the_app_folder_with_the_app_environment(tmp
     args, cwd, prompt, config_dir = eval((tmp_path / "recu.txt").read_text())
     assert Path(cwd) == PROJECT_ROOT and prompt == routine_text() and config_dir == str(tmp_path / "ma-config")
     tools = args[args.index("--allowedTools") + 1:]
-    assert "Bash(uv run python -m deploy_hub.sync_notion:*)" in tools and any(t.startswith("mcp__") for t in tools)
+    assert "Bash(uv run python -m jarvis.sync_notion:*)" in tools and any(t.startswith("mcp__") for t in tools)
     assert any(t.startswith("Edit(//") and t.endswith("/**)") for t in tools)  # écriture limitée au dossier de données
 
 
@@ -125,7 +125,7 @@ def test_live_routine_without_claude_cli_says_what_to_do(tmp_path):
 
 
 def test_status_reloads_the_page_only_when_a_live_sync_ends_well(monkeypatch, tmp_path):
-    from deploy_hub import main
+    from jarvis import main
     routine = SyncRoutine(folder=tmp_path / "notion")
     monkeypatch.setattr(main, "sync_routine", routine)
     routine._save(running=False, finished="2026-11-17T16:00:00", ok=True, summary="client-demo : inchangé")
@@ -141,7 +141,7 @@ def test_status_reloads_the_page_only_when_a_live_sync_ends_well(monkeypatch, tm
 
 def test_refresh_button_does_not_move_when_clicked():
     """Attente, avancement et résultat vont dans un encart posé sous le bouton (position absolue), jamais à côté de lui."""
-    css = (PROJECT_ROOT / "src" / "deploy_hub" / "static" / "style.css").read_text(encoding="utf-8")
+    css = (PROJECT_ROOT / "src" / "jarvis" / "static" / "style.css").read_text(encoding="utf-8")
     assert ".refresh .refresh-out, .refresh .request-error { position: absolute; top: calc(100% + 6px)" in css
 
 
@@ -183,7 +183,7 @@ def test_plan_writes_its_errors_for_jarvis(tmp_path):
 
 def test_the_refresh_button_fills_up_instead_of_a_box():
     """Le bouton porte l'avancement : deux libellés superposés (largeur fixe), plus d'encart d'attente à côté."""
-    from deploy_hub import main as app_module
+    from jarvis import main as app_module
     client = TestClient(app_module.app)
     for path in ("/deploiements/client-demo/synthese", "/clients"):
         html = client.get(path).text
@@ -195,7 +195,7 @@ def test_the_refresh_button_fills_up_instead_of_a_box():
 
 def test_a_running_sync_is_picked_up_again_when_the_page_loads(monkeypatch, tmp_path):
     """Rechargement ou changement de page pendant une synchro : le bouton reprend son avancement au lieu de l'oublier."""
-    from deploy_hub import main as app_module
+    from jarvis import main as app_module
     routine = SyncRoutine(folder=tmp_path / "notion")
     monkeypatch.setattr(app_module, "sync_routine", routine)
     client = TestClient(app_module.app)

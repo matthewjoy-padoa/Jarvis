@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.9.1] · 2026-12-02
+
+- Le paquet Python s'appelle `jarvis`, plus `deploy_hub` (l'ancien nom, Deploy Hub) : Jarvis se lance avec `uv run uvicorn jarvis.main:app --port 8765`, et les commandes deviennent `python -m jarvis.sync_notion`, `python -m jarvis.air_jarvis`… Rien à refaire sur une installation existante : les anciennes commandes (`uvicorn deploy_hub.main:app`, `python -m deploy_hub.…`), celles des services et des tâches planifiées en place, continuent de marcher. Aucun changement de comportement ; la routine `deploy-hub-sync` et les préférences du navigateur gardent leur nom.
+
 ## [0.9.0] · 2026-12-02
 
 - Jarvis.app pour le Mac (`sh deploy/mac/jarvis-app.sh <vm>`) : Jarvis dans sa propre fenêtre, hors du navigateur. Jarvis tourne toujours sur la VM ; l'app ouvre un tunnel SSH pour Jarvis (8765), Airflow (8888), Flow Digger (4004) et InteCG (5173), puis affiche la page. Le tunnel se reconnecte seul après une coupure ou la veille, laisse à VS Code un port qu'il transfère déjà et le reprend dès qu'il se libère : plus de transfert de port à refaire dans VS Code. Mêmes fonctions que dans le navigateur : liens externes dans le navigateur par défaut, Flow Digger dans une fenêtre à part, confirmations, dépôt de fichiers, Shell VM et notifications du Mac tant que l'app tourne (fermer la fenêtre la cache, Quitter arrête tout). La version web reste, par `ssh -L` (`docs/vm.md`).
@@ -162,7 +166,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 - Synchro Notion : cercle d'avancement sous le bouton (empreinte, plan, requêtes n / N, fusion) ; le bouton ne bouge plus au clic (#53).
 - Dernière synchro d'un client (« aujourd'hui à 14:04 ») à côté du bouton et sur sa carte, juste même quand rien n'a changé ; l'alerte « synchro en retard » suit la même date (#54).
 - Suivi des DAG : plus de « dérogation » ni de mention qui laisse croire à un réglage des logs Airflow ; comme `/air`, tout passe par l'API REST avec les trois variables du lancement (page Sources, README, docstrings).
-- Skill `/air` dans le dépôt (`.claude/skills/air/`), adapté à Jarvis : réglages Airflow de l'app (`.env`, références 1Password comprises) via `python -m deploy_hub.air_jarvis`, état, rapports et journal dans `data/airflow/`.
+- Skill `/air` dans le dépôt (`.claude/skills/air/`), adapté à Jarvis : réglages Airflow de l'app (`.env`, références 1Password comprises) via `python -m jarvis.air_jarvis`, état, rapports et journal dans `data/airflow/`.
 - Bouton « Lancer » (Injections, CED, ressource de la fiche, console, enchaînements) : lancement par `air.py run`, comme `/air`. La confirmation des formulaires montre l'aperçu (ressources, run déjà en cours ; la commande `lancer` du terminal garde sa question) ; un DAG plus chargé par Airflow est refusé ; le message ne dit plus « DAG sorti de pause ». Tests contre un faux Airflow HTTP local que le vrai `air.py` appelle.
 - DAGs proposés depuis le clone orchestrator local, tel qu'il est sur le disque (branche extraite, modifications non commitées comprises, comme l'Airflow local) : catalogue dans `data/dags/`, régénéré quand le clone change et sur « Régénérer » (onglet Injections) ; repli sur le catalogue versionné sans clone.
 - Page Agents : les petits robots du schéma deviennent des armures, une par état : rouge et or en vol (en cours), argent à l'arrêt (terminé), tout or, répulseur levé (PR ouverte), ferraille grise sur le dos (arrêté ou en échec).

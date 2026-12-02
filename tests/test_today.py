@@ -7,10 +7,10 @@ from datetime import date, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub import main
-from deploy_hub.models import Action, Deployment, RetourRecette
-from deploy_hub.sources.journal import changes_since
-from deploy_hub.sync_notion import append_journal, diff_caches
+from jarvis import main
+from jarvis.models import Action, Deployment, RetourRecette
+from jarvis.sources.journal import changes_since
+from jarvis.sync_notion import append_journal, diff_caches
 
 R = "https://app.notion.com/" + "a" * 32
 C = "https://app.notion.com/" + "c" * 32
@@ -132,7 +132,7 @@ def test_actions_tab_has_a_multi_team_filter(app, acme):
 
 
 def test_changes_are_grouped_by_item_and_day(acme):
-    from deploy_hub.sources.journal import group_changes
+    from jarvis.sources.journal import group_changes
     d, deployments_dir = acme
     days = group_changes(changes_since(d, deployments_dir, datetime.now() - timedelta(days=7)))
     assert days[0][0] == "Aujourd'hui" and len(days) == 2
@@ -142,7 +142,7 @@ def test_changes_are_grouped_by_item_and_day(acme):
 
 
 def test_same_field_changed_twice_keeps_start_and_end(acme):
-    from deploy_hub.sources.journal import Change, group_changes
+    from jarvis.sources.journal import Change, group_changes
     d, _ = acme
     t = datetime.now()
     first = Change(t - timedelta(hours=2), d, "retour", "Retour X", "", "u", "modifie", "statut", "À faire", "INTE - En cours")
@@ -153,7 +153,7 @@ def test_same_field_changed_twice_keeps_start_and_end(acme):
 
 
 def test_word_diff_like_git():
-    from deploy_hub.sources.journal import word_diff
+    from jarvis.sources.journal import word_diff
     before = "Le client voit des visites en double sur la fiche du salarié depuis la reprise de juin, il faut corriger le filtre du transform."
     after = before.replace("le filtre du transform.", "le filtre de date du transform et relancer le DAG.")
     diff = word_diff(before, after)
@@ -217,7 +217,7 @@ def test_deadlines_calendar_and_client_choice(app, acme):
     d, _ = acme
     other = Deployment(slug="globex", client="Globex", software="Pulse",
                        actions=[Action(title="Livrer le mapping", status="À faire", due=date.today())])
-    import deploy_hub.main as m
+    import jarvis.main as m
     m.fiches.list_deployments = lambda: [d, other]
     html = app.get("/deadlines?vue=calendrier").text
     month = date.today().strftime("%Y-%m")
@@ -238,7 +238,7 @@ def test_deadlines_calendar_and_client_choice(app, acme):
 
 def test_a_traiter_shows_one_period_at_a_time_without_dropping_any():
     """« À traiter » : une période visible (la plus urgente), les autres dans la page derrière leur onglet, rien de retiré."""
-    from deploy_hub.main import app
+    from jarvis.main import app
     html = TestClient(app).get("/").text
     panes = re.findall(r'<div class="todo-pane" id="todo-(\w+)"[^>]*?( hidden)?>', html)
     assert panes and panes[0][1] == "" and all(h == " hidden" for _, h in panes[1:])  # la première visible, les autres masquées

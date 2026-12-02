@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-import deploy_hub.sync_notion as module
-from deploy_hub.sources.fiches import parse_deployment
-from deploy_hub.sync_notion import SyncError, plan_all, sync
+import jarvis.sync_notion as module
+from jarvis.sources.fiches import parse_deployment
+from jarvis.sync_notion import SyncError, plan_all, sync
 
 FIXTURES = Path(__file__).parent / "fixtures" / "notion" / "demo"
 
@@ -267,13 +267,13 @@ def test_recette_content_is_kept_apart_from_versioned_files(root):
     (None, []),
 ])
 def test_teams_come_from_action_type_prefixes(types, teams):
-    from deploy_hub.sync_notion import teams_of
+    from jarvis.sync_notion import teams_of
     assert teams_of(types) == teams
 
 
 def test_responsables_are_named_from_the_directory(tmp_path):
-    from deploy_hub.sources.fiches import _names
-    from deploy_hub.sync_notion import add_users, unknown_users, user_ids
+    from jarvis.sources.fiches import _names
+    from jarvis.sync_notion import add_users, unknown_users, user_ids
     assert user_ids('["user://a-1", "user://b-2"]') == ["a-1", "b-2"] and user_ids(None) == []
     cache = tmp_path / "data" / "notion" / "acme" / "cache-recette.json"
     cache.parent.mkdir(parents=True)

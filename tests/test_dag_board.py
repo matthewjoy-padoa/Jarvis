@@ -2,10 +2,10 @@
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
-from deploy_hub.sources.airflow import DagRun
-from deploy_hub.sources.dag_board import board, dag_name
-from deploy_hub.sources.dag_chain import DagChain, Step
-from deploy_hub.sources.dag_watch import DagWatch, DagWatcher
+from jarvis.sources.airflow import DagRun
+from jarvis.sources.dag_board import board, dag_name
+from jarvis.sources.dag_chain import DagChain, Step
+from jarvis.sources.dag_watch import DagWatch, DagWatcher
 
 NOW = datetime(2026, 11, 20, 12, 0)
 
@@ -44,7 +44,7 @@ def test_each_run_has_one_card_newest_first(tmp_path):
 
 def test_the_dag_tab_sorts_the_cards_by_status(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
-    from deploy_hub import main
+    from jarvis import main
     watcher = DagWatcher(tmp_path, None, {})
     watcher.watches = [watch(3, "acme-etl-firm", "vert", 5), watch(2, "acme-etl-visit_histo", "suivi en cours", 30), watch(1, "acme-etl-amt_task", "arrêté", 90)]
     monkeypatch.setattr(main, "dag_watch", watcher)

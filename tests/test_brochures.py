@@ -9,8 +9,8 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub import main, shell
-from deploy_hub.sources import brochures
+from jarvis import main, shell
+from jarvis.sources import brochures
 
 SLUG = "client-demo"
 SAME = {"origin": "http://testserver"}

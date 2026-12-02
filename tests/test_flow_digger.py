@@ -9,8 +9,8 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub.main import app
-from deploy_hub.sources import flow_digger
+from jarvis.main import app
+from jarvis.sources import flow_digger
 
 REAL_UPDATE = flow_digger.update
 REAL_BEHIND = flow_digger.behind

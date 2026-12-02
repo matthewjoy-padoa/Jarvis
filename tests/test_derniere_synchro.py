@@ -5,11 +5,11 @@ from datetime import date, datetime, timedelta
 
 from fastapi.testclient import TestClient
 
-from deploy_hub import main, sync_notion
-from deploy_hub.main import when_text
-from deploy_hub.models import Deployment
-from deploy_hub.sources import watchers
-from deploy_hub.sources.fiches import FicheSource
+from jarvis import main, sync_notion
+from jarvis.main import when_text
+from jarvis.models import Deployment
+from jarvis.sources import watchers
+from jarvis.sources.fiches import FicheSource
 
 
 def test_when_text_reads_like_a_person():

@@ -5,7 +5,7 @@ description: Pilote l'Airflow de l'orchestrator configuré dans Jarvis par son A
 
 # /air : Airflow depuis Jarvis
 
-Tout passe par `uv run python -m deploy_hub.air_jarvis <commande>`, lancé depuis la racine du dépôt Jarvis. Ce point d'entrée (`src/deploy_hub/air_jarvis.py`) lit la configuration de Jarvis puis lance `src/deploy_hub/air.py`, dont l'en-tête documente chaque commande. Le script ne parle à Airflow que par son API REST, à l'adresse `AIRFLOW_BASE_URL` des Réglages de Jarvis (par défaut le tunnel `http://localhost:8081`). Il lit les logs des tâches par cette même API, jamais dans des fichiers : pas de `docker exec`, pas de commande `airflow`.
+Tout passe par `uv run python -m jarvis.air_jarvis <commande>`, lancé depuis la racine du dépôt Jarvis. Ce point d'entrée (`src/jarvis/air_jarvis.py`) lit la configuration de Jarvis puis lance `src/jarvis/air.py`, dont l'en-tête documente chaque commande. Le script ne parle à Airflow que par son API REST, à l'adresse `AIRFLOW_BASE_URL` des Réglages de Jarvis (par défaut le tunnel `http://localhost:8081`). Il lit les logs des tâches par cette même API, jamais dans des fichiers : pas de `docker exec`, pas de commande `airflow`.
 
 **L'utilisateur gère lui-même les VPN (Mac et VM), le tunnel SSH et le démarrage d'Airflow sur la VM.** Ne lance jamais `ssh`, `pritunl-client` ou `vpnls` : leur sortie expose des IP et identifiants Padoa confidentiels.
 
@@ -15,7 +15,7 @@ Ne lance jamais un DAG avec `padoa_env=prod` sans que l'utilisateur autorise exp
 
 ## Commandes
 
-Lis les arguments après `/air` (`air` ci-dessous = `uv run python -m deploy_hub.air_jarvis`) :
+Lis les arguments après `/air` (`air` ci-dessous = `uv run python -m jarvis.air_jarvis`) :
 
 | Saisie | Lance |
 |---|---|
@@ -48,7 +48,7 @@ Un run lancé par `/air` n'apparaît pas dans **Agents → Suivis de DAG** de Ja
 
 ## Suivre
 
-Démarre `uv run python -m deploy_hub.air_jarvis watch <dag_id> <run_id>` avec Bash `run_in_background: true`, pour qu'il survive au tour. Il vérifie toutes les 60 s :
+Démarre `uv run python -m jarvis.air_jarvis watch <dag_id> <run_id>` avec Bash `run_in_background: true`, pour qu'il survive au tour. Il vérifie toutes les 60 s :
 - une tâche en échec pour une erreur passagère (no space left on device, read timeout, erreur de connexion au serveur, SYSCALL, EOF, logs perdus avec leur worker : « Could not read served logs … No host supplied ») ou tuée (`return code -9`, en général manque de mémoire ; `--no-clear-killed` pour seulement notifier) est relancée (clear) avec ses tâches en aval, 3 fois au plus chacune. Une vague de relances à la fois : la suivante attend que la précédente soit finie ;
 - **les lots d'une tâche découpée** (`map_index`) sont relancés par l'endpoint `/clear` de l'interface (l'API REST 2.10 ne sait relancer que tous les lots d'un coup), seulement quand aucun autre lot de cette tâche ne tourne, par **vagues adaptatives** : d'abord 1 lot seul (son temps sert de référence), puis 2 ensemble, puis 3… tant qu'une vague de n prend nettement moins que n × la référence (< 80 %) ; quand ça ne paie plus, retour à n − 1, sans jamais remonter. Des lots en échec dans une vague → les vagues suivantes ont un lot de moins. Une vague parallèle encore en cours après n × la référence (au moins référence + 2 min) est arrêtée (tâches passées en failed), puis les lots sont relancés un par un pour de bon ;
 - une erreur SQL (syntax error…), une erreur Python (KeyError, ValueError…) ou une erreur inconnue n'est **jamais relancée** : notification immédiate ; de même pour une tâche encore en échec après 3 relances ;

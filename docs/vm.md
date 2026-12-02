@@ -27,7 +27,7 @@ Une seule fois, remplis la première ligne et colle les deux :
 
 ```bash
 vm=<vm> dossier=<dossier de Jarvis sur la VM>
-d=$(mktemp -d) && ssh $vm "tar -C $dossier -c deploy/mac src/deploy_hub/static/jarvis-512.png pyproject.toml" | tar -x -C "$d" && sh "$d/deploy/mac/jarvis-app.sh" $vm
+d=$(mktemp -d) && ssh $vm "tar -C $dossier -c deploy/mac src/jarvis/static/jarvis-512.png pyproject.toml" | tar -x -C "$d" && sh "$d/deploy/mac/jarvis-app.sh" $vm
 ```
 
 `<vm>` est le nom SSH de ta VM, `<dossier de Jarvis sur la VM>` son chemin complet (par exemple `/home/padoa/Jarvis`). Il te faut `swiftc` : `xcode-select --install`.

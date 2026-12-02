@@ -10,9 +10,9 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub import main
-from deploy_hub.sources import dags as dag_catalogue
-from deploy_hub.sources.dag_source import DagSource
+from jarvis import main
+from jarvis.sources import dags as dag_catalogue
+from jarvis.sources.dag_source import DagSource
 
 SAME = {"origin": "http://testserver"}  # requête envoyée par une page de Jarvis
 # Faux générateur : lit dags.txt du clone (un dag_id par ligne) et écrit un catalogue au format du vrai.
@@ -127,7 +127,7 @@ def test_without_a_clone_the_versioned_catalogue_serves(tmp_path):
 def test_the_page_shows_the_last_check_without_running_git(source, repo, monkeypatch):
     assert generated(source) == ["acme-uegar-etl-firm"]
     (repo / "dags.txt").write_text("acme-uegar-etl-firm acme-uegar-etl-employee")
-    monkeypatch.setattr("deploy_hub.sources.dag_source._git", lambda *a: pytest.fail("git lancé pendant l'affichage"))
+    monkeypatch.setattr("jarvis.sources.dag_source._git", lambda *a: pytest.fail("git lancé pendant l'affichage"))
     assert status(source)["local"] and not status(source)["outdated"]  # relevé d'avant la modification
 
 

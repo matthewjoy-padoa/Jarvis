@@ -3,7 +3,7 @@ ne porte aucun choix de vue ; dès qu'elle en porte un (pastille, lien direct), 
 
 from fastapi.testclient import TestClient
 
-from deploy_hub.main import VIEWS_COOKIE, app
+from jarvis.main import VIEWS_COOKIE, app
 
 FICHE = "/deploiements/client-demo"
 

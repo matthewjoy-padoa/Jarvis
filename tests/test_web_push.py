@@ -11,9 +11,9 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi.testclient import TestClient
 from pywebpush import WebPushException
 
-from deploy_hub import main
-from deploy_hub.sources.notifications import NotificationStore
-from deploy_hub.sources.web_push import CONTACT, MAX_PER_ROUND, WebPush
+from jarvis import main
+from jarvis.sources.notifications import NotificationStore
+from jarvis.sources.web_push import CONTACT, MAX_PER_ROUND, WebPush
 
 b64 = lambda raw: base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 SUB = {"endpoint": "https://fcm.googleapis.com/fcm/send/abc", "keys": {"p256dh": "x", "auth": "y"}}

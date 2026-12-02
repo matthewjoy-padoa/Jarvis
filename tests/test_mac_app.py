@@ -2,7 +2,7 @@
 import re
 import subprocess
 
-from deploy_hub.config import PROJECT_ROOT
+from jarvis.config import PROJECT_ROOT
 
 MAC = PROJECT_ROOT / "deploy" / "mac"
 

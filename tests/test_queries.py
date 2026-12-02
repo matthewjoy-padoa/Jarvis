@@ -2,8 +2,8 @@
 
 import pytest
 
-from deploy_hub import queries
-from deploy_hub.queries import ConfigError, page_id_of, render
+from jarvis import queries
+from jarvis.queries import ConfigError, page_id_of, render
 
 PAGE = "0123456789abcdef0123456789abcdef"
 

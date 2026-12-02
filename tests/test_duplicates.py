@@ -6,9 +6,9 @@ import dataclasses
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub import duplicates, main
-from deploy_hub.duplicates import possible_duplicates
-from deploy_hub.models import RetourRecette
+from jarvis import duplicates, main
+from jarvis.duplicates import possible_duplicates
+from jarvis.models import RetourRecette
 
 SLUG = "client-demo"
 RECETTE = f"/deploiements/{SLUG}/recette"

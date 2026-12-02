@@ -5,9 +5,9 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub import main
-from deploy_hub.main import CLIENT_COOKIE, app
-from deploy_hub.models import Action, Deployment, RetourRecette
+from jarvis import main
+from jarvis.main import CLIENT_COOKIE, app
+from jarvis.models import Action, Deployment, RetourRecette
 
 DAGS = {"acme-uegar-etl-visit_histo": {"type": "etl", "ressources": ["visit_histo"]},
         "acme-uegar-etl_group-medical": {"type": "etl_group", "groupe": "medical", "ressources": ["visit_histo", "vaccine"]},

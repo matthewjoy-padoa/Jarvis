@@ -7,9 +7,9 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from deploy_hub import main
-from deploy_hub.sources import review
-from deploy_hub.sources.claude_runner import AgentRun, duration_text, usage
+from jarvis import main
+from jarvis.sources import review
+from jarvis.sources.claude_runner import AgentRun, duration_text, usage
 from conftest import instant_agents
 
 T0 = datetime(2026, 11, 13, 9, 0)
@@ -121,7 +121,7 @@ def test_agents_page_shows_duration_cost_and_the_summary(monkeypatch):
 
 
 def test_the_ticket_type_is_kept_at_launch(tmp_path):
-    from deploy_hub.sources.claude_runner import ClaudeRunner
+    from jarvis.sources.claude_runner import ClaudeRunner
 
     class D:
         slug, client, software = "acme", "Acme", "Uegar"

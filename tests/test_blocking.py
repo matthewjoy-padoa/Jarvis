@@ -2,8 +2,8 @@
 
 from fastapi.testclient import TestClient
 
-from deploy_hub import main
-from deploy_hub.models import Action, Deployment, RetourRecette
+from jarvis import main
+from jarvis.models import Action, Deployment, RetourRecette
 
 KO_INJ, RUN_INJ, TODO_INJ, DONE_INJ = "Vérification KO inté/snap", "En cours de dev", "A faire", "Ressource injectée en prod"
 KO_RET, DONE_RET = "OPS - Vérifié et pas OK", "Validé"

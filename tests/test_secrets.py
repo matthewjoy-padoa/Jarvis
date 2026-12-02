@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from deploy_hub import config
+from jarvis import config
 
 
 def git_repo(path):

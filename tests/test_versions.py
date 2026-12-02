@@ -2,15 +2,15 @@
 import re
 import tomllib
 
-from deploy_hub.config import PROJECT_ROOT
-from deploy_hub.sources import running_code
+from jarvis.config import PROJECT_ROOT
+from jarvis.sources import running_code
 
 
 def test_pyproject_lock_and_changelog_carry_the_same_version():
     version = running_code.version()
     assert re.fullmatch(r"0\.\d+\.\d+", version), "numérotation 0.X.Y : Jarvis ne passe jamais en v1"
     lock = tomllib.loads((PROJECT_ROOT / "uv.lock").read_text(encoding="utf-8"))
-    locked = next(p["version"] for p in lock["package"] if p["name"] == "deploy-hub")
+    locked = next(p["version"] for p in lock["package"] if p["name"] == "jarvis")
     assert locked == version, "numéro de pyproject.toml changé sans « uv lock »"
     changelog = (PROJECT_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     first = re.search(r"^## (.+)$", changelog, re.M).group(1)

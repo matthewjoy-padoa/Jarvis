@@ -3,7 +3,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub import main
+from jarvis import main
 
 HOSTILE = {"origin": "https://site-hostile.example"}
 SAME = {"origin": "http://testserver"}

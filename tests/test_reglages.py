@@ -6,8 +6,8 @@ import stat
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub import config, env_file, shell
-from deploy_hub import main
+from jarvis import config, env_file, shell
+from jarvis import main
 
 SAME = {"origin": "http://testserver"}
 
@@ -83,7 +83,7 @@ def test_saving_reloads_airflow_without_restart(env):
 
 
 def test_the_test_button_reports_both_connections(env, monkeypatch):
-    from deploy_hub.sources import connections
+    from jarvis.sources import connections
     monkeypatch.setattr(connections, "notion_status", lambda token: (False, "pas de NOTION_TOKEN"))
     r = TestClient(main.app).post("/reglages/tester", headers=SAME)
     assert "Airflow" in r.text and "Notion" in r.text and 'pas de <a href="/reglages#reglage-NOTION_TOKEN">NOTION_TOKEN</a>' in r.text
@@ -157,7 +157,7 @@ def test_there_is_no_demo_mode_setting_anymore(env, tmp_path):
 
 
 def test_dag_watch_settings_go_to_the_next_watches(env):
-    from deploy_hub.sources import dag_watch
+    from jarvis.sources import dag_watch
     assert dag_watch.watch_options() == []  # vides : valeurs par défaut d'air.py
     r = TestClient(main.app).post("/reglages", data={"JARVIS_DAG_MAX_CLEARS": "0", "JARVIS_DAG_INTERVAL_S": "120"}, headers=SAME)
     assert "Suivi des DAG" in r.text and "Enregistré dans .env" in r.text
@@ -218,7 +218,7 @@ def test_first_launch_notes_the_folders_found_on_the_machine_once(env, monkeypat
     """Premier lancement : chaque dossier pas encore réglé est cherché parmi les clones git de la machine (le plus récent
     d'abord) et noté dans .env, où Réglages l'affiche déjà rempli ; un dossier réglé n'est ni cherché ni remplacé, un dossier
     introuvable reste vide. Ensuite tout est réglé : plus aucune recherche."""
-    from deploy_hub import first_launch
+    from jarvis import first_launch
     orchestrator, old, game = tmp_path / "Dev" / "integration-orchestrator", tmp_path / "integration-orchestrator", tmp_path / "ailleurs" / "jeu"
     searched = []
     monkeypatch.setattr(first_launch, "git_clones", lambda repos: searched.append(repos) or {
