@@ -176,21 +176,68 @@ def test_without_drive_links_the_fiche_offers_to_add_them(app):
 def test_the_links_page_only_changes_the_links(app):
     app.post("/clients/enregistrer", data={"client": "Acme", "page_id": PAGE, "software": "Pulse", "orchestrator": "acme-pulse"})
     page = app.get("/clients/acme/liens?vers=/deadlines").text
-    assert "Liens de Acme" in page and 'name="drive"' in page and 'name="stacks"' in page
+    assert "Liens de Acme" in page and 'name="drive_url"' in page and 'name="stacks_env"' in page
     assert 'name="page_id"' not in page and 'name="orchestrator"' not in page  # rien d'autre que les liens
-    r = app.post("/clients/acme/liens", data={"drive": f"Dossier | {DRIVE}", "stacks": "prod | Production | https://acme.padoa.fr",
-                                              "notion_url": "", "vers": "/deadlines"}, follow_redirects=False)
+    r = app.post("/clients/acme/liens", data={"drive_label": "Dossier", "drive_url": DRIVE, "stacks_env": "prod",
+                                              "stacks_label": "Production", "stacks_url": "https://acme.padoa.fr",
+                                              "vers": "/deadlines"}, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/deadlines"  # retour à la page d'où l'on vient
     cfg = client_config.load("acme")
     assert cfg.drive == [{"label": "Dossier", "url": DRIVE}] and cfg.stacks[0]["label"] == "Production"
     assert (cfg.software, cfg.orchestrator, cfg.page_id) == ("Pulse", ["acme-pulse"], PAGE)  # le reste est intact
 
 
+def test_the_links_page_edits_one_link_per_row(app):
+    """Un lien par ligne (env, libellé, adresse), gardés tels quels : une ligne absente (retirée) n'est plus là, une ligne vide
+    est ignorée, un libellé sans adresse est refusé ; une saisie refusée revient ligne par ligne, rien d'écrit."""
+    app.post("/clients/enregistrer", data={"client": "Acme", "page_id": PAGE, "drive": f"Ancien | {DRIVE}\nAutre | {DRIVE}2"})
+    page = app.get("/clients/acme/liens").text
+    assert page.count('name="drive_url"') == 3 and 'value="Ancien"' in page  # deux lignes et le modèle de « + Ajouter »
+    r = app.post("/clients/acme/liens", data={"drive_label": ["Autre", ""], "drive_url": [f"{DRIVE}2", ""],
+                                              "dashboards_label": ["Dé|ploiement"], "dashboards_url": ["https://app.notion.com/p/d"],
+                                              "stacks_env": ["recette", ""], "stacks_label": ["", ""],
+                                              "stacks_url": ["https://recette.acme.fr", "https://snap.acme.fr"],
+                                              "integration_label": "Dashboard intégration", "integration_url": "https://app.notion.com/p/i"},
+                 follow_redirects=False)
+    assert r.status_code == 303
+    cfg = client_config.load("acme")
+    assert cfg.drive == [{"label": "Autre", "url": f"{DRIVE}2"}]  # « Ancien », retiré, n'est plus là
+    assert cfg.dashboards == [{"label": "Dé|ploiement", "url": "https://app.notion.com/p/d"}]  # libellé gardé tel quel
+    assert cfg.stacks == [{"env": "recette", "label": "recette.acme.fr", "url": "https://recette.acme.fr"},
+                          {"env": "", "label": "snap.acme.fr", "url": "https://snap.acme.fr"}]
+    assert (cfg.notion_url, cfg.notion_label) == ("https://app.notion.com/p/i", "")  # libellé par défaut : rien à garder
+    bad = app.post("/clients/acme/liens", data={"drive_label": ["Mauvais"], "drive_url": ["https://ailleurs.example/x"],
+                                                "integration_label": "", "integration_url": "https://app.notion.com/p/i"})  # plus de dashboards ni de stacks
+    assert "drive.google.com" in bad.text and 'value="Mauvais"' in bad.text and 'value="https://ailleurs.example/x"' in bad.text
+    assert 'name="dashboards_url" type="url" value="https://app.notion.com/p/d"' not in bad.text  # retirés : ils ne reviennent pas
+    assert client_config.load("acme").drive == [{"label": "Autre", "url": f"{DRIVE}2"}]  # rien d'écrit
+    missing = app.post("/clients/acme/liens", data={"drive_label": ["Sans adresse"], "drive_url": [""]})
+    assert "il manque son adresse" in missing.text
+
+
+def test_the_integration_dashboard_is_a_link_like_the_others(app):
+    """Le dashboard intégration se renomme et se retire comme les autres liens ; son libellé passe dans le dock, et
+    « Configurer » le garde."""
+    app.post("/clients/enregistrer", data={"client": "Acme", "page_id": PAGE, "notion_url": "https://app.notion.com/p/i"})
+    page = app.get("/clients/acme/liens").text
+    assert 'name="integration_label" value="Dashboard intégration"' in page and 'value="https://app.notion.com/p/i"' in page
+    app.post("/clients/acme/liens", data={"integration_label": "Suivi Acme", "integration_url": "https://app.notion.com/p/j"})
+    cfg = client_config.load("acme")
+    assert (cfg.notion_url, cfg.notion_label) == ("https://app.notion.com/p/j", "Suivi Acme")
+    assert 'data-tip="Notion · Suivi Acme ↗"' in app.get("/deploiements/acme/synthese").text
+    app.post("/clients/enregistrer", data={"client": "Acme", "page_id": PAGE, "notion_url": "https://app.notion.com/p/j",
+                                           "existing_slug": "acme"})
+    assert client_config.load("acme").notion_label == "Suivi Acme"  # le formulaire complet ne le porte pas : gardé
+    app.post("/clients/acme/liens", data={})  # ligne retirée : plus de dashboard intégration
+    assert (client_config.load("acme").notion_url, client_config.load("acme").notion_label) == ("", "")
+    assert 'name="integration_url" type="url" value=""' in app.get("/clients/acme/liens").text  # une ligne vide à remplir
+
+
 def test_the_links_page_refuses_bad_links_and_foreign_returns(app):
     app.post("/clients/enregistrer", data={"client": "Acme", "page_id": PAGE})
-    bad = app.post("/clients/acme/liens", data={"drive": "https://ailleurs.example/x"})
+    bad = app.post("/clients/acme/liens", data={"drive_label": "", "drive_url": "https://ailleurs.example/x"})
     assert "drive.google.com" in bad.text and client_config.load("acme").drive == []
-    r = app.post("/clients/acme/liens", data={"drive": "", "vers": "//site-hostile.example/"}, follow_redirects=False)
+    r = app.post("/clients/acme/liens", data={"vers": "//site-hostile.example/"}, follow_redirects=False)
     assert r.headers["location"] == "/deploiements/acme/synthese"  # jamais de redirection hors de Jarvis
     assert app.get("/clients/inconnu/liens", follow_redirects=False).headers["location"] == "/clients/inconnu/configuration"
 

@@ -27,6 +27,8 @@ Le client s'ouvre aussitôt, et sa première synchro Notion part toute seule (pa
 
 Synthèse et jalons, injections par ressource (une liste : l'état de chaque ressource, ce qui bloque en haut, la stack choisie une fois et un bouton « Lancer » par ligne, pour chaque ressource et chaque groupe de ressources ; ouvrir une ligne montre ses cartes et ses derniers DAG lancés, qui mènent à leur suivi), actions par équipe, retours de recette (avec brief pour un agent Claude), règles de reprise, CED.
 
+**Raccourcis à droite** : les liens du client (Google Drive, dashboards Notion, stacks), ouverts dans ton navigateur. Le « + » en bas ouvre la page « Liens » : un groupe par sorte de lien, un lien par ligne avec ↗ pour l'ouvrir et ✕ pour le retirer (« Remettre » tant que rien n'est enregistré), « + Ajouter » pour une nouvelle ligne, puis « Enregistrer ». Les liens lus dans la fiche Notion du client y sont listés à part : ceux-là se retirent dans Notion, puis « Rafraîchir ».
+
 ## Synchroniser avec Notion
 
 Synchro incrémentale : une requête d'empreinte pour tous les clients, puis seulement ce qui a changé. **Clients synchronisés : ceux configurés dans ton Jarvis** (`config/clients/`, ou `JARVIS_CONFIG_DIR`) ; un client ajouté est pris au passage suivant, un client archivé ou retiré ne l'est plus. **Archiver** un client (sa carte de la page Clients, ou Configurer) quand on ne travaille plus dessus : il sort du menu, de l'accueil, des notifications et de la synchro ; sa fiche reste consultable dans « Archivés », en bas de la page Clients, et « Désarchiver » le remet dans le suivi (clé `archived` de son yaml).

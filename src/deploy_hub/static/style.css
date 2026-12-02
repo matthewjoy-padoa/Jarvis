@@ -502,8 +502,8 @@ button .ic { margin-right: 2px; }
 .client-form h2 { margin: 10px 0 0; }
 .field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px; }
 .field { display: flex; flex-direction: column; gap: 5px; font-weight: 600; font-size: 14px; }
-.field input, .field textarea, .field select { font: inherit; font-weight: 400; font-size: 14px; padding: 8px 12px; border: 2px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); }
-.field input:focus, .field textarea:focus, .field select:focus { outline: none; border-color: var(--accent); }
+.field input, .field textarea, .field select, .link-row input { font: inherit; font-weight: 400; font-size: 14px; padding: 8px 12px; border: 2px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); }
+.field input:focus, .field textarea:focus, .field select:focus, .link-row input:focus { outline: none; border-color: var(--accent); }
 .field input[readonly] { background: var(--bg); color: var(--muted); }
 .field small { font-weight: 400; }
 .req { font-size: 11px; font-weight: 600; color: var(--muted); background: var(--bg); border-radius: 999px; padding: 1px 7px; margin-left: 4px; }
@@ -1263,8 +1263,8 @@ html { overscroll-behavior-y: none; }
   box-shadow: var(--shadow); backdrop-filter: blur(8px); }
 .dock-btn { position: relative; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--border);
   background: var(--surface); color: var(--text); text-decoration: none; transition: transform .15s var(--ease, ease), border-color .15s, color .15s; }
-.dock-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.dock-btn svg.dock-logo { stroke: none; }  /* logos Google Drive et Notion : pleins, sans trait */
+.dock-btn svg, .links-logo svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.dock-btn svg.dock-logo, .links-logo svg.dock-logo { stroke: none; }  /* logos Google Drive et Notion : pleins, sans trait */
 .dock-btn:hover, .dock-btn:focus-visible { transform: scale(1.08); border-color: var(--accent); color: var(--accent); text-decoration: none; }
 /* Bouton Environnements : à part au-dessus du dock ; au survol ou au clavier, les environnements s'ouvrent en éventail à sa gauche.
    Chaque pastille part du centre du bouton et va sur un arc de rayon --r, à l'angle --a (écart --step entre deux pastilles, l'éventail centré sur l'horizontale). */
@@ -1985,3 +1985,44 @@ a.brochures-open .ic { width: 14px; height: 14px; }
 .brochures form:has(.is-prod input:checked) .brochures-confirm { display: flex; }
 .brochures-last { margin: 16px 0 0; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 .brochures-report { margin-top: 8px; }
+
+/* Page « Liens » d'un client ou de l'équipe BAU (_links_editor.html) : un groupe par sorte de lien, un lien par ligne */
+.links-form { max-width: 860px; }
+.links-group { padding: 14px 18px; }
+.links-head { display: flex; gap: 12px; align-items: flex-start; }
+.links-logo { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; background: var(--bg); color: var(--text); }
+.links-title h2 { margin: 1px 0 0; }
+.links-title p { margin: 2px 0 0; font-size: 13px; }
+.links-rows { list-style: none; margin: 14px 0 10px; padding: 0; display: grid; gap: 8px; }
+.link-row { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(0, 2.2fr) 32px auto; gap: 8px; align-items: center; }
+.link-row.with-env { grid-template-columns: 104px minmax(110px, 1fr) minmax(0, 2fr) 32px auto; }
+.link-row input { min-width: 0; }  /* le reste : comme .field input */
+.link-row input:user-invalid { border-color: var(--danger); }
+.link-fixed { font-weight: 600; font-size: 14px; padding-left: 2px; }
+.link-open { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 999px; border: 2px solid var(--border);
+  color: var(--accent); font-weight: 600; text-decoration: none; }
+.link-open:hover { border-color: var(--accent); }
+.link-open.is-empty { visibility: hidden; }  /* sans adresse : garde sa place, les lignes restent alignées */
+.link-remove { min-height: 0; width: 32px; height: 32px; padding: 0; border-radius: 999px; border: 2px solid transparent;
+  background: transparent; color: var(--muted); font-weight: 600; }
+.link-remove:hover { color: var(--danger); border-color: var(--danger); }
+.link-removed-note { display: none; grid-column: 1 / -1; margin-top: -4px; font-size: 12px; }
+.link-row.removed input, .link-row.removed .link-fixed { opacity: .45; text-decoration: line-through; }
+.link-row.removed .link-open { visibility: hidden; }
+.link-row.removed .link-remove { width: auto; padding: 0 12px; font-size: 13px; color: var(--accent); border-color: var(--border); }
+.link-row.removed .link-removed-note { display: block; }
+.links-empty { font-size: 13px; padding: 2px 0; }
+.links-rows:has(.link-row) .links-empty { display: none; }
+.links-add { min-height: 0; padding: 6px 14px; font-size: 13px; font-weight: 600; background: transparent; color: var(--accent);
+  border: 2px dashed var(--border); border-radius: 999px; }
+.links-add:hover { border-color: var(--accent); }
+.links-readonly .link-row { grid-template-columns: minmax(120px, 1fr) minmax(0, 2.2fr); }
+.link-url-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.links-actions { position: sticky; bottom: 0; z-index: 2; flex-wrap: wrap; padding: 12px 0; margin-top: 0; background: var(--bg); }
+.links-unsaved { display: none; font-size: 13px; }
+.links-form.dirty .links-unsaved { display: inline; color: var(--warn); }
+.links-more { margin-left: auto; font-size: 13px; }
+@media (max-width: 640px) {
+  .link-row, .link-row.with-env { grid-template-columns: minmax(0, 1fr) 32px auto; }
+  .link-row .link-env, .link-row .link-label, .link-row .link-fixed { grid-column: 1 / -1; }
+}

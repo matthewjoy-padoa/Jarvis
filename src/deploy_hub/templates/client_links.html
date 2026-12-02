@@ -1,29 +1,44 @@
 {% extends "base.html" %}
+{% from "_links_editor.html" import links_group, link_row, links_actions %}
+{% from "_dock_icons.html" import dock_icon %}
 {% block title %}Liens de {{ cfg.client }} · Jarvis{% endblock %}
 {% block content %}
-{# Seulement les liens du client : Google Drive, dashboard Notion, stacks. Le reste de la configuration n'est pas touché. #}
-{% macro val(name, default) -%}{{ form[name] if name in form else default }}{%- endmacro %}
+{# Seulement les liens du client : Google Drive, dashboards Notion, stacks. Le reste de la configuration n'est pas touché. #}
 <div class="page-head">
   <h1>Liens de {{ cfg.client }}</h1>
   <a href="{{ vers }}" class="btn-link">← Retour</a>
 </div>
-<p class="muted">Ils s'affichent dans les raccourcis à droite de chaque page et en haut de la fiche. Jarvis ne fait que les ouvrir dans ton navigateur : il ne lit jamais leur contenu.</p>
+<p class="muted">Les raccourcis à droite de chaque page et en haut de la fiche. Jarvis ne fait que les ouvrir dans ton navigateur : il ne lit jamais leur contenu.</p>
 {% if error %}<p class="result ko">{{ error | reglages }}</p>{% endif %}
-<form class="panel client-form" method="post" action="/clients/{{ cfg.slug }}/liens">
+<form class="links-form" method="post" action="/clients/{{ cfg.slug }}/liens">
   <input type="hidden" name="vers" value="{{ vers }}">
-  <label class="field">Google Drive
-    <textarea name="drive" rows="4" placeholder="un par ligne : libellé | adresse&#10;Dossier client | https://drive.google.com/drive/folders/…">{{ val('drive', cfg.drive_text) }}</textarea>
-    <small class="muted">Adresses https://drive.google.com/… ou https://docs.google.com/… ; s'ouvrent avec ton compte Google.</small></label>
-  <label class="field">Dashboard intégration (Notion)
-    <input name="notion_url" type="url" value="{{ val('notion_url', cfg.notion_url) }}" placeholder="https://app.notion.com/p/…"></label>
-  <label class="field">Autres dashboards Notion
-    <textarea name="dashboards" rows="3" placeholder="un par ligne : libellé | adresse&#10;Déploiement | https://app.notion.com/p/…">{{ val('dashboards', cfg.dashboards_text) }}</textarea>
-    <small class="muted">Déploiement, formation, gestion financière… : affichés dans les raccourcis du client.</small></label>
-  <label class="field">Stacks Padoa
-    <textarea name="stacks" rows="3" placeholder="une par ligne : env | libellé | adresse&#10;prod | Production | https://…">{{ val('stacks', cfg.stacks_text) }}</textarea></label>
-  <div class="form-actions">
-    <button type="submit">Enregistrer</button>
-    <a class="btn-link" href="/clients/{{ cfg.slug }}/configuration">Toute la configuration du client</a>
-  </div>
+  {{ links_group("drive", "Google Drive", "drive", rows.drive,
+                 "Dossiers et fichiers du client (drive.google.com, docs.google.com), ouverts avec ton compte Google.",
+                 ("Dossier client", "https://drive.google.com/drive/folders/…")) }}
+  {% call links_group("dashboards", "Notion", "notion", rows.dashboards,
+                      "Le dashboard intégration, puis les autres : déploiement, formation, gestion financière…",
+                      ("Déploiement", "https://app.notion.com/p/…")) %}
+    {# le dashboard intégration d'abord : un lien comme les autres, gardé à part (son icône donne l'emoji du client) #}
+    {% set r = rows.integration[0] if rows.integration else {"label": "", "url": ""} %}
+    {{ link_row("integration", {"label": r.label or ("Dashboard intégration" if r.url else ""), "url": r.url}, False,
+                ("Dashboard intégration", "https://app.notion.com/p/…")) }}
+  {% endcall %}
+  {{ links_group("stacks", "Stacks Padoa", "stack", rows.stacks, "Environnements du client : prod, recette, integration, snap…",
+                 ("Production", "https://…"), env=True) }}
+  {% if fiche_links %}
+  <section class="panel links-group links-readonly">
+    <div class="links-head">
+      <span class="links-logo">{{ dock_icon("link") }}</span>
+      <div class="links-title">
+        <h2>Depuis la fiche Notion</h2>
+        <p class="muted">Lus dans « Clients en déploiement » à chaque synchro : pour en retirer un, enlève-le de la fiche dans Notion, puis rafraîchis le client.</p>
+      </div>
+    </div>
+    <ul class="links-rows">
+      {% for l in fiche_links %}<li class="link-row"><span class="link-fixed">{{ l.label }}</span><a class="link-url-text" href="{{ l.url }}" target="_blank" rel="noopener noreferrer">{{ l.url }}</a></li>{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+  {{ links_actions(vers, "/clients/" ~ cfg.slug ~ "/configuration") }}
 </form>
 {% endblock %}
