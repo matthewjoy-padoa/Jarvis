@@ -15,16 +15,39 @@ trap '[ -n "$child" ] && kill "$child" 2>/dev/null; rm -f "$pidfile"; exit 0' TE
 
 # Jarvis arrêté sur la VM : son service s'il est installé, sinon une session tmux « jarvis » (« tmux attach -t jarvis »
 # pour voir sa sortie). Sans effet s'il répond déjà. Ses options (JARVIS_SHELL=1…) se mettent dans son .env.
+# Les lignes « » … » sont les étapes de l'écran de chargement de l'app (Jarvis.swift) : la connexion, puis les
+# vérifications que Jarvis affiche à son démarrage (« Jarvis · Claude Code : ✓ connecté »…), relues dans sa sortie.
 start_jarvis() {
     [ -n "${JARVIS_VM_DIR:-}" ] || return 0
-    # shellcheck disable=SC2029  # le port et le dossier sont bien remplacés ici, avant l'envoi
-    ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" "
-        ss -ltn 2>/dev/null | grep -q ':$1 ' && exit 0
-        if systemctl --user is-enabled jarvis >/dev/null 2>&1; then systemctl --user start jarvis; exit; fi
-        tmux has-session -t jarvis 2>/dev/null && exit 0
-        cd '$JARVIS_VM_DIR' && PATH=\$HOME/.local/bin:\$PATH tmux new-session -d -s jarvis \
-            'uv run uvicorn jarvis.main:app --host 127.0.0.1 --port $1' && echo lancé
-    " | grep -q lancé && echo "$(date '+%F %T') Jarvis lancé sur $host (tmux attach -t jarvis)"
+    echo "» … Connexion à $host"
+    ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" sh -s -- "$1" "$JARVIS_VM_DIR" <<'REMOTE' | sed 's/^/» /'
+port=$1 folder=$2
+up() { ss -ltn 2>/dev/null | grep -q ":$port "; }
+echo "✓ Connecté à la VM"
+if up; then echo "✓ Jarvis tourne déjà"; exit 0; fi
+if systemctl --user is-enabled jarvis >/dev/null 2>&1; then
+    systemctl --user start jarvis
+    output() { journalctl --user -u jarvis -o cat --since "-1min" 2>/dev/null; }
+elif tmux has-session -t jarvis 2>/dev/null; then
+    output() { tmux capture-pane -p -J -t jarvis -S -200 2>/dev/null; }
+else
+    cd "$folder" || { echo "✗ Dossier de Jarvis introuvable : $folder"; exit 1; }
+    PATH=$HOME/.local/bin:$PATH tmux new-session -d -s jarvis "uv run uvicorn jarvis.main:app --host 127.0.0.1 --port $port" ||
+        { echo "✗ Lancement impossible (tmux)"; exit 1; }
+    output() { tmux capture-pane -p -J -t jarvis -S -200 2>/dev/null; }
+fi
+echo "… Lancement de Jarvis"
+seen=0 tries=0
+while [ $tries -lt 80 ]; do  # 40 s au plus
+    checks=$(output | grep -o "Jarvis · .* : .*" | sed -E 's/^Jarvis · (.*) : (✓|✗) (.*)$/\2 \1 : \3/')
+    count=$(printf '%s\n' "$checks" | grep -c .)
+    [ "$count" -gt "$seen" ] && printf '%s\n' "$checks" | sed -n "$((seen + 1)),\$p" && seen=$count
+    if up; then echo "✓ Jarvis est lancé"; exit 0; fi
+    sleep 0.5
+    tries=$((tries + 1))
+done
+echo "✗ Jarvis ne répond pas : regarde sa sortie sur la VM (tmux attach -t jarvis)"
+REMOTE
     return 0
 }
 start_jarvis "$1"
@@ -41,6 +64,7 @@ while :; do
         continue
     fi
     echo "$(date '+%F %T') connexion à $host :$forwards${taken:+ (déjà servis :$taken)}"
+    echo "» … Ouverture du tunnel"
     # shellcheck disable=SC2086  # $forwards : une option -L par port, à découper
     ssh -N -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
         -o ExitOnForwardFailure=yes $forwards "$host" &

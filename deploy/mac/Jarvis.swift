@@ -48,12 +48,41 @@ func notificationShim(permission: String) -> String {
     """
 }
 
-let waitingPage = """
+/// Écran de chargement : les étapes du lancement (jarvis-tunnel.sh, lignes « » … »), dont les vérifications que Jarvis
+/// affiche à son démarrage sur la VM. `add(texte)` en ajoute une ; le premier caractère dit son état (✓, ✗, …).
+func waitingPage(steps: [String]) -> String {
+    let known = (try? JSONSerialization.data(withJSONObject: steps)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+    return """
     <!doctype html><meta charset="utf-8"><title>Jarvis</title>
-    <body style="margin:0;height:100vh;display:grid;place-items:center;background:#001235;color:#fff;font:15px -apple-system">
-    <div style="text-align:center"><p style="font-size:20px">Connexion à Jarvis…</p>
-    <p style="opacity:.7">Tunnel SSH vers \(sshHost). Journal : ~/Library/Logs/jarvis-tunnel.log</p></div>
+    <style>
+      body { margin: 0; height: 100vh; display: grid; place-items: center; background: #001235; color: #fff; font: 15px -apple-system; }
+      main { width: min(560px, 80vw); }
+      h1 { font-size: 22px; font-weight: 600; margin: 0 0 4px; }
+      p { opacity: .6; margin: 0 0 22px; }
+      ul { list-style: none; margin: 0; padding: 0; }
+      li { display: flex; gap: 10px; padding: 5px 0; line-height: 1.35; animation: in .25s ease-out; }
+      li b { flex: none; width: 18px; text-align: center; font-weight: 600; }
+      li.ok b { color: #5fd38d; } li.ko b { color: #ff8a7a; } li.ko { opacity: .85; }
+      li.run b { animation: spin 1s linear infinite; display: inline-block; }
+      @keyframes in { from { opacity: 0; transform: translateY(4px); } }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) { li, li.run b { animation: none; } }
+    </style>
+    <main><h1>Jarvis</h1><p>Démarrage sur \(sshHost)</p><ul id="steps"></ul></main>
+    <script>
+      const list = document.getElementById("steps");
+      function add(text) {
+        const mark = text[0], kind = mark === "✓" ? "ok" : mark === "✗" ? "ko" : "run";
+        list.querySelectorAll("li.run").forEach((li) => { li.className = "ok"; li.firstChild.textContent = "✓"; });  // l'étape d'avant est finie
+        const li = document.createElement("li"), b = document.createElement("b"), span = document.createElement("span");
+        li.className = kind; b.textContent = kind === "run" ? "◌" : mark; span.textContent = text.slice(1).trim();
+        li.append(b, span); list.append(li);
+      }
+      const known = \(known);
+      known.length ? known.forEach(add) : add("… Connexion à Jarvis");
+    </script>
     """
+}
 
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate,
     WKScriptMessageHandler, WKDownloadDelegate, UNUserNotificationCenterDelegate {
@@ -64,6 +93,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
     var tunnel: Process?
     var probe: Timer?
     var pending = home  // page à ouvrir dès que Jarvis répond
+    var steps: [String] = []  // étapes du lancement, montrées sur l'écran de chargement
+    var lastStep = Date.distantPast
     var permission = "default"  // notifications : celle de macOS, telle que les pages la voient
     let configuration = WKWebViewConfiguration()
     let center = UNUserNotificationCenter.current()
@@ -111,26 +142,47 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
         if let folder = info["JarvisDir"] as? String, !folder.isEmpty {  // dossier de Jarvis sur la VM : lancé s'il ne tourne pas
             process.environment = ProcessInfo.processInfo.environment.merging(["JARVIS_VM_DIR": folder]) { _, new in new }
         }
-        if let handle = try? FileHandle(forWritingTo: log) {
-            handle.seekToEndOfFile()
-            process.standardOutput = handle
-            process.standardError = handle
+        // Sortie du script : recopiée dans le journal ; ses lignes « » … » sont les étapes de l'écran de chargement.
+        let handle = try? FileHandle(forWritingTo: log)
+        handle?.seekToEndOfFile()
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        var rest = ""
+        pipe.fileHandleForReading.readabilityHandler = { reader in
+            let data = reader.availableData
+            guard !data.isEmpty else { reader.readabilityHandler = nil; return }
+            handle?.write(data)
+            rest += String(decoding: data, as: UTF8.self)
+            var lines = rest.components(separatedBy: "\n")
+            rest = lines.removeLast()
+            let found = lines.filter { $0.hasPrefix("» ") }.map { String($0.dropFirst(2)) }
+            if !found.isEmpty { DispatchQueue.main.async { found.forEach(self.addStep) } }
         }
         try? process.run()
         tunnel = process
     }
 
+    func addStep(_ step: String) {
+        steps.append(step)
+        lastStep = Date()
+        guard probe != nil, let json = try? JSONSerialization.data(withJSONObject: [step]),
+              let list = String(data: json, encoding: .utf8) else { return }
+        webView.evaluateJavaScript("\(list).forEach(add)")
+    }
+
     /// Page d'attente, puis la page demandée dès que Jarvis répond (tunnel pas encore ouvert, coupure, Jarvis relancé).
     func waitForJarvis() {
         guard probe == nil else { return }
-        webView.loadHTMLString(waitingPage, baseURL: nil)
+        webView.loadHTMLString(waitingPage(steps: steps), baseURL: nil)
         probe = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
             var request = URLRequest(url: home, timeoutInterval: 2)
             request.httpMethod = "HEAD"
             URLSession.shared.dataTask(with: request) { _, response, _ in
                 guard response is HTTPURLResponse else { return }
                 DispatchQueue.main.async {
-                    guard self.probe != nil else { return }
+                    // La dernière étape reste lisible un instant avant la page.
+                    guard self.probe != nil, Date().timeIntervalSince(self.lastStep) > 1.2 else { return }
                     self.probe?.invalidate()
                     self.probe = nil
                     self.webView.load(URLRequest(url: self.pending))
