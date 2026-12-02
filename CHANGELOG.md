@@ -13,6 +13,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 ## [0.8.13] · 2026-12-02
 
+- Sûreté : une page d'un autre site, ouverte dans le même navigateur, ne peut plus rien faire faire à Jarvis. Toute requête qui modifie (lancer un DAG, une chaîne ou un agent, répondre à un agent, enregistrer un client, une note…) est refusée avec un 403 quand elle ne part pas d'une page de Jarvis ; seules la mise à jour, les réglages, les plaquettes et quelques autres routes le vérifiaient jusque-là. Un script lancé sur la machine (sans origine annoncée) continue de passer, sauf sur ces routes-là. Correction : pas de nouveau numéro.
 - État des lieux et bilan final : le rapport montre maintenant une évolution, plus seulement l'état du jour. Jarvis garde les chiffres de chaque client à chaque synchro qui réécrit sa fiche, une ligne par jour (`data/notion/<client>/chiffres.json` : retours et injections par statut, actions ouvertes, points de vigilance ; des nombres seulement, aucun texte de retour). L'état des lieux en tire « Ce qui a bougé » depuis une semaine (retours ouverts, KO, traités, injections terminées, vigilance, avec l'avant et l'après) ; le bilan, le jour où les retours ouverts ont été les plus nombreux. Les deux affichent la courbe des retours ouverts et des KO, jour après jour, et le tableau de ses chiffres. L'historique part de la première synchro après la mise à jour : avant, la page dit simplement qu'il n'y a pas encore d'évolution à montrer.
 
 ## [0.8.12] · 2026-12-02
