@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from deploy_hub.config import PROJECT_ROOT
 from deploy_hub.main import app, claude
 from deploy_hub.models import Deployment, ResourceInjection
+from deploy_hub.search import CHRISTMAS_ENDS
 from deploy_hub.sources.claude_runner import retour_prompt
 from deploy_hub.sources.fiches import FicheSource
 
@@ -188,6 +189,32 @@ def test_dates_sort_on_iso_value():
     assert 'data-sort="2026-11-14"' in client.get("/actions").text
 
 
+def test_actions_table_puts_late_ones_first_and_drops_empty_columns():
+    from datetime import date, timedelta
+    from deploy_hub.models import Action, Deployment, actions_by_urgency, due_gap
+    today = date.today()
+    d = Deployment("acme", "Acme", "Kenora", actions=[
+        Action("Sans date"), Action("Finie", status="Terminé", due=today - timedelta(days=40)),
+        Action("Bientôt", due=today + timedelta(days=3)), Action("En retard", due=today - timedelta(days=5))])
+    assert [a.title for _, a in actions_by_urgency([d])] == ["En retard", "Bientôt", "Sans date", "Finie"]
+    assert due_gap(today - timedelta(days=5), today) == ("late", "5 j de retard")
+    assert [due_gap(today + timedelta(days=n), today)[1] for n in (0, 1, 3, 8)] == ["aujourd'hui", "demain", "dans 3 j", ""]
+    page = client.get("/actions?tous=true").text
+    assert page.index("Mapping des codes AMT") < page.index("Préparer la recette 2") < page.index("extraction complète")
+    assert "j de retard" in page and "<th data-filter>Injection</th>" not in page and ">Équipe</th>" not in page
+    assert "<th data-filter>Responsable</th>" in page  # une colonne renseignée reste
+
+
+def test_a_done_action_is_never_active_and_a_late_one_stays():
+    from datetime import date, timedelta
+    from deploy_hub.models import Action
+    today = date.today()
+    assert not Action("Finie", status="Terminé", due=today, vigilance=True, event=True).is_active
+    assert Action("Vieux retard", due=today - timedelta(days=90)).is_active
+    assert Action("Bientôt", due=today + timedelta(days=30)).is_active
+    assert not Action("Loin", due=today + timedelta(days=31)).is_active and not Action("Sans date").is_active
+
+
 def test_actions_show_active_by_default_and_all_on_demand():
     default, everything = client.get("/actions").text, client.get("/actions?tous=true").text
     assert ' hidden data-out data-group="done"' in _tag(default, "extraction complète")  # terminée, hors fenêtre : masquée
@@ -294,13 +321,13 @@ def test_theme_switch_is_in_every_page():
 
 
 def test_christmas_theme_is_one_of_the_themes_and_has_its_palette():
-    """« Noël » (nuit et clair) se choisit au bouton de thème et par la commande de la palette ; palettes dans la feuille de style."""
+    """« Noël » (nuit et clair) se choisit au bouton de thème ; palettes dans la feuille de style. La commande de la palette :
+    test_the_palette_and_the_settings_stop_naming_christmas_on_the_first_of_january."""
     html = client.get("/").text
     assert 'noel: "Noël nuit"' in html and '"noel-clair": "Noël clair"' in html
     css = client.get("/static/style.css").text
     assert ':root[data-theme="noel"] {' in css and ':root[data-theme="noel-clair"] {' in css
     assert ':root[data-theme^="noel"] body::before' in css  # le décor vaut pour les deux
-    assert "Noël clair" in client.get("/palette", params={"q": ">thème"}).text
 
 
 def test_christmas_is_forced_once_on_the_first_of_december_then_can_be_removed():
@@ -311,6 +338,37 @@ def test_christmas_is_forced_once_on_the_first_of_december_then_can_be_removed()
     assert 'new Date("2026-12-01T00:00")' in head and 'localStorage.setItem("theme-noel-2026", "1")' in head
     assert '"noel-clair"' in head and "prefers-color-scheme: dark" in head
     assert 'localStorage.setItem("theme", next)' in html and 'removeItem("theme")' not in html  # Auto ("") est retenu, pas effacé
+
+
+def test_christmas_is_gone_on_the_first_of_january_and_gives_the_previous_theme_back():
+    """Du 1er janvier 2027, Noël n'existe plus : il ne s'impose plus, le bouton de thème ne le propose plus (jarvisNoel), et un
+    navigateur resté en Noël retrouve son thème d'avant, gardé au moment où Noël s'est imposé. Le comportement du script est joué
+    pour de bon par `node` au moment de la PR ; ici, on vérifie que ses pièces sont en place."""
+    html = client.get("/").text
+    head = html.split("</head>")[0]
+    assert f'over = now >= new Date("{CHRISTMAS_ENDS.isoformat()}T00:00")' in head  # la même date que pour la palette et les Réglages
+    assert "window.jarvisNoel = !sober && !over" in head and 'window.jarvisNoel ? ["", "dark", "light", "noel", "noel-clair"] : ["", "dark", "light"]' in html
+    assert '} else if (!sober && now >= new Date("2026-12-01T00:00") && !localStorage.getItem("theme-noel-2026"))' in head
+    assert 'localStorage.setItem("theme-avant-noel-2026", t || "")' in head  # le thème d'avant, Auto compris ("")
+    assert 'localStorage.getItem("theme-avant-noel-2026")' in head
+
+
+def test_the_palette_and_the_settings_stop_naming_christmas_on_the_first_of_january(monkeypatch):
+    """Les jours sont donnés, pas lus à l'horloge : ce test ne change pas de résultat le 1er janvier."""
+    from deploy_hub import main, search
+
+    def theme_command(day):
+        return next(i.title for i in search.Index([], [], day, [], [], lambda ref: "").items if i.action == "theme")
+
+    assert theme_command(date(2026, 12, 31)).endswith("clair, Noël nuit, Noël clair")
+    assert theme_command(date(2027, 1, 1)) == "Changer de thème : auto, nuit, clair"
+    def display_settings():
+        return client.get("/reglages").text.split('id="affichage"')[1].split("</section>")[0]
+
+    monkeypatch.setattr(main, "christmas", lambda today: True)
+    assert "et le thème Noël" in display_settings() and "pas de thème Noël" in display_settings()
+    monkeypatch.setattr(main, "christmas", lambda today: False)
+    assert "Noël" not in display_settings()
 
 
 def test_navigation_shows_the_current_client_and_the_others_in_its_menu():
@@ -749,9 +807,9 @@ def test_sober_display_is_chosen_per_browser_and_has_no_christmas():
     assert '<html lang="fr" data-style="sobre">' in html and ">Vue originale</button>" in html and "/static/sobre.css?v=" in html
     assert "Just A Rather Very Intelligent System</em>" not in html and "outil de l'équipe Integration" in html
     head = html.split("</head>")[0]
-    assert '!sober && new Date() >= new Date("2026-12-01T00:00")' in head  # Noël jamais imposé en sobre
+    assert '!sober && now >= new Date("2026-12-01T00:00")' in head  # Noël jamais imposé en sobre
     assert '{ noel: "dark", "noel-clair": "light" }' in head  # un thème Noël retenu s'affiche en Nuit ou en Clair
-    assert 'root.dataset.style === "sobre" ? ["", "dark", "light"]' in html  # bouton de thème sans Noël
+    assert "window.jarvisNoel = !sober && !over" in head  # bouton de thème sans Noël
     settings = browser.get("/reglages").text
     assert 'id="affichage"' in settings and '<span class="badge">vue classique</span>' in settings
     back = browser.post("/affichage", data={"affichage": "jarvis"}, follow_redirects=False)

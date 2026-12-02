@@ -15,17 +15,18 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from fastapi import BackgroundTasks, FastAPI, Form, HTTPException, Request, WebSocket
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 
 from deploy_hub import client_config
 from deploy_hub.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
 from deploy_hub.models import (ACTION_STATUSES, DONE, INJECTION_STATUSES, KO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
-                               group_counts, kanban_columns, notion_link, status_group)
+                               actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
 from deploy_hub import bau, brief, console, env_file, first_launch, history, report, shell, sync_notion
-from deploy_hub.search import Index
+from deploy_hub.search import Index, christmas
 from deploy_hub.sources import ActionResult
 from deploy_hub.sources import brochures
 from deploy_hub.sources import dags as dag_catalogue
@@ -344,7 +345,35 @@ async def _push_loop() -> None:
         await asyncio.sleep(PUSH_EVERY)
 
 
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}  # lectures : jamais refusées
+
+
+def _same_origin(headers) -> bool | None:
+    """La requête part-elle d'une page de Jarvis ? D'après Origin (sinon Referer), comparé à l'hôte demandé. None sans l'un
+    ni l'autre : pas un navigateur. Une origine « null » (page isolée, fichier local) n'est l'hôte de personne : False."""
+    source, host = headers.get("origin") or headers.get("referer"), headers.get("host", "")
+    return (bool(host) and urlsplit(source).netloc == host) if source else None
+
+
+class SameOriginOnly:
+    """Refuse toute écriture (POST…) envoyée par la page d'un autre site : ouverte dans le même navigateur, elle pourrait
+    sinon lancer un DAG ou un agent, ou changer un réglage, sans que personne clique dans Jarvis. Un navigateur annonce
+    toujours d'où part un POST ; sans Origin ni Referer, c'est un script lancé sur la machine, qui passe."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["method"] not in SAFE_METHODS:
+            headers = Headers(scope=scope)
+            if _same_origin(headers) is False or headers.get("sec-fetch-site") == "cross-site":
+                refusal = PlainTextResponse("Demande refusée : elle ne vient pas d'une page de Jarvis.", status_code=403)
+                return await refusal(scope, receive, send)
+        await self.app(scope, receive, send)
+
+
 app = FastAPI(title="Jarvis", lifespan=lifespan)
+app.add_middleware(SameOriginOnly)
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 # Choix d'affichage de ce navigateur, connus de tous les gabarits, fragments htmx compris : `plain`, la vue classique (cookie
 # STYLE_COOKIE) ; `still`, animations coupées (MOTION_COOKIE). Un gabarit relu sur le disque avant la relance, par un processus
@@ -402,6 +431,8 @@ templates.env.filters["md"] = md
 templates.env.filters["md_inline"] = md_inline
 templates.env.globals["status_group"] = lambda s: status_group(s, INJECTION_STATUSES)
 templates.env.globals["kanban_columns"] = kanban_columns
+templates.env.globals["actions_by_urgency"] = actions_by_urgency  # tableau des actions : retards en tête
+templates.env.globals["due_gap"] = due_gap
 templates.env.filters["group_counts"] = group_counts  # [groupe, …] → {groupe: nombre} (barre de répartition)
 templates.env.globals["auto_sync_every"] = auto_sync_every  # bouton « Synchro auto » d'une fiche
 templates.env.globals["auto_sync_note"] = auto_sync_note
@@ -452,6 +483,7 @@ CLIENT_COOKIE = "jarvis_client"  # client en cours : celui de la dernière fiche
 # sobre.css) et `plain` (gabarits) désignent la vue « Classique » de l'écran ; l'identifiant reste, pour les cookies déjà posés.
 STYLE_COOKIE, MOTION_COOKIE = "jarvis_affichage", "jarvis_animations"
 templates.env.globals["style_names"] = {"jarvis": "Originale", "sobre": "Classique"}  # pied de page, Réglages
+templates.env.globals["christmas"] = lambda: christmas(date.today())  # le thème Noël existe encore (Réglages)
 # Vues tous clients, proposées sur la page Clients (et toujours joignables par leur URL).
 CROSS_PAGES = [
     ("/injections", "Injections"),
@@ -1181,9 +1213,9 @@ def client_icon(slug: str):
 
 
 def _from_jarvis(request: Request) -> bool:
-    """Requête envoyée par une page de Jarvis (même origine) : un autre site ne peut pas déclencher un lancement."""
-    origin = request.headers.get("origin") or request.headers.get("referer") or ""
-    return bool(origin) and urlsplit(origin).netloc == request.headers.get("host", "")
+    """Requête envoyée par une page de Jarvis, origine annoncée : exigé là où même un script n'a rien à faire (mise à jour,
+    réglages, plaquettes). Les autres écritures passent par SameOriginOnly, qui laisse un script sans origine écrire."""
+    return _same_origin(request.headers) is True
 
 
 @app.post("/jarvis/mise-a-jour", response_class=HTMLResponse)

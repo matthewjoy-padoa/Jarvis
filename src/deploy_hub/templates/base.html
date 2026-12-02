@@ -14,21 +14,34 @@
   <link rel="apple-touch-icon" href="/static/jarvis-192.png">
   <meta name="theme-color" content="#001235">
   <script>
-    // Thème retenu dans le navigateur ("" ou rien : Auto, suit le Mac). À partir du 1er décembre 2026 (heure du navigateur), Noël
-    // s'impose une fois à chaque navigateur, quel que soit le thème retenu : nuit si on était en Nuit (ou en Auto sur un Mac en mode
-    // nuit), clair sinon. « theme-noel-2026 » retient que c'est fait : ensuite le bouton de thème décide, et Noël ne revient pas.
+    // Thème retenu dans le navigateur ("" ou rien : Auto, suit le Mac). Du 1er au 31 décembre 2026 (heure du navigateur), Noël
+    // s'impose une fois à chaque navigateur, quel que soit le thème retenu : nuit si on était en Nuit (ou en Auto sur un Mac en
+    // mode nuit), clair sinon. « theme-noel-2026 » retient que c'est fait : ensuite le bouton de thème décide, et Noël ne revient
+    // pas. Du 1er janvier 2027, Noël n'existe plus : un navigateur resté en Noël retrouve son thème d'avant
+    // (« theme-avant-noel-2026 » ; sans lui, Nuit ou Clair selon le Noël affiché) et le bouton de thème ne le propose plus
+    // (jarvisNoel). La même date est dans search.CHRISTMAS_ENDS, pour la palette et les Réglages.
     // Vue classique (data-style="sobre", rendu par le serveur) : jamais Noël ; un thème Noël retenu s'affiche en Nuit ou en Clair.
     // jarvisCalm : animations coupées, par Réglages → Animations (data-motion, rendu par le serveur) ou par le système. Tout
     // script qui anime ou fait défiler en douceur le lit, pour ne pas refaire le test chacun de son côté.
     window.jarvisCalm = document.documentElement.dataset.motion === "off" || matchMedia("(prefers-reduced-motion: reduce)").matches;
     (function () {
       const sober = document.documentElement.dataset.style === "sobre";
+      const now = new Date(), over = now >= new Date("2027-01-01T00:00");
+      window.jarvisNoel = !sober && !over;  // le bouton de thème propose Noël
       let t = null;
       try {
         t = localStorage.getItem("theme");
-        if (!sober && new Date() >= new Date("2026-12-01T00:00") && !localStorage.getItem("theme-noel-2026")) {
+        if (over) {
+          if (/^noel/.test(t)) {
+            const before = localStorage.getItem("theme-avant-noel-2026");
+            localStorage.setItem("theme", t = before !== null ? before : { noel: "dark", "noel-clair": "light" }[t]);
+          }
+        } else if (!sober && now >= new Date("2026-12-01T00:00") && !localStorage.getItem("theme-noel-2026")) {
           const night = t === "dark" || (t !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
-          if (!/^noel/.test(t)) t = night ? "noel" : "noel-clair";
+          if (!/^noel/.test(t)) {
+            localStorage.setItem("theme-avant-noel-2026", t || "");
+            t = night ? "noel" : "noel-clair";
+          }
           localStorage.setItem("theme", t);
           localStorage.setItem("theme-noel-2026", "1");
         }
@@ -40,7 +53,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="/static/style.css?v=194">
+  <link rel="stylesheet" href="/static/style.css?v=195">
   {% if plain %}<link rel="stylesheet" href="/static/sobre.css?v=7">{% endif %}
   <script src="https://unpkg.com/htmx.org@1.9.12" defer></script>
   <script src="/static/filters.js?v=12" defer></script>
@@ -129,11 +142,11 @@
   </header>
   <script>
     // Thème : Auto (suit le Mac) → Nuit → Clair → Noël nuit → Noël clair → Auto. Tout choix est retenu dans le navigateur, Auto compris
-    // ("") : Noël, imposé une fois le 1er décembre (script du <head>), ne revient pas une fois qu'on a choisi autre chose.
-    // Vue classique : Auto → Nuit → Clair, sans Noël.
+    // ("") : Noël, imposé une fois en décembre (script du <head>), ne revient pas une fois qu'on a choisi autre chose.
+    // Vue classique, et partout du 1er janvier 2027 (jarvisNoel, script du <head>) : Auto → Nuit → Clair, sans Noël.
     (function () {
       const root = document.documentElement, button = document.getElementById("theme-toggle");
-      const order = root.dataset.style === "sobre" ? ["", "dark", "light"] : ["", "dark", "light", "noel", "noel-clair"], labels = { "": "Auto", dark: "Nuit", light: "Clair", noel: "Noël nuit", "noel-clair": "Noël clair" };
+      const order = window.jarvisNoel ? ["", "dark", "light", "noel", "noel-clair"] : ["", "dark", "light"], labels = { "": "Auto", dark: "Nuit", light: "Clair", noel: "Noël nuit", "noel-clair": "Noël clair" };
       const svg = (paths) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
       const tree = (fill) => `<path d="M12 3 8 8.5h2L6.5 13.5h2.5L5 19h14l-4-5.5h2.5L14 8.5h2z" ${fill}/><path d="M12 19v2.5"/>`;
       const icons = {
