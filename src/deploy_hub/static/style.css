@@ -1763,8 +1763,12 @@ details.filter.multi { position: relative; font-size: 13px; }
 .update-form .update-out:empty { display: none; }
 .update-form .btn-busy, .update-form.htmx-request .btn-idle { display: none; }
 .update-form.htmx-request .btn-busy { display: inline; }
-.archived-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 8px 0 12px; border-style: dashed; }
-.archived-note p { margin: 0; flex: 1 1 320px; }
+.archived-note, .ended-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 8px 0 12px; }
+.archived-note { border-style: dashed; }
+.archived-note p, .ended-note p { margin: 0; flex: 1 1 320px; }
+/* Fiche d'un client : liens vers les pages à imprimer (état des lieux, bilan final), et bandeau du déploiement terminé. */
+.report-links { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.ended-note { border-color: var(--accent); }
 
 /* ============================================================ Thèmes « Noël » (nuit et clair) : le décor (palettes en tête de fichier)
    Tout est décoratif et ne capte aucun clic : neige derrière le contenu (visible entre les cartes), guirlande sous la barre,
