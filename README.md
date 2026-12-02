@@ -17,6 +17,21 @@ uv run uvicorn deploy_hub.main:app --port 8765
 
 Ouvre http://localhost:8765. Aucun réglage n'est nécessaire pour démarrer : Jarvis crée tout seul son dossier `data/`.
 
+## Jarvis sur ta VM, dans une app sur ton Mac
+
+Pour que les agents travaillent sans ton poste, Jarvis tourne sur ta VM et tu l'ouvres dans **Jarvis.app** : sa propre fenêtre, son icône dans le Dock, et la connexion à la VM qui se refait toute seule.
+
+1. **Sur la VM** : installe Jarvis en service, en suivant [docs/vm.md](docs/vm.md).
+2. **Sur ton Mac**, une seule fois, colle ces deux lignes après avoir rempli la première :
+   ```bash
+   vm=<vm> dossier=<dossier de Jarvis sur la VM>
+   d=$(mktemp -d) && ssh $vm "tar -C $dossier -c deploy/mac src/deploy_hub/static/jarvis-512.png pyproject.toml" | tar -x -C "$d" && sh "$d/deploy/mac/jarvis-app.sh" $vm
+   ```
+   `<vm>` est le nom SSH de ta VM, `<dossier de Jarvis sur la VM>` son chemin complet (par exemple `/home/padoa/Jarvis`). Il te faut `swiftc` : `xcode-select --install`.
+3. **Ouvre Jarvis** : l'app est dans `~/Applications`. Glisse-la dans le Dock, puis clique dessus.
+
+Tu n'as plus de transfert de port à faire dans VS Code.
+
 ## Ce qu'on y trouve
 
 | | |

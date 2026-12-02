@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.9.0] · 2026-12-02
+
+- Jarvis.app pour le Mac (`sh deploy/mac/jarvis-app.sh <vm>`) : Jarvis dans sa propre fenêtre, hors du navigateur. Jarvis tourne toujours sur la VM ; l'app ouvre un tunnel SSH pour Jarvis (8765), Airflow (8888), Flow Digger (4004) et InteCG (5173), puis affiche la page. Le tunnel se reconnecte seul après une coupure ou la veille, laisse à VS Code un port qu'il transfère déjà et le reprend dès qu'il se libère : plus de transfert de port à refaire dans VS Code. Mêmes fonctions que dans le navigateur : liens externes dans le navigateur par défaut, Flow Digger dans une fenêtre à part, confirmations, dépôt de fichiers, Shell VM et notifications du Mac tant que l'app tourne (fermer la fenêtre la cache, Quitter arrête tout). La version web reste, par `ssh -L` (`docs/vm.md`).
+
 ## [0.8.15] · 2026-12-02
 
 - Onglet Recette d'une fiche : « Doublons possibles ». Jarvis rapproche les retours ouverts du même type de données (et du même logiciel, quand il est précisé) dont le commentaire du client et le titre partagent au moins la moitié de leurs mots utiles (accents, pluriels, mots vides et nombres mis de côté). Chaque groupe montre ses retours, leur statut, la part de mots communs et ces mots. Ce ne sont que des propositions, repliées par défaut : Jarvis ne ferme, ne fusionne et ne modifie rien, le rapprochement se fait dans Notion. Un retour sans vrai commentaire du client n'est jamais rapproché : le titre seul est la ligne du cahier de recette, que des retours distincts partagent.
