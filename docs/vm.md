@@ -1,6 +1,6 @@
 # Faire tourner Jarvis sur une VM
 
-Jarvis tourne en service systemd utilisateur sur la VM (les agents travaillent sans ton poste) ; tu l'ouvres depuis ton poste par un transfert de port.
+Jarvis tourne en service systemd utilisateur sur la VM (les agents travaillent sans ton poste) ; tu l'ouvres depuis ton poste par un transfert de port, réglé une fois dans VS Code (étape 6).
 
 ## Installation
 
@@ -25,7 +25,24 @@ Jarvis tourne en service systemd utilisateur sur la VM (les agents travaillent s
    ```
    Sans cela, « Lancer un agent » refuse et affiche cette commande.
 5. **Secrets** : `AIRFLOW_USER`, `AIRFLOW_PASSWORD` et, si besoin, `NOTION_TOKEN` dans le `.env` du dossier de Jarvis, puis `systemctl --user restart jarvis`.
-6. **Ouvrir** : transfert du port 8765 (onglet Ports de VS Code ou `ssh -L 8765:localhost:8765 <vm>`), puis http://localhost:8765.
+6. **Ouvrir**, depuis ton poste : une fois pour toutes, dans les réglages de VS Code de ton poste (`Cmd+Shift+P` → « Preferences: Open User Settings (JSON) »), ajoute :
+   ```jsonc
+   "remote.SSH.defaultForwardedPorts": [
+       {"name": "Jarvis", "localPort": 8765, "remotePort": 8765},
+       {"name": "Airflow", "localPort": 8888, "remotePort": 8888},
+       {"name": "Flow Digger", "localPort": 4004, "remotePort": 4004}
+   ],
+   "remote.portsAttributes": {
+       "8765": {"label": "Jarvis", "requireLocalPort": true},
+       "8888": {"label": "Airflow", "requireLocalPort": true},
+       "4004": {"label": "Flow Digger", "requireLocalPort": true}
+   }
+   ```
+   Puis http://localhost:8765.
+   - Remote-SSH ouvre ces ports à chaque connexion à la VM, quel que soit le dossier ouvert : plus rien à refaire dans l'onglet **Ports**. Retire de cet onglet les transferts faits à la main.
+   - `requireLocalPort` : si un port est déjà pris sur ton poste, VS Code le dit au lieu de passer en silence sur un autre (8766…).
+   - Après une coupure, si les pages ne répondent plus : `Cmd+Shift+P` → « Developer: Reload Window ».
+   - Sans VS Code : `ssh -N -L 8765:localhost:8765 -L 8888:localhost:8888 <vm>`.
 
 Suivi : `systemctl --user status jarvis`, `journalctl --user -u jarvis -f`. Mise à jour : depuis l'app, rien à taper. Le bandeau « Nouvelle version de Jarvis disponible » (vérifié toutes les dix minutes par `git fetch`) et son bouton **Mettre à jour et redémarrer** font le `git pull`, le `uv sync` et le redémarrage ; le service garde son PID (le processus se relance lui-même). À la main, si besoin : `git pull && uv sync && systemctl --user restart jarvis`. Un `git pull` fait dans un terminal sans relancer, Jarvis le voit en une minute : bandeau « Jarvis est à relancer » sur toutes les pages, avec un bouton **Redémarrer**, et notification.
 
