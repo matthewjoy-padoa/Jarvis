@@ -172,10 +172,12 @@ def build(dashboards: list[dict], fiches: list[dict]) -> list[dict]:
 def orchestrator_keys_of(cle: str, orchestrator_keys) -> list[str]:
     """Clés orchestrator d'un client : la sienne, ou la sienne suivie d'un séparateur (acme1234, acme12-34, acme1234-uegar ;
     jamais acme12345, la clé d'un autre client)."""
+    if not cle:
+        return []
     def is_his(key: str) -> bool:
         parts = re.split(r"[-_]", key.lower())
         return any(name_key("".join(parts[:i])) == cle for i in range(1, len(parts) + 1))
-    return [k for k in sorted(orchestrator_keys) if cle and is_his(k)]
+    return [k for k in sorted(orchestrator_keys) if is_his(k)]
 
 
 def software_of(keys, orchestrator_keys) -> str:
