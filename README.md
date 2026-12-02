@@ -25,7 +25,7 @@ Pour que les agents travaillent sans ton poste, Jarvis tourne sur ta VM et tu l'
 2. **Sur ton Mac**, une seule fois, colle ces deux lignes après avoir rempli la première :
    ```bash
    vm=<vm> dossier=<dossier de Jarvis sur la VM>
-   d=$(mktemp -d) && ssh $vm "tar -C $dossier -c deploy/mac src/jarvis/static/jarvis-512.png pyproject.toml" | tar -x -C "$d" && sh "$d/deploy/mac/jarvis-app.sh" $vm
+   d=$(mktemp -d) && ssh $vm "tar -C $dossier -c deploy/mac src/jarvis/static/jarvis-512.png pyproject.toml" | tar -x -C "$d" && sh "$d/deploy/mac/jarvis-app.sh" $vm $dossier
    ```
    `<vm>` est le nom SSH de ta VM, `<dossier de Jarvis sur la VM>` son chemin complet (par exemple `/home/padoa/Jarvis`). Il te faut `swiftc` : `xcode-select --install`.
 3. **Ouvre Jarvis** : l'app est dans `~/Applications`. Glisse-la dans le Dock, puis clique dessus.

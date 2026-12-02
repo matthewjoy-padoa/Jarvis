@@ -1,13 +1,17 @@
 #!/bin/sh
 # Fabrique Jarvis.app sur un Mac : Jarvis dans sa propre fenêtre (deploy/mac/Jarvis.swift), avec son tunnel SSH vers la VM.
-#   sh deploy/mac/jarvis-app.sh <hôte ssh> [port...]
+#   sh deploy/mac/jarvis-app.sh <hôte ssh> [dossier de Jarvis sur la VM] [port...]
+# Avec le dossier (chemin complet), l'app lance Jarvis sur la VM quand il n'y tourne pas.
 # <hôte ssh> : le nom de la VM dans ~/.ssh/config (celui de VS Code Remote-SSH), connexion sans mot de passe.
 # Ports : 8765 (Jarvis), 8888 (Airflow), 4004 (Flow Digger), 5173 (InteCG) par défaut ; le premier est celui de Jarvis.
 # L'app va dans ~/Applications (ou JARVIS_APP=<chemin>.app) ; la relancer remplace l'app existante.
 set -eu
 host=${1:-}
-[ -n "$host" ] || { echo "usage : sh $0 <hôte ssh> [port...]" >&2; exit 2; }
+[ -n "$host" ] || { echo "usage : sh $0 <hôte ssh> [dossier de Jarvis sur la VM] [port...]" >&2; exit 2; }
 shift
+folder=
+case "${1:-}" in /*) folder=$1; shift ;; esac
+case "$folder" in *[!A-Za-z0-9._/-]*) echo "dossier invalide : $folder" >&2; exit 2 ;; esac
 ports=${*:-8765 8888 4004 5173}
 case "$host" in *[!A-Za-z0-9._@-]*) echo "hôte ssh invalide : $host" >&2; exit 2 ;; esac
 for port in $ports; do
@@ -56,6 +60,7 @@ cat > "$work/Jarvis.app/Contents/Info.plist" <<PLIST
     <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
     <key>JarvisHost</key><string>$host</string>
     <key>JarvisPorts</key><string>$ports</string>
+    <key>JarvisDir</key><string>$folder</string>
 </dict>
 </plist>
 PLIST
@@ -65,5 +70,5 @@ mkdir -p "$(dirname "$app")"
 rm -rf "$app"
 mv "$work/Jarvis.app" "$app"
 
-echo "Prête : $app (tunnel vers $host, ports $ports)."
+echo "Prête : $app (tunnel vers $host, ports $ports${folder:+, Jarvis lancé depuis $folder})."
 echo "Glisse-la dans le Dock. Journal du tunnel : ~/Library/Logs/jarvis-tunnel.log"

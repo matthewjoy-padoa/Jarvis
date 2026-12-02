@@ -27,7 +27,7 @@ Une seule fois, remplis la première ligne et colle les deux :
 
 ```bash
 vm=<vm> dossier=<dossier de Jarvis sur la VM>
-d=$(mktemp -d) && ssh $vm "tar -C $dossier -c deploy/mac src/jarvis/static/jarvis-512.png pyproject.toml" | tar -x -C "$d" && sh "$d/deploy/mac/jarvis-app.sh" $vm
+d=$(mktemp -d) && ssh $vm "tar -C $dossier -c deploy/mac src/jarvis/static/jarvis-512.png pyproject.toml" | tar -x -C "$d" && sh "$d/deploy/mac/jarvis-app.sh" $vm $dossier
 ```
 
 `<vm>` est le nom SSH de ta VM, `<dossier de Jarvis sur la VM>` son chemin complet (par exemple `/home/padoa/Jarvis`). Il te faut `swiftc` : `xcode-select --install`.
@@ -36,6 +36,7 @@ L'app arrive dans `~/Applications/Jarvis.app` : glisse-la dans le Dock.
 
 | | |
 |---|---|
+| Jarvis arrêté sur la VM | L'app le lance à l'ouverture, dans une session `tmux` (`tmux attach -t jarvis` pour voir sa sortie). Ses options, comme `JARVIS_SHELL=1`, vont dans son `.env`. |
 | Connexion | Elle se refait seule après une coupure ou la veille. |
 | Fermer la fenêtre | Elle est cachée, les notifications continuent. `Cmd+Q` arrête tout. |
 | Ports ouverts | 8765 Jarvis, 8888 Airflow, 4004 Flow Digger, 5173 InteCG. |

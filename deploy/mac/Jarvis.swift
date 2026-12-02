@@ -5,6 +5,7 @@
 //   (Flow Digger), confirm/alert/prompt, choix de fichiers, téléchargements, et l'API Notification de la page,
 //   reliée aux notifications de macOS (static/notify.js s'en sert tel quel, la vue web n'ayant pas de Web Push).
 // Hôte SSH et ports : clés JarvisHost et JarvisPorts d'Info.plist ; le premier port est celui de Jarvis.
+// JarvisDir (facultatif) : dossier de Jarvis sur la VM ; l'app l'y lance s'il ne tourne pas (jarvis-tunnel.sh).
 import Cocoa
 import UserNotifications
 import WebKit
@@ -107,6 +108,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = [script, sshHost] + ports
+        if let folder = info["JarvisDir"] as? String, !folder.isEmpty {  // dossier de Jarvis sur la VM : lancé s'il ne tourne pas
+            process.environment = ProcessInfo.processInfo.environment.merging(["JARVIS_VM_DIR": folder]) { _, new in new }
+        }
         if let handle = try? FileHandle(forWritingTo: log) {
             handle.seekToEndOfFile()
             process.standardOutput = handle

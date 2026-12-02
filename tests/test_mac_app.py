@@ -15,4 +15,4 @@ def test_the_mac_scripts_are_valid_shell():
 def test_the_settings_read_by_the_app_are_written_by_the_build_script():
     read = set(re.findall(r'info\["(\w+)"\]', (MAC / "Jarvis.swift").read_text(encoding="utf-8")))
     written = set(re.findall(r"<key>(\w+)</key>", (MAC / "jarvis-app.sh").read_text(encoding="utf-8")))
-    assert read == {"JarvisHost", "JarvisPorts"} and read <= written
+    assert read == {"JarvisHost", "JarvisPorts", "JarvisDir"} and read <= written
