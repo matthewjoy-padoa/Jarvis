@@ -1,12 +1,13 @@
 """État des lieux et bilan final d'un déploiement : chiffres du rapport (report.py) et pages à imprimer."""
 
 import dataclasses
+import json
 from datetime import date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 
-from deploy_hub import main, report
+from deploy_hub import history, main, report
 from deploy_hub.models import Action, Deployment, RetourRecette
 from deploy_hub.sources.claude_runner import duration_text
 from deploy_hub.sources.dag_watch import DagWatch
@@ -134,3 +135,93 @@ def test_fiche_always_offers_the_state_page_and_the_final_one_only_once_ended():
 def test_fiche_puts_the_final_report_forward_once_ended(ended):
     page = TestClient(main.app).get(f"{FICHE}/synthese").text
     assert f"Déploiement terminé le {ended.go_live:%d/%m/%Y}" in page and page.count(f'href="{FICHE}/rapport/bilan"') == 2
+
+
+# ---- Évolution : les chiffres gardés jour après jour (history.py), la comparaison sur une semaine et la courbe.
+
+def past(day: date, opened: int, ko: int = 0, treated: int = 0, injected: int = 0, vigilance: int = 0) -> history.Point:
+    return history.Point(day, {"todo": opened - ko, "ko": ko, "done": treated}, {"done": injected, "todo": 2}, 0, vigilance)
+
+
+POINTS = [past(date(2026, 10, 20), 2), past(date(2026, 11, 2), 9, ko=3), past(date(2026, 11, 12), 6, ko=2, treated=1),
+          past(date(2026, 11, 18), 4, ko=2, treated=1)]
+
+
+def test_history_keeps_one_row_a_day_and_only_numbers(tmp_path):
+    file = tmp_path / "notion" / SLUG / history.FILE
+    history.record(deployment(), file, date(2026, 11, 19))
+    history.record(deployment(retours=[]), file, date(2026, 11, 20))
+    history.record(deployment(), file, date(2026, 11, 20))  # deuxième synchro du jour : la ligne est remplacée
+    points = history.load(file)
+    assert [(p.day, p.open, p.ko, p.treated) for p in points] == [(date(2026, 11, 19), 3, 1, 1), (date(2026, 11, 20), 3, 1, 1)]
+    assert history.path(tmp_path / "deploiements", SLUG) == file
+    row = json.loads(file.read_text())[0]
+    assert set(row) == {"jour", "retours", "injections", "actions", "vigilance"}  # des compteurs, aucun texte de la fiche
+    assert all(isinstance(n, int) for n in [row["actions"], row["vigilance"], *row["retours"].values(), *row["injections"].values()])
+
+
+def test_unreadable_history_is_no_history(tmp_path):
+    assert history.load(tmp_path / "absent.json") == []
+    (tmp_path / "casse.json").write_text("[{\"jour\": \"hier\"}]")
+    assert history.load(tmp_path / "casse.json") == []
+
+
+def test_no_past_day_means_no_trend():
+    assert report.build(deployment(), [], report.STATE, TODAY).trend is None
+    assert report.build(deployment(), [], report.STATE, TODAY, points=[past(TODAY, 8)]).trend is None  # aujourd'hui seul : rien à comparer
+
+
+def test_state_report_compares_with_a_week_ago():
+    t = report.build(deployment(), [], report.STATE, TODAY, points=POINTS).trend
+    assert t.since == date(2026, 11, 12)  # le dernier point vieux d'au moins sept jours, pas celui d'avant-hier
+    moves = {m.label: (m.before, m.after, m.text, m.tone) for m in t.moves}
+    assert moves["retours ouverts"] == (6, 3, "−3", "ok") and moves["retours KO"] == (2, 1, "−1", "ok")
+    assert moves["retours traités"] == (1, 1, "=", "")
+    assert moves["points de vigilance"][3] == "ko"  # la fiche de démo en a, le point d'il y a une semaine aucun
+    assert [p.day for p in t.points] == [p.day for p in POINTS] + [TODAY] and t.points[-1].open == 3
+    assert (t.peak.day, t.peak.open) == (date(2026, 11, 2), 9)
+
+
+def test_a_short_history_compares_with_its_first_day():
+    t = report.build(deployment(), [], report.STATE, TODAY, points=POINTS[-1:]).trend
+    assert t.since == date(2026, 11, 18)
+
+
+def test_chart_steps_from_day_to_day_and_marks_the_peak():
+    c = report.build(deployment(), [], report.FINAL, TODAY, points=POINTS).trend.chart
+    assert [v for _, v in c.ticks] == [0, 5, 10]  # pas rond au-dessus du maximum (9)
+    assert c.open_line.startswith("M34") and c.open_line.count("H") == len(POINTS) and c.ko_line  # un palier par jour gardé
+    assert c.LEFT < c.peak[0] < c.RIGHT and c.peak[1] < c.end[0] < c.end[1]  # le plus haut au-dessus des deux fins, KO en bas
+    assert c.zones[1][2] == "02/11/2026 : 9 ouvert(s), dont 3 KO"
+    flat = report.build(deployment(retours=[]), [], report.FINAL, TODAY, points=[past(date(2026, 11, 1), 0)]).trend.chart
+    assert [v for _, v in flat.ticks] == [0, 1] and not flat.ko_line and flat.labels[0] == flat.end[0]  # rien d'ouvert : à zéro
+
+
+def test_final_report_has_no_weekly_comparison():
+    t = report.build(deployment(), [], report.FINAL, TODAY, points=POINTS).trend
+    assert t.since is None and not t.moves and t.peak.open == 9 and t.peaked
+    assert not report.build(deployment(), [], report.FINAL, TODAY, points=POINTS[:1]).trend.peaked  # 2 puis 3 : jamais plus haut
+
+
+@pytest.fixture
+def kept(monkeypatch, tmp_path):
+    """Un historique de quatre jours pour la fiche de démo, sans toucher au dossier de démonstration."""
+    file = tmp_path / history.FILE
+    for back, opened in ((30, 2), (20, 9), (9, 6), (2, 4)):
+        history.record(deployment(retours=[RetourRecette(f"R-{i}", status="À faire") for i in range(opened)]), file,
+                       date.today() - timedelta(days=back))
+    monkeypatch.setattr(main.history, "path", lambda folder, slug: file)
+
+
+def test_pages_show_the_trend_once_days_are_kept(kept):
+    client = TestClient(main.app)
+    state = client.get(f"{FICHE}/rapport/etat-des-lieux").text
+    assert "Ce qui a bougé" in state and "il y a 9 jour(s)" in state and 'class="chart"' in state
+    assert "Pas encore d'évolution" not in state
+    final = client.get(f"{FICHE}/rapport/bilan").text
+    assert "Les retours au fil du projet" in final and "Au plus haut" in final and "Ce qui a bougé" not in final
+
+
+def test_page_without_history_says_so_on_screen_only():
+    page = TestClient(main.app).get(f"{FICHE}/rapport/etat-des-lieux").text
+    assert '<p class="none no-print">Pas encore d\'évolution' in page and 'class="chart"' not in page

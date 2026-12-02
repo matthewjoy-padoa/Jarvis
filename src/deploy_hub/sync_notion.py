@@ -32,7 +32,7 @@ import yaml
 
 from deploy_hub.safe_write import write_json, write_text
 from deploy_hub.config import PROJECT_ROOT, data_dir
-from deploy_hub import queries
+from deploy_hub import history, queries
 from deploy_hub.queries import ConfigError, page_id_of
 from deploy_hub.models import ACTION_STATUSES, DONE, INJECTION_STATUSES, KO, RETOUR_STATUSES, status_group
 from deploy_hub.sources.notifications import NotificationStore
@@ -1038,6 +1038,8 @@ def publish(slug: str, root: Path, config: dict, client: dict, regles_rows: list
     write_caches(raw, caches)
     append_journal(raw, events)
     NotificationStore(data_dir(root) / "notifications.json").add_many(sync_notes(slug, config["client"], events, caches, when))
+    from deploy_hub.sources.fiches import parse_deployment  # ici, pas en tête : fiches.py importe ce module
+    history.record(parse_deployment(fiche), history.path(fiche.parent, slug))  # en dernier : un échec ici ne coûte ni fiche ni cache
     return {"deployment": deployment, "blocked": blocked, "changes": len(events)}
 
 

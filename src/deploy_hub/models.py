@@ -490,5 +490,10 @@ class Deployment:
         return [a for a in self.actions if a.vigilance and a.group != DONE]
 
     @property
+    def open_actions(self) -> int:
+        """Actions non terminées, hors cartes d'injection (comptées à part)."""
+        return sum(a.group != DONE for a in self.actions if not a.injection)
+
+    @property
     def open_retours(self) -> list[RetourRecette]:
         return [r for r in self.retours if r.is_open]
