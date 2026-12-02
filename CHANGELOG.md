@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.9.3] · 2026-12-02
+
+- Jarvis.app : un écran de chargement pendant le lancement. Il liste les étapes au fil de l'eau : connexion à la VM, lancement de Jarvis, puis les vérifications que Jarvis affiche à son démarrage, relues dans sa sortie sur la VM (« ✓ Claude Code : connecté », « ✗ Airflow : injoignable »…), et l'ouverture du tunnel. Si Jarvis ne démarre pas, l'écran le dit et renvoie vers sa sortie (`tmux attach -t jarvis`). Refaire la commande du README pour l'avoir.
+
 ## [0.9.2] · 2026-12-02
 
 - Jarvis.app lance Jarvis sur la VM quand il n'y tourne pas : à l'ouverture, si rien ne répond sur son port, elle démarre le service `jarvis` s'il est installé, sinon `uv run uvicorn jarvis.main:app` dans une session `tmux` nommée `jarvis` (`tmux attach -t jarvis` pour voir sa sortie). Il lui faut le dossier de Jarvis sur la VM, donné à la fabrication (`sh deploy/mac/jarvis-app.sh <vm> <dossier>`, la commande du README le fait) ; une app fabriquée sans dossier se comporte comme avant. Les options de lancement (`JARVIS_SHELL=1`) se mettent dans le `.env` de Jarvis.
