@@ -31,15 +31,20 @@ Suivi : `systemctl --user status jarvis`, `journalctl --user -u jarvis -f`. Mise
 
 ## Ouvrir Jarvis depuis ton poste
 
-**Jarvis.app (Mac)** : une icône dans le Dock. À l'ouverture, elle ouvre le tunnel SSH vers la VM, puis la page de Jarvis dans ton navigateur.
+**Jarvis.app (Mac)** : Jarvis dans sa propre fenêtre, avec son icône dans le Dock. Jarvis tourne toujours sur la VM : l'app ouvre le tunnel SSH, puis affiche la page. À fabriquer une fois, sur ton poste :
 ```bash
-sh deploy/mac/jarvis-app.sh <vm>   # <vm> : le nom de la VM dans ~/.ssh/config, celui de VS Code Remote-SSH
+# depuis un clone de Jarvis sur ton poste
+sh deploy/mac/jarvis-app.sh <vm>
+# sans clone sur ton poste : les fichiers viennent du clone de la VM
+d=$(mktemp -d) && ssh <vm> 'cd <dossier de Jarvis sur la VM> && tar -c deploy/mac src/deploy_hub/static/jarvis-512.png pyproject.toml' | tar -x -C "$d" && sh "$d/deploy/mac/jarvis-app.sh" <vm>
 ```
-- Depuis un clone de Jarvis sur ton poste. L'app arrive dans `~/Applications/Jarvis.app` : glisse-la dans le Dock.
+- `<vm>` : le nom de la VM dans `~/.ssh/config`, celui de VS Code Remote-SSH. La connexion doit marcher sans mot de passe (clé SSH, trousseau).
+- Il faut `swiftc` (outils d'Apple : `xcode-select --install`). L'app arrive dans `~/Applications/Jarvis.app` : glisse-la dans le Dock.
 - Ports 8765 (Jarvis), 8888 (Airflow) et 4004 (Flow Digger) ; d'autres en arguments après `<vm>`.
-- Le tunnel se reconnecte seul après une coupure ou la veille. Clic sur l'icône : la page se rouvre. Quitter l'app : le tunnel s'arrête.
-- Un port déjà transféré par VS Code est laissé à VS Code, puis repris dès qu'il se libère.
-- La connexion doit marcher sans mot de passe (clé SSH, trousseau). Journal : `~/Library/Logs/jarvis-tunnel.log`.
+- Le tunnel se reconnecte seul après une coupure ou la veille ; tant que Jarvis ne répond pas, la fenêtre attend, puis reprend la page. Un port déjà transféré par VS Code lui est laissé, puis repris dès qu'il se libère.
+- Mêmes fonctions que dans le navigateur : liens externes (Notion, Drive, Airflow) dans ton navigateur par défaut, Flow Digger dans une fenêtre à part, dépôt de fichiers, Shell VM, notifications du Mac (à activer dans **Réglages**, comme dans le navigateur).
+- Fermer la fenêtre la cache : les notifications continuent, un clic sur l'icône la rouvre. **Quitter** (`Cmd+Q`) arrête le tunnel et les notifications.
+- Journal du tunnel : `~/Library/Logs/jarvis-tunnel.log`. Après une mise à jour de Jarvis qui touche `deploy/mac/`, refais la commande.
 
 **Réglage VS Code** : une fois pour toutes, dans les réglages de VS Code de ton poste (`Cmd+Shift+P` → « Preferences: Open User Settings (JSON) »), ajoute :
 ```jsonc

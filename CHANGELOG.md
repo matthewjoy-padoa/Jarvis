@@ -13,7 +13,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 ## [0.9.0] · 2026-12-02
 
-- Jarvis.app pour le Mac (`sh deploy/mac/jarvis-app.sh <vm>`) : à l'ouverture, un tunnel SSH vers la VM pour Jarvis (8765), Airflow (8888) et Flow Digger (4004), puis la page de Jarvis dans le navigateur. Le tunnel se reconnecte seul après une coupure ou la veille, laisse à VS Code un port qu'il transfère déjà et le reprend dès qu'il se libère ; quitter l'app l'arrête. Plus de transfert de port à refaire dans VS Code. Pour qui garde VS Code, `docs/vm.md` donne aussi le réglage `remote.SSH.defaultForwardedPorts`, qui rouvre ces ports à chaque connexion, quel que soit le dossier ouvert. Jarvis reste une page web.
+- Jarvis.app pour le Mac (`sh deploy/mac/jarvis-app.sh <vm>`) : Jarvis dans sa propre fenêtre, hors du navigateur. Jarvis tourne toujours sur la VM ; l'app ouvre un tunnel SSH pour Jarvis (8765), Airflow (8888) et Flow Digger (4004), puis affiche la page. Le tunnel se reconnecte seul après une coupure ou la veille, laisse à VS Code un port qu'il transfère déjà et le reprend dès qu'il se libère : plus de transfert de port à refaire dans VS Code. Mêmes fonctions que dans le navigateur : liens externes dans le navigateur par défaut, Flow Digger dans une fenêtre à part, confirmations, dépôt de fichiers, Shell VM et notifications du Mac tant que l'app tourne (fermer la fenêtre la cache, Quitter arrête tout). La version web reste : `docs/vm.md` donne aussi le réglage VS Code `remote.SSH.defaultForwardedPorts`, qui rouvre ces ports à chaque connexion, quel que soit le dossier ouvert.
 
 ## [0.8.15] · 2026-12-02
 

@@ -1,4 +1,4 @@
-"""Jarvis.app (deploy/mac) : scripts shell valides, et chaque champ du modèle AppleScript rempli par jarvis-app.sh."""
+"""Jarvis.app (deploy/mac) : scripts shell valides, et les réglages lus par Jarvis.swift écrits dans Info.plist par jarvis-app.sh."""
 import re
 import subprocess
 
@@ -12,7 +12,7 @@ def test_the_mac_scripts_are_valid_shell():
         subprocess.run(["sh", "-n", str(MAC / script)], check=True)
 
 
-def test_every_field_of_the_applescript_is_filled_by_the_build_script():
-    fields = set(re.findall(r"__[A-Z]+__", (MAC / "Jarvis.applescript").read_text(encoding="utf-8")))
-    filled = set(re.findall(r"s\|(__[A-Z]+__)\|", (MAC / "jarvis-app.sh").read_text(encoding="utf-8")))
-    assert fields and fields == filled
+def test_the_settings_read_by_the_app_are_written_by_the_build_script():
+    read = set(re.findall(r'info\["(\w+)"\]', (MAC / "Jarvis.swift").read_text(encoding="utf-8")))
+    written = set(re.findall(r"<key>(\w+)</key>", (MAC / "jarvis-app.sh").read_text(encoding="utf-8")))
+    assert read == {"JarvisHost", "JarvisPorts"} and read <= written
