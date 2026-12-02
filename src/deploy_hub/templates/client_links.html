@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_links_editor.html" import links_group, row_buttons, links_actions %}
+{% from "_links_editor.html" import links_group, link_row, links_actions %}
 {% from "_dock_icons.html" import dock_icon %}
 {% block title %}Liens de {{ cfg.client }} · Jarvis{% endblock %}
 {% block content %}
@@ -18,11 +18,10 @@
   {% call links_group("dashboards", "Notion", "notion", rows.dashboards,
                       "Le dashboard intégration, puis les autres : déploiement, formation, gestion financière…",
                       ("Déploiement", "https://app.notion.com/p/…")) %}
-    <li class="link-row link-pinned">
-      <span class="link-fixed">Dashboard intégration</span>
-      <input class="link-url" name="notion_url" type="url" value="{{ notion_url }}" placeholder="https://app.notion.com/p/…" aria-label="Dashboard intégration">
-      {{ row_buttons(notion_url) }}
-    </li>
+    {# le dashboard intégration d'abord : un lien comme les autres, gardé à part (son icône donne l'emoji du client) #}
+    {% set r = rows.integration[0] if rows.integration else {"label": "", "url": ""} %}
+    {{ link_row("integration", {"label": r.label or ("Dashboard intégration" if r.url else ""), "url": r.url}, False,
+                ("Dashboard intégration", "https://app.notion.com/p/…")) }}
   {% endcall %}
   {{ links_group("stacks", "Stacks Padoa", "stack", rows.stacks, "Environnements du client : prod, recette, integration, snap…",
                  ("Production", "https://…"), env=True) }}

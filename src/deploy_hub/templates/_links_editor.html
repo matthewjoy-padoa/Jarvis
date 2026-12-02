@@ -2,7 +2,7 @@
    un lien par ligne (environnement, libellé, adresse), ↗ pour l'ouvrir, ✕ pour le retirer (« Remettre » tant que rien
    n'est enregistré), « + Ajouter » pour une ligne vide. Les lignes partent en champs répétés (drive_label, drive_url…),
    lus par main._form_rows et vérifiés par client_config.checked_links.
-   Usage : {% from "_links_editor.html" import links_group, row_buttons, links_actions %} #}
+   Usage : {% from "_links_editor.html" import links_group, link_row, links_actions %} #}
 {% from "_dock_icons.html" import dock_icon %}
 
 {% macro row_buttons(url) -%}
@@ -20,8 +20,8 @@
 </li>
 {%- endmacro %}
 
-{# example : (libellé, adresse) d'exemple pour les champs vides. Appelé en {% call %}, le contenu (ex. un lien au libellé
-   fixe, comme le dashboard intégration) passe avant les lignes. #}
+{# example : (libellé, adresse) d'exemple pour les champs vides. Appelé en {% call %}, le contenu (ex. une ligne gardée
+   à part, comme le dashboard intégration) passe avant les lignes. #}
 {% macro links_group(group, title, icon, rows, hint, example, env=False) %}
 <section class="panel links-group">
   <div class="links-head">

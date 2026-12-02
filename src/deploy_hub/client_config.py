@@ -49,6 +49,7 @@ class ClientConfig:
     software: str = ""
     status: str = "en cours"
     notion_url: str = ""
+    notion_label: str = ""  # libellé du dashboard intégration (page « Liens ») ; vide : « Dashboard intégration »
     recette_clients: list[str] = field(default_factory=list)
     orchestrator: list[str] = field(default_factory=list)
     stacks: list[dict] = field(default_factory=list)
@@ -79,6 +80,8 @@ class ClientConfig:
             del data["archived"], data["archived_at"]
         if not self.auto_sync:  # comme l'archivage : la clé n'apparaît que quand elle dit quelque chose
             del data["auto_sync"]
+        if not self.notion_label:
+            del data["notion_label"]
         return HEADER + yaml.safe_dump(data, allow_unicode=True, sort_keys=False)
 
     @classmethod
@@ -96,7 +99,7 @@ def _normalize(slug: str, data: dict) -> ClientConfig:
     return ClientConfig(
         slug=slug, client=str(data.get("client") or slug), page_id=str(data.get("page_id") or ""),
         software=str(data.get("software") or ""), status=str(data.get("status") or "en cours"),
-        notion_url=str(data.get("notion_url") or ""), recette_clients=_list(data.get("recette_clients")),
+        notion_url=str(data.get("notion_url") or ""), notion_label=str(data.get("notion_label") or ""), recette_clients=_list(data.get("recette_clients")),
         orchestrator=_list(data.get("orchestrator")),
         stacks=[dict(s) for s in data.get("stacks") or [] if isinstance(s, dict) and s.get("url")],
         drive=[{"label": str(l.get("label") or "Drive"), "url": str(l["url"])} for l in data.get("drive") or []

@@ -804,13 +804,17 @@ def _local_path(value: str, default: str) -> str:
     return value if value.startswith("/") and not value.startswith("//") else default
 
 
-def _links_page(request: Request, cfg, vers: str, error: str = "", rows: dict | None = None,
-                notion_url: str | None = None) -> HTMLResponse:
-    """rows, notion_url : la saisie refusée, à réafficher telle quelle ; sinon les liens de la configuration."""
+def _links_page(request: Request, cfg, vers: str, error: str = "", rows: dict | None = None) -> HTMLResponse:
+    """rows : la saisie refusée, à réafficher telle quelle ; sinon les liens de la configuration (« integration » : le
+    dashboard intégration, une seule ligne, gardé à part dans la configuration)."""
     fiche = next((d for d in _deployments(request) if d.slug == cfg.slug), None)  # ses liens à lui, lus dans Notion
     return _render(request, "client_links.html", "/clients", cfg=cfg, vers=vers, error=error,
-                   rows=rows or {"drive": cfg.drive, "dashboards": cfg.dashboards, "stacks": cfg.stacks},
-                   notion_url=cfg.notion_url if notion_url is None else notion_url, fiche_links=fiche.links if fiche else [])
+                   rows=rows or {"drive": cfg.drive, "dashboards": cfg.dashboards, "stacks": cfg.stacks,
+                                 "integration": [{"label": cfg.notion_label, "url": cfg.notion_url}] if cfg.notion_url else []},
+                   fiche_links=fiche.links if fiche else [])
+
+
+DASHBOARD_LABEL = "Dashboard intégration"  # libellé par défaut du dashboard intégration, non enregistré
 
 
 def _form_rows(form, group: str) -> list[dict]:
@@ -839,16 +843,15 @@ async def client_links_save(request: Request, slug: str):
         raise HTTPException(404, f"Client sans configuration : {slug}")
     form = await request.form()
     vers = _local_path(str(form.get("vers") or ""), _fiche_url(request, slug))
-    rows = {group: _form_rows(form, group) for group in ("drive", "dashboards", "stacks")}
-    dashboard = str(form.get("notion_url") or "").strip()
+    rows = {group: _form_rows(form, group) for group in ("integration", "drive", "dashboards", "stacks")}
     try:
-        if dashboard and not dashboard.startswith(("http://", "https://")):
-            raise client_config.ConfigError("Le lien du dashboard Notion doit être une adresse https://")
         check = client_config.checked_links
-        client_config.save(dataclasses.replace(cfg, notion_url=dashboard, drive=check(rows["drive"], "drive"),
-                                               dashboards=check(rows["dashboards"], "notion"), stacks=check(rows["stacks"], "stack")))
+        integration = (check(rows["integration"], "notion") or [{"label": "", "url": ""}])[0]  # retiré : plus de dashboard
+        client_config.save(dataclasses.replace(
+            cfg, notion_url=integration["url"], notion_label="" if integration["label"] in ("Notion", DASHBOARD_LABEL) else integration["label"],
+            drive=check(rows["drive"], "drive"), dashboards=check(rows["dashboards"], "notion"), stacks=check(rows["stacks"], "stack")))
     except client_config.ConfigError as e:
-        return _links_page(request, cfg, vers, str(e), rows, dashboard)
+        return _links_page(request, cfg, vers, str(e), rows)
     return RedirectResponse(vers, status_code=303)
 
 
@@ -859,7 +862,8 @@ async def client_save(request: Request, background: BackgroundTasks):
     try:
         cfg = client_config.from_form(form, existing)
         if existing and (previous := client_config.load(existing)):  # ce que le formulaire ne porte pas est gardé
-            cfg = dataclasses.replace(cfg, archived=previous.archived, archived_at=previous.archived_at, auto_sync=previous.auto_sync)
+            cfg = dataclasses.replace(cfg, archived=previous.archived, archived_at=previous.archived_at, auto_sync=previous.auto_sync,
+                                      notion_label=previous.notion_label)  # libellé : page « Liens » seulement
         client_config.save(cfg, new=existing is None)
     except client_config.ConfigError as e:
         return _client_form(request, _config_or_fiche(existing)[0] if existing else None, str(e), new=existing is None, form=form)

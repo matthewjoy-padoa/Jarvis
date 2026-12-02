@@ -348,7 +348,7 @@
     {% for l in current.drive %}
     <a class="dock-btn" href="{{ l.url }}" target="_blank" rel="noopener noreferrer" data-tip="Drive · {{ l.label }} ↗" aria-label="Drive : {{ l.label }} (nouvel onglet)">{{ dock_icon("drive") }}</a>
     {% endfor %}
-    {% if current.notion_url %}<a class="dock-btn" href="{{ current.notion_url }}" target="_blank" rel="noopener" data-tip="Notion · Dashboard ↗" aria-label="Dashboard Notion (nouvel onglet)">{{ dock_icon("notion") }}</a>{% endif %}
+    {% if current.notion_url %}<a class="dock-btn" href="{{ current.notion_url }}" target="_blank" rel="noopener" data-tip="Notion · {{ current.notion_label or 'Dashboard' }} ↗" aria-label="{{ current.notion_label or 'Dashboard' }} Notion (nouvel onglet)">{{ dock_icon("notion") }}</a>{% endif %}
     {% for l in current.dashboards %}<a class="dock-btn" href="{{ l.url }}" target="_blank" rel="noopener" data-tip="Notion · {{ l.label }} ↗" aria-label="Dashboard Notion {{ l.label }} (nouvel onglet)">{{ dock_icon("notion") }}</a>{% endfor %}
     {% for st in current.stacks %}<a class="dock-btn" href="{{ st.url }}" target="_blank" rel="noopener" data-tip="{{ (st.env ~ ' · ') if st.env }}{{ st.label }} ↗" aria-label="Stack {{ st.label }} (nouvel onglet)">{{ dock_icon("stack") }}</a>{% endfor %}
     {% for l in current.links %}<a class="dock-btn" href="{{ l.url }}" target="_blank" rel="noopener" data-tip="{{ l.label }} ↗" aria-label="{{ l.label }} (nouvel onglet)">{{ dock_icon("drive" if l.url is drive else ("notion" if l.url is notion else "link")) }}</a>{% endfor %}

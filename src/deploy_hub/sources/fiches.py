@@ -98,6 +98,7 @@ def parse_deployment(path: Path, clients_dir: Path | None = None) -> Deployment:
         status=cfg.status if cfg else data.get("status", "en cours"),
         **_icon(path.parent, path.stem, data),
         notion_url=notion_link((cfg.notion_url if cfg else "") or data.get("notion_url", "")),
+        notion_label=cfg.notion_label if cfg else "",
         synced_at=str(data.get("synced_at", "")),
         checked_at=_checked_at(path),
         injection_counts=data.get("injection_counts") or {},
@@ -158,6 +159,7 @@ class FicheSource:
         if not cfg:
             return None
         return Deployment(slug=slug, client=cfg.client, software=cfg.software or "?", status=cfg.status, notion_url=notion_link(cfg.notion_url),
+                          notion_label=cfg.notion_label,
                           stacks=[Stack(**s) for s in cfg.stacks], drive=[Link(**l) for l in cfg.drive],
                           dashboards=_dashboards(cfg), orchestrator=cfg.orchestrator,
                           pending=True, **_icon(self.deployments_dir, slug, {}), **_from_config(cfg))
