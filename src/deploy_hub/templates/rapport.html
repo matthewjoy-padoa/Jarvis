@@ -1,6 +1,6 @@
 <!doctype html>
 {# État des lieux et bilan final d'un déploiement (report.py) : page à part, sans la barre ni le dock de Jarvis, faite pour
-   être imprimée (rapport.css). Attend : r (Report), kinds (pages), blocking (« où ça coince » de la fiche), top et soon (constantes de report.py). #}
+   être imprimée (rapport.css). Attend : r (Report, dont r.trend : l'évolution), kinds (pages), blocking (« où ça coince » de la fiche), top et soon (constantes de report.py). #}
 {% set d = r.d %}{% set fiche = "/deploiements/" ~ d.slug %}{% set pages = fiche ~ "/rapport/" %}
 <html lang="fr">
 <head>
@@ -20,7 +20,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
-  <link rel="stylesheet" href="/static/rapport.css?v=1">
+  <link rel="stylesheet" href="/static/rapport.css?v=2">
 </head>
 <body>
 {# Répartition par statut : ratio, barre segmentée, légende. #}
@@ -74,6 +74,47 @@
   <ul class="figures" aria-label="Chiffres clés">
     {% for f in r.figures %}<li class="{{ 't-' ~ f.tone if f.tone }}"><b>{{ f.value }}</b><span>{{ f.label }}</span>{% if f.note %}<small>{{ f.note }}</small>{% endif %}</li>{% endfor %}
   </ul>
+
+  {# ---- Évolution : ce qui a bougé en une semaine (état des lieux) ou le plus haut du projet (bilan), et la courbe (history.py). #}
+  {% set t = r.trend %}
+  {% if t %}
+  <section class="panel">
+    {% if r.final %}
+    <h2>Les retours au fil du projet <small>chiffres gardés depuis le {{ t.points[0].day.strftime("%d/%m/%Y") }}</small></h2>
+    <div class="ns"><span class="ns-when">Au plus haut</span><span class="ns-what">{% if t.peaked %}{{ t.peak.open }} retour(s) ouvert(s) le {{ t.peak.day.strftime("%d/%m/%Y") }}, {{ t.points[-1].open }} aujourd'hui.{% else %}{{ t.points[-1].open }} retour(s) ouvert(s) aujourd'hui : jamais plus depuis que les chiffres sont gardés.{% endif %}</span></div>
+    {% else %}
+    <h2>Ce qui a bougé <small>depuis le {{ t.since.strftime("%d/%m/%Y") }}, il y a {{ (r.today - t.since).days }} jour(s)</small></h2>
+    <ul class="figures inner">
+      {% for m in t.moves %}<li class="{{ 't-' ~ m.tone if m.tone }}"><b>{{ m.text }}</b><span>{{ m.label }}</span><small>{{ m.before }} → {{ m.after }}</small></li>{% endfor %}
+    </ul>
+    {% endif %}
+    {% set c = t.chart %}{% set first = t.points[0] %}{% set last = t.points[-1] %}
+    <h3 class="gap">Retours de recette ouverts, jour après jour</h3>
+    {% if c.ko_line %}<div class="keys"><span><i class="k-open"></i>Retours ouverts</span><span><i class="k-ko"></i>dont KO</span></div>{% endif %}
+    <div class="tbl"><svg class="chart" viewBox="0 0 {{ c.WIDTH }} {{ c.HEIGHT }}" role="img"
+         aria-label="Retours ouverts du {{ first.day.strftime("%d/%m/%Y") }} au {{ last.day.strftime("%d/%m/%Y") }} : {{ first.open }} au début, {{ t.peak.open }} au plus haut, {{ last.open }} aujourd'hui">
+      {% for y, value in c.ticks %}<line class="grid" x1="{{ c.LEFT }}" x2="{{ c.RIGHT }}" y1="{{ y }}" y2="{{ y }}"/><text class="tick" x="{{ c.LEFT - 8 }}" y="{{ y + 4 }}" text-anchor="end">{{ value }}</text>{% endfor %}
+      <text class="tick" x="{{ c.LEFT }}" y="{{ c.HEIGHT - 8 }}">{{ first.day.strftime("%d/%m/%Y") }}</text>
+      <text class="tick" x="{{ c.RIGHT }}" y="{{ c.HEIGHT - 8 }}" text-anchor="end">{{ last.day.strftime("%d/%m/%Y") }}</text>
+      <path class="area" d="{{ c.open_area }}"/>
+      <path class="line l-open" d="{{ c.open_line }}"/>
+      {% if c.ko_line %}<path class="line l-ko" d="{{ c.ko_line }}"/>{% endif %}
+      {% if t.peaked %}<circle class="dot d-open" cx="{{ c.peak[0] }}" cy="{{ c.peak[1] }}" r="4"/><text class="val" x="{{ c.peak[0] }}" y="{{ c.peak[1] - 9 }}" text-anchor="middle">{{ t.peak.open }}</text>{% endif %}
+      <circle class="dot d-open" cx="{{ c.RIGHT }}" cy="{{ c.end[0] }}" r="4"/><text class="val" x="{{ c.RIGHT + 10 }}" y="{{ c.labels[0] + 4 }}">{{ last.open }}</text>
+      {% if c.ko_line %}<circle class="dot d-ko" cx="{{ c.RIGHT }}" cy="{{ c.end[1] }}" r="4"/><text class="val" x="{{ c.RIGHT + 10 }}" y="{{ c.labels[1] + 4 }}">{{ last.ko }} KO</text>{% endif %}
+      {% for x, width, text in c.zones %}<rect class="zone" x="{{ x }}" y="{{ c.TOP }}" width="{{ width }}" height="{{ c.BOTTOM - c.TOP }}"><title>{{ text }}</title></rect>{% endfor %}
+    </svg></div>
+    <details class="figures-table no-print">
+      <summary>Les chiffres, jour par jour</summary>
+      <div class="tbl"><table>
+        <thead><tr><th>Jour</th><th class="n">Retours ouverts</th><th class="n">dont KO</th><th class="n">Traités</th><th class="n">Injections terminées</th><th class="n">Vigilance</th></tr></thead>
+        <tbody>{% for p in t.points | reverse %}<tr><td>{{ p.day.strftime("%d/%m/%Y") }}</td><td class="n">{{ p.open }}</td><td class="n{{ ' ko' if p.ko }}">{{ p.ko or "—" }}</td><td class="n">{{ p.treated }}</td><td class="n">{{ p.injected }}</td><td class="n">{{ p.vigilance or "—" }}</td></tr>{% endfor %}</tbody>
+      </table></div>
+    </details>
+  </section>
+  {% else %}
+  <p class="none no-print">Pas encore d'évolution à montrer : Jarvis garde les chiffres de ce client à chaque synchro qui réécrit sa fiche, la comparaison et la courbe apparaîtront au fil des jours.</p>
+  {% endif %}
 
   {# ---- Dates : les prochains jalons (état des lieux) ou le déroulé complet avec les durées (bilan). #}
   <div class="cols">
@@ -202,7 +243,7 @@
   </section>
 
   <footer>
-    <p><strong>D'où viennent ces chiffres.</strong> Jalons, cartes d'injection, retours de recette, règles et remontées : la fiche du client dans Jarvis, telle que lue dans Notion à la dernière synchro. Runs de DAG : seulement ceux lancés ou suivis depuis Jarvis.</p>
+    <p><strong>D'où viennent ces chiffres.</strong> Jalons, cartes d'injection, retours de recette, règles et remontées : la fiche du client dans Jarvis, telle que lue dans Notion à la dernière synchro. Runs de DAG : seulement ceux lancés ou suivis depuis Jarvis. Évolution : les chiffres que Jarvis garde, une ligne par jour où la synchro a réécrit la fiche ; entre deux lignes, Jarvis n'a rien vu changer.</p>
     <p>L'avancement est la part des cartes d'injection terminées ; l'avancement attendu va de 0 % à la réception des données à 100 % au freeze. {% if r.final %}Le déploiement est compté terminé le lendemain de sa dernière mise en service, ou à l'archivage du client.{% endif %}</p>
     <p>Jarvis {{ jarvis_version }} · {{ r.title }} de {{ d.client }} · {{ r.today.strftime("%d/%m/%Y") }}</p>
   </footer>

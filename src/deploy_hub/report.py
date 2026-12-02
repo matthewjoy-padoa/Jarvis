@@ -1,12 +1,13 @@
 """État des lieux et bilan final d'un déploiement : les chiffres d'une fiche mis à plat pour une page à imprimer.
 
-Rien n'est lu ailleurs : la fiche déjà synchronisée et les runs de DAG que Jarvis a suivis. L'état des lieux se lit à tout
-moment ; le bilan final est mis en avant une fois le déploiement terminé (dernière date de déploiement passée, ou client
-archivé). Les deux pages partagent le même gabarit (rapport.html)."""
+Rien n'est lu ailleurs : la fiche déjà synchronisée, son historique de chiffres (history.py) et les runs de DAG que Jarvis a
+suivis. L'état des lieux se lit à tout moment ; le bilan final est mis en avant une fois le déploiement terminé (dernière
+date de déploiement passée, ou client archivé). Les deux pages partagent le même gabarit (rapport.html)."""
 
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
+from deploy_hub import history
 from deploy_hub.models import DONE, GROUP_LABELS, IN_PROGRESS, KO, MILESTONE_LABELS, OTHER, TODO, Deployment, group_counts
 from deploy_hub.sources.claude_runner import duration_text
 
@@ -15,6 +16,7 @@ STATE, FINAL = KINDS
 TOP = 5  # lignes des classements (runs les plus longs, points qui coincent)
 SOON = 30  # jours : horizon des « actions à venir » de l'état des lieux
 UNASSIGNED = "Sans responsable"
+WEEK = 7  # jours : recul de « ce qui a bougé » dans l'état des lieux
 
 
 def days_text(days: int) -> str:
@@ -116,6 +118,60 @@ class Runs:
 
 
 @dataclass
+class Move:
+    """Un chiffre comparé à sa valeur d'il y a une semaine."""
+    label: str
+    before: int
+    after: int
+    good: int  # sens favorable : 1 quand monter est une bonne nouvelle, -1 quand c'est descendre
+
+    @property
+    def delta(self) -> int:
+        return self.after - self.before
+
+    @property
+    def text(self) -> str:
+        return f"{self.delta:+d}".replace("-", "−") if self.delta else "="
+
+    @property
+    def tone(self) -> str:
+        gain = self.delta * self.good
+        return "ok" if gain > 0 else "ko" if gain < 0 else ""
+
+
+@dataclass
+class Chart:
+    """Courbe en escalier des retours ouverts et des KO : coordonnées prêtes pour le SVG de rapport.html.
+    En escalier, parce qu'entre deux points gardés les chiffres n'ont pas bougé (history.py)."""
+    WIDTH, HEIGHT = 720, 220
+    LEFT, RIGHT, TOP, BOTTOM = 34, 664, 16, 190  # bords du tracé ; à droite, la place des valeurs de fin
+
+    open_line: str
+    open_area: str
+    ko_line: str  # vide quand aucun jour n'a compté de KO
+    ticks: list[tuple[float, int]]  # (y, valeur) des lignes horizontales
+    zones: list[tuple[float, float, str]]  # (x, largeur, texte) : un survol par palier
+    end: tuple[float, float]  # y des deux points de fin (ouverts, KO), tracés au bord droit
+    labels: tuple[float, float]  # y des deux valeurs de fin, écartées quand elles se touchent
+    peak: tuple[float, float]  # (x, y) du plus haut
+
+
+@dataclass
+class Trend:
+    """Ce que l'historique des chiffres ajoute au rapport : les écarts sur une semaine, la courbe, le plus haut."""
+    points: list[history.Point]  # un par jour gardé, le dernier étant aujourd'hui (chiffres de la fiche)
+    peak: history.Point  # jour où les retours ouverts ont été les plus nombreux
+    chart: Chart
+    since: date | None = None  # jour auquel l'état des lieux se compare
+    moves: list[Move] = field(default_factory=list)
+
+    @property
+    def peaked(self) -> bool:
+        """Le plus haut est derrière : il y a eu plus de retours ouverts qu'aujourd'hui."""
+        return self.peak.open > self.points[-1].open
+
+
+@dataclass
 class Report:
     kind: str
     d: Deployment
@@ -135,6 +191,7 @@ class Report:
     left: list[tuple[str, int, str]]  # ce qui reste ouvert : (libellé, nombre, onglet de la fiche)
     regles: list[tuple[str, int]]
     remontees: list[tuple[str, int]]  # par contexte (Formation, Déploiement, Quotidien…)
+    trend: Trend | None = None  # None tant qu'aucun jour passé n'est gardé
 
     @property
     def title(self) -> str:
@@ -211,7 +268,7 @@ def _runs(watches, now: datetime) -> Runs:
 def _left(d: Deployment) -> list[tuple[str, int, str]]:
     rows = [("Retours de recette ouverts", len(d.open_retours), "recette"),
             ("Cartes d'injection non terminées", sum(a.injection_group != DONE for a in d.injection_cards), "injections"),
-            ("Actions non terminées", sum(a.group != DONE for a in d.actions if not a.injection), "actions"),
+            ("Actions non terminées", d.open_actions, "actions"),
             ("Points de vigilance", len(d.vigilance), "actions")]
     return [row for row in rows if row[1]]
 
@@ -222,6 +279,61 @@ def _tally(values, missing: str) -> list[tuple[str, int]]:
     for value in values:
         counts[value or missing] = counts.get(value or missing, 0) + 1
     return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+
+
+def _step(max_value: int) -> int:
+    """Pas rond des lignes horizontales : quatre au plus jusqu'au maximum."""
+    return next(step for step in (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000) if max_value <= 4 * step)
+
+
+def _chart(points: list[history.Point], peak: history.Point) -> Chart:
+    c = Chart
+    first, span = points[0].day, max((points[-1].day - points[0].day).days, 1)
+    step = _step(peak.open)
+    top = step * max(-(-peak.open // step), 1)  # première ligne ronde au-dessus du maximum
+
+    def x(day: date) -> float:
+        return round(c.LEFT + (c.RIGHT - c.LEFT) * (day - first).days / span, 1)
+
+    def y(value: int) -> float:
+        return round(c.BOTTOM - (c.BOTTOM - c.TOP) * value / top, 1)
+
+    def line(value) -> str:
+        path = f"M{x(first)},{y(value(points[0]))}"
+        for p in points[1:]:
+            path += f"H{x(p.day)}V{y(value(p))}"
+        return path
+
+    last, opened = points[-1], line(lambda p: p.open)
+    y_open, y_ko = y(last.open), y(last.ko)
+    ko_line = line(lambda p: p.ko) if any(p.ko for p in points) else ""
+    apart = max(0, 14 - (y_ko - y_open)) / 2 if ko_line else 0  # deux valeurs de fin à moins de 14 px : on les écarte d'autant
+    zones = [(x(p.day), round(x(nxt.day) - x(p.day), 1), f"{p.day:%d/%m/%Y} : {p.open} ouvert(s), dont {p.ko} KO")
+             for p, nxt in zip(points, points[1:])]
+    return Chart(
+        open_line=opened, open_area=f"{opened}V{c.BOTTOM}H{c.LEFT}Z",
+        ko_line=ko_line,
+        ticks=[(y(v), v) for v in range(0, top + 1, step)],
+        zones=zones, end=(y_open, y_ko), labels=(y_open - apart, y_ko + apart), peak=(x(peak.day), y(peak.open)))
+
+
+def _trend(d: Deployment, points: list[history.Point], kind: str, today: date) -> Trend | None:
+    """Les jours gardés avant `today`, complétés par les chiffres de la fiche pour aujourd'hui."""
+    past = [p for p in points if p.day < today]
+    if not past:
+        return None
+    now = history.point(d, today)
+    series = past + [now]
+    peak = max(series, key=lambda p: p.open)
+    trend = Trend(series, peak, _chart(series, peak))
+    if kind == STATE:
+        ref = next((p for p in reversed(past) if (today - p.day).days >= WEEK), past[0])  # historique plus court : son début
+        trend.since = ref.day
+        trend.moves = [Move("retours ouverts", ref.open, now.open, -1), Move("retours KO", ref.ko, now.ko, -1),
+                       Move("retours traités", ref.treated, now.treated, 1),
+                       Move("injections terminées", ref.injected, now.injected, 1),
+                       Move("points de vigilance", ref.vigilance, now.vigilance, -1)]
+    return trend
 
 
 def _lede(d: Deployment, kind: str, ended: date | None, start: date | None, left: int | None) -> str:
@@ -268,8 +380,9 @@ def _figures(d: Deployment, kind: str, today: date, ended: date | None, start: d
     ]
 
 
-def build(d: Deployment, watches, kind: str, today: date | None = None, now: datetime | None = None) -> Report:
+def build(d: Deployment, watches, kind: str, today: date | None = None, now: datetime | None = None, points=()) -> Report:
     """Le rapport d'un client : `kind` vaut STATE (état des lieux) ou FINAL (bilan). `watches` : les runs suivis de ce client.
+    `points` : son historique de chiffres (history.load), vide tant que rien n'est gardé.
     `today` et `now` se fixent pour les tests ; l'avancement attendu et la santé de la fiche (models.py) se lisent toujours au
     jour réel."""
     today, now = today or date.today(), now or datetime.now()
@@ -286,5 +399,6 @@ def build(d: Deployment, watches, kind: str, today: date | None = None, now: dat
         retours=retours, retour_rows=_by(d.retours, lambda r: r.data_type, "Type non précisé"),
         softwares=softwares if len(softwares) > 1 else [], holders=_holders(d, today), runs=runs,
         upcoming=upcoming, left=_left(d), regles=_tally((r.type for r in d.regles), "Type non précisé"),
-        remontees=_tally((r.contexte for r in d.remontees), "Contexte non précisé"))
+        remontees=_tally((r.contexte for r in d.remontees), "Contexte non précisé"),
+        trend=_trend(d, list(points), kind, today))
 

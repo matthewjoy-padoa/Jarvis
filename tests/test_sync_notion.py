@@ -71,6 +71,15 @@ def test_full_sync_writes_a_fiche_with_every_card(root):
     assert (raw(root) / "cache-actions.json").exists()
 
 
+def test_sync_keeps_the_figures_of_the_day(root):
+    sync("demo", root)
+    rows = json.loads((raw(root) / "chiffres.json").read_text())
+    assert [r["jour"] for r in rows] == [date.today().isoformat()]
+    assert rows[0]["injections"]["done"] == 1 and sum(rows[0]["retours"].values()) == 1  # 1 injection en prod, 1 retour
+    first_sync(root)  # une deuxième synchro le même jour ne fait pas une deuxième ligne
+    assert len(json.loads((raw(root) / "chiffres.json").read_text())) == 1
+
+
 def test_plan_asks_only_what_changed(root):
     assert asked(fingerprint(root)) == ["client", "regles", "actions", "recette"]  # jamais synchronisé : tout
     deposit(root, "client", "regles", "actions", "recette")

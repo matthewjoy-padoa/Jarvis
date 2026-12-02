@@ -103,6 +103,8 @@ Le **bilan final** résume tout le projet : durée, déroulé des jalons, inject
 
 Les deux pages ne relisent rien dans Notion : elles montrent la fiche telle que synchronisée (la date de lecture est rappelée en tête) et seulement les runs de DAG lancés ou suivis depuis Jarvis.
 
+**L'évolution.** À chaque synchro qui réécrit la fiche, Jarvis garde les chiffres du jour (retours et injections par statut, actions ouvertes, points de vigilance : des nombres, rien d'autre). L'état des lieux s'en sert pour dire ce qui a bougé en une semaine, le bilan pour retrouver le plus haut du projet, et les deux tracent la courbe des retours ouverts. Un jour sans ligne est un jour où Jarvis n'a rien vu changer. L'historique commence à la première synchro qui suit la mise à jour de Jarvis : il ne se reconstitue pas pour les semaines d'avant.
+
 ## Lancer des agents Claude
 
 Sur un retour de recette, « Lancer un agent » envoie le brief à Claude Code (`claude -p`) :
