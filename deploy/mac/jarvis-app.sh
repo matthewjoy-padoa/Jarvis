@@ -19,6 +19,7 @@ for port in $ports; do
 done
 command -v swiftc >/dev/null || { echo "swiftc introuvable : installe les outils d'Apple avec « xcode-select --install »." >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
 app=${JARVIS_APP:-$HOME/Applications/Jarvis.app}
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/pyproject.toml" | head -n 1)
 

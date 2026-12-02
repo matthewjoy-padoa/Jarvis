@@ -26,3 +26,11 @@ def test_the_app_icon_is_a_full_size_mac_icon_read_by_the_build_script():
     assert png.startswith(b"\x89PNG") and int.from_bytes(png[16:20], "big") == int.from_bytes(png[20:24], "big") == 1024
     script = (mac / "jarvis-app.sh").read_text()
     assert '"$here/jarvis-icon.png"' in script and "@2x.png" in script
+
+
+def test_the_build_script_defines_every_variable_it_reads():
+    """Le script tourne en « set -u » : une variable lue sans être définie l'arrête avant la compilation."""
+    script = (MAC / "jarvis-app.sh").read_text()
+    read = set(re.findall(r"\$\{?([a-z_]+)", script))
+    defined = set(re.findall(r"^\s*(?:for )?([a-z_]+)(?:=| in )", script, re.M))
+    assert read - defined == set()
