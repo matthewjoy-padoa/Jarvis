@@ -13,6 +13,23 @@
 {% if by_type %}<details class="fold"><summary>Retours ouverts par type de données <span class="muted">· {{ by_type | length }} type(s){% if show_client %} · {{ d.client }}{% endif %}</span></summary>
   {{ charts.hbars("Retours ouverts par type de données", by_type, 6, filter_key="type", scope=scope) }}
 </details>{% endif %}
+{# Doublons possibles : sur la fiche d'un client seulement. Jarvis propose, rien n'est modifié : le rapprochement se fait dans Notion. #}
+{% set duplicate_groups = possible_duplicates(d.open_retours) if not show_client else [] %}
+{% if duplicate_groups %}<details class="fold"><summary>Doublons possibles <span class="muted">· {{ duplicate_groups | length }} groupe(s) à vérifier</span></summary>
+  <p class="muted">Ces retours ouverts ont le même type de données et des textes proches : ils décrivent peut-être le même problème. Ce ne sont que des propositions : à toi de vérifier et, si c'est bien un doublon, de les rapprocher dans Notion. Jarvis ne modifie rien.</p>
+  {% for g in duplicate_groups %}
+  <div class="dup-group">
+    <p class="muted"><strong>{{ g.data_type or "Type de données non précisé" }}</strong> · {{ "au moins " if g.retours | length > 2 }}{{ g.percent }} % de mots communs{% if g.words %} : {{ g.words_text }}{% endif %}</p>
+    <ul>
+      {% for r in g.retours %}
+      <li data-ticket-card><span class="badge g-{{ r.group }}">{{ r.status }}</span> <code>{{ r.id }}</code>
+        <a data-ticket href="{{ ticket_url(d.slug, 'retour', r.id) }}">{{ r.ligne or r.data_type or "Type de données non précisé" }}</a>
+        {% if r.notion_url %}<a class="btn-link" href="{{ r.notion_url }}" target="_blank" rel="noopener">Notion ↗</a>{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endfor %}
+</details>{% endif %}
 {% endfor %}
 {% set kanban = vue == "kanban" %}
 <div class="view-bar">

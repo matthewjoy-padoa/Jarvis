@@ -108,6 +108,20 @@ ul.pts small { color: var(--muted) }
 .figures-table { margin-top: 10px; font-size: 13.5px }
 .figures-table summary { cursor: pointer; color: var(--muted); font-weight: 600 }
 
+/* Frise des runs : une ligne par carte, un repère par run. La forme dit le statut autant que la couleur (rond, losange,
+   anneau) ; un liseré de la couleur du fond détache deux repères qui se touchent. */
+.mk { display: inline-block; width: 10px; height: 10px; border-radius: 50%; outline: 2px solid var(--surface) }
+.mk.m-done { background: var(--s-done) }
+.mk.m-ko { background: var(--s-ko); border-radius: 2px; transform: rotate(45deg) scale(.86) }
+.mk.m-in_progress { background: var(--surface); border: 2.5px solid var(--s-in_progress) }
+.keys .mk { margin-right: 6px; vertical-align: -1px }
+.frise td.track { width: 46%; min-width: 220px; padding: 6px 14px }
+.frise th.axis { padding: 6px 14px } .frise th.axis span + span { float: right }
+.frise small { color: var(--muted) }
+.lane { position: relative; height: 16px; background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat }
+.lane .mk { position: absolute; top: 3px; margin-left: -5px }
+.cols.gap { margin-top: 16px }
+
 .tbl { overflow-x: auto }
 table { border-collapse: collapse; width: 100%; font-size: 13.5px; font-variant-numeric: tabular-nums }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle }
@@ -136,6 +150,7 @@ footer p { margin: 0 0 4px; max-width: 90ch }
   .wrap { max-width: none; gap: 16px }
   .no-print { display: none !important }
   .panel, .figures li, .jl, tr, .metric, .ns, .chart { break-inside: avoid }
+  .frise td.track { min-width: 0 }
   h2, h3 { break-after: avoid }
   .cols { gap: 12px }
   .figures { grid-template-columns: repeat(3, 1fr) }

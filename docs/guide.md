@@ -95,6 +95,10 @@ Dans l'onglet **Injections** de la fiche d'un client, le petit bouton **Plaquett
 - Dépôt et injection ne sont possibles qu'en local (transfert de port), comme les Réglages.
 - La route du Portal et le nom de son cookie ne sont pas dans Jarvis (dépôt public) : il les lit dans `scripts/inject_brochures.py` du clone local de l'orchestrator (`ORCHESTRATOR_DIR`). Sans ce script, le bloc le dit et n'injecte rien.
 
+## Repérer les doublons de retours
+
+Sur l'onglet **Recette** d'une fiche, « Doublons possibles » liste les retours ouverts qui se ressemblent : même type de données, et au moins la moitié des mots utiles en commun entre leurs commentaires et leurs titres. C'est une proposition, pas un verdict : deux retours aux mots proches peuvent décrire deux problèmes différents, et deux doublons écrits avec d'autres mots ne seront pas vus. Jarvis ne modifie rien ; à toi de vérifier, puis de rapprocher les retours dans Notion.
+
 ## Imprimer l'état des lieux et le bilan final
 
 En haut de la fiche d'un client, **État des lieux** ouvre une page à part, faite pour être imprimée ou enregistrée en PDF (bouton « Imprimer », ou ⌘P) : chiffres clés, jalons, où ça coince, injections par ressource, recette par type de données, qui a la balle, échéances proches et runs de DAG suivis.
@@ -102,6 +106,8 @@ En haut de la fiche d'un client, **État des lieux** ouvre une page à part, fai
 Le **bilan final** résume tout le projet : durée, déroulé des jalons, injections, recette, runs de DAG, règles, remontées et ce qui reste ouvert. Il est proposé sur la fiche (bouton et bandeau « Déploiement terminé ») dès le lendemain de la dernière date de déploiement, ou quand le client est archivé. Avant, il reste joignable par l'onglet « Bilan final » de l'état des lieux, et s'annonce provisoire.
 
 Les deux pages ne relisent rien dans Notion : elles montrent la fiche telle que synchronisée (la date de lecture est rappelée en tête) et seulement les runs de DAG lancés ou suivis depuis Jarvis.
+
+**La frise des runs.** Dans le bloc « Runs de DAG », une ligne par carte d'injection et un repère par run suivi, placé à sa date : on y lit quand chaque carte a tourné, combien de fois, et où ça a échoué (losange) avant de passer (rond).
 
 **L'évolution.** À chaque synchro qui réécrit la fiche, Jarvis garde les chiffres du jour (retours et injections par statut, actions ouvertes, points de vigilance : des nombres, rien d'autre). L'état des lieux s'en sert pour dire ce qui a bougé en une semaine, le bilan pour retrouver le plus haut du projet, et les deux tracent la courbe des retours ouverts. Un jour sans ligne est un jour où Jarvis n'a rien vu changer. L'historique commence à la première synchro qui suit la mise à jour de Jarvis : il ne se reconstitue pas pour les semaines d'avant.
 

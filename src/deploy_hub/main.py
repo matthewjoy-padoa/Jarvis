@@ -25,8 +25,8 @@ from deploy_hub import client_config
 from deploy_hub.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
 from deploy_hub.models import (ACTION_STATUSES, DONE, INJECTION_STATUSES, KO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
                                actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
-from deploy_hub import bau, brief, console, env_file, first_launch, history, report, shell, sync_notion
-from deploy_hub.search import Index
+from deploy_hub import bau, brief, console, duplicates, env_file, first_launch, history, report, shell, sync_notion
+from deploy_hub.search import Index, christmas
 from deploy_hub.sources import ActionResult
 from deploy_hub.sources import brochures
 from deploy_hub.sources import dags as dag_catalogue
@@ -445,6 +445,7 @@ templates.env.globals["jarvis_commit"] = _code_started[:7]
 templates.env.globals["update_for"] = update_for  # bandeau « à relancer » ou « nouvelle version » (base.html)
 templates.env.globals["ACTION_STATUSES"] = ACTION_STATUSES
 templates.env.globals["RETOUR_STATUSES"] = RETOUR_STATUSES
+templates.env.globals["possible_duplicates"] = duplicates.possible_duplicates  # bloc « Doublons possibles » (onglet Recette d'une fiche)
 templates.env.globals["console_commands"] = list(console.COMMANDS)  # complétion par Tab dans la console
 
 
@@ -483,6 +484,7 @@ CLIENT_COOKIE = "jarvis_client"  # client en cours : celui de la dernière fiche
 # sobre.css) et `plain` (gabarits) désignent la vue « Classique » de l'écran ; l'identifiant reste, pour les cookies déjà posés.
 STYLE_COOKIE, MOTION_COOKIE = "jarvis_affichage", "jarvis_animations"
 templates.env.globals["style_names"] = {"jarvis": "Originale", "sobre": "Classique"}  # pied de page, Réglages
+templates.env.globals["christmas"] = lambda: christmas(date.today())  # le thème Noël existe encore (Réglages)
 # Vues tous clients, proposées sur la page Clients (et toujours joignables par leur URL).
 CROSS_PAGES = [
     ("/injections", "Injections"),
@@ -1520,7 +1522,7 @@ def deployment_report(request: Request, slug: str, kind: str):
     built = report.build(d, [w for w in dag_watch.watches if w.slug == d.slug], kind,
                          points=history.load(history.path(settings.deployments_dir, d.slug)))
     return templates.TemplateResponse(request, "rapport.html", {"r": built, "kinds": report.KINDS, "blocking": d.blocking_points,
-                                                                "soon": report.SOON, "top": report.TOP})
+                                                                "soon": report.SOON, "top": report.TOP, "lanes": report.LANES})
 
 
 @app.get("/deploiements/{slug}/{tab}", response_class=HTMLResponse)
