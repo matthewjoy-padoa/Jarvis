@@ -53,5 +53,9 @@
     e.preventDefault();
     open(a.getAttribute("href"));
   });
+  // Menu « Me le rappeler » d'une fiche (cloche) : un clic ailleurs le referme.
+  document.addEventListener("click", (e) => {
+    document.querySelectorAll("details.remind-menu[open]").forEach((m) => { if (!m.contains(e.target)) m.open = false; });
+  });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
 })();

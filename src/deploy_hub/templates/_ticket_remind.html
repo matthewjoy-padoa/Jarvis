@@ -1,18 +1,23 @@
-{# Rappels d'un ticket : ceux posés, et « Me le rappeler ». Attend : d, kind, ref, today. #}
+{# Rappels d'un ticket : une cloche dans la barre d'outils de la fiche (avec la date du prochain rappel posé), qui ouvre un
+   petit menu : les rappels posés, et « Me le rappeler ». Attend : d, kind, ref, today. #}
 {% import "_icons.html" as ic %}
-<div class="remind">
-  {% for r in perso.reminders_for(d.slug, kind, ref) %}
-  <span class="badge remind-set">{{ ic.icon("bell") }} Rappel le {{ r.due.strftime("%d/%m") }}
-    <button type="button" class="remind-drop" hx-post="/perso/rappel/{{ r.id }}/fait" hx-target="closest .remind-set" hx-swap="outerHTML" aria-label="Retirer ce rappel" title="Retirer ce rappel">×</button></span>
-  {% endfor %}
-  <form class="remind-form" hx-post="/perso/rappel" hx-target="closest .remind" hx-swap="outerHTML">
-    <input type="hidden" name="slug" value="{{ d.slug }}"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="ref" value="{{ ref }}">
-    <span class="muted">{{ ic.icon("bell") }} Me le rappeler</span>
-    <button type="submit" class="secondary" name="quand" value="demain">Demain</button>
-    <button type="submit" class="secondary" name="quand" value="lundi">Lundi</button>
-    <button type="submit" class="secondary" name="quand" value="semaine">Dans une semaine</button>
-    <input type="date" name="jour" min="{{ today.isoformat() }}" aria-label="Autre date">
-    <button type="submit" class="secondary" name="quand" value="date">Ce jour-là</button>
-  </form>
-  {% if remind_error %}<p class="result ko">{{ remind_error | reglages }}</p>{% endif %}
-</div>
+{% set reminders = perso.reminders_for(d.slug, kind, ref) %}
+<details class="remind remind-menu"{{ " open" if remind_error }}>
+  <summary class="tool-btn{{ ' on' if reminders }}" aria-label="Me le rappeler" data-tip="{{ 'Rappel posé · modifier' if reminders else 'Me le rappeler' }}">{{ ic.icon("bell") }}{% if reminders %}<span class="remind-next">{{ reminders[0].due.strftime("%d/%m") }}</span>{% endif %}</summary>
+  <div class="remind-pop">
+    {% for r in reminders %}
+    <span class="badge remind-set">{{ ic.icon("bell") }} Rappel le {{ r.due.strftime("%d/%m") }}
+      <button type="button" class="remind-drop" hx-post="/perso/rappel/{{ r.id }}/fait?fiche=1" hx-target="closest .remind" hx-swap="outerHTML" aria-label="Retirer ce rappel" title="Retirer ce rappel">×</button></span>
+    {% endfor %}
+    <form class="remind-form" hx-post="/perso/rappel" hx-target="closest .remind" hx-swap="outerHTML">
+      <input type="hidden" name="slug" value="{{ d.slug }}"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="ref" value="{{ ref }}">
+      <p class="remind-title muted">Me le rappeler</p>
+      <button type="submit" class="secondary" name="quand" value="demain">Demain</button>
+      <button type="submit" class="secondary" name="quand" value="lundi">Lundi</button>
+      <button type="submit" class="secondary" name="quand" value="semaine">Dans une semaine</button>
+      <span class="remind-date"><input type="date" name="jour" min="{{ today.isoformat() }}" aria-label="Autre date">
+        <button type="submit" class="secondary" name="quand" value="date">Ce jour-là</button></span>
+    </form>
+    {% if remind_error %}<p class="result ko">{{ remind_error | reglages }}</p>{% endif %}
+  </div>
+</details>

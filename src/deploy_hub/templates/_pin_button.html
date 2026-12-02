@@ -1,6 +1,7 @@
-{# Bouton « Épingler » d'un ticket. Attend : d, kind, ref. Le clic renvoie ce même bouton dans son nouvel état. #}
+{# Bouton « Épingler » d'un ticket : icône seule, son nom en info-bulle. Attend : d, kind, ref. Le clic renvoie ce même bouton dans son nouvel état. #}
 {% import "_icons.html" as ic %}
 {% if pinned is not defined %}{% set pinned = perso.is_pinned(d.slug, kind, ref) %}{% endif %}
-<button type="button" class="secondary pin-btn{{ ' on' if pinned }}" aria-pressed="{{ 'true' if pinned else 'false' }}"
+<button type="button" class="secondary tool-btn pin-btn{{ ' on' if pinned }}" aria-pressed="{{ 'true' if pinned else 'false' }}"
         hx-post="/perso/epingle/{{ d.slug }}/{{ kind }}/{{ ref }}" hx-swap="outerHTML"
-        title="{{ 'Retirer des épinglés (accueil et fiche du client)' if pinned else 'Garder ce ticket sous la main : accueil et fiche du client' }}">{{ ic.icon("pin") }} {{ "Épinglé" if pinned else "Épingler" }}</button>
+        aria-label="{{ 'Épinglé : retirer des épinglés' if pinned else 'Épingler : garder ce ticket sous la main (accueil et fiche du client)' }}"
+        data-tip="{{ 'Épinglé · retirer' if pinned else 'Épingler' }}">{{ ic.icon("pin") }}</button>
