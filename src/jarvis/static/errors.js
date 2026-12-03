@@ -47,3 +47,11 @@
     where.insertBefore(p, before);
   });
 })();
+
+// ⌘ Entrée (ou Ctrl Entrée) dans le texte d'un formulaire [data-send-on-enter] l'envoie, comme dans une messagerie :
+// « Nouvel agent » et « Continuer ». Écouteur délégué : il vaut aussi pour un formulaire arrivé par htmx.
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey)) return;
+  const area = e.target.closest && e.target.closest("[data-send-on-enter] textarea");
+  if (area) { e.preventDefault(); area.form.requestSubmit(); }
+});

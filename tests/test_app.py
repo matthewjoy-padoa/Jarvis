@@ -491,6 +491,32 @@ def test_agent_page_shows_status_brief_and_log():
     assert client.get("/agents/9999").status_code == 404
 
 
+def test_a_free_text_launches_an_agent_from_the_agents_page_and_the_talk_goes_on():
+    from html import unescape
+    claude.runs.clear()
+    empty_page = client.get("/agents").text
+    assert "Nouvel agent" in empty_page and 'hx-post="/agents/libre"' in empty_page  # là même sans aucun agent lancé
+    nothing = client.post("/agents/libre", data={"demande": "  "})
+    assert "Écris ce que l'agent doit faire" in unescape(nothing.text) and "HX-Redirect" not in nothing.headers and not claude.runs
+    sent = client.post("/agents/libre", data={"demande": "Explique le transform des visites", "titre": "Transform visites"})
+    run = claude.runs[0]
+    assert sent.headers["HX-Redirect"] == f"/agents/{run.id}" and (run.slug, run.branch) == ("_libre", "libre-transform-visites")
+    page = unescape(client.get(f"/agents/{run.id}").text)
+    assert "Transform visites" in page and "demande libre" in page and "<demande>\nExplique le transform des visites" in page
+    assert f'hx-post="/agents/{run.id}/continuer"' in page  # fini : on lui écrit la suite
+    assert "Relecture guidée" not in page  # il n'a rien changé : pas d'alerte « pas de PR » sur une simple question
+    listing = client.get("/agents").text
+    assert "/deploiements/_libre" not in listing and "libre-transform-visites" in listing  # pas de fiche client derrière « Libre »
+    blank = client.post(f"/agents/{run.id}/continuer", data={"message": " "})
+    assert "Écris ton message" in unescape(blank.text) and not run.passages
+    said = client.post(f"/agents/{run.id}/continuer", data={"message": "Et pour les examens ?"})
+    assert said.headers["HX-Redirect"] == f"/agents/{run.id}" and len(claude.runs) == 1  # la même fiche repart
+    assert run.passages[-1]["next"] == "message" and "<suite>\nEt pour les examens ?" in run.stdin
+    page = unescape(client.get(f"/agents/{run.id}").text)
+    assert "2 passages sur cette fiche" in page and "puis ton message" in page and "Ton message" in page
+    assert client.post("/agents/9999/continuer", data={"message": "x"}).status_code == 404
+
+
 def test_an_agent_with_questions_can_be_answered_from_its_page():
     from jarvis.sources.claude_runner import WAITING
     claude.runs.clear()
@@ -501,6 +527,7 @@ def test_an_agent_with_questions_can_be_answered_from_its_page():
     from html import unescape
     page = unescape(client.get(f"/agents/{run.id}").text)
     assert "L'agent a 2 questions" in page and f'hx-post="/agents/{run.id}/repondre"' in page and 'badge g-todo' in page
+    assert f"/agents/{run.id}/continuer" not in page  # il attend des réponses : pas de message libre à côté des questions
     assert 'name="reponse_1"' in page and 'name="reponse_2"' in page and "Client ou logiciel ?</p>" in page
     assert "<li>client : apst2607 seul</li>" in page  # détail de la question, sous elle, mis en forme
     assert "Ce que l'agent a constaté" in page and "<p>Rien modifié.</p>" in page  # le contexte écrit avant les questions

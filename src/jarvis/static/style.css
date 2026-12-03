@@ -1712,6 +1712,11 @@ p.last-sync { margin: 4px 0 6px; }
 .asking-what { flex: 1; min-width: 0; }
 .asking-q { margin: 2px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 640px) { .agent-asking li { flex-wrap: wrap; } .asking-what { flex-basis: 100%; } .asking-q { white-space: normal; } }
+/* Texte libre envoyé à un agent : « Nouvel agent » (page Agents) et « Continuer » (page d'un agent fini) */
+.agent-say { display: grid; gap: 8px; }  /* champs : ceux de .field */
+.agent-say textarea { resize: vertical; }
+.agent-new { margin-bottom: 16px; }
+.agent-new h2 { margin-top: 0; }
 .agent-reply { display: grid; gap: 8px; margin-top: 12px; }
 .agent-reply textarea { width: 100%; font: inherit; }
 .agent-reply button { justify-self: start; }

@@ -160,7 +160,11 @@ def read_tokens(run: "AgentRun", result: dict) -> None:
 
 
 COUNTED = ("cost_usd", "num_turns") + tuple(name for name, _, _ in TOKEN_KINDS)  # additionnés d'un passage à l'autre
-REPLY, RELAUNCH = "réponse", "relance"  # ce qui ouvre un nouveau passage
+REPLY, RELAUNCH, FOLLOW = "réponse", "relance", "message"  # ce qui ouvre un nouveau passage
+# Ce que tu as écrit avant un passage : (balise quand l'agent repart avec le brief, libellé affiché)
+PASSAGES = {REPLY: ("reponse", "ta réponse"), FOLLOW: ("suite", "ton message")}
+FREE_KEY, FREE_LABEL = "_libre", "Libre"  # agent lancé sur un texte libre : son « client », comme BAU pour une demande
+SUBJECT_MAX = 80
 ARCHIVE_DAYS, LOG_DAYS = 30, 90  # rangement automatique : archivage des agents finis, puis effacement de leur journal
 TIDY_EVERY = timedelta(days=1)
 TITLE_MAX = 120
@@ -169,7 +173,8 @@ AGENT_STATUSES = {"préparation": IN_PROGRESS, "en cours": IN_PROGRESS, "termin�
                   "échec": KO, "arrêté": KO, "délai dépassé": KO, "interrompu": KO}
 PR_URL = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
 INSTRUCTION = "Le brief de ta mission est sur l'entrée standard : lis-le en entier et suis-le."
-RESUME_INSTRUCTION = "La réponse à tes questions est sur l'entrée standard : lis-la, puis reprends ta mission là où tu t'es arrêté."
+RESUME_INSTRUCTION = ("La suite est sur l'entrée standard (la réponse à tes questions, ou un nouveau message) : lis-la, "
+                      "puis reprends ta mission là où tu t'es arrêté.")
 QUESTIONS_HEADING = re.compile(r"^\W*questions?\b.*:\s*$", re.IGNORECASE)  # « Questions : », « **Questions ouvertes :** »
 
 
@@ -362,6 +367,18 @@ BRANCH_MAX = 60  # caractères : un nom de branche qu'on lit d'un coup d'œil
 BRANCH_WORDS = 6  # premiers mots de la ligne du cahier de recette gardés dans le nom
 
 
+def _topic_branch(prefix: tuple[str, ...], text: str) -> str:
+    """prefix, puis les premiers mots de text sans leurs chiffres (ni matricule ni identifiant dans un nom poussé sur
+    GitHub), le tout coupé à BRANCH_MAX sur un tiret."""
+    branch = agent_branch(*prefix, *re.sub(r"\d+", " ", text).split()[:BRANCH_WORDS])
+    return branch[:BRANCH_MAX].rsplit("-", 1)[0] if len(branch) > BRANCH_MAX else branch
+
+
+def _clean_title(title: str | None) -> str:
+    """Nom donné à un agent : espaces resserrés, TITLE_MAX caractères au plus."""
+    return " ".join((title or "").split())[:TITLE_MAX]
+
+
 def retour_branch(d: Deployment, r: RetourRecette, runs: list[AgentRun] = ()) -> str:
     """Branche d'un agent sur un retour : celle du dernier agent lancé sur ce retour (reprise, relance), sinon un nom qui
     dit le sujet, fix-<client>-<ressource ou type de données>-<premiers mots de la ligne>, sans numéro : les chiffres de
@@ -370,10 +387,7 @@ def retour_branch(d: Deployment, r: RetourRecette, runs: list[AgentRun] = ()) ->
     subject = f"retour {r.id}"
     if (previous := next((run for run in runs if run.slug == d.slug and run.subject == subject), None)):
         return previous.branch
-    topic = [r.resource or r.data_type or ""] + re.sub(r"\d+", " ", r.ligne or "").split()[:BRANCH_WORDS]
-    branch = agent_branch("fix", d.slug, *topic)
-    if len(branch) > BRANCH_MAX:
-        branch = branch[:BRANCH_MAX].rsplit("-", 1)[0]
+    branch = _topic_branch(("fix", d.slug, r.resource or r.data_type or ""), r.ligne or "")
     taken = {run.branch for run in runs if (run.slug, run.subject) != (d.slug, subject)}
     if branch == agent_branch("fix", d.slug) or branch in taken:
         branch = agent_branch(branch, r.id)
@@ -475,9 +489,7 @@ def demande_branch(x: Demande, runs: list[AgentRun] = ()) -> str:
     if (previous := next((run for run in runs if run.slug == BAU_KEY and run.subject == subject), None)):
         return previous.branch
     client = x.clients[0].split(".")[0] if len(x.clients) == 1 else ""
-    branch = agent_branch("bau", client, *re.sub(r"\d+", " ", x.title).split()[:BRANCH_WORDS])
-    if len(branch) > BRANCH_MAX:
-        branch = branch[:BRANCH_MAX].rsplit("-", 1)[0]
+    branch = _topic_branch(("bau", client), x.title)
     taken = {run.branch for run in runs if (run.slug, run.subject) != (BAU_KEY, subject)}
     if branch == agent_branch("bau", client) or branch in taken:
         branch = agent_branch(branch, x.ref)
@@ -539,6 +551,47 @@ def demande_prompt(x: Demande, description: str = "", branch: str = "") -> str:
                              "fichier:ligne, sans donnée client), sans lister tes questions. " + QUESTIONS_FORMAT),
     ]
     return "\n\n".join(parts)
+
+
+def free_subject(text: str) -> str:
+    """Sujet d'un agent lancé sur un texte libre : sa première ligne, raccourcie."""
+    line = " ".join(next((line for line in text.splitlines() if line.strip()), "").split())
+    return line if len(line) <= SUBJECT_MAX else line[:SUBJECT_MAX - 1].rstrip() + "…"
+
+
+def free_branch(name: str, runs: list[AgentRun] = ()) -> str:
+    """Branche d'un agent lancé sur un texte libre : libre-<premiers mots du nom ou de la demande>, chiffres retirés comme
+    pour un retour (ni matricule ni identifiant dans un nom poussé sur GitHub). Chaque demande libre est un travail à part :
+    si un agent, suivi ou archivé, porte déjà ce nom de branche, un numéro s'ajoute (libre-…-2)."""
+    base = _topic_branch(("libre",), name)
+    taken, branch, n = {run.branch for run in runs}, base, 2
+    while branch in taken:
+        branch, n = f"{base}-{n}", n + 1
+    return branch
+
+
+def free_prompt(text: str, branch: str) -> str:
+    """Brief d'un agent lancé sur un texte libre : la demande telle qu'elle a été écrite, puis le cadre commun aux agents
+    de Jarvis (où il travaille, limites, compte rendu, format des questions que lit « Répondre et relancer »)."""
+    return "\n\n".join([
+        "Tu es lancé depuis Jarvis sur une demande écrite librement par une personne de l'équipe intégration de Padoa. "
+        f"Tu travailles dans un worktree du dépôt integration-orchestrator, créé depuis origin/main, sur la branche `{branch}`. "
+        "Lis tout avant d'agir.",
+        _tag("demande", text),
+        _tag("cadre", "\n".join([
+            "- Une question ou une analyse : réponds dans ton compte rendu, sans rien modifier.",
+            f"- Un changement de code : le plus petit qui répond à la demande, commité sur `{branch}`, avec les tests concernés "
+            "lancés (cite la commande et son résultat). Ouvre une PR en brouillon (`gh pr create --draft`) quand il est prêt à "
+            "relire, sauf si la demande dit de ne pas en ouvrir.",
+            "- Limites : ne lis pas les logs des DAGs Airflow ; ne pousse pas sur main et ne force pas de push ; aucune donnée "
+            "client (matricule, nom, exemple) dans le code, les tests, les commits ou la PR ; rien hors de ce que couvre la demande.",
+        ])),
+        _tag("compte_rendu", "Termine par ce que tu as trouvé ou fait, adossé à des chemins (fichier:ligne), les commandes lancées "
+                             "et leur résultat, le lien de la PR s'il y en a une, et ce qui reste à vérifier. "
+                             "Si la demande est trop floue ou demande un choix métier, ne devine pas : ne modifie rien, n'ouvre pas "
+                             "de PR et écris d'abord en Markdown ce que tu as compris et vérifié, sans lister tes questions. "
+                             + QUESTIONS_FORMAT),
+    ])
 
 
 class ClaudeRunner:
@@ -710,7 +763,7 @@ class ClaudeRunner:
 
     def rename(self, run_id: int, title: str) -> AgentRun | None:
         """Nom choisi pour l'agent ; vide : il reprend son sujet."""
-        title = " ".join((title or "").split())[:TITLE_MAX]
+        title = _clean_title(title)
         return self._edit(run_id, lambda run: setattr(run, "title", title))
 
     def toggle_pin(self, run_id: int) -> AgentRun | None:
@@ -957,6 +1010,16 @@ class ClaudeRunner:
         return self._launch(BAU_KEY, BAU_LABEL, f"demande {x.ref}", branch,
                             prompt.strip() or demande_prompt(x, description, branch), x.resources[0] if x.resources else BAU_LABEL)
 
+    def launch_free(self, text: str, title: str = "") -> ActionResult:
+        """Agent lancé sur un texte libre (page Agents) : même parcours qu'un retour (worktree, suivi, questions, PR).
+        title : nom donné à l'agent, qui sert aussi au nom de sa branche ; vide : les premiers mots du texte."""
+        text, title = (text or "").strip(), _clean_title(title)
+        if not text:
+            return ActionResult(False, "Écris ce que l'agent doit faire.", False)
+        with self._lock:
+            branch = free_branch(title or text, [*self.runs, *self.archived()])
+        return self._launch(FREE_KEY, FREE_LABEL, free_subject(text), branch, free_prompt(text, branch), "demande libre", title=title)
+
     def demande_branch(self, x: Demande) -> str:
         with self._lock:
             return demande_branch(x, list(self.runs))
@@ -996,8 +1059,9 @@ class ClaudeRunner:
         if run.resume and run.reply_to:  # ancienne fiche, lancée pour reprendre la session d'un autre agent : nouvel agent
             prompt = "\n\n".join([self._brief(run), _tag("reponse", run.prompt)])
             return self._launch(run.slug, run.client, run.subject, run.branch, prompt, run.category, relaunch_of=run.id)
-        answer = run.passages[-1].get("answer", "") if run.passages and run.passages[-1].get("next") == REPLY else ""
-        stdin = "\n\n".join([run.prompt, _tag("reponse", answer)]) if answer else ""
+        last = run.passages[-1] if run.passages else {}
+        answer = last.get("answer", "") if last.get("next") in PASSAGES else ""  # ta réponse, ou ton message de suite
+        stdin = "\n\n".join([run.prompt, _tag(PASSAGES[last["next"]][0], answer)]) if answer else ""
         return self._resume(run, RELAUNCH, "", stdin, resume="")
 
     def _brief(self, run: AgentRun) -> str:
@@ -1015,14 +1079,39 @@ class ClaudeRunner:
             return ActionResult(False, f"L'agent #{run_id} n'attend pas de réponse.", False)
         if not answer:
             return ActionResult(False, "Écris ta réponse avant de relancer l'agent.", False)
+        return self._carry_on(run, REPLY, answer, "Tu as commencé ce travail et tu t'es arrêté sur des questions. Ton compte rendu :",
+                              "Reprends la mission en tenant compte de cette réponse.", fresh=bool(previous))
+
+    @staticmethod
+    def can_say(run: AgentRun) -> bool:
+        """Un agent fini, quel que soit son état, reçoit un message de suite. Celui qui attend des réponses se reprend par
+        ses questions (reply) ; un agent archivé se ressort d'abord."""
+        return not run.running and not run.simulated and not run.archived_at and run.status != WAITING
+
+    def say(self, run_id: int, message: str) -> ActionResult:
+        """Suite donnée à un agent fini, comme dans une conversation : la même fiche repart avec ce message, sur la même
+        branche. Comme pour une réponse, il reprend sa session s'il retrouve son worktree, sinon il repart du brief."""
+        run, message = self.get(run_id), (message or "").strip()
+        if not run or not self.can_say(run):
+            why = ("attend tes réponses : réponds à ses questions sur sa page" if run and run.status == WAITING
+                   else "travaille encore, ou n'est plus suivi (archivé : ressors-le d'abord)")
+            return ActionResult(False, f"L'agent #{run_id} {why}.", False)
+        if not message:
+            return ActionResult(False, "Écris ton message avant de l'envoyer.", False)
+        return self._carry_on(run, FOLLOW, message, "Tu as déjà travaillé sur cette demande. Ton dernier compte rendu :",
+                              "Poursuis en tenant compte de ce message.")
+
+    def _carry_on(self, run: AgentRun, why: str, text: str, recap: str, closing: str, fresh: bool = False) -> ActionResult:
+        """Nouveau passage avec ce que tu as écrit (réponse ou message). Worktree retrouvé et session connue : la session
+        Claude reprend (--resume) et ne reçoit que ton texte ; sinon (ou fresh) l'agent repart du brief, avec son compte rendu."""
         here = self.worktree_of(run.branch)  # celui que prepare_worktree reprendra
-        same_place = not previous and bool(run.session_id) and run.worktree == str(here) and (here / ".git").exists()
-        stdin = answer if same_place else "\n\n".join([
+        same_place = not fresh and bool(run.session_id) and run.worktree == str(here) and (here / ".git").exists()
+        stdin = text if same_place else "\n\n".join([
             self._brief(run),
-            _tag("echange_precedent", f"Tu as commencé ce travail et tu t'es arrêté sur des questions. Ton compte rendu :\n{run.summary}"),
-            _tag("reponse", answer),
-            "Reprends la mission en tenant compte de cette réponse."])
-        return self._resume(run, REPLY, answer, stdin, resume=run.session_id if same_place else "")
+            _tag("echange_precedent", f"{recap}\n{run.summary or '(aucun : tu t’es arrêté avant de l’écrire)'}"),
+            _tag(PASSAGES[why][0], text),
+            closing])
+        return self._resume(run, why, text, stdin, resume=run.session_id if same_place else "")
 
     def _resume(self, run: AgentRun, why: str, answer: str, stdin: str, resume: str) -> ActionResult:
         """Nouveau passage sur la même fiche : le passage fini est rangé dans run.passages, la fiche repart."""
@@ -1048,7 +1137,7 @@ class ClaudeRunner:
             run.passage_started_at, run.ended_at, run.summary = datetime.now(), None, ""
         self._save()
         self._start(run)
-        what = "reprend avec ta réponse" if why == REPLY else "relancé"
+        what = f"reprend avec {PASSAGES[why][1]}" if why in PASSAGES else "relancé"
         return ActionResult(True, f"Agent #{run.id} {what}, branche {run.branch}. Suivi sur sa page.", False, str(run.id))
 
 def message_of(event: dict) -> dict:

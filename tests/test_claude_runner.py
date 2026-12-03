@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from jarvis.sources.claude_runner import (INSTRUCTION, RESUME_INSTRUCTION, WAITING, AgentRun, ClaudeRunner, agent_branch,
-                                               agent_questions, answer_text, chosen_answer, find_pr, final_status, read_log,
-                                               report_of, split_questions)
+from jarvis.sources.claude_runner import (FREE_KEY, INSTRUCTION, RESUME_INSTRUCTION, WAITING, AgentRun, ClaudeRunner, agent_branch,
+                                               agent_questions, answer_text, chosen_answer, find_pr, final_status, free_branch,
+                                               free_subject, read_log, report_of, split_questions)
 from jarvis.sources.notifications import NotificationStore
 
 from conftest import instant_agents
@@ -391,6 +391,90 @@ def test_when_the_resumed_agent_fails_the_answer_can_be_sent_again_from_the_brie
     assert run.status == "terminé" and run.resume == "" and len(runner.runs) == 1
     assert [p["status"] for p in run.passages] == [WAITING, "échec"]
     assert seen["brief"].startswith("Brief relu") and "<reponse>\nAu niveau client." in seen["brief"]  # la réponse repart avec le brief
+
+
+def test_a_free_text_launches_an_agent_on_its_own_branch(repo, fake_claude, tmp_path):
+    """« Nouvel agent » de la page Agents : ce qui est écrit part tel quel, encadré, dans un worktree comme les autres agents."""
+    runner = _runner(repo, fake_claude, tmp_path)
+    assert not runner.launch_free("   ").ok and not runner.runs  # rien d'écrit : rien ne part
+    text = "Pourquoi le mapping 42 des visites est vide ?\n\nRegarde côté Preventiel."
+    result = runner.launch_free(text)
+    assert result.ok and result.run_id == "1"
+    _wait(runner, 1)
+    run = runner.get(1)
+    assert (run.slug, run.client, run.category) == (FREE_KEY, "Libre", "demande libre")
+    assert run.subject == "Pourquoi le mapping 42 des visites est vide ?" and run.name == run.subject  # sa première ligne
+    assert run.branch == "libre-pourquoi-le-mapping-des-visites-est"  # premiers mots, sans chiffre
+    assert Path(run.worktree) == runner.worktree_of(run.branch) and run.status == "terminé"
+    seen = json.loads((Path(run.worktree) / "argv.json").read_text())
+    assert seen["argv"][:2] == ["-p", INSTRUCTION] and f"<demande>\n{text}\n</demande>" in seen["brief"]
+    assert f"`{run.branch}`" in seen["brief"] and "gh pr create --draft" in seen["brief"]
+    assert "logs des DAGs Airflow" in seen["brief"] and "<questions>" in seen["brief"]  # mêmes limites, mêmes questions à cocher
+    assert runner.launch_free(text, title="  Mapping   des visites ").ok  # nommé : le nom donne aussi la branche
+    _wait(runner, 2)
+    named = runner.get(2)
+    assert (named.name, named.branch, named.subject) == ("Mapping des visites", "libre-mapping-des-visites", run.subject)
+    assert runner.archive(1).ok and runner.launch_free(text).ok  # même texte : un autre travail, même si le premier est archivé
+    _wait(runner, 3)
+    assert runner.get(3).branch == run.branch + "-2"
+
+
+def test_the_subject_and_the_branch_of_a_free_text():
+    assert free_subject("\n  Corrige   le transform\nsuite") == "Corrige le transform"
+    long = free_subject("mot " * 40)
+    assert len(long) == 80 and long.endswith("…")
+    assert free_branch("Été 2026 : matricule 00123 !") == "libre-ete-matricule"  # ni accent, ni chiffre, ni ponctuation
+    assert free_branch("123") == "libre" and free_branch("x " * 60).count("-x") == 6  # rien à dire : « libre » ; six mots au plus
+    assert free_branch("a", [AgentRun(1, "_libre", "Libre", "a", b, "p", datetime.now(), "terminé") for b in ("libre-a", "libre-a-2")]) == "libre-a-3"
+
+
+def test_a_finished_agent_carries_on_with_a_message(repo, fake_claude, tmp_path, monkeypatch):
+    """« Continuer » sur la page d'un agent fini : comme une conversation, la même fiche repart, session reprise."""
+    monkeypatch.setenv("FAKE_MODE", "question")
+    runner = _runner(repo, fake_claude, tmp_path)
+    runner.launch_free("Regarde le mapping des visites")
+    _wait(runner, 1)
+    run = runner.get(1)
+    refused = runner.say(1, "Autre chose")
+    assert not runner.can_say(run) and not refused.ok and "réponds à ses questions" in refused.message  # il attend des réponses
+    monkeypatch.setenv("FAKE_MODE", "ok")
+    assert runner.reply(1, "Au niveau client.").ok
+    _wait(runner, 1)
+    assert run.status == "terminé" and runner.can_say(run)
+    assert not runner.say(1, "  ").ok and not runner.say(99, "x").ok  # rien d'écrit, puis agent inconnu
+    result = runner.say(1, "  Ajoute un test.  ")
+    assert result.ok and "Agent #1 reprend avec ton message" in result.message and result.run_id == "1"
+    _wait(runner, 1)
+    seen = json.loads((Path(run.worktree) / "argv.json").read_text())
+    assert seen["argv"][:2] == ["-p", RESUME_INSTRUCTION] and seen["argv"][seen["argv"].index("--resume") + 1] == run.session_id
+    assert seen["brief"] == "Ajoute un test."  # la session a déjà le brief et l'échange : seul le message part
+    assert len(runner.runs) == 1 and [p["next"] for p in run.passages] == ["réponse", "message"]
+    assert run.passages[-1]["answer"] == "Ajoute un test." and ("message", "Ajoute un test.") in runner.log(run)
+    run.status = "en cours"
+    assert not runner.say(1, "x").ok  # il travaille : on attend
+
+
+def test_without_a_session_the_message_restarts_from_the_brief(repo, fake_claude, tmp_path, monkeypatch):
+    """Pas de session à reprendre : l'agent repart du brief, avec son compte rendu et le message. Un agent en erreur se
+    reprend aussi par un message, et sa relance renvoie le message avec le brief."""
+    runner = _runner(repo, fake_claude, tmp_path)
+    runner.launch_retour(D, R, prompt="Brief relu")
+    _wait(runner, 1)
+    run = runner.get(1)
+    assert run.status == "terminé" and not run.session_id
+    monkeypatch.setenv("FAKE_MODE", "fail")
+    assert runner.say(1, "Ajoute un test.").ok
+    _wait(runner, 1)
+    seen = json.loads((Path(run.worktree) / "argv.json").read_text())
+    assert "--resume" not in seen["argv"] and seen["argv"][:2] == ["-p", INSTRUCTION] and seen["brief"].startswith("Brief relu")
+    assert "<echange_precedent>" in seen["brief"] and "mapping.py:12" in seen["brief"] and "<suite>\nAjoute un test." in seen["brief"]
+    assert run.status == "échec" and runner.can_say(run)
+    monkeypatch.setenv("FAKE_MODE", "ok")
+    assert runner.relaunch(1).ok
+    _wait(runner, 1)
+    seen = json.loads((Path(run.worktree) / "argv.json").read_text())
+    assert run.status == "terminé" and seen["brief"].startswith("Brief relu") and "<suite>\nAjoute un test." in seen["brief"]
+    assert [p["next"] for p in run.passages] == ["message", "relance"]
 
 
 def test_any_agent_ended_in_error_can_be_relaunched_with_the_same_brief(repo, fake_claude, tmp_path, monkeypatch):

@@ -32,7 +32,7 @@ from jarvis.sources import brochures
 from jarvis.sources import dags as dag_catalogue
 from jarvis.sources.airflow import CONFIRM_PROD, PADOA_ENVS, AirflowSource
 from jarvis.rendu import md, md_inline
-from jarvis.sources.claude_runner import (AGENT_STATUSES, TO_FILL, WAITING, ClaudeRunner, agent_questions, answer_text, chosen_answer,
+from jarvis.sources.claude_runner import (AGENT_STATUSES, FREE_KEY, PASSAGES, TO_FILL, WAITING, ClaudeRunner, agent_questions, answer_text, chosen_answer,
                                               demande_prompt, duration_text, read_log, report_of, retour_prompt, tokens_text,
                                               usage)
 from jarvis.sources.dag_board import board
@@ -1046,6 +1046,13 @@ def agents_archives(request: Request):
                    log_days=claude.log_days)
 
 
+@app.post("/agents/libre", response_class=HTMLResponse)
+def launch_free_agent(request: Request, demande: str = Form(""), titre: str = Form("")):
+    """« Nouvel agent » de la page Agents : un texte libre, sans retour ni demande. Refus affiché sous le bouton ; sinon la
+    page de l'agent s'ouvre."""
+    return _open_agent(request, claude.launch_free(demande, titre))
+
+
 @app.post("/agents/ordre")
 async def agents_order(request: Request):
     """Ordre d'une colonne du schéma après un glisser-déposer : « ids » = numéros dans l'ordre voulu."""
@@ -1070,9 +1077,13 @@ def _agent_context(run) -> dict:
     relaunch = claude.relaunched(run.id) if run.group == KO else None  # seul un agent en erreur peut avoir été relancé
     waiting = claude.can_reply(run, follow_up)
     intro, questions = agent_questions(run.summary) if waiting else ("", [])  # contexte écrit par l'agent, puis ses questions
+    review = None if run.running or run.simulated else agent_review.build(run, path)
+    if review and run.slug == FREE_KEY and not (review.files or review.tests or review.refused):
+        review = None  # demande libre restée une question ou une analyse : pas de correctif à relire, donc pas d'alerte « pas de PR »
     return {"relaunch": relaunch, "relaunchable": run.group == KO and (relaunch is None or relaunch.group == KO),  # relance en échec : on peut réessayer
-            "run": run, "log": read_log(path), "review": None if run.running or run.simulated else agent_review.build(run, path),
-            "follow_up": follow_up, "waiting": waiting, "intro": intro, "questions": questions, "archivable": claude.archivable(run)}
+            "run": run, "log": read_log(path), "review": review,
+            "follow_up": follow_up, "waiting": waiting, "intro": intro, "questions": questions, "archivable": claude.archivable(run),
+            "sayable": claude.can_say(run)}
 
 
 @app.get("/agents/{run_id}", response_class=HTMLResponse)
@@ -1107,6 +1118,13 @@ async def agent_reply(request: Request, run_id: int):
     answer = answer_text(questions, answers, str(form.get("reponse", "")))
     result = await asyncio.to_thread(claude.reply, run_id, answer)  # git (vérifs, worktree) : hors de la boucle
     return _open_agent(request, result)
+
+
+@app.post("/agents/{run_id}/continuer")
+def agent_say(request: Request, run_id: int, message: str = Form("")):
+    """« Continuer » sur la page d'un agent fini : il repart avec ce message, sur la même fiche et la même branche."""
+    _run_or_404(run_id)
+    return _open_agent(request, claude.say(run_id, message))
 
 
 @app.post("/agents/{run_id}/relancer")
@@ -1661,13 +1679,16 @@ def ticket_url(slug: str, kind: str, ref: str) -> str:
 
 
 def run_origin(run) -> str:
-    """D'où vient un agent : la demande BAU qu'il traite, ou la recette de son client."""
+    """D'où vient un agent : la demande BAU qu'il traite, ou la recette de son client ; lancé sur un texte libre, rien (« »)."""
+    if run.slug == FREE_KEY:
+        return ""
     if run.slug == bau.KEY:
         return f"/bau/demande/{run.subject.removeprefix('demande ')}" if run.subject.startswith("demande ") else "/bau"
     return f"/deploiements/{run.slug}/recette"
 
 
 templates.env.globals["run_origin"] = run_origin
+templates.env.globals["passage_label"] = lambda kind: PASSAGES.get(kind, ("", ""))[1]  # « ta réponse », « ton message » ; relance : vide
 
 
 templates.env.globals["ticket_url"] = ticket_url

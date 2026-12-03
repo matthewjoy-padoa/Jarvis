@@ -11,6 +11,11 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.10.0] · 2026-12-03
+
+- Agents : « Nouvel agent », en haut de la page Agents. Tu écris ce que tu veux (une question sur le code, une analyse, un correctif) et l'agent part, sans passer par un retour de recette ni une demande BAU : même worktree de l'orchestrator, mêmes outils, même suivi (journal, questions à cocher, PR, relecture guidée). Sa branche s'appelle `libre-<nom ou premiers mots>`, sans chiffre ; ton texte est repris tel quel dans le brief, suivi du cadre commun (limites, compte rendu, PR en brouillon s'il change du code).
+- Agents : « Continuer », sur la page d'un agent fini (terminé, PR ouverte, en échec ou arrêté). Un message de plus, comme dans une conversation : l'agent repart sur la même fiche et la même branche, en reprenant sa session Claude Code s'il retrouve son worktree, sinon depuis son brief avec son dernier compte rendu. Un agent qui pose des questions se reprend toujours par « Répondre et relancer ».
+
 ## [0.9.4] · 2026-12-02
 
 - Correction : Jarvis lancé par Jarvis.app ne joignait plus GitHub (« git fetch a échoué » à la mise à jour de Jarvis, de Flow Digger ou d'InteCG). Il gardait l'agent SSH de la session qui l'avait démarré, disparu avec elle. La connexion du tunnel transfère maintenant l'agent du Mac et tient à jour sur la VM le lien `~/.ssh/jarvis-agent.sock`, que Jarvis utilise (lancé par l'app ou par son service) ; elle s'ouvre même quand tous les ports sont déjà servis. À faire une fois : reconstruire l'app (`deploy/mac/jarvis-app.sh`) et relancer Jarvis sur la VM. Correction : pas de nouveau numéro.
