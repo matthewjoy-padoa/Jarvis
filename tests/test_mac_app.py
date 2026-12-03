@@ -12,6 +12,20 @@ def test_the_mac_scripts_are_valid_shell():
         subprocess.run(["sh", "-n", str(MAC / script)], check=True)
 
 
+def test_the_tunnel_forwards_the_ssh_agent_and_jarvis_reads_it_through_a_stable_link():
+    """Jarvis lancé par l'app gardait l'agent SSH de la session qui l'avait démarré : cette session finie, plus de git fetch
+    ni de git push. La connexion du tunnel, elle, dure : elle transfère l'agent et tient un lien à jour, que Jarvis lit.
+    Le comportement est essayé pour de bon sur une VM au moment de la PR ; ici, les pièces sont en place."""
+    script = (MAC / "jarvis-tunnel.sh").read_text(encoding="utf-8")
+    link = "$HOME/.ssh/jarvis-agent.sock"
+    assert f'ln -sfn "$SSH_AUTH_SOCK" "{link}"' in script and "while kill -0 $PPID" in script  # sur la VM, sans orphelin
+    assert '-o ForwardAgent=yes $forwards "$host" "$keep_agent"' in script and "ssh -N -o" not in script  # -N : pas d'agent
+    assert f'"SSH_AUTH_SOCK={link} uv run uvicorn' in script  # Jarvis lancé par l'app
+    assert "sleep 10\n        continue" not in script  # ports tous déjà servis : la connexion porte quand même l'agent
+    service = (PROJECT_ROOT / "deploy" / "jarvis.service").read_text(encoding="utf-8")
+    assert "Environment=SSH_AUTH_SOCK=%h/.ssh/jarvis-agent.sock" in service  # Jarvis lancé par son service
+
+
 def test_the_settings_read_by_the_app_are_written_by_the_build_script():
     read = set(re.findall(r'info\["(\w+)"\]', (MAC / "Jarvis.swift").read_text(encoding="utf-8")))
     written = set(re.findall(r"<key>(\w+)</key>", (MAC / "jarvis-app.sh").read_text(encoding="utf-8")))

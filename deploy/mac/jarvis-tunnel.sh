@@ -4,6 +4,9 @@
 # autre tunnel) est laissé tel quel, et repris dès qu'il se libère. Lancé par Jarvis.app (deploy/mac/Jarvis.applescript),
 # arrêté quand on la quitte.
 # JARVIS_VM_DIR (dossier de Jarvis sur la VM) : si Jarvis n'y tourne pas, il est lancé avant d'ouvrir le tunnel.
+# Agent SSH : la connexion du tunnel transfère l'agent du poste, et tient à jour sur la VM le lien ~/.ssh/jarvis-agent.sock
+# vers lui. Jarvis, lancé avec ce lien comme SSH_AUTH_SOCK, joint GitHub (git fetch, git push des agents) tant que l'app
+# est ouverte, quelle que soit la session ssh qui l'a démarré : l'agent d'une session terminée, lui, ne répond plus.
 host=$1
 shift
 pidfile="$HOME/Library/Caches/jarvis-tunnel.pid"
@@ -32,7 +35,8 @@ elif tmux has-session -t jarvis 2>/dev/null; then
     output() { tmux capture-pane -p -J -t jarvis -S -200 2>/dev/null; }
 else
     cd "$folder" || { echo "✗ Dossier de Jarvis introuvable : $folder"; exit 1; }
-    PATH=$HOME/.local/bin:$PATH tmux new-session -d -s jarvis "uv run uvicorn jarvis.main:app --host 127.0.0.1 --port $port" ||
+    PATH=$HOME/.local/bin:$PATH tmux new-session -d -s jarvis \
+        "SSH_AUTH_SOCK=$HOME/.ssh/jarvis-agent.sock uv run uvicorn jarvis.main:app --host 127.0.0.1 --port $port" ||
         { echo "✗ Lancement impossible (tmux)"; exit 1; }
     output() { tmux capture-pane -p -J -t jarvis -S -200 2>/dev/null; }
 fi
@@ -55,20 +59,23 @@ start_jarvis "$jarvis_port"
 
 free() { ! lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }  # sans s'y connecter
 
+# Lancé sur la VM par la connexion du tunnel, à la place de « ssh -N » (sans commande, ssh n'ouvre pas de session, donc
+# pas d'agent) : pointe le lien vers l'agent de cette connexion, puis attend sans rien faire. La connexion coupée, son
+# sshd disparaît et la boucle finit d'elle-même ; la connexion suivante repointe le lien.
+keep_agent='[ -S "$SSH_AUTH_SOCK" ] && mkdir -p "$HOME/.ssh" && ln -sfn "$SSH_AUTH_SOCK" "$HOME/.ssh/jarvis-agent.sock"
+while kill -0 $PPID 2>/dev/null; do sleep 5; done'
+
 while :; do
     forwards= taken=
     for port in "$@"; do
         if free "$port"; then forwards="$forwards -L 127.0.0.1:$port:localhost:$port"; else taken="$taken $port"; fi
     done
-    if [ -z "$forwards" ]; then  # tout est déjà servi : on revérifie plus tard
-        sleep 10
-        continue
-    fi
-    echo "$(date '+%F %T') connexion à $host :$forwards${taken:+ (déjà servis :$taken)}"
+    # Tous les ports déjà servis : la connexion reste utile, elle porte l'agent SSH.
+    echo "$(date '+%F %T') connexion à $host :${forwards:- aucun port à transférer}${taken:+ (déjà servis :$taken)}"
     echo "» … Ouverture du tunnel"
     # shellcheck disable=SC2086  # $forwards : une option -L par port, à découper
-    ssh -N -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
-        -o ExitOnForwardFailure=yes $forwards "$host" &
+    ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+        -o ExitOnForwardFailure=yes -o ForwardAgent=yes $forwards "$host" "$keep_agent" </dev/null &
     child=$!
     silent=0
     while kill -0 "$child" 2>/dev/null; do  # un port laissé à un autre se libère : on reconnecte pour le prendre
