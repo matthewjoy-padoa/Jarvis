@@ -7,6 +7,9 @@ After=network-online.target
 
 [Service]
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# Agent SSH du poste, tenu à jour par Jarvis.app (deploy/mac/jarvis-tunnel.sh). Sans l'app, le lien n'existe pas : ssh
+# s'en passe et prend les clés de la machine.
+Environment=SSH_AUTH_SOCK=%h/.ssh/jarvis-agent.sock
 ExecStart=%h/.local/bin/uv run --frozen uvicorn jarvis.main:app --host 127.0.0.1 --port 8765
 Restart=on-failure
 # Arrêt du service : les agents en cours reçoivent SIGTERM avec lui (ils seront marqués « interrompu »).
