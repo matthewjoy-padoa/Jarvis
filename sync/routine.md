@@ -19,7 +19,7 @@ RÈGLES
 3. uv run python -m jarvis.sync_notion suite
    → soit de nouvelles "requetes" : retourne à l'étape 2 ;
    → soit {"termine": true, "compte_rendu": [...], "utilisateurs": [...]} : va à l'étape 4.
-4. Seulement si "utilisateurs" n'est pas vide : pour chaque identifiant, outil Notion `notion-get-users` avec `user_id` ; garde seulement son nom. Puis une seule fois : uv run python -m jarvis.sync_notion utilisateurs '{"<identifiant>": "<nom>", ...}'. Ni e-mail ni autre information.
+4. Seulement si "utilisateurs" n'est pas vide : pour chaque identifiant, outil Notion `notion-get-users` avec `user_id` ; garde seulement son nom. Un identifiant pour lequel l'outil ne renvoie personne (compte supprimé, intégration) n'est PAS un échec : donne-lui le nom vide "". Puis une seule fois, avec tous les identifiants, même si aucun nom n'a été trouvé : uv run python -m jarvis.sync_notion utilisateurs '{"<identifiant>": "<nom, ou vide>", ...}'. Ni e-mail ni autre information.
 
 SECOURS (rare) : SEULEMENT SI UNE REQUÊTE DONNÉE PAR « suite » PORTE UNE CLÉ "sortie"
 Python n'a pas retrouvé sa réponse : pour ces requêtes-là seulement, exécute-les une à la fois et dépose chaque réponse. Si l'outil a rangé la réponse dans un fichier, lance `uv run python -m jarvis.sync_notion deposer "<valeur de sortie>"` (le chemin donné dans "sortie", jamais celui du fichier rangé ; ne lis ni ne copie ce fichier). Sinon, écris dans "sortie" l'objet JSON renvoyé (celui qui contient "results"), tel quel. Sans clé "sortie", cette section ne s'applique pas : `deposer` ne se lance jamais.
