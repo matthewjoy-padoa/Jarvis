@@ -18,7 +18,9 @@ INTECG_URL=aucun (Réglages) : ni lien ni booster.
 import hashlib
 import json
 import os
+import re
 import secrets
+import shutil
 import socket
 import subprocess
 import threading
@@ -41,6 +43,9 @@ CHANCE = 0.05
 DAILY_MAX = 2
 KEPT_DAYS = 7  # une clé gagnante est renvoyée au jeu pendant une semaine (maximum du jour dépassé, jeu fermé…)
 _starting = threading.Lock()  # deux clics rapprochés : le second attend le premier au lieu de lancer un second serveur
+# Où chercher npm quand le PATH de Jarvis ne l'a pas : Jarvis démarré par son service ou par Jarvis.app (ssh sans
+# terminal) n'a pas le PATH d'un terminal, où nvm (~/.bashrc) et Homebrew (~/.zprofile) ajoutent leur dossier.
+NODE_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")
 
 
 def folder() -> Path | None:
@@ -78,6 +83,17 @@ def _stale_packages(repo: Path) -> bool:
     return not installed.is_file() or (lock.is_file() and lock.stat().st_mtime > installed.stat().st_mtime)
 
 
+def npm_dir(env: dict[str, str]) -> Path | None:
+    """Dossier de npm, à mettre en tête du PATH du jeu (npm y trouve aussi node) : celui du PATH de Jarvis, sinon la
+    version de Node la plus récente installée par nvm (NVM_DIR, ~/.nvm par défaut), sinon NODE_DIRS."""
+    found = shutil.which("npm", path=env.get("PATH"))
+    if found:
+        return Path(found).parent
+    nvm = Path(env.get("NVM_DIR") or Path(env.get("HOME") or Path.home()) / ".nvm") / "versions" / "node"
+    by_version = sorted(nvm.glob("v*/bin"), key=lambda d: [int(n) for n in re.findall(r"\d+", d.parent.name)], reverse=True)
+    return next((d for d in (*by_version, *map(Path, NODE_DIRS)) if os.access(d / "npm", os.X_OK)), None)
+
+
 def start(wait: float = 40, force: bool = False) -> Launch:
     """Démarre le jeu s'il ne répond pas et attend qu'il écoute ; ne lance jamais un second serveur. Avant de le
     démarrer, met son dépôt à jour (avance rapide seulement) ; si la mise à jour échoue, ne lance rien sauf avec
@@ -101,6 +117,11 @@ def _start(wait: float, force: bool) -> Launch:
         if not ok:
             return Launch(error=f"Mise à jour d'InteCG impossible, il n'a pas été lancé. {updated}", can_force=True)
     env, journal = child_environment(), data_dir() / "intecg.log"
+    npm = npm_dir(env)
+    if not npm:
+        return Launch(error="npm introuvable sur la machine de Jarvis : ni dans son PATH, ni dans nvm (~/.nvm), ni dans "
+                            f"{' ou '.join(NODE_DIRS)}. Installe Node, ou démarre le jeu à la main (« npm run dev » dans {repo}).")
+    env["PATH"] = os.pathsep.join(p for p in (str(npm), env.get("PATH")) if p)
     journal.parent.mkdir(parents=True, exist_ok=True)
     try:
         with journal.open("ab") as out:  # détaché : survit à un redémarrage de Jarvis
@@ -117,7 +138,7 @@ def _start(wait: float, force: bool) -> Launch:
     except subprocess.TimeoutExpired:
         return Launch(error=f"« npm install » n'a pas fini en {INSTALL_TIMEOUT} s : son journal est dans {journal}.")
     except OSError as e:
-        return Launch(error=f"Impossible de lancer InteCG ({e.strerror or e}) : Node et npm sont-ils installés sur la machine de Jarvis ?")
+        return Launch(error=f"Impossible de lancer InteCG avec {npm / 'npm'} ({e.strerror or e}).")
     end = time.monotonic() + wait
     while time.monotonic() < end:
         if running():
