@@ -7,6 +7,7 @@ import re
 import socket
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -17,6 +18,7 @@ from jarvis.sources import intecg
 from jarvis.sources.notifications import NotificationStore
 
 GAME = "http://localhost:5173"
+NPM = Path("/dossier/de/npm")  # ce que npm_dir trouve dans les tests du bouton
 WHEN = datetime(2026, 11, 27, 10, 30)
 KEY = r"[A-Za-z0-9][A-Za-z0-9:._-]{0,59}"  # forme acceptée par InteCG (server/dbPlugin.ts, JARVIS_KEY_RE)
 
@@ -137,9 +139,15 @@ def repo(tmp_path, monkeypatch):
     monkeypatch.setenv("INTECG_URL", f"http://127.0.0.1:{port}")
     monkeypatch.setattr(intecg, "data_dir", lambda: tmp_path / "data")
     monkeypatch.setattr(intecg.flow_digger, "update", lambda repo: (True, ""))
-    game = SimpleNamespace(path=folder, port=port, ran=[])
-    monkeypatch.setattr(intecg.subprocess, "run", lambda cmd, **k: game.ran.append(cmd) or SimpleNamespace(returncode=0))
-    monkeypatch.setattr(intecg.subprocess, "Popen", lambda cmd, **k: game.ran.append(cmd))
+    monkeypatch.setattr(intecg, "npm_dir", lambda env: NPM)  # la machine des tests n'a pas forcément npm
+    game = SimpleNamespace(path=folder, port=port, ran=[], paths=[])
+
+    def record(cmd, env, **k):
+        game.ran.append(cmd)
+        game.paths.append(env["PATH"])
+
+    monkeypatch.setattr(intecg.subprocess, "run", lambda cmd, **k: record(cmd, **k) or SimpleNamespace(returncode=0))
+    monkeypatch.setattr(intecg.subprocess, "Popen", lambda cmd, **k: record(cmd, **k))
     return game
 
 
@@ -186,6 +194,41 @@ def test_installation_en_echec_ou_depot_absent_dit_quoi_faire(repo, monkeypatch)
     assert "npm install" in intecg.start(wait=0).error and repo.ran == []
     (repo.path / "package.json").unlink()
     assert "INTECG_DIR" in intecg.start(wait=0).error
+
+
+def fake_npm(folder: Path) -> Path:
+    folder.mkdir(parents=True)
+    (folder / "npm").write_text("#!/bin/sh\n")
+    (folder / "npm").chmod(0o755)
+    return folder
+
+
+def test_npm_cherche_dans_le_path_puis_nvm_puis_les_dossiers_habituels(tmp_path, monkeypatch):
+    """Jarvis démarré par son service ou par Jarvis.app n'a pas le PATH d'un terminal : npm installé par nvm n'y est pas."""
+    monkeypatch.setattr(intecg, "NODE_DIRS", (str(tmp_path / "brew"),))
+    env = {"PATH": str(tmp_path / "bin"), "HOME": str(tmp_path / "home")}
+    assert intecg.npm_dir(env) is None  # nulle part
+    usual = fake_npm(tmp_path / "brew")
+    assert intecg.npm_dir(env) == usual
+    nvm = tmp_path / "home" / ".nvm" / "versions" / "node"
+    fake_npm(nvm / "v24.9.0" / "bin")
+    newest = fake_npm(nvm / "v24.13.1" / "bin")  # la plus récente : 13 après 9, pas l'ordre des lettres
+    (nvm / "v25.0.0" / "bin").mkdir(parents=True)  # dossier sans npm : écarté
+    assert intecg.npm_dir(env) == newest
+    elsewhere = fake_npm(tmp_path / "ailleurs" / "versions" / "node" / "v20.1.0" / "bin")
+    assert intecg.npm_dir(env | {"NVM_DIR": str(tmp_path / "ailleurs")}) == elsewhere
+    in_path = fake_npm(tmp_path / "bin")
+    assert intecg.npm_dir(env) == in_path  # le PATH de Jarvis d'abord
+
+
+def test_le_jeu_recoit_le_dossier_de_npm_en_tete_de_son_path_ou_un_message_clair(repo, monkeypatch):
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    intecg.start(wait=0)
+    assert repo.paths == [f"{NPM}{os.pathsep}/usr/bin:/bin"]  # node, voisin de npm, est trouvé par « env node »
+    repo.ran.clear()
+    monkeypatch.setattr(intecg, "npm_dir", lambda env: None)
+    error = intecg.start(wait=0).error
+    assert "npm introuvable" in error and "~/.nvm" in error and str(repo.path) in error and repo.ran == []
 
 
 def test_lien_du_pied_de_page_et_route(repo, sure, monkeypatch):
