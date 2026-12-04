@@ -81,15 +81,28 @@
   {% elif run.summary %}<section class="panel"><h2>Compte rendu</h2><div class="md">{{ run.report | md }}</div>
     {% if follow_up %}<p class="muted">Réponse envoyée : suite dans <a href="/agents/{{ follow_up.id }}">l'agent #{{ follow_up.id }}</a>.</p>{% endif %}
   </section>{% endif %}
+  {% if sayable %}
+  {# Agent fini : un message de plus, comme dans une conversation. Il repart sur cette fiche (claude_runner.say). #}
+  <section class="panel" id="continuer">
+    <h2>Continuer</h2>
+    <form class="agent-say" hx-post="/agents/{{ run.id }}/continuer" hx-target="#say-out-{{ run.id }}" hx-disabled-elt="find button" data-send-on-enter>
+      <label class="sr-only" for="message-{{ run.id }}">Ton message à l'agent</label>
+      <div class="field"><textarea id="message-{{ run.id }}" name="message" rows="3" required placeholder="Écris la suite : une précision, une correction, une autre question… (⌘ Entrée pour envoyer)"></textarea></div>
+      <div class="agent-actions"><button type="submit">Envoyer</button>
+        <span class="muted">L'agent repart sur cette fiche et la branche <code>{{ run.branch }}</code> ; il garde ce qu'il a déjà lu s'il retrouve son worktree.</span></div>
+      <div id="say-out-{{ run.id }}"></div>
+    </form>
+  </section>
+  {% endif %}
   {% if run.passages %}
   <details class="panel agent-passages"><summary>{{ run.passages | length + 1 }} passages sur cette fiche</summary>
     <ol>
       {% for p in run.passages %}
       <li><span class="badge g-{{ p.status | agent_group }}">{{ p.status }}</span>
         <span class="muted">{{ p.started_at.strftime("%d/%m %H:%M") }}{% if p.ended_at %} · {{ (p.ended_at - p.started_at) | duree }}{% endif %}</span>
-        · puis {{ "ta réponse" if p.next == "réponse" else "relancé" }}
+        · puis {{ passage_label(p.next) or "relancé" }}
         {% if p.summary %}<details><summary>Compte rendu de ce passage</summary><div class="md">{{ p.summary | agent_report | md }}</div></details>{% endif %}
-        {% if p.answer %}<details><summary>Ta réponse</summary><div class="md">{{ p.answer | md }}</div></details>{% endif %}</li>
+        {% if p.answer %}<details><summary>{{ (passage_label(p.next) or "ta réponse") | capitalize }}</summary><div class="md">{{ p.answer | md }}</div></details>{% endif %}</li>
       {% endfor %}
       <li><span class="badge g-{{ run.group }}">{{ run.status }}</span> <span class="muted">passage en cours ou dernier</span></li>
     </ol>

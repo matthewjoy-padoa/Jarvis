@@ -53,8 +53,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="/static/style.css?v=198">
-  {% if plain %}<link rel="stylesheet" href="/static/sobre.css?v=9">{% endif %}
+  <link rel="stylesheet" href="/static/style.css?v=203">
+  {% if plain %}<link rel="stylesheet" href="/static/sobre.css?v=12">{% endif %}
   <script src="https://unpkg.com/htmx.org@1.9.12" defer></script>
   <script src="/static/filters.js?v=12" defer></script>
   <script src="/static/dag.js?v=3" defer></script>
@@ -65,8 +65,9 @@
   <script src="/static/drawer.js?v=7" defer></script>
   <script src="/static/palette.js?v=7" defer></script>
   <script src="/static/console.js?v=4" defer></script>
-  <script src="/static/notes.js?v=6" defer></script>
-  <script src="/static/errors.js?v=3" defer></script>
+  <script src="/static/notes.js?v=8" defer></script>
+  <script src="/static/claude.js?v=3" defer></script>
+  <script src="/static/errors.js?v=4" defer></script>
   <script src="/static/shell.js?v=2" defer></script>
   <script src="/static/plaquettes.js?v=1" defer></script>
 </head>
@@ -297,6 +298,27 @@
   <button type="button" class="console-fab notes-fab" data-notes-open aria-label="Mes notes" aria-expanded="false" aria-controls="notes"
           title="Mes notes : bloc-notes perso, jamais envoyé dans Notion (touche n)">
     {{ ic.icon("note") }}<span class="console-fab-label">Notes</span><kbd>n</kbd></button>
+  {# Claude : pas un bouton de plus, un champ posé en bas au centre de chaque page. Un clic (ou la touche « c » hors d'un champ)
+     ouvre à sa place une conversation avec un agent, dans un panneau par-dessus la page (contenu : /claude/panneau,
+     _claude_panel.html). Quand une session travaille ou attend une réponse, le champ le dit et le clic l'ouvre (data-claude-url).
+     Absent de /claude, qui est la même chose en grand. Logique : claude.js. #}
+  {% if active != "/claude" %}
+  {% set busy = claude_status() %}
+  <button type="button" class="claude-ask{{ (' is-' ~ busy.kind) if busy }}" data-claude-open aria-expanded="false" aria-controls="claude-panel"
+          {%- if busy %} data-claude-url="/claude/panneau/{{ busy.run.id }}"{% endif %}
+          title="Claude : écris ce que tu veux à un agent, comme dans une messagerie (touche c)">
+    {{ ic.claude_mark() }}
+    {% if busy %}<span class="claude-ask-text"><span class="cl-dot g-{{ busy.run.group }}{{ ' is-running' if busy.run.running }}" aria-hidden="true"></span><strong>{{ "Claude attend ta réponse" if busy.kind == "waiting" else "Claude travaille" }}</strong> · {{ busy.run.name }}</span>
+    {% else %}<span class="claude-ask-text">Demande à Claude…</span>{% endif %}
+    <kbd>c</kbd></button>
+  <section class="claude-panel" id="claude-panel" hidden aria-label="Claude">
+    <div class="claude-bar">{{ ic.claude_mark() }}<strong>Claude</strong>
+      <button type="button" class="claude-bar-btn" hx-get="/claude/panneau" hx-target="#claude-body" aria-label="Nouvelle session" title="Nouvelle session">+</button>
+      <a class="claude-bar-btn" data-claude-expand href="/claude" aria-label="Ouvrir en grand" title="Ouvrir en grand">{{ ic.icon("expand") }}</a>
+      <button type="button" class="claude-bar-btn" data-claude-close aria-label="Fermer Claude" title="Fermer (Échap)">×</button></div>
+    <div class="claude-body" id="claude-body"></div>
+  </section>
+  {% endif %}
   {# data-save-scope : un seul état d'enregistrement (data-save-status) pour toutes les notes et to-do lists du panneau (notes.js). #}
   <section class="notes" id="notes" hidden aria-label="Mes notes" data-save-scope>
     <div class="notes-bar">{{ ic.icon("note") }}<strong>Mes notes</strong><span class="muted">pour moi seulement</span>

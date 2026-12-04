@@ -41,7 +41,7 @@
 {# Compteurs et tableau, sans armures : dans la vue classique (`plain`), et dans toute vue dès que les animations sont coupées (`still`). #}
 {% set counters = plain or still %}
 <p class="muted">Chaque agent travaille dans son propre worktree de l'orchestrator, créé depuis origin/main.
-  {% if not counters %}Attrape un agent : il s'envole. Pose-le ailleurs dans sa colonne pour changer sa place, ou sur « Archiver » pour le ranger. {% endif %}<a href="/agents/archives">Archivés ({{ archived_count }})</a></p>
+  {% if not counters %}Attrape un agent : il s'envole. Pose-le ailleurs dans sa colonne pour changer sa place, ou sur « Archiver » pour le ranger. {% endif %}<a href="/agents/archives">Archivés ({{ archived_count }})</a> · <a href="/claude">Écrire à Claude sans retour ni demande →</a></p>
 {% if runs %}
 {% set lanes = [
   ("in_progress", "En cours", "L'agent travaille dans son worktree · ? : attend ta réponse", runs | selectattr("group", "in", ["in_progress", "todo"]) | list),
@@ -273,7 +273,7 @@
   {% for r in runs %}
     <tr data-agent="{{ r.id }}" data-ticket-card title="Ouvrir l'agent #{{ r.id }}">
       <td><a href="/agents/{{ r.id }}" data-row-link>#{{ r.id }}</a></td><td class="muted">{{ r.started_at.strftime("%d/%m %H:%M") }}</td>
-      <td><a href="{{ '/bau' if r.slug == '_bau' else '/deploiements/' ~ r.slug ~ '/recette' }}">{{ r.client }}</a></td>
+      <td><a href="{{ '/bau' if r.slug == '_bau' else run_origin(r) }}">{{ r.client }}</a></td>
       <td>{% if r.pinned %}{{ ic.icon("pin", "Épinglé", "ic-pin") }} {% endif %}<a href="/agents/{{ r.id }}">{{ r.name }}</a>{% if r.title %} <span class="muted">· {{ r.subject }}</span>{% endif %}</td>
       <td><code>{{ r.branch }}</code></td>
       <td><span class="badge g-{{ r.group }}">{{ r.status }}</span>{% if r.simulated %} {{ ic.icon("flask", "Simulation", "ic-muted") }}{% endif %}</td>

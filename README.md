@@ -40,7 +40,7 @@ Tu n'as plus de transfert de port à faire dans VS Code.
 | **Fiche client** | Synthèse, jalons, injections par ressource, actions par équipe, retours de recette, règles de reprise, CED, PR. |
 | **BAU** | Les demandes de l'équipe, en liste ou en kanban, par squad. |
 | **DAGs** | Lancer un DAG depuis la fiche, puis le suivre : relances automatiques et rapport. |
-| **Agents Claude** | Sur un retour de recette ou une demande BAU, un agent prépare le correctif et ouvre la PR. |
+| **Agents Claude** | Sur un retour de recette ou une demande BAU, un agent prépare le correctif et ouvre la PR. Le champ « Demande à Claude… », en bas de chaque page, lui parle librement, comme dans une messagerie. |
 | **Pour toi** | Brief du matin, épingles, notes, rappels, notifications sur le Mac. |
 
 ## Premiers pas
