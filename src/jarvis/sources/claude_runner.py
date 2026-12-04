@@ -33,7 +33,7 @@ from pathlib import Path
 
 from jarvis.bau import KEY as BAU_KEY, LABEL as BAU_LABEL, Demande
 from jarvis.safe_write import write_json
-from jarvis.config import ORCHESTRATOR_REPO, child_environment, git_origin
+from jarvis.config import ORCHESTRATOR_REPO, child_environment, git_origin, git_repos
 from jarvis.models import DONE, IN_PROGRESS, KO, TODO, Deployment, RetourRecette, status_group
 from jarvis import permission_hook
 from jarvis.sources import ActionResult
@@ -83,6 +83,8 @@ class AgentRun:
     pinned: bool = False  # épinglé : en tête de sa colonne, jamais archivé par le rangement automatique
     request: str = ""  # ancienne session libre lancée sur une branche : ce que tu as écrit, tel quel (son brief, prompt, l'encadre)
     # Discussion : ce que tu as accordé « pour la suite » en répondant à une demande d'autorisation, repris à chaque tour.
+    workdir: str = ""  # discussion : dossier de travail choisi (un clone git de la machine) ; vide : le clone de l'orchestrator
+    unread: bool = False  # discussion : sa dernière réponse n'a pas encore été ouverte (pastille du bouton Claude, à la place d'une notification)
     folder: str = ""  # dossier où tu as rangé la session dans le volet de la page Claude ; vide : rangée par date
     permission_mode: str = ""  # mode de Claude Code (« acceptEdits » : il modifie les fichiers sans redemander) ; vide : il demande
     grants: list[str] = field(default_factory=list)  # règles autorisées en plus, ex. « Bash(git commit *) »
@@ -352,9 +354,17 @@ DEFAULT_TOOLS = ("Bash(uv run *)", "Bash(uv sync *)", "Bash(ls *)", "Bash(cat *)
 # que tu as accordé pour la suite (AgentRun.permission_mode, AgentRun.grants). Pas de règle comme « Bash(find *) » ici : elle laisserait
 # passer « find -delete » dans le clone de travail.
 CHAT_MODE = "default"  # mode de permission de Claude Code où ce qui n'est pas permis d'avance se demande
+FOLDERS_TTL = 600  # secondes : la liste des dossiers de travail (clones git de la machine) est recherchée au plus toutes les 10 minutes
+
+
+def chat_frame(place: Path) -> str:
+    """Cadre d'une discussion, passé en consigne système : où elle tourne, ce qu'elle ne fait pas sans qu'on le demande."""
+    return CHAT_FRAME.format(name=place.name, path=place)
+
+
 CHAT_FRAME = (
     "Tu es ouvert depuis Jarvis, l'outil de l'équipe intégration de Padoa, pour une discussion : la personne t'écrit, tu réponds, "
-    "elle peut te réécrire ensuite. Tu es dans son clone de travail de integration-orchestrator, sur la branche qui s'y trouve, "
+    "elle peut te réécrire ensuite. Tu es dans son dossier de travail {name} ({path}), sur la branche qui s'y trouve, "
     "avec son travail en cours. Ne crée ni branche, ni worktree, ni commit, ni PR, et ne modifie un fichier que si elle le "
     "demande. Ce que tu veux modifier ou lancer et qui n'est pas déjà permis lui est proposé dans la discussion : elle "
     "l'accepte ou le refuse ; après un refus, ne retente pas l'action, dis ce que tu voulais faire. Une question se pose en "
@@ -712,6 +722,8 @@ class ClaudeRunner:
         self.max_turns = max_turns
         self.max_budget_usd = max_budget_usd
         self._lock = threading.RLock()  # runs et agents.json : threads des agents et requêtes
+        self.search_home: Path | None = None  # où chercher les dossiers de travail des discussions ; None : le dossier personnel
+        self._folders: tuple[float, list[Path]] | None = None
         self._procs: dict[int, subprocess.Popen] = {}
         self._stopped: set[int] = set()
         self.runs: list[AgentRun] = self._load()
@@ -926,7 +938,7 @@ class ClaudeRunner:
         cmd = [self.claude_bin, "-p", *instruction, "--output-format", "stream-json", "--verbose", "--permission-mode", mode]
         if chat:
             hook = {"type": "command", "command": f"{shlex.quote(sys.executable)} {shlex.quote(str(PERMISSION_HOOK))}", "timeout": ASK_TIMEOUT}
-            cmd += ["--append-system-prompt", CHAT_FRAME, "--settings", json.dumps({"hooks": {"PermissionRequest": [{"matcher": "", "hooks": [hook]}]}})]
+            cmd += ["--append-system-prompt", chat_frame(self.workplace(chat)), "--settings", json.dumps({"hooks": {"PermissionRequest": [{"matcher": "", "hooks": [hook]}]}})]
         if resume:
             cmd += ["--resume", resume]
         if self.model:
@@ -991,8 +1003,21 @@ class ClaudeRunner:
         return f"Déjà {self.max_running} agent(s) en cours : attends qu'un se termine." if self._full() else ""
 
     def workplace(self, run: AgentRun) -> Path:
-        """Dossier où tourne le process : le clone de travail pour une discussion, sinon le worktree de la branche."""
-        return self.orchestrator_dir if run.chat else self.worktree_of(run.branch)
+        """Dossier où tourne le process : pour une discussion, le dossier choisi (le clone de l'orchestrator par défaut),
+        sinon le worktree de la branche."""
+        if run.chat:
+            return Path(run.workdir) if run.workdir else self.orchestrator_dir
+        return self.worktree_of(run.branch)
+
+    def folders(self) -> list[Path]:
+        """Dossiers où une discussion peut tourner : le clone de l'orchestrator d'abord, puis les autres clones git trouvés
+        sous le dossier personnel (git_repos), par nom. Recherchés au plus toutes les FOLDERS_TTL secondes."""
+        now = time.monotonic()
+        if not self._folders or now - self._folders[0] > FOLDERS_TTL:
+            home = self.orchestrator_dir.resolve()
+            others = sorted((f for f in git_repos(self.search_home) if f.resolve() != home), key=lambda f: (f.name.casefold(), str(f)))
+            self._folders = (now, [self.orchestrator_dir, *others])
+        return self._folders[1]
 
     def _git(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
         return subprocess.run(["git", "-C", str(self.orchestrator_dir), *args], capture_output=True, text=True, timeout=300, check=check)
@@ -1170,20 +1195,27 @@ class ClaudeRunner:
         return True
 
     def finished(self, run: AgentRun, status: str) -> None:
-        """Fin d'un agent (summary et pr_url déjà remplis) : met à jour son état, l'enregistre et notifie."""
+        """Fin d'un agent (summary et pr_url déjà remplis) : met à jour son état, l'enregistre et notifie. Une discussion ne
+        notifie pas : sa réponse est marquée non lue (pastille du bouton Claude) ; seule une autorisation demandée notifie (_wait)."""
         run.status = status
         run.ended_at = datetime.now()
+        run.unread = run.chat or run.unread
         parent = self.get(run.reply_to) if run.reply_to else None
         if parent and parent.status == WAITING and run.group != KO:  # la réponse a servi : l'agent d'origine n'attend plus
             parent.status = ANSWERED
         self._save()
-        if self.notifications:
+        if self.notifications and not run.chat:
             ok = run.group == DONE
             report = "" if ok else run.report
             body = run.pr_url or run.subject + (f" · branche {run.branch}" if run.branch else "") + (f" · {report[:200]}" if report else "")
-            title = f"Claude a répondu · {run.name}" if run.chat and ok else f"Agent #{run.id} {status}{' (simulé)' if run.simulated else ''} · {run.client}"
+            title = f"Agent #{run.id} {status}{' (simulé)' if run.simulated else ''} · {run.client}"
             self.notifications.add(f"agent:{run.id}:{(run.passage_started_at or run.started_at).isoformat()}", "agent", "info" if ok else "warning",
-                                   title, body, f"/claude/{run.id}" if run.chat else f"/agents/{run.id}", run.client)
+                                   title, body, f"/agents/{run.id}", run.client)
+
+    def mark_read(self, run: AgentRun) -> None:
+        """Réponse d'une discussion ouverte : la pastille s'en va."""
+        if run.unread and not run.running:
+            self._edit(run.id, lambda r: setattr(r, "unread", False))
 
     def launch(self, d: Deployment, resource: str) -> ActionResult:
         prompt = f"Ressource {resource} du client {d.client} (logiciel {d.software}) : lis la fiche de déploiement, code, teste, ouvre la PR."
@@ -1201,14 +1233,19 @@ class ClaudeRunner:
         return self._launch(BAU_KEY, BAU_LABEL, f"demande {x.ref}", branch,
                             prompt.strip() or demande_prompt(x, description, branch), x.resources[0] if x.resources else BAU_LABEL)
 
-    def launch_free(self, text: str, title: str = "") -> ActionResult:
-        """Discussion ouverte depuis Claude : ce que tu écris part tel quel à Claude Code, lancé dans le clone de travail de
-        l'orchestrator comme dans un terminal ou un éditeur. Ni worktree, ni branche (branch vide), ni PR d'office.
-        title : nom donné à la discussion ; vide : les premiers mots du texte."""
+    def launch_free(self, text: str, title: str = "", folder: str = "") -> ActionResult:
+        """Discussion ouverte depuis Claude : ce que tu écris part tel quel à Claude Code, lancé dans le dossier choisi tel
+        qu'il est, comme dans un terminal ou un éditeur. Ni worktree, ni branche (branch vide), ni PR d'office.
+        title : nom donné à la discussion ; vide : les premiers mots du texte. folder : un des dossiers de folders() ;
+        vide : le clone de l'orchestrator."""
         text, title = (text or "").strip(), _clean_title(title)
         if not text:
             return ActionResult(False, "Écris ton message.", False)
-        return self._launch(FREE_KEY, FREE_LABEL, free_subject(text), "", text, "discussion", title=title)
+        place = next((f for f in self.folders() if str(f) == folder), None) if folder else self.orchestrator_dir
+        if place is None:  # seul un dossier de la liste : jamais un chemin quelconque reçu du formulaire
+            return ActionResult(False, f"Dossier inconnu : {folder}. Choisis-en un dans la liste.", False)
+        return self._launch(FREE_KEY, FREE_LABEL, free_subject(text), "", text, "discussion", title=title,
+                            workdir="" if place == self.orchestrator_dir else str(place))
 
     def demande_branch(self, x: Demande) -> str:
         with self._lock:

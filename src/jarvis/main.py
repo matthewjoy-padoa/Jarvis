@@ -1178,7 +1178,8 @@ def _sessions() -> list:
 def _side(opened: int = 0, error: str = "") -> dict:
     """Volet des sessions (_claude_sessions.html) : groupes, dossiers proposés au classement, session ouverte, refus à dire."""
     sessions = _sessions()
-    return {"groups": session_groups(sessions), "folders": session_folders(sessions), "opened": opened, "side_error": error}
+    return {"groups": session_groups(sessions), "folders": session_folders(sessions), "opened": opened, "side_error": error,
+            "work_folders": claude.folders(), "orchestrator_name": claude.orchestrator_dir.name}  # dossiers où une discussion peut tourner
 
 
 def claude_status() -> SimpleNamespace | None:
@@ -1187,16 +1188,19 @@ def claude_status() -> SimpleNamespace | None:
     sessions = _sessions()
     for kind, text, wanted in (("waiting", "Claude demande une autorisation", lambda r: bool(claude.pending(r))),
                                ("waiting", "Claude attend ta réponse", lambda r: r.status == WAITING),
-                               ("running", "Claude travaille", lambda r: r.running)):
+                               ("running", "Claude travaille", lambda r: r.running),
+                               ("unread", "Claude a répondu", lambda r: r.unread)):
         if (run := next((r for r in sessions if wanted(r)), None)):
             return SimpleNamespace(kind=kind, text=text, run=run)
     return None
 
 
 templates.env.globals["claude_status"] = claude_status
+templates.env.globals["claude_unread"] = lambda: sum(r.unread for r in _sessions())  # pastille du bouton Claude
 
 
 def _session_context(run) -> dict:
+    claude.mark_read(run)  # ouverte (page, panneau, fil rechargé à la fin du tour) : sa réponse est lue
     waiting = claude.can_reply(run, claude.follow_up(run.id))
     return {"run": run, "turns": thread(run, read_log(claude.log_path(run))), "waiting": waiting, "sayable": claude.can_say(run),
             "asks": claude.pending(run),  # autorisations que Claude attend dans une discussion
@@ -1228,8 +1232,8 @@ def claude_home(request: Request):
 
 
 @app.post("/claude", response_class=HTMLResponse)
-def claude_new(request: Request, demande: str = Form(""), titre: str = Form(""), panneau: bool = False):
-    return _open_session(request, claude.launch_free(demande, titre), panneau)
+def claude_new(request: Request, demande: str = Form(""), titre: str = Form(""), dossier: str = Form(""), panneau: bool = False):
+    return _open_session(request, claude.launch_free(demande, titre, dossier), panneau)
 
 
 @app.get("/claude/panneau", response_class=HTMLResponse)

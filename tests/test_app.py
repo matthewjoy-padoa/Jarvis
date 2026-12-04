@@ -503,7 +503,9 @@ def test_the_claude_page_starts_a_session_and_the_talk_goes_on():
     assert 'href="/claude"' in client.get("/agents").text  # lien de la page Agents
     nothing = client.post("/claude", data={"demande": "  "})
     assert "Écris ton message" in unescape(nothing.text) and "HX-Redirect" not in nothing.headers and not claude.runs
-    sent = client.post("/claude", data={"demande": "Explique le transform des visites", "titre": "Transform visites"})
+    assert '<select name="dossier" data-cl-folder>' in home and f'<option value="{claude.orchestrator_dir}"' in home  # le dossier de travail se choisit
+    assert "Dossier inconnu" in unescape(client.post("/claude", data={"demande": "x", "dossier": "/etc"}).text) and not claude.runs
+    sent = client.post("/claude", data={"demande": "Explique le transform des visites", "titre": "Transform visites", "dossier": str(claude.orchestrator_dir)})
     run = claude.runs[0]
     assert sent.headers["HX-Redirect"] == f"/claude/{run.id}"
     assert (run.slug, run.branch, run.prompt) == ("_libre", "", "Explique le transform des visites") and run.chat
@@ -552,6 +554,13 @@ def test_the_claude_page_starts_a_session_and_the_talk_goes_on():
     run.status = "terminé"
     assert client.get(f"/claude/{run.id}/fil").headers["HX-Refresh"] == "true"  # fini : la page se recharge, le champ se rouvre
     assert client.post(f"/claude/9999/autorisation/abc123", data={"choix": "oui"}).status_code == 404
+    run.unread = True  # réponse pas encore ouverte : une pastille sur le bouton de chaque page, pas de notification
+    field = unescape(client.get("/agents").text)
+    assert '<span class="claude-badge">1<span class="sr-only"> réponse non lue</span></span>' in field and "Claude a répondu" in field
+    assert 'class="claude-ask is-unread"' in field and f'data-claude-url="/claude/panneau/{run.id}"' in field
+    assert 'class="cl-row is-unread"' in client.get("/claude").text
+    client.get(f"/claude/{run.id}")  # ouverte : lue
+    assert not run.unread and "claude-badge" not in client.get("/agents").text
     assert client.get("/claude/9999").status_code == 404 and client.post("/claude/9999/message", data={"message": "x"}).status_code == 404
 
 

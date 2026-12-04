@@ -104,6 +104,9 @@ def _wait(runner: ClaudeRunner, run_id: int, timeout: float = 20) -> None:
     def done() -> bool:
         run = runner.get(run_id)
         key = f"agent:{run_id}:{(run.passage_started_at or run.started_at).isoformat()}"
+        if run.chat:  # une discussion ne notifie pas : sa fin est enregistrée (non lue) dans le fichier des agents
+            saved = json.loads(runner.state_file.read_text()) if runner.state_file.is_file() else []
+            return not run.running and any(i["id"] == run_id and i["status"] == run.status and i["unread"] for i in saved)
         return not run.running and (not runner.notifications or any(n.key == key for n in runner.notifications.all()))
     while not done() and time.time() < end:
         time.sleep(0.05)
@@ -428,7 +431,9 @@ def test_a_discussion_runs_in_the_working_clone_without_worktree_or_branch(repo,
     hook = json.loads(argv[argv.index("--settings") + 1])["hooks"]["PermissionRequest"][0]["hooks"][0]
     assert "permission_hook.py" in hook["command"] and hook["timeout"] == 3600
     assert "--allowedTools" not in argv  # rien de permis d'avance par Jarvis : Claude Code ne laisse passer seul que la lecture
-    assert [n.title for n in runner.notifications.all()] == ["Claude a répondu · Mapping des visites"] and runner.notifications.all()[0].link == "/claude/1"
+    assert runner.notifications.all() == [] and run.unread  # pas de notification par réponse : la discussion est marquée non lue
+    runner.mark_read(run)
+    assert not run.unread and not ClaudeRunner(repo, tmp_path / "agents", claude_bin=str(fake_claude)).get(1).unread
     monkeypatch.setenv("FAKE_MODE", "question")  # Claude finit sur une question : c'est un message comme un autre, on lui répond en écrivant
     result = runner.say(1, "Et côté Kenora ?")
     assert result.ok and "branche" not in result.message
@@ -438,6 +443,32 @@ def test_a_discussion_runs_in_the_working_clone_without_worktree_or_branch(repo,
     assert seen["argv"][:2] == ["-p", "--output-format"] and run.status == "terminé" and runner.can_say(run) and len(runner.runs) == 1
     archived = runner.archive(1)
     assert archived.ok and "Worktree gardé" not in archived.message and (repo / ".git").is_dir()  # le clone n'est pas un worktree à retirer
+
+
+def test_a_discussion_runs_in_the_folder_you_choose(repo, fake_claude, tmp_path):
+    """Sous le champ d'écriture, le dossier de travail d'une nouvelle discussion : le clone de l'orchestrator d'abord, puis
+    les autres clones git de la machine. Seul un dossier de la liste est accepté."""
+    home = tmp_path / "maison"
+    for name in ("Dev/haw-backend-steroids", "Dev/Apps/Jarvis", "Dev/node_modules/paquet", ".cache/depot"):
+        (home / name / ".git").mkdir(parents=True)  # node_modules et les dossiers cachés ne sont pas parcourus
+    (home / "Dev" / "wt").mkdir()
+    (home / "Dev" / "wt" / ".git").write_text("gitdir: ailleurs")  # un worktree : pas un dossier de travail à part
+    runner = _runner(repo, fake_claude, tmp_path)
+    runner.search_home = home
+    assert runner.folders() == [repo, home / "Dev/haw-backend-steroids", home / "Dev/Apps/Jarvis"]
+    back = home / "Dev/haw-backend-steroids"
+    assert runner.launch_free("Où est le validator des visites ?", folder=str(back)).ok
+    _wait(runner, 1)
+    run = runner.get(1)
+    seen = json.loads((back / "argv.json").read_text())
+    assert run.workdir == str(back) and Path(run.worktree) == back and Path(seen["cwd"]).resolve() == back.resolve()
+    assert f"dossier de travail haw-backend-steroids ({back})" in seen["argv"][seen["argv"].index("--append-system-prompt") + 1]
+    assert runner.say(1, "Et le test ?").ok  # la suite reprend dans le même dossier
+    _wait(runner, 1)
+    assert json.loads((back / "argv.json").read_text())["brief"] == "Et le test ?" and "--resume" in json.loads((back / "argv.json").read_text())["argv"]
+    refused = runner.launch_free("x", folder=str(tmp_path))  # un chemin hors de la liste
+    assert not refused.ok and "Dossier inconnu" in refused.message and len(runner.runs) == 1
+    assert runner.launch_free("Et ici ?", folder=str(repo)).ok and runner.get(2).workdir == ""  # l'orchestrator : la valeur par défaut
 
 
 def test_a_discussion_asks_before_acting_and_the_answer_goes_back_to_claude(repo, fake_claude, tmp_path, monkeypatch):

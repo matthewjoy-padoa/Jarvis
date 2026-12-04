@@ -47,6 +47,7 @@ def _agents_finish_at_once(monkeypatch):
     from jarvis import main
     monkeypatch.setattr(main.claude, "problem", lambda: None)
     monkeypatch.setattr(main.claude, "_start", lambda run: main.claude.finished(run, "terminé"))
+    monkeypatch.setattr(main.claude, "folders", lambda: [main.claude.orchestrator_dir])  # pas de recherche dans le vrai dossier personnel
     # Jamais de « git fetch » du dossier de Jarvis quand un test fait tourner la boucle de fond : rien de publié.
     monkeypatch.setattr(main.running_code, "published", main.running_code.Published)
 

@@ -1745,6 +1745,13 @@ p.last-sync { margin: 4px 0 6px; }
 .cl-count { margin-left: auto; font-variant-numeric: tabular-nums; opacity: .7; }
 .cl-row { position: relative; display: flex; align-items: center; margin-top: 2px; border-radius: 8px; }
 .cl-row .cl-session { flex: 1; min-width: 0; }
+.cl-row.is-unread .cl-session-name { font-weight: 600; }
+/* choix du dossier de travail d'une nouvelle discussion : une pastille qui s'ouvre en liste */
+.cl-folder { position: relative; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.cl-folder select { appearance: none; -webkit-appearance: none; min-height: 0; max-width: 220px; margin: 0; padding: 0 14px 0 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-overflow: ellipsis; }
+.cl-folder::after { content: "▾"; position: absolute; right: 9px; pointer-events: none; font-size: 10px; }
+.cl-folder:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cl-unread { flex: none; width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: var(--claude); }
 .cl-group[hidden], .cl-row[hidden] { display: none; }
 .cl-menu { flex: none; }
 .cl-menu > summary { display: grid; place-items: center; width: 26px; height: 26px; margin-right: 3px; border-radius: 6px; list-style: none; cursor: pointer; color: var(--muted); font-size: 16px; line-height: 1; opacity: 0; }
@@ -1835,6 +1842,10 @@ button.claude-ask { --ask-h: 54px; --ask-w: min(480px, calc(100vw - 220px)); --a
   /* Il se replie : d'abord le texte s'efface, puis la largeur revient, après un court délai (une souris qui sort un instant ne le referme pas). */
   transition: width .45s var(--ask-ease) .12s, padding .45s var(--ask-ease) .12s, border-color .3s ease, box-shadow .4s ease, transform .4s var(--ask-ease); }
 button.claude-ask .claude-mark { width: var(--ask-mark); height: var(--ask-mark); }
+/* pastille : nombre de réponses de Claude pas encore ouvertes (à la place d'une notification par réponse) */
+.claude-ask-mark { position: relative; flex: none; display: grid; line-height: 0; }
+.claude-badge { position: absolute; top: -7px; right: -9px; min-width: 17px; height: 17px; box-sizing: border-box; padding: 0 4px; border: 2px solid var(--surface);
+  border-radius: 9px; background: var(--claude); color: #fff; font: 600 10px/13px system-ui, sans-serif; text-align: center; }
 /* Texte et touche toujours en place, sans saut de mise en page : la largeur du bouton les découvre, ils n'ont qu'à apparaître. */
 .claude-ask-text { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   opacity: 0; transform: translateX(-8px); transition: opacity .14s ease, transform .3s ease; }

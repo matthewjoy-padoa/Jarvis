@@ -25,6 +25,19 @@
   });
   document.addEventListener("htmx:afterSettle", (e) => { if (follow && e.target.closest && e.target.closest(".cl, .claude-panel")) end(); });
 
+  // Dossier de travail d'une nouvelle discussion : le dernier choisi est repris (par navigateur), s'il est encore proposé.
+  const FOLDER = "jarvis-claude-dossier";
+  const pick = () => document.querySelectorAll("[data-cl-folder]").forEach((s) => {
+    let last = null;
+    try { last = localStorage.getItem(FOLDER); } catch (e) { /* stockage refusé : le premier de la liste */ }
+    if (last && [...s.options].some((o) => o.value === last)) s.value = last;
+  });
+  document.addEventListener("change", (e) => {
+    if (e.target.matches && e.target.matches("[data-cl-folder]")) try { localStorage.setItem(FOLDER, e.target.value); } catch (err) { /* rien */ }
+  });
+  document.addEventListener("htmx:afterSettle", pick);
+  pick();
+
   // Volet des sessions de la page : recherche par nom, groupes repliés retenus par ce navigateur, un seul menu « ⋯ » ouvert
   // (fermé par un clic ailleurs ou Échap). Le volet est rendu à jour par le serveur après chaque action : on le range à nouveau.
   const FOLDED = "jarvis-claude-plie", search = document.querySelector("[data-cl-search]");
