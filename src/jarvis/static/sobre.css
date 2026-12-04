@@ -64,7 +64,7 @@ html:root[data-style="sobre"] {
   button.notes-fab { bottom: calc(var(--fab-bottom) + var(--fab-h) + var(--fab-gap)); background: var(--surface); color: var(--text); }
   button.notes-fab, button.notes-fab:hover:not(:disabled) { box-shadow: 0 0 0 1px var(--border), var(--shadow-lift); }
   button.notes-fab kbd { border-color: var(--border); background: var(--bg); color: var(--muted); }
-  button.claude-ask { height: 44px; border-width: 1px; border-radius: 8px; font-size: 14px; }
+  button.claude-ask { --ask-h: 44px; border-width: 1px; border-radius: 8px; font-size: 14px; }
   button.claude-ask, button.claude-ask:hover:not(:disabled) { box-shadow: var(--shadow-lift); transform: none; }
   button.claude-ask .claude-mark { width: 20px; height: 20px; }
   .claude-panel { border-width: 1px; border-radius: 10px; }

@@ -53,8 +53,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="/static/style.css?v=203">
-  {% if plain %}<link rel="stylesheet" href="/static/sobre.css?v=12">{% endif %}
+  <link rel="stylesheet" href="/static/style.css?v=204">
+  {% if plain %}<link rel="stylesheet" href="/static/sobre.css?v=13">{% endif %}
   <script src="https://unpkg.com/htmx.org@1.9.12" defer></script>
   <script src="/static/filters.js?v=12" defer></script>
   <script src="/static/dag.js?v=3" defer></script>
@@ -298,9 +298,10 @@
   <button type="button" class="console-fab notes-fab" data-notes-open aria-label="Mes notes" aria-expanded="false" aria-controls="notes"
           title="Mes notes : bloc-notes perso, jamais envoyé dans Notion (touche n)">
     {{ ic.icon("note") }}<span class="console-fab-label">Notes</span><kbd>n</kbd></button>
-  {# Claude : pas un bouton de plus, un champ posé en bas au centre de chaque page. Un clic (ou la touche « c » hors d'un champ)
-     ouvre à sa place une conversation avec un agent, dans un panneau par-dessus la page (contenu : /claude/panneau,
-     _claude_panel.html). Quand une session travaille ou attend une réponse, le champ le dit et le clic l'ouvre (data-claude-url).
+  {# Claude : à part des deux autres, un bouton rond en bas au centre de chaque page, qui se déplie au survol en champ « Demande à
+     Claude… » (style.css). Un clic (ou la touche « c » hors d'un champ) ouvre à sa place une conversation avec un agent, dans un
+     panneau par-dessus la page (contenu : /claude/panneau, _claude_panel.html). Quand une session travaille ou attend une réponse,
+     il reste déplié pour le dire et le clic l'ouvre (data-claude-url).
      Absent de /claude, qui est la même chose en grand. Logique : claude.js. #}
   {% if active != "/claude" %}
   {% set busy = claude_status() %}
