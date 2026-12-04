@@ -1896,7 +1896,7 @@ html.palette-open .claude-panel, html.drawer-open .claude-panel, html.term-open 
 :is(.cl, .claude-panel) {
   --c-bg: #faf9f5; --c-side: #f3f1e9; --c-surface: #ffffff; --c-text: #1f1e1d; --c-muted: #73726c; --c-border: #e3e1d7;
   --c-bubble: #f0eee6; --c-hover: #ebe9df; --c-send: #c96442; --c-send-hover: #b5573a; --c-shadow: 0 4px 20px rgba(31, 30, 29, .06);
-  --c-serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+  --c-font: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;  /* police d'interface du système */
   background: var(--c-bg); color: var(--c-text);
 
   .muted { color: var(--c-muted); }
@@ -1931,7 +1931,7 @@ html.palette-open .claude-panel, html.drawer-open .claude-panel, html.term-open 
   .cl-all:hover { color: var(--c-text); }
 
   /* accueil et en-tête */
-  .cl-hero :is(h1, h2) { font-family: var(--c-serif); font-weight: 400; font-size: 32px; letter-spacing: -.01em; color: var(--c-text); }
+  .cl-hero :is(h1, h2) { font-family: var(--c-font); font-weight: 500; font-size: 30px; letter-spacing: -.01em; color: var(--c-text); }
   .cl-hero .claude-mark { width: 40px; height: 40px; }
   .cl-head h1 { font-size: 16px; font-weight: 600; }
   .cl-meta { color: var(--c-muted); }
@@ -1942,7 +1942,8 @@ html.palette-open .claude-panel, html.drawer-open .claude-panel, html.term-open 
   .cl-user { max-width: 78%; }
   .cl-bubble { background: var(--c-bubble); color: var(--c-text); border-radius: 14px; padding: 10px 16px; font-size: 15px; line-height: 1.55; }
   details.cl-bubble summary { color: var(--c-text); }
-  .cl-claude .md { font-family: var(--c-serif); font-size: 16.5px; line-height: 1.65; }
+  .cl-claude .md { font-family: var(--c-font); font-size: 15.5px; line-height: 1.65; }
+  .cl-live + .cl-working { margin-top: 10px; }
   .cl-claude .md :is(code, pre) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
   pre { background: var(--c-surface); border-color: var(--c-border); color: var(--c-text); }
   .md code { background: var(--c-bubble); }  /* les couleurs de Jarvis (fond bleu nuit) n'ont pas leur place ici */
@@ -1958,7 +1959,7 @@ html.palette-open .claude-panel, html.drawer-open .claude-panel, html.term-open 
   .cl-steps summary:hover { background: var(--c-hover); color: var(--c-text); }
   .cl-steps ol { border-left-color: var(--c-border); margin-left: 12px; }
   .cl-steps li { color: var(--c-muted); }
-  .cl-steps .cl-step-texte { font-family: var(--c-serif); font-size: 14.5px; color: var(--c-text); }
+  .cl-steps .cl-step-texte { font-family: var(--c-font); font-size: 14px; color: var(--c-text); }
   .cl-sign { margin: 12px 0 0; line-height: 0; }
   /* autorisation que Claude demande dans une discussion : ce qu'il veut faire, puis Autoriser, Toujours, Refuser */
   .cl-ask { margin: 8px 0 4px; padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--c-send) 45%, var(--c-border)); border-radius: 14px; background: var(--c-surface); box-shadow: var(--c-shadow); font-family: inherit; }
