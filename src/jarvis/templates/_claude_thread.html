@@ -1,6 +1,7 @@
 {# Fil d'une session de Claude (claude_runner.thread), dans le panneau comme sur la page : rechargé toutes les 3 s tant que
    l'agent travaille. Quand il a fini, /claude/<id>/fil fait recharger le panneau (ou la page) : le champ d'écriture se
-   rouvre. Attend : run, turns, et panel dans le panneau. #}
+   rouvre. Dans une discussion, ce que Claude demande l'autorisation de faire (asks, ClaudeRunner.pending) s'affiche à la
+   place de « Claude travaille… », avec ses réponses. Attend : run, turns, asks, et panel dans le panneau. #}
 {% import "_icons.html" as ic %}
 <div class="cl-thread" id="cl-thread"{% if run.running %} hx-get="/claude/{{ run.id }}/fil{{ '?panneau=1' if panel }}" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
   {% for t in turns %}
@@ -17,7 +18,20 @@
       <ol>{% for kind, text in (t.steps[-8:] if t.running else t.steps) %}<li class="cl-step-{{ kind }}">{{ text }}</li>{% endfor %}</ol>
     </details>
     {% endif %}
-    {% if t.running %}<p class="cl-working" role="status"><span class="cl-spark" aria-hidden="true">{{ ic.claude_mark() }}</span><span class="cl-shimmer">Claude travaille…</span> <span class="muted">depuis {{ run.duration | duree }}</span></p>
+    {% if t.running and asks %}
+    {% for ask in asks %}
+    <section class="cl-ask" role="group" aria-label="Autorisation demandée par Claude">
+      <p class="cl-ask-title">Claude veut <strong>{{ ask.title }}</strong>{% if ask.target %}<span class="cl-ask-target">{{ ask.target }}</span>{% endif %}</p>
+      {% set detail, always = ask.detail, ask.always %}
+      {% if detail %}<pre class="cl-ask-detail">{{ detail }}</pre>{% endif %}
+      <form class="cl-ask-actions" hx-post="/claude/{{ run.id }}/autorisation/{{ ask.id }}{{ '?panneau=1' if panel }}" hx-target="#cl-thread" hx-swap="outerHTML">
+        <button type="submit" name="choix" value="oui" class="cl-ask-yes">Autoriser</button>
+        {% if always %}<button type="submit" name="choix" value="toujours" title="Pour la suite de cette discussion seulement">{{ always }}</button>{% endif %}
+        <button type="submit" name="choix" value="non">Refuser</button>
+      </form>
+    </section>
+    {% endfor %}
+    {% elif t.running %}<p class="cl-working" role="status"><span class="cl-spark" aria-hidden="true">{{ ic.claude_mark() }}</span><span class="cl-shimmer">Claude travaille…</span> <span class="muted">depuis {{ run.duration | duree }}</span></p>
     {% elif t.text %}<div class="md">{{ t.text | md }}</div>
     {% else %}<p class="muted">Pas de compte rendu pour ce passage.</p>{% endif %}
     {% if not t.running and t.status != "terminé" %}<p class="cl-state"><span class="badge g-{{ t.status | agent_group }}">{{ t.status }}</span></p>{% endif %}

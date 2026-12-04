@@ -1,7 +1,7 @@
 {# Contenu du panneau Claude (bouton flottant de base.html, claude.js) : une session ouverte, ou l'accueil avec le champ
    d'écriture et les dernières sessions. Tout s'y remplace sur place (#claude-body). data-claude-url : ce que le panneau
    rouvre après un changement de page ; data-claude-page : la même chose en grand (« Ouvrir en grand »).
-   Attend (main._panel) : sessions, panel, claude_problem, et pour une session : run, turns, waiting, sayable, options. #}
+   Attend (main._panel) : le volet des sessions (main._side), panel, claude_problem, et pour une session : run, turns, asks, waiting, sayable, options. #}
 {% import "_icons.html" as ic %}
 {% from "_claude_composer.html" import composer, session_composer with context %}
 <div class="clp" data-claude-url="/claude/panneau{{ ('/' ~ run.id) if run }}" data-claude-page="/claude{{ ('/' ~ run.id) if run }}">
@@ -20,14 +20,6 @@
   <div class="cl-hero">{{ ic.claude_mark() }}<h2>Sur quoi on travaille ?</h2>
     <p class="muted">Une question sur le code, une analyse, un correctif.</p></div>
   {{ composer("/claude", "demande", "Comment puis-je t'aider ?", new=true) }}
-  {% if sessions %}
-  <p class="cl-side-label">Sessions</p>
-  <nav class="cl-sessions" aria-label="Sessions">
-    {% for s in sessions %}
-    <a href="/claude/{{ s.id }}" hx-get="/claude/panneau/{{ s.id }}" hx-target="#claude-body" class="cl-session" title="{{ s.status }} · {{ s.branch }}">
-      <span class="cl-dot g-{{ s.group }}{{ ' is-running' if s.running }}" aria-hidden="true"></span><span class="cl-session-name">{{ s.name }}</span><span class="sr-only"> · {{ s.status }}</span></a>
-    {% endfor %}
-  </nav>
-  {% endif %}
+  {% if groups %}{% include "_claude_sessions.html" %}{% endif %}
   {% endif %}
 </div>

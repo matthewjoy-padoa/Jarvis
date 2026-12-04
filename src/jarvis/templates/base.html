@@ -53,7 +53,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="/static/style.css?v=207">
+  <link rel="stylesheet" href="/static/style.css?v=210">
   {% if plain %}<link rel="stylesheet" href="/static/sobre.css?v=14">{% endif %}
   <script src="https://unpkg.com/htmx.org@1.9.12" defer></script>
   <script src="/static/filters.js?v=12" defer></script>
@@ -66,7 +66,7 @@
   <script src="/static/palette.js?v=7" defer></script>
   <script src="/static/console.js?v=4" defer></script>
   <script src="/static/notes.js?v=8" defer></script>
-  <script src="/static/claude.js?v=3" defer></script>
+  <script src="/static/claude.js?v=4" defer></script>
   <script src="/static/errors.js?v=4" defer></script>
   <script src="/static/shell.js?v=2" defer></script>
   <script src="/static/plaquettes.js?v=1" defer></script>
@@ -309,7 +309,7 @@
           {%- if busy %} data-claude-url="/claude/panneau/{{ busy.run.id }}"{% endif %}
           title="Claude : écris ce que tu veux à un agent, comme dans une messagerie (touche c)">
     {{ ic.claude_mark() }}
-    {% if busy %}<span class="claude-ask-text"><span class="cl-dot g-{{ busy.run.group }}{{ ' is-running' if busy.run.running }}" aria-hidden="true"></span><strong>{{ "Claude attend ta réponse" if busy.kind == "waiting" else "Claude travaille" }}</strong> · {{ busy.run.name }}</span>
+    {% if busy %}<span class="claude-ask-text"><span class="cl-dot g-{{ busy.run.group }}{{ ' is-running' if busy.run.running }}" aria-hidden="true"></span><strong>{{ busy.text }}</strong> · {{ busy.run.name }}</span>
     {% else %}<span class="claude-ask-text">Demande à Claude…</span>{% endif %}
     <kbd>c</kbd></button>
   <section class="claude-panel" id="claude-panel" hidden aria-label="Claude">

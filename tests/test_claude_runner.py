@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from jarvis.sources.claude_runner import (FREE_KEY, INSTRUCTION, RESUME_INSTRUCTION, WAITING, AgentRun, ClaudeRunner, agent_branch,
-                                               agent_questions, answer_text, chosen_answer, find_pr, final_status, free_branch,
+from jarvis.sources.claude_runner import (Ask, FREE_KEY, INSTRUCTION, RESUME_INSTRUCTION, WAITING, AgentRun, ClaudeRunner, agent_branch,
+                                               agent_questions, answer_text, chosen_answer, find_pr, final_status, session_folders, session_grants, session_groups,
                                                free_subject, read_log, report_of, split_questions, thread)
 from jarvis.sources.notifications import NotificationStore
 
@@ -32,6 +32,17 @@ say({"type": "user", "message": {"content": [{"type": "tool_result", "is_error":
 say({"type": "system", "subtype": "hook_response", "output": "Backlog : https://github.com/padoa/integration-orchestrator/pull/3629"})
 if mode == "slow":
     time.sleep(30)
+if mode == "ask":  # une action demande une autorisation : Claude Code lance le hook reçu par --settings et suit sa décision
+    import subprocess
+    settings = json.loads(sys.argv[sys.argv.index("--settings") + 1])
+    payload = {"tool_name": "Bash", "tool_input": {"command": "git commit -m essai", "description": "Commiter le correctif"},
+               "permission_suggestions": [{"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "git commit *"}],
+                                           "behavior": "allow", "destination": "localSettings"}]}
+    done = subprocess.run(settings["hooks"]["PermissionRequest"][0]["hooks"][0]["command"], shell=True, input=json.dumps(payload),
+                          capture_output=True, text=True)
+    say({"type": "result", "subtype": "success", "num_turns": 1, "session_id": "sess-" + os.path.basename(os.getcwd()),
+         "result": "Décision reçue : " + done.stdout})
+    sys.exit(0)
 if mode == "question":
     say({"type": "result", "subtype": "success", "num_turns": 2, "session_id": "sess-" + os.path.basename(os.getcwd()),
          "result": "Je n'ai rien modifié.\n\n**Questions :**\n1. Correctif au niveau client ou logiciel ?"})
@@ -393,39 +404,151 @@ def test_when_the_resumed_agent_fails_the_answer_can_be_sent_again_from_the_brie
     assert seen["brief"].startswith("Brief relu") and "<reponse>\nAu niveau client." in seen["brief"]  # la réponse repart avec le brief
 
 
-def test_a_free_text_launches_an_agent_on_its_own_branch(repo, fake_claude, tmp_path):
-    """« Nouvel agent » de la page Agents : ce qui est écrit part tel quel, encadré, dans un worktree comme les autres agents."""
+def test_a_discussion_runs_in_the_working_clone_without_worktree_or_branch(repo, fake_claude, tmp_path, monkeypatch):
+    """Page Claude : ce qui est écrit part tel quel à Claude Code, lancé dans le clone de travail comme dans un terminal.
+    Ni worktree, ni branche, ni brief ; le message suivant reprend la session."""
     runner = _runner(repo, fake_claude, tmp_path)
     assert not runner.launch_free("   ").ok and not runner.runs  # rien d'écrit : rien ne part
     text = "Pourquoi le mapping 42 des visites est vide ?\n\nRegarde côté Preventiel."
-    result = runner.launch_free(text)
-    assert result.ok and result.run_id == "1"
+    result = runner.launch_free(text, title="  Mapping   des visites ")
+    assert result.ok and result.run_id == "1" and "discussion" in result.message and "branche" not in result.message
     _wait(runner, 1)
     run = runner.get(1)
-    assert (run.slug, run.client, run.category) == (FREE_KEY, "Libre", "demande libre")
-    assert run.subject == "Pourquoi le mapping 42 des visites est vide ?" and run.name == run.subject  # sa première ligne
-    assert run.branch == "libre-pourquoi-le-mapping-des-visites-est"  # premiers mots, sans chiffre
-    assert Path(run.worktree) == runner.worktree_of(run.branch) and run.status == "terminé"
-    seen = json.loads((Path(run.worktree) / "argv.json").read_text())
-    assert seen["argv"][:2] == ["-p", INSTRUCTION] and f"<demande>\n{text}\n</demande>" in seen["brief"]
-    assert f"`{run.branch}`" in seen["brief"] and "gh pr create --draft" in seen["brief"]
-    assert "logs des DAGs Airflow" in seen["brief"] and "<questions>" in seen["brief"]  # mêmes limites, mêmes questions à cocher
-    assert runner.launch_free(text, title="  Mapping   des visites ").ok  # nommé : le nom donne aussi la branche
-    _wait(runner, 2)
-    named = runner.get(2)
-    assert (named.name, named.branch, named.subject) == ("Mapping des visites", "libre-mapping-des-visites", run.subject)
-    assert runner.archive(1).ok and runner.launch_free(text).ok  # même texte : un autre travail, même si le premier est archivé
-    _wait(runner, 3)
-    assert runner.get(3).branch == run.branch + "-2"
+    assert (run.slug, run.client, run.category, run.branch) == (FREE_KEY, "Libre", "discussion", "") and run.chat
+    assert run.subject == "Pourquoi le mapping 42 des visites est vide ?" and run.name == "Mapping des visites"
+    assert Path(run.worktree) == repo and run.status == "terminé" and run.session_id == "sess-orchestrator"
+    assert not runner.worktrees_dir.exists() and _git(repo, "branch", "--format=%(refname:short)").split() == ["main", "travail-en-cours"]
+    assert _git(repo, "branch", "--show-current").strip() == "travail-en-cours" and (repo / "a.txt").read_text() == "modif locale\n"
+    seen = json.loads((repo / "argv.json").read_text())
+    argv = seen["argv"]
+    assert argv[:2] == ["-p", "--output-format"] and seen["brief"] == text and Path(seen["cwd"]).resolve() == repo.resolve()
+    assert argv[argv.index("--permission-mode") + 1] == "default"  # ce qui n'est pas permis d'avance se demande
+    frame = argv[argv.index("--append-system-prompt") + 1]
+    assert "Ne crée ni branche, ni worktree, ni commit, ni PR" in frame and "logs des DAGs Airflow" in frame
+    hook = json.loads(argv[argv.index("--settings") + 1])["hooks"]["PermissionRequest"][0]["hooks"][0]
+    assert "permission_hook.py" in hook["command"] and hook["timeout"] == 3600
+    assert "--allowedTools" not in argv  # rien de permis d'avance par Jarvis : Claude Code ne laisse passer seul que la lecture
+    assert [n.title for n in runner.notifications.all()] == ["Claude a répondu · Mapping des visites"] and runner.notifications.all()[0].link == "/claude/1"
+    monkeypatch.setenv("FAKE_MODE", "question")  # Claude finit sur une question : c'est un message comme un autre, on lui répond en écrivant
+    result = runner.say(1, "Et côté Kenora ?")
+    assert result.ok and "branche" not in result.message
+    _wait(runner, 1)
+    seen = json.loads((repo / "argv.json").read_text())
+    assert seen["brief"] == "Et côté Kenora ?" and seen["argv"][seen["argv"].index("--resume") + 1] == "sess-orchestrator"
+    assert seen["argv"][:2] == ["-p", "--output-format"] and run.status == "terminé" and runner.can_say(run) and len(runner.runs) == 1
+    archived = runner.archive(1)
+    assert archived.ok and "Worktree gardé" not in archived.message and (repo / ".git").is_dir()  # le clone n'est pas un worktree à retirer
 
 
-def test_the_subject_and_the_branch_of_a_free_text():
+def test_a_discussion_asks_before_acting_and_the_answer_goes_back_to_claude(repo, fake_claude, tmp_path, monkeypatch):
+    """Ce que Claude veut faire sans y être déjà autorisé se demande dans la discussion : le hook dépose la demande, Jarvis
+    la montre et la notifie, la réponse revient à Claude Code. « Toujours » vaut pour la suite de la discussion, jamais plus."""
+    monkeypatch.setenv("FAKE_MODE", "ask")
+    runner = _runner(repo, fake_claude, tmp_path)
+
+    def asked(run):
+        end = time.time() + 20
+        while not runner.pending(run) and time.time() < end:
+            time.sleep(0.05)
+        (ask,) = runner.pending(run)
+        return ask
+
+    runner.launch_free("Commite le correctif")
+    run = runner.get(1)
+    ask = asked(run)
+    assert (ask.tool, ask.title, ask.target, ask.detail) == ("Bash", "lancer une commande", "Commiter le correctif", "git commit -m essai")
+    assert ask.always == "Toujours autoriser Bash(git commit *)" and run.running
+    end = time.time() + 5
+    while not any("autorisation" in n.key for n in runner.notifications.all()) and time.time() < end:
+        time.sleep(0.05)
+    told = next(n for n in runner.notifications.all() if "autorisation" in n.key)
+    assert told.title == "Claude demande une autorisation · Commite le correctif" and told.link == "/claude/1" and "lancer une commande" in told.detail
+    assert not runner.answer(1, "../agents", "oui").ok and not runner.answer(99, ask.id, "oui").ok and runner.pending(run)  # seule une demande déposée se répond
+    assert runner.answer(1, ask.id, "toujours").ok and not runner.pending(run)
+    _wait(runner, 1)
+    decision = json.loads(run.summary.removeprefix("Décision reçue : "))["hookSpecificOutput"]["decision"]
+    assert decision == {"behavior": "allow", "updatedPermissions": [{"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "git commit *"}],
+                                                                     "behavior": "allow", "destination": "session"}]}  # pas dans les réglages du clone
+    assert run.grants == ["Bash(git commit *)"] and run.permission_mode == "" and run.granted == run.grants and not runner.asks_dir(run).exists() and run.status == "terminé"
+    assert not runner.answer(1, ask.id, "oui").ok  # plus rien n'attend
+    runner.say(1, "Autre commit")  # au tour suivant, ce qui a été accordé pour la suite est permis d'avance ; une autre action se redemande
+    ask = asked(run)
+    argv = json.loads((repo / "argv.json").read_text())["argv"]
+    assert argv[-2:] == ["--allowedTools", "Bash(git commit *)"] and argv[argv.index("--permission-mode") + 1] == "default"
+    assert runner.answer(1, ask.id, "non").ok
+    _wait(runner, 1)
+    decision = json.loads(run.summary.removeprefix("Décision reçue : "))["hookSpecificOutput"]["decision"]
+    assert decision["behavior"] == "deny" and "Refusé par la personne dans Jarvis" in decision["message"] and run.grants == ["Bash(git commit *)"]
+    runner.max_running = 1  # une discussion qui attend ton autorisation ne compte pas dans la limite des agents, et n'y est pas soumise
+    runner.say(1, "Encore")  # discussion arrêtée pendant qu'une demande attend : la demande part avec elle
+    asked(run)
+    assert not runner._full() and runner.stop(1)
+    _wait(runner, 1)
+    assert run.status == "arrêté" and not runner.asks_dir(run).exists()
+    (runner.asks_dir(run) / "vieille.json").parent.mkdir()  # demande restée d'un tour mort (Jarvis coupé) : jamais montrée au tour suivant
+    (runner.asks_dir(run) / "vieille.json").write_text(json.dumps({"tool": "Bash", "input": {"command": "rm -rf x"}}))
+    assert runner.relaunch(1).ok  # relancer une discussion arrêtée : sa session reprend, avec ton dernier message
+    assert [a.detail for a in [asked(run)]] == ["git commit -m essai"] and not (runner.asks_dir(run) / "vieille.json").exists()
+    seen = json.loads((repo / "argv.json").read_text())
+    assert seen["brief"] == "Encore" and seen["argv"][seen["argv"].index("--resume") + 1] == "sess-orchestrator"
+    gone = runner.pending(run)[0]
+    (runner.asks_dir(run) / f"{gone.id}.json").unlink()  # le hook est parti (délai, tour fini) juste avant ta réponse : rien ne reste
+    monkeypatch.setattr(runner, "pending", lambda r: [gone])
+    other = runner.asks_dir(run) / "autre.json"  # une autre demande attend au même moment : elle reste
+    other.write_text("{}")
+    assert not runner.answer(1, gone.id, "oui").ok and [p.name for p in runner.asks_dir(run).iterdir()] == ["autre.json"]
+    other.unlink()
+    monkeypatch.undo()
+    _wait(runner, 1)
+
+
+def test_what_can_be_granted_for_the_rest_of_a_discussion():
+    """Jarvis n'accorde « pour la suite » que les modifications de fichiers ou une règle, pour la session ; le reste est ignoré."""
+    edits = {"type": "setMode", "mode": "acceptEdits", "destination": "session"}
+    rule = {"type": "addRules", "rules": [{"toolName": "WebFetch"}, {"toolName": "Bash", "ruleContent": "uv run *"}, {"ruleContent": "x"}, "y"],
+            "behavior": "allow", "destination": "projectSettings"}
+    grants = session_grants([edits, rule, {"type": "setMode", "mode": "bypassPermissions", "destination": "session"},
+                             {"type": "addRules", "rules": [{"toolName": "Bash"}], "behavior": "deny", "destination": "session"},
+                             {"type": "addDirectories", "directories": ["/"], "destination": "session"}, "n'importe quoi"])
+    assert grants == [edits, {"type": "addRules", "rules": [{"toolName": "WebFetch"}, {"toolName": "Bash", "ruleContent": "uv run *"}],
+                              "behavior": "allow", "destination": "session"}]
+    assert session_grants(None) == [] and session_grants("x") == []
+    ask = Ask("a", "Edit", {"file_path": "src/a.py", "old_string": "x = 1\ny = 2", "new_string": "x = 3"}, grants)
+    assert (ask.title, ask.target, ask.detail) == ("modifier un fichier", "src/a.py", "- x = 1\n- y = 2\n+ x = 3")
+    assert ask.always == "Toujours autoriser toutes les modifications de fichiers, WebFetch, Bash(uv run *)"
+    assert Ask("b", "Write", {"file_path": "a.txt", "content": "\n".join(str(n) for n in range(50))}).detail.endswith("39\n… 10 lignes de plus")
+    other = Ask("c", "Autre", {"url": "https://exemple.test", "x": 1})
+    assert (other.title, other.target, other.always) == ("utiliser l'outil Autre", "https://exemple.test", "") and '"x": 1' in other.detail
+
+
+def test_the_subject_of_a_discussion():
     assert free_subject("\n  Corrige   le transform\nsuite") == "Corrige le transform"
     long = free_subject("mot " * 40)
     assert len(long) == 80 and long.endswith("…")
-    assert free_branch("Été 2026 : matricule 00123 !") == "libre-ete-matricule"  # ni accent, ni chiffre, ni ponctuation
-    assert free_branch("123") == "libre" and free_branch("x " * 60).count("-x") == 6  # rien à dire : « libre » ; six mots au plus
-    assert free_branch("a", [AgentRun(1, "_libre", "Libre", "a", b, "p", datetime.now(), "terminé") for b in ("libre-a", "libre-a-2")]) == "libre-a-3"
+
+
+def test_sessions_are_filed_like_in_a_messaging_app(repo, fake_claude, tmp_path):
+    """Volet de la page Claude : les épinglées, puis tes dossiers par ordre alphabétique, puis le reste par date du dernier
+    message. La plus récente d'abord dans chaque groupe ; une épinglée ne figure que dans « Épinglées »."""
+    now = datetime(2026, 12, 4, 15, 0)
+
+    def session(i, days, **kw):
+        return AgentRun(i, FREE_KEY, "Libre", f"s{i}", "", "p", now - timedelta(days=days, hours=1), "terminé", **kw)
+
+    sessions = [session(1, 0), session(2, 1), session(3, 6), session(4, 20), session(5, 90), session(6, 3, folder="sirh"),
+                session(7, 0, folder="Mappings"), session(8, 2, folder="Mappings"), session(9, 40, pinned=True, folder="Mappings"),
+                session(10, 9, passage_started_at=now - timedelta(minutes=5))]  # ancienne, mais tu viens de lui réécrire
+    groups = session_groups(sessions, now)
+    assert [(g.kind, g.label, [s.id for s in g.sessions]) for g in groups] == [
+        ("epingle", "Épinglées", [9]), ("dossier", "Mappings", [7, 8]), ("dossier", "sirh", [6]), ("date", "Aujourd'hui", [10, 1]),
+        ("date", "Hier", [2]), ("date", "7 derniers jours", [3]), ("date", "30 derniers jours", [4]), ("date", "Plus ancien", [5])]
+    assert groups[1].key == "dossier:Mappings" and session_folders(sessions) == ["Mappings", "sirh"]
+    assert session_groups([]) == [] and session_folders([]) == []
+    runner = _runner(repo, fake_claude, tmp_path)
+    runner.runs.append(session(1, 0))
+    assert runner.file(1, "  Flux   SIRH  ").folder == "Flux SIRH" and runner.file(1, "x" * 60).folder == "x" * 40  # nom resserré, 40 caractères au plus
+    assert runner.file(1, "").folder == "" and runner.file(99, "x") is None
+    assert ClaudeRunner(repo, tmp_path / "agents", claude_bin=str(fake_claude)).get(1).folder == ""  # enregistré avec la fiche
 
 
 def test_the_thread_of_a_session_reads_like_a_conversation():
@@ -450,7 +573,7 @@ def test_a_finished_agent_carries_on_with_a_message(repo, fake_claude, tmp_path,
     """« Continuer » sur la page d'un agent fini : comme une conversation, la même fiche repart, session reprise."""
     monkeypatch.setenv("FAKE_MODE", "question")
     runner = _runner(repo, fake_claude, tmp_path)
-    runner.launch_free("Regarde le mapping des visites")
+    runner.launch_retour(D, R, prompt="Brief relu")
     _wait(runner, 1)
     run = runner.get(1)
     refused = runner.say(1, "Autre chose")
