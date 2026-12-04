@@ -1178,7 +1178,8 @@ def _sessions() -> list:
 def _side(opened: int = 0, error: str = "") -> dict:
     """Volet des sessions (_claude_sessions.html) : groupes, dossiers proposés au classement, session ouverte, refus à dire."""
     sessions = _sessions()
-    return {"groups": session_groups(sessions), "folders": session_folders(sessions), "opened": opened, "side_error": error}
+    return {"groups": session_groups(sessions), "folders": session_folders(sessions), "opened": opened, "side_error": error,
+            "work_folders": claude.folders(), "orchestrator_name": claude.orchestrator_dir.name}  # dossiers où une discussion peut tourner
 
 
 def claude_status() -> SimpleNamespace | None:
@@ -1231,8 +1232,8 @@ def claude_home(request: Request):
 
 
 @app.post("/claude", response_class=HTMLResponse)
-def claude_new(request: Request, demande: str = Form(""), titre: str = Form(""), panneau: bool = False):
-    return _open_session(request, claude.launch_free(demande, titre), panneau)
+def claude_new(request: Request, demande: str = Form(""), titre: str = Form(""), dossier: str = Form(""), panneau: bool = False):
+    return _open_session(request, claude.launch_free(demande, titre, dossier), panneau)
 
 
 @app.get("/claude/panneau", response_class=HTMLResponse)

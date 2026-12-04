@@ -1,6 +1,7 @@
 {# Champ d'écriture de Claude, dans le panneau flottant (_claude_panel.html) comme sur la page (claude.html) : Entrée envoie,
    Maj Entrée va à la ligne (claude.js). Importé « with context » : lit run, panel (dans le panneau : les adresses portent
-   ?panneau=1, la réponse revient dans le panneau) et claude_problem. Un refus s'affiche dessous (#cl-out). #}
+   ?panneau=1, la réponse revient dans le panneau), claude_problem, et work_folders / orchestrator_name (main._side) : les
+   dossiers où une nouvelle discussion peut tourner, choisis sous le champ (le dernier choix est retenu par claude.js). Un refus s'affiche dessous (#cl-out). #}
 {% import "_icons.html" as ic %}
 {% macro composer(action, field, placeholder, new=false, off="") %}
 {% set q = "?panneau=1" if panel else "" %}
@@ -8,7 +9,12 @@
   <label class="sr-only" for="cl-text">Ton message à Claude</label>
   <textarea id="cl-text" name="{{ field }}" rows="{{ 3 if new else 1 }}" required placeholder="{{ off or placeholder }}"{% if off %} disabled{% else %} autofocus{% endif %}></textarea>
   <div class="cl-composer-bar">
-    <span class="cl-chip" title="{{ "Cette session a son propre worktree de l'orchestrator, sur la branche " ~ run.branch if run and run.branch else "Claude est dans ton clone de l'orchestrator, tel qu'il est : ni worktree ni branche. Ce qu'il veut modifier ou lancer, il te le demande ici." }}">{{ ic.icon("folder") }} integration-orchestrator</span>
+    {% if new and work_folders %}
+    <label class="cl-chip cl-folder" title="Dossier où Claude travaille, tel qu'il est : ni worktree ni branche. Ce qu'il veut modifier ou lancer, il te le demande ici.">{{ ic.icon("folder") }}<span class="sr-only">Dossier de travail</span>
+      <select name="dossier" data-cl-folder>{% for f in work_folders %}<option value="{{ f }}" title="{{ f }}"{{ " selected" if loop.first }}>{{ f.name }}</option>{% endfor %}</select></label>
+    {% elif run and run.branch %}<span class="cl-chip" title="Cette session a son propre worktree de l'orchestrator, sur la branche {{ run.branch }}">{{ ic.icon("folder") }} {{ orchestrator_name }}</span>
+    {% else %}<span class="cl-chip" title="{{ (run.workdir or 'Le clone de l\'orchestrator') if run else '' }} : Claude y travaille tel qu'il est, ni worktree ni branche">{{ ic.icon("folder") }} {{ run.workdir.rstrip("/").split("/")[-1] if run and run.workdir else orchestrator_name }}</span>
+    {% endif %}
     {% if run and run.granted %}<span class="cl-chip" title="Accordé avec « Toujours autoriser… » : vaut pour la suite de cette discussion, Claude ne redemande pas">Sans redemander : {{ run.granted | join(", ") }}</span>{% endif %}
     {% if new %}<input name="titre" maxlength="120" placeholder="Nom de la session (facultatif)" aria-label="Nom de la session (facultatif)">{% endif %}
     {% if run and run.running and not run.simulated %}

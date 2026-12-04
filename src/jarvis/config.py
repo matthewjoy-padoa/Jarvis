@@ -152,18 +152,14 @@ def git_origin(folder: Path, timeout: float = 10) -> str:
         return ""
 
 
-def git_clones(repos: tuple[str, ...], home: Path | None = None) -> dict[str, list[Path]]:
-    """Pour chaque nom de dépôt, ses clones sous le dossier personnel : les dépôts git (pas leurs worktrees) dont l'origine
-    nomme ce dépôt, le plus récemment mis à jour (dernier fetch) d'abord. Un seul parcours pour tous les noms ; il ne lit que
-    des noms de dossiers et l'adresse d'origine de chaque dépôt rencontré, et ne descend pas dans un dépôt."""
-    found, pending = {repo: [] for repo in repos}, [(home or Path.home(), 0)]
+def git_repos(home: Path | None = None):
+    """Dépôts git sous le dossier personnel, sur SEARCH_DEPTH niveaux : des clones, pas leurs worktrees (.git y est un
+    fichier). Ne lit que des noms de dossiers, et ne descend pas dans un dépôt."""
+    pending = [(home or Path.home(), 0)]
     while pending:
         folder, depth = pending.pop()
         if depth and (folder / ".git").is_dir():  # pas le dossier personnel lui-même, parfois versionné (dotfiles)
-            origin = git_origin(folder, timeout=2)  # délai court : un dépôt bloqué ne retient pas le démarrage
-            for repo in repos:
-                if repo in origin:
-                    found[repo].append(folder)
+            yield folder
             continue
         if depth == SEARCH_DEPTH:
             continue
@@ -172,6 +168,17 @@ def git_clones(repos: tuple[str, ...], home: Path | None = None) -> dict[str, li
                         if entry.is_dir(follow_symlinks=False) and not entry.name.startswith(".") and entry.name not in SKIPPED_DIRS]
         except OSError:
             pass  # dossier illisible : on passe
+
+
+def git_clones(repos: tuple[str, ...], home: Path | None = None) -> dict[str, list[Path]]:
+    """Pour chaque nom de dépôt, ses clones sous le dossier personnel (git_repos) dont l'origine nomme ce dépôt, le plus
+    récemment mis à jour (dernier fetch) d'abord. Un seul parcours pour tous les noms."""
+    found = {repo: [] for repo in repos}
+    for folder in git_repos(home):
+        origin = git_origin(folder, timeout=2)  # délai court : un dépôt bloqué ne retient pas le démarrage
+        for repo in repos:
+            if repo in origin:
+                found[repo].append(folder)
 
     def updated(clone: Path) -> float:
         fetched = clone / ".git" / "FETCH_HEAD"

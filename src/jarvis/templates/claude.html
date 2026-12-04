@@ -29,7 +29,7 @@
     {% else %}
     <div class="cl-hero">{{ ic.claude_mark() }}
       <h1>Sur quoi on travaille ?</h1>
-      <p class="muted">Une discussion avec Claude Code, dans ton clone de l'orchestrator : une question sur le code, une analyse, un correctif.</p>
+      <p class="muted">Une discussion avec Claude Code, dans le dossier de ton choix : une question sur le code, une analyse, un correctif.</p>
     </div>
     {{ composer("/claude", "demande", "Comment puis-je t'aider ?", new=true) }}
     <p class="cl-hint muted">Entrée pour envoyer · Maj Entrée pour aller à la ligne</p>
