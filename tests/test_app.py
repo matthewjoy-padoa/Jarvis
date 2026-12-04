@@ -555,6 +555,41 @@ def test_the_claude_page_starts_a_session_and_the_talk_goes_on():
     assert client.get("/claude/9999").status_code == 404 and client.post("/claude/9999/message", data={"message": "x"}).status_code == 404
 
 
+def test_the_sessions_of_the_claude_page_are_filed_from_the_side():
+    """Volet des sessions : épinglées, dossiers, dates ; le menu de chaque session la renomme, l'épingle, la range dans un
+    dossier ou l'archive, et renvoie le volet à jour."""
+    from html import unescape
+    claude.runs.clear()
+    for text in ("Première question", "Deuxième question"):
+        client.post("/claude", data={"demande": text})
+    second, first = claude.runs
+    page = unescape(client.get(f"/claude/{first.id}").text)
+    assert 'data-cl-search' in page and 'data-cl-group="date:Aujourd\'hui"' in page and 'href="/agents/archives"' in page
+    assert f'<a href="/claude/{first.id}" class="cl-session active"' in page and f'hx-post="/claude/{second.id}/classer?actif={first.id}"' in page
+    side = client.post(f"/claude/{second.id}/classer?actif={first.id}", data={"dossier": "  Mappings  "})  # nouveau dossier, nommé en le créant
+    assert second.folder == "Mappings" and "<html" not in side.text and side.text.lstrip().startswith('<div class="cl-side-list" id="cl-side-list">')
+    text = unescape(side.text)
+    assert text.index('data-cl-group="dossier:Mappings"') < text.index('data-cl-group="date:Aujourd') and "Sortir du dossier" in text
+    assert f'<a href="/claude/{first.id}" class="cl-session active"' in text  # la session ouverte reste marquée
+    assert f'<button type="submit" name="dossier" value="Mappings">' in text  # proposé aux autres sessions
+    side = unescape(client.post(f"/claude/{first.id}/epingler?actif={first.id}").text)
+    assert first.pinned and side.index('data-cl-group="epingle:Épinglées"') < side.index('data-cl-group="dossier:Mappings"') and "Désépingler" in side
+    renamed = client.post(f"/claude/{second.id}/renommer?actif={first.id}", data={"titre": "Mapping des visites"})
+    assert second.name == "Mapping des visites" and "Mapping des visites" in renamed.text and "HX-Refresh" not in renamed.headers
+    assert client.post(f"/claude/{first.id}/renommer?actif={first.id}", data={"titre": "Ouverte"}).headers["HX-Refresh"] == "true"  # son titre est dans la page
+    assert client.post(f"/claude/{second.id}/classer?actif={first.id}", data={"dossier": ""}).status_code == 200 and second.folder == ""
+    second.status = "en cours"  # elle travaille : pas d'archivage, dit en haut du volet
+    refused = unescape(client.post(f"/claude/{second.id}/archiver?actif={first.id}").text)
+    assert 'class="cl-side-error"' in refused and "travaille ou attend ta réponse" in refused and second in claude.runs
+    second.status = "terminé"
+    gone = client.post(f"/claude/{second.id}/archiver?actif={first.id}")
+    assert second not in claude.runs and "Mapping des visites" not in gone.text and "HX-Redirect" not in gone.headers
+    assert client.post(f"/claude/{first.id}/archiver?actif={first.id}").headers["HX-Redirect"] == "/claude"  # la session ouverte : retour à l'accueil
+    assert "Aucune session" in client.get("/claude").text and client.post("/claude/9999/epingler").status_code == 404
+    panel = client.get("/claude/panneau").text
+    assert "cl-menu" not in panel  # dans le panneau : la liste rangée, sans menu
+
+
 def test_claude_opens_in_a_floating_panel_on_every_page():
     """Champ « Demande à Claude… » en bas de chaque page : la conversation s'ouvre dans un panneau par-dessus la page et s'y
     remplace sur place. Le champ dit quand une session travaille ou attend une réponse, et le clic l'ouvre."""

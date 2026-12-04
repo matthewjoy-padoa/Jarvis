@@ -83,6 +83,7 @@ class AgentRun:
     pinned: bool = False  # épinglé : en tête de sa colonne, jamais archivé par le rangement automatique
     request: str = ""  # ancienne session libre lancée sur une branche : ce que tu as écrit, tel quel (son brief, prompt, l'encadre)
     # Discussion : ce que tu as accordé « pour la suite » en répondant à une demande d'autorisation, repris à chaque tour.
+    folder: str = ""  # dossier où tu as rangé la session dans le volet de la page Claude ; vide : rangée par date
     permission_mode: str = ""  # mode de Claude Code (« acceptEdits » : il modifie les fichiers sans redemander) ; vide : il demande
     grants: list[str] = field(default_factory=list)  # règles autorisées en plus, ex. « Bash(git commit *) »
 
@@ -120,6 +121,11 @@ class AgentRun:
     def tokens(self) -> int | None:
         parts = self.token_parts
         return sum(n for _, n in parts) if parts else None
+
+    @property
+    def last_at(self) -> datetime:
+        """Dernière fois que tu lui as écrit (début du passage en cours ou du dernier)."""
+        return self.passage_started_at or self.started_at
 
     @property
     def duration(self) -> timedelta:
@@ -850,6 +856,11 @@ class ClaudeRunner:
         title = _clean_title(title)
         return self._edit(run_id, lambda run: setattr(run, "title", title))
 
+    def file(self, run_id: int, folder: str) -> AgentRun | None:
+        """Range une session dans un dossier du volet de la page Claude (créé en le nommant) ; vide : elle en sort."""
+        folder = _clean_title(folder)[:FOLDER_MAX]
+        return self._edit(run_id, lambda run: setattr(run, "folder", folder))
+
     def toggle_pin(self, run_id: int) -> AgentRun | None:
         return self._edit(run_id, lambda run: setattr(run, "pinned", not run.pinned))
 
@@ -1319,6 +1330,45 @@ class ClaudeRunner:
         self._start(run)
         what = f"reprend avec {PASSAGES[why][1]}" if why in PASSAGES else "relancé"
         return ActionResult(True, f"Agent #{run.id} {what}{f', branche {run.branch}' if run.branch else ''}. Suivi sur sa page.", False, str(run.id))
+
+FOLDER_MAX = 40
+PINNED, RECENT = "Épinglées", (("Aujourd'hui", 0), ("Hier", 1), ("7 derniers jours", 7), ("30 derniers jours", 30))
+OLDER = "Plus ancien"
+
+
+@dataclass
+class SessionGroup:
+    """Un groupe du volet des sessions (page Claude)."""
+    kind: str  # « epingle », « dossier » ou « date »
+    label: str
+    sessions: list[AgentRun]
+
+    @property
+    def key(self) -> str:  # ce que le navigateur retient d'un groupe replié
+        return f"{self.kind}:{self.label}"
+
+
+def session_folders(sessions: list[AgentRun]) -> list[str]:
+    """Dossiers existants, par ordre alphabétique : un dossier existe tant qu'une session y est rangée."""
+    return sorted({s.folder for s in sessions if s.folder}, key=str.casefold)
+
+
+def session_groups(sessions: list[AgentRun], now: datetime | None = None) -> list[SessionGroup]:
+    """Sessions du volet, comme dans une app de messagerie : les épinglées, puis tes dossiers (ordre alphabétique), puis
+    le reste par date du dernier message. Dans chaque groupe, la plus récente d'abord ; une session épinglée ne figure
+    que dans « Épinglées »."""
+    today = (now or datetime.now()).date()
+    sessions = sorted(sessions, key=lambda s: s.last_at, reverse=True)
+    groups = [SessionGroup("epingle", PINNED, [s for s in sessions if s.pinned])]
+    groups += [SessionGroup("dossier", folder, [s for s in sessions if not s.pinned and s.folder == folder]) for folder in session_folders(sessions)]
+    dated: dict[str, list[AgentRun]] = {}
+    for s in sessions:
+        if not s.pinned and not s.folder:
+            age = (today - s.last_at.date()).days
+            dated.setdefault(next((label for label, days in RECENT if age <= days), OLDER), []).append(s)
+    groups += [SessionGroup("date", label, dated[label]) for label in (*(label for label, _ in RECENT), OLDER) if label in dated]
+    return [g for g in groups if g.sessions]
+
 
 @dataclass
 class Turn:

@@ -33,7 +33,7 @@ from jarvis.sources import dags as dag_catalogue
 from jarvis.sources.airflow import CONFIRM_PROD, PADOA_ENVS, AirflowSource
 from jarvis.rendu import md, md_inline
 from jarvis.sources.claude_runner import (AGENT_STATUSES, FREE_KEY, PASSAGES, TO_FILL, WAITING, ClaudeRunner, agent_questions, answer_text, chosen_answer,
-                                              demande_prompt, duration_text, read_log, report_of, retour_prompt, thread, tokens_text,
+                                              demande_prompt, duration_text, read_log, report_of, retour_prompt, session_folders, session_groups, thread, tokens_text,
                                               usage)
 from jarvis.sources.dag_board import board
 from jarvis.sources.dag_chain import MAX_STEPS, ChainRunner
@@ -1175,6 +1175,12 @@ def _sessions() -> list:
     return [r for r in claude.runs if r.slug == FREE_KEY]
 
 
+def _side(opened: int = 0, error: str = "") -> dict:
+    """Volet des sessions (_claude_sessions.html) : groupes, dossiers proposés au classement, session ouverte, refus à dire."""
+    sessions = _sessions()
+    return {"groups": session_groups(sessions), "folders": session_folders(sessions), "opened": opened, "side_error": error}
+
+
 def claude_status() -> SimpleNamespace | None:
     """Ce que dit le champ « Demande à Claude… » de chaque page quand une session a besoin de toi ou travaille : celle qui
     demande une autorisation ou attend une réponse d'abord, sinon celle qui tourne ; rien à dire : None."""
@@ -1202,7 +1208,7 @@ IN_PANEL = {"HX-Retarget": "#claude-body", "HX-Reswap": "innerHTML"}  # la répo
 
 def _panel(request: Request, run=None, headers: dict | None = None) -> HTMLResponse:
     """Contenu du panneau flottant : une session, ou l'accueil (champ d'écriture et sessions)."""
-    context = {"sessions": _sessions(), "run": run, "panel": True, "claude_problem": claude.problem(), **(_session_context(run) if run else {})}
+    context = {**_side(), "run": run, "panel": True, "claude_problem": claude.problem(), **(_session_context(run) if run else {})}
     return templates.TemplateResponse(request, "_claude_panel.html", context, headers=headers)
 
 
@@ -1218,7 +1224,7 @@ def _open_session(request: Request, result: ActionResult, panel: bool = False) -
 @app.get("/claude", response_class=HTMLResponse)
 def claude_home(request: Request):
     """Nouvelle session : un champ pour écrire ce que l'agent doit faire, sans retour de recette ni demande BAU."""
-    return _render(request, "claude.html", "/claude", sessions=_sessions(), run=None)
+    return _render(request, "claude.html", "/claude", **_side(), run=None)
 
 
 @app.post("/claude", response_class=HTMLResponse)
@@ -1240,7 +1246,7 @@ def claude_panel_session(request: Request, run_id: int):
 @app.get("/claude/{run_id}", response_class=HTMLResponse)
 def claude_session(request: Request, run_id: int):
     """Fil d'un agent : ce que tu as écrit, ce qu'il a fait et répondu. Tout agent s'ouvre ainsi ; la liste ne montre que les sessions libres."""
-    return _render(request, "claude.html", "/claude", sessions=_sessions(), **_session_context(_run_or_404(run_id)))
+    return _render(request, "claude.html", "/claude", **_side(run_id), **_session_context(_run_or_404(run_id)))
 
 
 @app.get("/claude/{run_id}/fil", response_class=HTMLResponse)
@@ -1262,6 +1268,46 @@ def claude_message(request: Request, run_id: int, message: str = Form(""), panne
     """Ce que tu écris dans une session : la réponse à ses questions s'il en attend une, sinon un message de suite."""
     run = _run_or_404(run_id)
     return _open_session(request, claude.reply(run_id, message) if run.status == WAITING else claude.say(run_id, message), panneau)
+
+
+def _side_after(request: Request, run_id: int, actif: int, reload: bool = False, error: str = "") -> HTMLResponse:
+    """Après une action du volet : le volet à jour ; si elle change ce que montre la session ouverte (son nom), la page."""
+    if reload and run_id == actif and not error:
+        return HTMLResponse("", headers={"HX-Refresh": "true"})
+    return templates.TemplateResponse(request, "_claude_sessions.html", {**_side(actif, error), "panel": False})
+
+
+@app.post("/claude/{run_id}/renommer", response_class=HTMLResponse)
+def claude_rename(request: Request, run_id: int, titre: str = Form(""), actif: int = 0):
+    """Volet des sessions : nom de la session ; vide : elle reprend ses premiers mots."""
+    _run_or_404(run_id)
+    claude.rename(run_id, titre)
+    return _side_after(request, run_id, actif, reload=True)
+
+
+@app.post("/claude/{run_id}/epingler", response_class=HTMLResponse)
+def claude_pin(request: Request, run_id: int, actif: int = 0):
+    _run_or_404(run_id)
+    claude.toggle_pin(run_id)
+    return _side_after(request, run_id, actif)
+
+
+@app.post("/claude/{run_id}/classer", response_class=HTMLResponse)
+def claude_file(request: Request, run_id: int, dossier: str = Form(""), actif: int = 0):
+    """Volet des sessions : range la session dans un dossier (nouveau ou existant) ; vide : elle retourne au classement par date."""
+    _run_or_404(run_id)
+    claude.file(run_id, dossier)
+    return _side_after(request, run_id, actif)
+
+
+@app.post("/claude/{run_id}/archiver", response_class=HTMLResponse)
+def claude_archive(request: Request, run_id: int, actif: int = 0):
+    """Volet des sessions : la session part aux archives (page Agents) ; refusé tant qu'elle travaille, dit en haut du volet."""
+    _run_or_404(run_id)
+    result = claude.archive(run_id)
+    if result.ok and run_id == actif:
+        return HTMLResponse("", headers={"HX-Redirect": "/claude"})
+    return _side_after(request, run_id, actif, error="" if result.ok else result.message)
 
 
 @app.post("/claude/{run_id}/autorisation/{ask_id}", response_class=HTMLResponse)

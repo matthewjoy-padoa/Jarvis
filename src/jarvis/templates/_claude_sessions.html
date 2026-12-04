@@ -1,0 +1,41 @@
+{# Volet des sessions de Claude (claude_runner.session_groups), sur la page comme dans l'accueil du panneau : les épinglées,
+   tes dossiers, puis le reste par date. Sur la page, chaque session a son menu « ⋯ » (renommer, épingler, classer dans un
+   dossier, archiver) : chaque action renvoie ce volet à jour (main._side_after). La recherche et les groupes repliés sont
+   tenus par claude.js. Attend (main._side) : groups, folders, opened (session ouverte), side_error, et panel dans le panneau. #}
+<div class="cl-side-list" id="cl-side-list">
+  {% if side_error %}<p class="cl-side-error" role="alert">{{ side_error }}</p>{% endif %}
+  {% for g in groups %}
+  <details class="cl-group cl-group-{{ g.kind }}" data-cl-group="{{ g.key }}" open>
+    <summary class="cl-side-label">{{ g.label }} <span class="cl-count">{{ g.sessions | length }}</span></summary>
+    {% for s in g.sessions %}
+    <div class="cl-row" data-cl-name="{{ s.name | lower }}">
+      <a href="/claude/{{ s.id }}"{% if panel %} hx-get="/claude/panneau/{{ s.id }}" hx-target="#claude-body"{% endif %} class="cl-session{{ ' active' if s.id == opened }}" title="{{ s.status }}{{ (' · ' ~ s.branch) if s.branch }}"{% if s.id == opened %} aria-current="page"{% endif %}>
+        <span class="cl-dot g-{{ s.group }}{{ ' is-running' if s.running }}" aria-hidden="true"></span><span class="cl-session-name">{{ s.name }}</span><span class="sr-only"> · {{ s.status }}</span></a>
+      {% if not panel %}
+      <details class="cl-menu">
+        <summary aria-label="Actions sur la session {{ s.name }}" title="Renommer, épingler, classer, archiver">⋯</summary>
+        <div class="cl-menu-box" hx-target="#cl-side-list" hx-swap="outerHTML">
+          {% set q = "?actif=" ~ opened %}
+          <form class="cl-menu-form" hx-post="/claude/{{ s.id }}/renommer{{ q }}">
+            <label class="sr-only" for="cl-name-{{ s.id }}">Nom de la session</label>
+            <input id="cl-name-{{ s.id }}" name="titre" value="{{ s.name }}" maxlength="120"><button type="submit">Renommer</button></form>
+          <button type="button" hx-post="/claude/{{ s.id }}/epingler{{ q }}">{{ "Désépingler" if s.pinned else "Épingler" }}</button>
+          <p class="cl-menu-label">Classer dans</p>
+          <form hx-post="/claude/{{ s.id }}/classer{{ q }}">
+            {% for f in folders %}<button type="submit" name="dossier" value="{{ f }}"{% if s.folder == f %} aria-pressed="true" disabled{% endif %}>{{ f }}</button>{% endfor %}
+            {% if s.folder %}<button type="submit" name="dossier" value="">Sortir du dossier</button>{% endif %}
+          </form>
+          <form class="cl-menu-form" hx-post="/claude/{{ s.id }}/classer{{ q }}">
+            <label class="sr-only" for="cl-folder-{{ s.id }}">Nouveau dossier</label>
+            <input id="cl-folder-{{ s.id }}" name="dossier" placeholder="Nouveau dossier" maxlength="40" required><button type="submit">Créer</button></form>
+          <button type="button" class="cl-menu-danger" hx-post="/claude/{{ s.id }}/archiver{{ q }}" hx-confirm="Archiver la session « {{ s.name }} » ? Elle se ressort depuis les archives de la page Agents."
+                  {%- if s.running %} disabled title="Elle travaille : arrête-la d'abord"{% endif %}>Archiver</button>
+        </div>
+      </details>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </details>
+  {% else %}<p class="muted cl-none">Aucune session pour l'instant.</p>{% endfor %}
+  <p class="muted cl-none cl-nomatch" hidden>Aucune session ne correspond.</p>
+</div>

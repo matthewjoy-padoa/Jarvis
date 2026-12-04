@@ -3,20 +3,17 @@
 {% from "_claude_composer.html" import composer, session_composer with context %}
 {% block title %}{{ (run.name ~ " · ") if run }}Claude · Jarvis{% endblock %}
 {% block content %}
-{# Claude en grand : la même conversation que le panneau flottant (_claude_panel.html), avec les sessions à gauche (agents
-   lancés sur un texte libre), le fil au centre et le champ d'écriture en bas. Logique : claude.js.
-   Attend (main.claude_home, main.claude_session) : sessions, et pour une session ouverte : run, turns, waiting, sayable, options. #}
+{# Claude en grand : la même conversation que le panneau flottant (_claude_panel.html), avec les sessions à gauche, rangées
+   (_claude_sessions.html), le fil au centre et le champ d'écriture en bas. Logique : claude.js.
+   Attend (main.claude_home, main.claude_session) : le volet (main._side), et pour une session ouverte : run, turns, waiting, sayable, options. #}
 <div class="cl{{ ' cl-home' if not run }}">
   <aside class="cl-side" aria-label="Sessions Claude">
     <a class="cl-new{{ ' active' if not run }}" href="/claude"><span aria-hidden="true">+</span> Nouvelle session</a>
-    <p class="cl-side-label">Sessions</p>
-    <nav class="cl-sessions" aria-label="Sessions">
-      {% for s in sessions %}
-      <a href="/claude/{{ s.id }}" class="cl-session{{ ' active' if run and s.id == run.id }}" title="{{ s.status }}{{ (' · ' ~ s.branch) if s.branch }}"{% if run and s.id == run.id %} aria-current="page"{% endif %}>
-        <span class="cl-dot g-{{ s.group }}{{ ' is-running' if s.running }}" aria-hidden="true"></span><span class="cl-session-name">{{ s.name }}</span><span class="sr-only"> · {{ s.status }}</span></a>
-      {% else %}<p class="muted cl-none">Aucune session pour l'instant.</p>{% endfor %}
-    </nav>
-    <a class="cl-all" href="/agents">Tous les agents →</a>
+    <a class="cl-back" href="/claude">← Sessions</a>
+    <label class="sr-only" for="cl-search">Chercher une session</label>
+    <input type="search" id="cl-search" class="cl-search" placeholder="Chercher une session" autocomplete="off" data-cl-search>
+    {% include "_claude_sessions.html" %}
+    <p class="cl-side-foot"><a class="cl-all" href="/agents/archives">Archives</a><a class="cl-all" href="/agents">Tous les agents →</a></p>
   </aside>
   <section class="cl-main">
     {% if claude_problem %}<p class="result ko" role="alert">L'agent ne peut pas partir : {{ claude_problem | reglages }} <a href="/reglages">Ouvrir les Réglages</a></p>{% endif %}

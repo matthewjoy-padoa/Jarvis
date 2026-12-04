@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from jarvis.sources.claude_runner import (Ask, FREE_KEY, INSTRUCTION, RESUME_INSTRUCTION, WAITING, AgentRun, ClaudeRunner, agent_branch,
-                                               agent_questions, answer_text, chosen_answer, find_pr, final_status, session_grants,
+                                               agent_questions, answer_text, chosen_answer, find_pr, final_status, session_folders, session_grants, session_groups,
                                                free_subject, read_log, report_of, split_questions, thread)
 from jarvis.sources.notifications import NotificationStore
 
@@ -525,6 +525,30 @@ def test_the_subject_of_a_discussion():
     assert free_subject("\n  Corrige   le transform\nsuite") == "Corrige le transform"
     long = free_subject("mot " * 40)
     assert len(long) == 80 and long.endswith("…")
+
+
+def test_sessions_are_filed_like_in_a_messaging_app(repo, fake_claude, tmp_path):
+    """Volet de la page Claude : les épinglées, puis tes dossiers par ordre alphabétique, puis le reste par date du dernier
+    message. La plus récente d'abord dans chaque groupe ; une épinglée ne figure que dans « Épinglées »."""
+    now = datetime(2026, 12, 4, 15, 0)
+
+    def session(i, days, **kw):
+        return AgentRun(i, FREE_KEY, "Libre", f"s{i}", "", "p", now - timedelta(days=days, hours=1), "terminé", **kw)
+
+    sessions = [session(1, 0), session(2, 1), session(3, 6), session(4, 20), session(5, 90), session(6, 3, folder="sirh"),
+                session(7, 0, folder="Mappings"), session(8, 2, folder="Mappings"), session(9, 40, pinned=True, folder="Mappings"),
+                session(10, 9, passage_started_at=now - timedelta(minutes=5))]  # ancienne, mais tu viens de lui réécrire
+    groups = session_groups(sessions, now)
+    assert [(g.kind, g.label, [s.id for s in g.sessions]) for g in groups] == [
+        ("epingle", "Épinglées", [9]), ("dossier", "Mappings", [7, 8]), ("dossier", "sirh", [6]), ("date", "Aujourd'hui", [10, 1]),
+        ("date", "Hier", [2]), ("date", "7 derniers jours", [3]), ("date", "30 derniers jours", [4]), ("date", "Plus ancien", [5])]
+    assert groups[1].key == "dossier:Mappings" and session_folders(sessions) == ["Mappings", "sirh"]
+    assert session_groups([]) == [] and session_folders([]) == []
+    runner = _runner(repo, fake_claude, tmp_path)
+    runner.runs.append(session(1, 0))
+    assert runner.file(1, "  Flux   SIRH  ").folder == "Flux SIRH" and runner.file(1, "x" * 60).folder == "x" * 40  # nom resserré, 40 caractères au plus
+    assert runner.file(1, "").folder == "" and runner.file(99, "x") is None
+    assert ClaudeRunner(repo, tmp_path / "agents", claude_bin=str(fake_claude)).get(1).folder == ""  # enregistré avec la fiche
 
 
 def test_the_thread_of_a_session_reads_like_a_conversation():
