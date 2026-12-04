@@ -534,16 +534,16 @@ def test_the_claude_page_starts_a_session_and_the_talk_goes_on():
 
 
 def test_claude_opens_in_a_floating_panel_on_every_page():
-    """Bouton flottant, comme la console : la conversation s'ouvre dans un panneau par-dessus la page et s'y remplace sur place."""
+    """Champ « Demande à Claude… » en bas de chaque page : la conversation s'ouvre dans un panneau par-dessus la page et s'y
+    remplace sur place. Le champ dit quand une session travaille ou attend une réponse, et le clic l'ouvre."""
     from html import unescape
+    from jarvis.sources.claude_runner import WAITING
     claude.runs.clear()
     page = client.get("/agents").text
-    assert "data-claude-open" in page and 'id="claude-panel"' in page and "/static/claude.js" in page
-    bar = page[page.index('<div class="fab-bar"'):page.index('<section class="claude-panel"')]  # une seule barre : Claude, Notes, Console
-    assert bar.index("data-claude-open") < bar.index("data-notes-open") < bar.index("data-console-open") and bar.count("<button") == 3
-    assert 'href="/claude" class="nav-item' not in page  # un bouton flottant, pas une entrée de menu
-    big = client.get("/claude").text  # en grand : pas de panneau par-dessus la même chose ; Notes et Console restent
-    assert "data-claude-open" not in big and "data-notes-open" in big and "data-console-open" in big
+    assert '<button type="button" class="claude-ask" data-claude-open' in page and "Demande à Claude…" in page  # au repos
+    assert 'id="claude-panel"' in page and "/static/claude.js" in page and "data-claude-url" not in page
+    assert 'href="/claude" class="nav-item' not in page and page.count("console-fab ") == 1  # ni entrée de menu, ni troisième bouton rond
+    assert "data-claude-open" not in client.get("/claude").text  # en grand : pas de panneau par-dessus la même chose
     home = client.get("/claude/panneau").text
     assert "<html" not in home and 'hx-post="/claude?panneau=1"' in home and "Sur quoi on travaille" in home
     assert 'data-claude-url="/claude/panneau"' in home and 'data-claude-page="/claude"' in home
@@ -557,6 +557,12 @@ def test_claude_opens_in_a_floating_panel_on_every_page():
     said = client.post(f"/claude/{run.id}/message?panneau=1", data={"message": "Et ensuite ?"})
     assert said.headers["HX-Retarget"] == "#claude-body" and '<div class="cl-bubble">Et ensuite ?</div>' in said.text
     assert f'hx-get="/claude/panneau/{run.id}"' in client.get("/claude/panneau").text  # la session est dans la liste de l'accueil
+    run.status = "en cours"
+    busy = client.get("/agents").text  # le champ de chaque page l'annonce, et s'ouvrira sur cette session
+    assert 'class="claude-ask is-running"' in busy and "Claude travaille" in busy and f'data-claude-url="/claude/panneau/{run.id}"' in busy
+    run.status = WAITING
+    asking = client.get("/agents").text
+    assert 'class="claude-ask is-waiting"' in asking and "Claude attend ta réponse" in asking and "Demande à Claude…" not in asking
     run.status = "en cours"
     working = client.get(f"/claude/panneau/{run.id}").text
     assert f'hx-get="/claude/{run.id}/fil?panneau=1"' in working and f'hx-post="/claude/{run.id}/arreter?panneau=1"' in working
@@ -940,15 +946,14 @@ def test_display_choice_only_returns_to_a_page_of_jarvis():
 
 def test_sober_display_keeps_the_top_menu_dock_and_floating_buttons():
     """En sobre, le squelette est celui de l'affichage animé, au caractère près : barre du haut, dock des liens du client,
-    barre d'outils flottante (Claude, Notes, Console). Seule sobre.css en change l'aspect."""
+    boutons Notes et Console. Seule sobre.css en change l'aspect."""
     def skeleton(cookies):
         html = TestClient(app, cookies=cookies).get("/deploiements/client-demo/synthese").text
-        parts = (('<header class="topbar"', "</header>"), ('<div class="dock-wrap"', "</body>"), ('<div class="fab-bar"', 'id="notes"'))
+        parts = (('<header class="topbar"', "</header>"), ('<div class="dock-wrap"', "</body>"), ("data-console-open", 'id="notes"'))
         return [html[html.index(start):html.index(end, html.index(start))] for start, end in parts]
     bar, dock, buttons = sober = skeleton(SOBER)
     assert sober == skeleton({})
-    assert "data-client-switch" in bar and 'id="theme-toggle"' in bar and "/clients/client-demo/liens" in dock
-    assert all(tool in buttons for tool in ("data-claude-open", "data-notes-open", "data-console-open"))
+    assert "data-client-switch" in bar and 'id="theme-toggle"' in bar and "/clients/client-demo/liens" in dock and "data-notes-open" in buttons
 
 
 def test_sober_home_is_a_dashboard_without_greeting():

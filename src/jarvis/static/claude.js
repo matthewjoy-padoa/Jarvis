@@ -1,5 +1,5 @@
-// Claude : écrire à un agent comme dans une messagerie. Panneau flottant (bouton [data-claude-open] de la barre d'outils, touche « c » hors d'un
-// champ, Échap ou la croix ferment) et page /claude, qui montrent la même conversation. Le panneau se remplit par htmx
+// Claude : écrire à un agent comme dans une messagerie. Panneau flottant (champ « Demande à Claude… » [data-claude-open] en bas
+// de chaque page, touche « c » hors d'un champ, Échap ou la croix ferment) et page /claude, qui montrent la même conversation. Le panneau se remplit par htmx
 // (/claude/panneau…) et se rouvre où il en était après un changement de page, tant que l'onglet reste ouvert.
 (function () {
   const root = document.documentElement;
@@ -47,7 +47,6 @@
     return null;
   };
   function open(url, quiet) {
-    document.querySelector("html.notes-open [data-notes-close]")?.click();  // le bloc-notes s'ouvre au même endroit : un seul à la fois
     panel.style.animation = quiet ? "none" : "";  // rouvert après un changement de page : il est déjà là, sans effet d'arrivée
     panel.hidden = false;
     fab.setAttribute("aria-expanded", "true");
@@ -70,7 +69,7 @@
     if (big) big.href = state.dataset.claudePage;
   });
   document.addEventListener("click", (e) => {
-    if (e.target.closest("[data-claude-open]")) panel.hidden ? open() : close();
+    if (e.target.closest("[data-claude-open]")) panel.hidden ? open(fab.dataset.claudeUrl) : close();  // la session qui travaille ou attend, s'il y en a une
     else if (e.target.closest("[data-claude-close]")) close();
   });
   document.addEventListener("keydown", (e) => {
@@ -79,7 +78,7 @@
     if (field || e.metaKey || e.ctrlKey || e.altKey || e.key !== "c") return;
     if (root.matches(".palette-open, .drawer-open, .term-open")) return;
     e.preventDefault();
-    panel.hidden ? open() : close();
+    panel.hidden ? open(fab.dataset.claudeUrl) : close();
   });
   document.addEventListener("DOMContentLoaded", () => { const url = saved(); if (url && url.startsWith("/claude/panneau")) open(url, true); });
 })();

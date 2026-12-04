@@ -1175,6 +1175,19 @@ def _sessions() -> list:
     return [r for r in claude.runs if r.slug == FREE_KEY]
 
 
+def claude_status() -> SimpleNamespace | None:
+    """Ce que dit le champ « Demande à Claude… » de chaque page quand une session a besoin de toi ou travaille : celle qui
+    attend une réponse d'abord, sinon celle qui tourne ; rien à dire : None."""
+    sessions = _sessions()
+    for kind, wanted in (("waiting", lambda r: r.status == WAITING), ("running", lambda r: r.running)):
+        if (run := next((r for r in sessions if wanted(r)), None)):
+            return SimpleNamespace(kind=kind, run=run)
+    return None
+
+
+templates.env.globals["claude_status"] = claude_status
+
+
 def _session_context(run) -> dict:
     waiting = claude.can_reply(run, claude.follow_up(run.id))
     return {"run": run, "turns": thread(run, read_log(claude.log_path(run))), "waiting": waiting, "sayable": claude.can_say(run),
