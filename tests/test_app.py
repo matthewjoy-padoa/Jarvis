@@ -539,8 +539,11 @@ def test_claude_opens_in_a_floating_panel_on_every_page():
     claude.runs.clear()
     page = client.get("/agents").text
     assert "data-claude-open" in page and 'id="claude-panel"' in page and "/static/claude.js" in page
+    bar = page[page.index('<div class="fab-bar"'):page.index('<section class="claude-panel"')]  # une seule barre : Claude, Notes, Console
+    assert bar.index("data-claude-open") < bar.index("data-notes-open") < bar.index("data-console-open") and bar.count("<button") == 3
     assert 'href="/claude" class="nav-item' not in page  # un bouton flottant, pas une entrée de menu
-    assert "data-claude-open" not in client.get("/claude").text  # en grand : pas de panneau par-dessus la même chose
+    big = client.get("/claude").text  # en grand : pas de panneau par-dessus la même chose ; Notes et Console restent
+    assert "data-claude-open" not in big and "data-notes-open" in big and "data-console-open" in big
     home = client.get("/claude/panneau").text
     assert "<html" not in home and 'hx-post="/claude?panneau=1"' in home and "Sur quoi on travaille" in home
     assert 'data-claude-url="/claude/panneau"' in home and 'data-claude-page="/claude"' in home
@@ -937,14 +940,15 @@ def test_display_choice_only_returns_to_a_page_of_jarvis():
 
 def test_sober_display_keeps_the_top_menu_dock_and_floating_buttons():
     """En sobre, le squelette est celui de l'affichage animé, au caractère près : barre du haut, dock des liens du client,
-    boutons Notes et Console. Seule sobre.css en change l'aspect."""
+    barre d'outils flottante (Claude, Notes, Console). Seule sobre.css en change l'aspect."""
     def skeleton(cookies):
         html = TestClient(app, cookies=cookies).get("/deploiements/client-demo/synthese").text
-        parts = (('<header class="topbar"', "</header>"), ('<div class="dock-wrap"', "</body>"), ("data-console-open", 'id="notes"'))
+        parts = (('<header class="topbar"', "</header>"), ('<div class="dock-wrap"', "</body>"), ('<div class="fab-bar"', 'id="notes"'))
         return [html[html.index(start):html.index(end, html.index(start))] for start, end in parts]
     bar, dock, buttons = sober = skeleton(SOBER)
     assert sober == skeleton({})
-    assert "data-client-switch" in bar and 'id="theme-toggle"' in bar and "/clients/client-demo/liens" in dock and "data-notes-open" in buttons
+    assert "data-client-switch" in bar and 'id="theme-toggle"' in bar and "/clients/client-demo/liens" in dock
+    assert all(tool in buttons for tool in ("data-claude-open", "data-notes-open", "data-console-open"))
 
 
 def test_sober_home_is_a_dashboard_without_greeting():

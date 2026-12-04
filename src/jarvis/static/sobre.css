@@ -51,31 +51,14 @@ html:root[data-style="sobre"] {
   .dock-pop > * { position: static; transform: none; font-weight: 500; }
   .dock-pop > a:hover, .dock-pop > a:focus-visible { background: var(--bg); border-color: var(--muted); color: var(--text); }
 
-  /* ---- Boutons Notes et Console : carrés, rien ne s'allonge au survol --------------------------------------------- */
-  /* Notes se pose au-dessus de Console, le bloc-notes au-dessus de Notes : tout se déduit de ces trois mesures.
-     Le survol n'est repris que pour l'ombre, que la règle générale des boutons (plus bas) retire au survol. */
-  --fab-h: 36px; --fab-bottom: 24px; --fab-gap: 8px;
-  button.console-fab { bottom: var(--fab-bottom); gap: 8px; height: var(--fab-h); min-width: 0; padding: 0 12px; }
-  button.console-fab, button.console-fab:hover:not(:disabled) { box-shadow: var(--shadow-lift); }
-  button.console-fab .ic { width: 16px; height: 16px; }
-  .console-fab-label, button.console-fab kbd { max-width: none; opacity: 1; }
-  .console-fab-label { font-family: inherit; font-size: 13px; font-weight: 500; }
-  button.console-fab kbd { padding: 1px 6px; }
-  button.notes-fab { bottom: calc(var(--fab-bottom) + var(--fab-h) + var(--fab-gap)); background: var(--surface); color: var(--text); }
-  button.notes-fab, button.notes-fab:hover:not(:disabled) { box-shadow: 0 0 0 1px var(--border), var(--shadow-lift); }
-  button.notes-fab kbd { border-color: var(--border); background: var(--bg); color: var(--muted); }
-  button.claude-fab { bottom: calc(var(--fab-bottom) + 2 * (var(--fab-h) + var(--fab-gap))); }
-  button.claude-fab, button.claude-fab:hover:not(:disabled) { box-shadow: 0 0 0 1px var(--border), var(--shadow-lift); }
-  button.claude-fab .claude-mark { width: 16px; height: 16px; }
-  &.notes-open button.notes-fab { background: var(--accent); color: var(--on-accent); }
-  &.notes-open button.notes-fab kbd { border-color: transparent; background: none; color: inherit; }
-  .notes { --notes-bottom: calc(var(--fab-bottom) + 2 * (var(--fab-h) + var(--fab-gap))); bottom: var(--notes-bottom); max-height: calc(100vh - var(--notes-bottom) - 32px); }
-  /* Libellé écrit seulement quand il tient à droite du contenu (main : 1100 px, plus deux marges d'environ 150 px) */
-  @media (max-width: 1400px) {
-    .console-fab-label, button.console-fab kbd { display: none; }
-    button.console-fab { width: var(--fab-h); padding: 0; justify-content: center; }
-  }
-  @media (max-width: 640px) { --fab-bottom: 16px; }
+  /* ---- Barre d'outils flottante (Claude, Notes, Console) : carrée, bordure fine, boutons plus petits ---------------- */
+  /* Les panneaux de Claude et de Notes se posent au-dessus : --fab-top suit la hauteur de la barre (34 px de bouton, 3 de marge). */
+  --fab-top: calc(var(--fab-edge) + 40px + 10px);
+  .fab-bar { gap: 2px; padding: 3px; border-radius: 8px; box-shadow: 0 0 0 1px var(--border), var(--shadow-lift); }
+  button.console-fab { width: 34px; height: 34px; border-radius: 6px; }
+  button.console-fab:hover:not(:disabled), button.console-fab:focus-visible { background: var(--bg); }
+  button.console-fab .ic, button.console-fab .claude-mark { width: 17px; height: 17px; }
+  .fab-tip { bottom: calc(100% + 9px); border-radius: 4px; font-weight: 500; }
 
   /* ---- Boutons, champs, étiquettes -------------------------------------------------------------------------------- */
   /* Forme seulement : les tailles propres à chaque bouton (ligne de tableau, filtre, croix) restent celles de style.css */

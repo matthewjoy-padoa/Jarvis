@@ -865,23 +865,28 @@ button.pal-hint:hover:not(:disabled) { border-style: solid; border-color: var(--
 /* ============================================================ Console Jarvis (palette en mode « > », 2026-11-12)
    Bouton >_ de la barre, invite « jarvis › », police à chasse fixe ; formulaire de lancement d'un DAG et journal des lancements. */
 .palette { --mono: ui-monospace, SFMono-Regular, Menlo, monospace; }
-/* Bouton flottant, en bas à droite : rond, il s'allonge au survol pour dire ce qu'il ouvre. Sous les fenêtres (ticket 60, palette 70). */
-button.console-fab { position: fixed; right: 24px; bottom: 24px; z-index: 50; display: inline-flex; align-items: center; gap: 0;
-  height: 54px; min-width: 54px; padding: 0 16px; border: 0; border-radius: 999px; background: var(--accent); color: var(--on-accent);
-  box-shadow: 0 14px 30px -10px color-mix(in srgb, var(--accent) 70%, transparent), 0 3px 8px rgba(0, 18, 53, .18);
-  transition: gap .2s var(--ease), padding .2s var(--ease), transform .2s var(--ease), box-shadow .2s var(--ease); }
-button.console-fab .ic { width: 22px; height: 22px; margin: 0; flex: none; }
-.console-fab-label, button.console-fab kbd { max-width: 0; overflow: hidden; opacity: 0; transition: max-width .2s var(--ease), opacity .15s ease; }
-.console-fab-label { font: 600 14px/1 var(--mono, ui-monospace, monospace); white-space: nowrap; }
-button.console-fab kbd { border-color: rgba(255, 255, 255, .35); background: rgba(255, 255, 255, .14); color: inherit; padding: 1px 0; min-width: 0; }
-button.console-fab:hover:not(:disabled), button.console-fab:focus-visible { gap: 10px; padding: 0 18px; transform: translateY(-2px); background: var(--accent); color: var(--on-accent);
-  box-shadow: 0 18px 36px -10px color-mix(in srgb, var(--accent) 75%, transparent), 0 4px 10px rgba(0, 18, 53, .2); }
-button.console-fab:hover .console-fab-label, button.console-fab:focus-visible .console-fab-label { max-width: 90px; opacity: 1; }
-button.console-fab:hover kbd, button.console-fab:focus-visible kbd { max-width: 30px; opacity: 1; padding: 1px 6px; }
-html.palette-open .console-fab, html.drawer-open .console-fab { display: none; }
-@media (max-width: 640px) { button.console-fab { right: 16px; bottom: 16px; height: 50px; min-width: 50px; } }
-@media (prefers-reduced-motion: reduce) { button.console-fab { transition: none; } }
-@media print { button.console-fab { display: none; } }
+/* Outils flottants, en bas à droite : Claude, Notes et Console côte à côte dans une seule barre (avant le 2026-12-04 : des boutons
+   ronds empilés, un de trop avec Claude). Le nom et la touche de chaque outil s'affichent en bulle au survol ; l'outil ouvert reste
+   marqué. Sous les fenêtres (ticket 60, palette 70) ; les panneaux de Claude et de Notes se posent juste au-dessus (--fab-top). */
+:root { --fab-edge: 24px; --fab-top: calc(var(--fab-edge) + 54px + 12px); }  /* bas de la barre ; haut de la barre plus un écart */
+.fab-bar { position: fixed; right: var(--fab-edge); bottom: var(--fab-edge); z-index: 50; display: flex; align-items: center; gap: 4px; padding: 5px;
+  background: var(--surface); border-radius: 999px; box-shadow: 0 0 0 2px var(--border), 0 12px 28px -12px rgba(0, 18, 53, .4); }
+button.console-fab { position: relative; flex: none; display: grid; place-items: center; width: 44px; height: 44px; min-height: 0; padding: 0; border: 0;
+  border-radius: 50%; background: none; color: var(--text); transition: background .15s ease, color .15s ease; }
+button.console-fab .ic { width: 22px; height: 22px; margin: 0; }
+button.console-fab:hover:not(:disabled), button.console-fab:focus-visible { background: var(--accent-soft); color: var(--text); transform: none; box-shadow: none; }
+html.notes-open button.notes-fab { background: var(--accent); color: var(--on-accent); }
+html.claude-open button.claude-fab { background: var(--accent-soft); box-shadow: inset 0 0 0 2px #d97757; }
+.fab-tip { position: absolute; left: 50%; bottom: calc(100% + 12px); transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 5px 9px;
+  border-radius: 8px; background: var(--text); color: var(--surface); font-size: 12.5px; font-weight: 600; white-space: nowrap; opacity: 0;
+  pointer-events: none; transition: opacity .12s ease; }
+.fab-tip kbd { min-width: 0; padding: 0 5px; border-color: color-mix(in srgb, currentColor 30%, transparent); background: color-mix(in srgb, currentColor 14%, transparent); color: inherit; font-size: 11px; }
+button.console-fab:hover .fab-tip, .fab-bar:not(:hover) button.console-fab:focus-visible .fab-tip { opacity: 1; transition-delay: .2s; }  /* une bulle à la fois */
+html.notes-open .fab-tip, html.claude-open .fab-tip { display: none; }  /* un panneau est ouvert juste au-dessus */
+html.palette-open .fab-bar, html.drawer-open .fab-bar { display: none; }
+@media (max-width: 640px) { :root { --fab-edge: 16px; } }
+@media (prefers-reduced-motion: reduce) { button.console-fab, .fab-tip { transition: none; } }
+@media print { .fab-bar { display: none; } }
 .palette-prompt { display: none; font: 600 15px/1 var(--mono); color: var(--accent); white-space: nowrap; }
 .palette.is-console .palette-head > .ic { display: none; }
 .palette.is-console .palette-prompt { display: inline; }
@@ -1011,7 +1016,7 @@ a.blocking-row:hover { background: color-mix(in srgb, var(--accent) 7%, var(--su
   box-shadow: 0 -18px 50px -12px rgba(0, 10, 30, .55); animation: term-up .18s var(--ease); }
 .term[hidden] { display: none; }
 @keyframes term-up { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
-html.term-open .console-fab { display: none; }
+html.term-open .fab-bar { display: none; }
 html.term-open main { padding-bottom: min(48vh, 520px); }
 .term-bar { display: flex; align-items: center; gap: 12px; padding: 7px 12px; background: var(--t-bar); border-bottom: 1px solid rgba(255, 255, 255, .06); }
 .term-title { flex: 1; text-align: center; color: var(--t-dim); font-size: 12.5px; }
@@ -1376,10 +1381,8 @@ table.review-files { width: auto; border: 0; box-shadow: none; font-size: 13px; 
 table.review-files td { padding: 2px 14px 2px 0; border: 0; }
 
 /* ============================================================ Bouton et bloc-notes flottants (2026-11-13)
-   Même bouton que la console, posé au-dessus ; le bloc s'ouvre au-dessus des deux. Logique : notes.js. */
-button.notes-fab { bottom: 90px; background: var(--surface); color: var(--accent); box-shadow: 0 0 0 2px var(--border), 0 10px 24px -10px rgba(0, 18, 53, .35); }
-html.notes-open button.notes-fab { background: var(--accent); color: var(--on-accent); }
-.notes { position: fixed; right: 24px; bottom: 156px; z-index: 52; width: min(400px, calc(100vw - 32px)); max-height: calc(100vh - 190px);
+   Bouton dans la barre d'outils flottante (.fab-bar) ; le bloc s'ouvre juste au-dessus. Logique : notes.js. */
+.notes { position: fixed; right: var(--fab-edge); bottom: var(--fab-top); z-index: 52; width: min(400px, calc(100vw - 32px)); max-height: calc(100vh - var(--fab-top) - 34px);
   display: flex; flex-direction: column; background: var(--surface); color: var(--text); border: 2px solid var(--border); border-radius: 14px;
   box-shadow: 0 24px 50px -16px rgba(0, 18, 53, .45); animation: term-up .18s var(--ease); }
 .notes[hidden] { display: none; }
@@ -1393,7 +1396,6 @@ button.notes-close { margin-left: auto; min-height: 0; padding: 0 8px; border: 0
   border-radius: 10px; background: var(--bg); color: var(--text); font: 400 14px/1.5 inherit; resize: vertical; }
 .notes-field textarea:focus { outline: none; border-color: var(--accent); }
 html.palette-open .notes, html.drawer-open .notes, html.term-open .notes { display: none; }
-@media (max-width: 640px) { button.notes-fab { bottom: 78px; } .notes { right: 16px; bottom: 138px; } }
 @media print { .notes { display: none; } }
 
 /* ---- Graphiques lisibles (barres segmentées, jauge d'avancement, frise, accueil) ---- */
@@ -1779,20 +1781,15 @@ details.cl-bubble pre { margin: 8px 0 0; max-height: 50vh; overflow: auto; }
   .cl-side { flex-direction: row; align-items: center; gap: 6px; padding: 0 0 10px; margin-bottom: 12px; border-right: 0; border-bottom: 1px solid var(--border); overflow-x: auto; }
   .cl-side-label, .cl-all, .cl-none { display: none; }
   .cl-new { flex: none; }
-  .cl-sessions { flex-direction: row; overflow: visible; }
-  .cl-session { flex: none; max-width: 180px; }
+  .cl-side .cl-sessions { flex-direction: row; overflow: visible; }
+  .cl-side .cl-session { flex: none; max-width: 180px; }
   .cl-home .cl-main { padding: 6vh 0 0; }
   .cl .cl-thread { overflow: visible; }
   .cl .cl-composer { position: sticky; bottom: 12px; }
 }
-/* Claude en bouton flottant, au-dessus de Notes et de la console, et son panneau : la même conversation, par-dessus la page */
-button.claude-fab, button.claude-fab:hover:not(:disabled), button.claude-fab:focus-visible { background: var(--surface); color: var(--text); }
-button.claude-fab { bottom: 156px; box-shadow: 0 0 0 2px var(--border), 0 10px 24px -10px rgba(0, 18, 53, .35); }
-button.claude-fab:hover:not(:disabled), button.claude-fab:focus-visible { box-shadow: 0 0 0 2px #d97757, 0 12px 26px -10px rgba(0, 18, 53, .4); }
-button.claude-fab kbd { border-color: var(--border); background: var(--bg); color: var(--muted); }
-html.claude-open .console-fab, html.notes-open .claude-fab { display: none; }  /* le panneau a sa croix ; le bloc-notes s'ouvre à la place du bouton */
-.claude-panel { position: fixed; right: 24px; bottom: 24px; z-index: 53; width: min(440px, calc(100vw - 32px));
-  height: min(680px, calc(100vh - var(--topbar-h, 61px) - 40px)); display: flex; flex-direction: column; overflow: hidden;
+/* Panneau de Claude, au-dessus de la barre d'outils flottante (.fab-bar), à la place du bloc-notes : la même conversation, par-dessus la page */
+.claude-panel { position: fixed; right: var(--fab-edge); bottom: var(--fab-top); z-index: 53; width: min(440px, calc(100vw - 32px));
+  height: min(680px, calc(100vh - var(--topbar-h, 61px) - var(--fab-top) - 16px)); display: flex; flex-direction: column; overflow: hidden;
   background: var(--surface); color: var(--text); border: 2px solid var(--border); border-radius: 16px;
   box-shadow: 0 24px 50px -16px rgba(0, 18, 53, .45); animation: term-up .18s var(--ease); }
 .claude-panel[hidden] { display: none; }
@@ -1818,7 +1815,7 @@ html.claude-open .console-fab, html.notes-open .claude-fab { display: none; }  /
 .clp .cl-session { padding: 6px 8px; }
 .clp .cl-hint { margin: 0; text-align: left; }
 html.palette-open .claude-panel, html.drawer-open .claude-panel, html.term-open .claude-panel { display: none; }
-@media (max-width: 640px) { button.claude-fab { bottom: 140px; } .claude-panel { left: 8px; right: 8px; bottom: 8px; width: auto; height: min(78vh, 640px); } }
+@media (max-width: 640px) { .claude-panel { left: 8px; right: 8px; width: auto; height: min(72vh, 640px); } }
 @media print { .claude-panel { display: none; } }
 .agent-reply { display: grid; gap: 8px; margin-top: 12px; }
 .agent-reply textarea { width: 100%; font: inherit; }

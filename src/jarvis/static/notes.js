@@ -5,6 +5,7 @@
   const fab = document.querySelector("[data-notes-open]");
   if (!panel || !body || !fab) return;
   function open() {
+    document.querySelector("html.claude-open [data-claude-close]")?.click();  // Claude s'ouvre au même endroit : un seul à la fois
     panel.hidden = false;
     fab.setAttribute("aria-expanded", "true");
     document.documentElement.classList.add("notes-open");

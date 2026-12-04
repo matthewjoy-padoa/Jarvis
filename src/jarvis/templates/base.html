@@ -53,8 +53,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="/static/style.css?v=201">
-  {% if plain %}<link rel="stylesheet" href="/static/sobre.css?v=10">{% endif %}
+  <link rel="stylesheet" href="/static/style.css?v=202">
+  {% if plain %}<link rel="stylesheet" href="/static/sobre.css?v=11">{% endif %}
   <script src="https://unpkg.com/htmx.org@1.9.12" defer></script>
   <script src="/static/filters.js?v=12" defer></script>
   <script src="/static/dag.js?v=3" defer></script>
@@ -65,8 +65,8 @@
   <script src="/static/drawer.js?v=7" defer></script>
   <script src="/static/palette.js?v=7" defer></script>
   <script src="/static/console.js?v=4" defer></script>
-  <script src="/static/notes.js?v=6" defer></script>
-  <script src="/static/claude.js?v=1" defer></script>
+  <script src="/static/notes.js?v=7" defer></script>
+  <script src="/static/claude.js?v=2" defer></script>
   <script src="/static/errors.js?v=4" defer></script>
   <script src="/static/shell.js?v=2" defer></script>
   <script src="/static/plaquettes.js?v=1" defer></script>
@@ -290,21 +290,25 @@
       </div>
     </div>
   </div>
-  {# Console (>dag, >agent…) : bouton flottant en bas à droite, comme un bouton de discussion ; la touche « > » fait pareil. #}
-  <button type="button" class="console-fab" data-console-open aria-label="Console Jarvis" title="Console Jarvis : tape des commandes comme dans un terminal (touche >)">
-    {{ ic.icon("terminal") }}<span class="console-fab-label">Console</span><kbd>&gt;</kbd></button>
-  {# Notes : bouton flottant au-dessus de celui de la console ; ouvre un bloc-notes (client en cours et notes générales),
-     chargé à l'ouverture par /perso/notes. Touche « n » hors d'un champ. Logique : notes.js. #}
-  <button type="button" class="console-fab notes-fab" data-notes-open aria-label="Mes notes" aria-expanded="false" aria-controls="notes"
-          title="Mes notes : bloc-notes perso, jamais envoyé dans Notion (touche n)">
-    {{ ic.icon("note") }}<span class="console-fab-label">Notes</span><kbd>n</kbd></button>
-  {# Claude : bouton flottant au-dessus des deux autres ; il ouvre une conversation avec un agent dans un panneau, par-dessus
-     la page (contenu : /claude/panneau, _claude_panel.html). Touche « c » hors d'un champ. Absent de /claude, qui est la même
-     chose en grand. Logique : claude.js. #}
+  {# Outils flottants, en bas à droite : une seule barre, un bouton par outil ; son nom et sa touche en bulle au survol.
+     - Claude : une conversation avec un agent, dans un panneau au-dessus de la barre (contenu : /claude/panneau,
+       _claude_panel.html ; touche « c » ; logique : claude.js). Absent de /claude, qui est la même chose en grand.
+     - Notes : bloc-notes perso (client en cours et notes générales), chargé à l'ouverture par /perso/notes (touche « n » ; notes.js).
+     - Console (>dag, >agent…) : terminal en bas de l'écran (touche « > » ; console.js).
+     Claude et Notes s'ouvrent au même endroit : ouvrir l'un ferme l'autre. #}
+  <div class="fab-bar" role="toolbar" aria-label="Outils">
+    {% if active != "/claude" %}
+    <button type="button" class="console-fab claude-fab" data-claude-open aria-label="Claude" aria-expanded="false" aria-controls="claude-panel"
+            title="Claude : écris ce que tu veux à un agent, comme dans une messagerie (touche c)">
+      {{ ic.claude_mark() }}<span class="fab-tip" aria-hidden="true">Claude <kbd>c</kbd></span></button>
+    {% endif %}
+    <button type="button" class="console-fab notes-fab" data-notes-open aria-label="Mes notes" aria-expanded="false" aria-controls="notes"
+            title="Mes notes : bloc-notes perso, jamais envoyé dans Notion (touche n)">
+      {{ ic.icon("note") }}<span class="fab-tip" aria-hidden="true">Notes <kbd>n</kbd></span></button>
+    <button type="button" class="console-fab" data-console-open aria-label="Console Jarvis" title="Console Jarvis : tape des commandes comme dans un terminal (touche >)">
+      {{ ic.icon("terminal") }}<span class="fab-tip" aria-hidden="true">Console <kbd>&gt;</kbd></span></button>
+  </div>
   {% if active != "/claude" %}
-  <button type="button" class="console-fab claude-fab" data-claude-open aria-label="Claude" aria-expanded="false" aria-controls="claude-panel"
-          title="Claude : écris ce que tu veux à un agent, comme dans une messagerie (touche c)">
-    {{ ic.claude_mark() }}<span class="console-fab-label">Claude</span><kbd>c</kbd></button>
   <section class="claude-panel" id="claude-panel" hidden aria-label="Claude">
     <div class="claude-bar">{{ ic.claude_mark() }}<strong>Claude</strong>
       <button type="button" class="claude-bar-btn" hx-get="/claude/panneau" hx-target="#claude-body" aria-label="Nouvelle session" title="Nouvelle session">+</button>

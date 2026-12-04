@@ -1,4 +1,4 @@
-// Claude : écrire à un agent comme dans une messagerie. Panneau flottant (bouton [data-claude-open], touche « c » hors d'un
+// Claude : écrire à un agent comme dans une messagerie. Panneau flottant (bouton [data-claude-open] de la barre d'outils, touche « c » hors d'un
 // champ, Échap ou la croix ferment) et page /claude, qui montrent la même conversation. Le panneau se remplit par htmx
 // (/claude/panneau…) et se rouvre où il en était après un changement de page, tant que l'onglet reste ouvert.
 (function () {
@@ -47,6 +47,7 @@
     return null;
   };
   function open(url, quiet) {
+    document.querySelector("html.notes-open [data-notes-close]")?.click();  // le bloc-notes s'ouvre au même endroit : un seul à la fois
     panel.style.animation = quiet ? "none" : "";  // rouvert après un changement de page : il est déjà là, sans effet d'arrivée
     panel.hidden = false;
     fab.setAttribute("aria-expanded", "true");
