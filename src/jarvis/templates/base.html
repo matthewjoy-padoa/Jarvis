@@ -53,7 +53,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="/static/style.css?v=211">
+  <link rel="stylesheet" href="/static/style.css?v=212">
   {% if plain %}<link rel="stylesheet" href="/static/sobre.css?v=14">{% endif %}
   <script src="https://unpkg.com/htmx.org@1.9.12" defer></script>
   <script src="/static/filters.js?v=12" defer></script>
@@ -304,11 +304,11 @@
      il reste déplié pour le dire et le clic l'ouvre (data-claude-url).
      Absent de /claude, qui est la même chose en grand. Logique : claude.js. #}
   {% if active != "/claude" %}
-  {% set busy = claude_status() %}
+  {% set busy, unread = claude_status(), claude_unread() %}
   <button type="button" class="claude-ask{{ (' is-' ~ busy.kind) if busy }}" data-claude-open aria-expanded="false" aria-controls="claude-panel"
           {%- if busy %} data-claude-url="/claude/panneau/{{ busy.run.id }}"{% endif %}
           title="Claude : écris ce que tu veux à un agent, comme dans une messagerie (touche c)">
-    {{ ic.claude_mark() }}
+    <span class="claude-ask-mark">{{ ic.claude_mark() }}{% if unread %}<span class="claude-badge">{{ unread }}<span class="sr-only"> réponse{{ "s" if unread > 1 }} non lue{{ "s" if unread > 1 }}</span></span>{% endif %}</span>
     {% if busy %}<span class="claude-ask-text"><span class="cl-dot g-{{ busy.run.group }}{{ ' is-running' if busy.run.running }}" aria-hidden="true"></span><strong>{{ busy.text }}</strong> · {{ busy.run.name }}</span>
     {% else %}<span class="claude-ask-text">Demande à Claude…</span>{% endif %}
     <kbd>c</kbd></button>
