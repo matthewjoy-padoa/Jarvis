@@ -1,0 +1,33 @@
+{# Contenu du panneau Claude (bouton flottant de base.html, claude.js) : une session ouverte, ou l'accueil avec le champ
+   d'écriture et les dernières sessions. Tout s'y remplace sur place (#claude-body). data-claude-url : ce que le panneau
+   rouvre après un changement de page ; data-claude-page : la même chose en grand (« Ouvrir en grand »).
+   Attend (main._panel) : sessions, panel, claude_problem, et pour une session : run, turns, waiting, sayable, options. #}
+{% import "_icons.html" as ic %}
+{% from "_claude_composer.html" import composer, session_composer with context %}
+<div class="clp" data-claude-url="/claude/panneau{{ ('/' ~ run.id) if run }}" data-claude-page="/claude{{ ('/' ~ run.id) if run }}">
+  {% if claude_problem %}<p class="result ko" role="alert">L'agent ne peut pas partir : {{ claude_problem | reglages }} <a href="/reglages">Ouvrir les Réglages</a></p>{% endif %}
+  {% if run %}
+  <header class="clp-head">
+    <button type="button" class="claude-bar-btn" hx-get="/claude/panneau" hx-target="#claude-body" aria-label="Toutes les sessions" title="Toutes les sessions">←</button>
+    <div class="clp-title"><strong>{{ run.name }}</strong>
+      <span class="cl-meta"><span class="badge g-{{ run.group }}">{{ run.status }}</span>
+        {% if run.pr_url %}· <a href="{{ run.pr_url }}" target="_blank" rel="noopener">Pull request ↗</a>{% endif %}
+        · <a href="/agents/{{ run.id }}" title="Journal complet, tokens, relecture guidée, archivage">Détail de l'agent #{{ run.id }}</a></span></div>
+  </header>
+  {% include "_claude_thread.html" %}
+  {{ session_composer() }}
+  {% else %}
+  <div class="cl-hero">{{ ic.claude_mark() }}<h2>Sur quoi on travaille ?</h2>
+    <p class="muted">Une question sur le code, une analyse, un correctif.</p></div>
+  {{ composer("/claude", "demande", "Écris ta demande…", new=true) }}
+  {% if sessions %}
+  <p class="cl-side-label">Sessions</p>
+  <nav class="cl-sessions" aria-label="Sessions">
+    {% for s in sessions %}
+    <a href="/claude/{{ s.id }}" hx-get="/claude/panneau/{{ s.id }}" hx-target="#claude-body" class="cl-session" title="{{ s.status }} · {{ s.branch }}">
+      <span class="cl-dot g-{{ s.group }}{{ ' is-running' if s.running }}" aria-hidden="true"></span><span class="cl-session-name">{{ s.name }}</span><span class="sr-only"> · {{ s.status }}</span></a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+  {% endif %}
+</div>

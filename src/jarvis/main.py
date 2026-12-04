@@ -32,8 +32,8 @@ from jarvis.sources import brochures
 from jarvis.sources import dags as dag_catalogue
 from jarvis.sources.airflow import CONFIRM_PROD, PADOA_ENVS, AirflowSource
 from jarvis.rendu import md, md_inline
-from jarvis.sources.claude_runner import (AGENT_STATUSES, TO_FILL, WAITING, ClaudeRunner, agent_questions, answer_text, chosen_answer,
-                                              demande_prompt, duration_text, read_log, report_of, retour_prompt, tokens_text,
+from jarvis.sources.claude_runner import (AGENT_STATUSES, FREE_KEY, PASSAGES, TO_FILL, WAITING, ClaudeRunner, agent_questions, answer_text, chosen_answer,
+                                              demande_prompt, duration_text, read_log, report_of, retour_prompt, thread, tokens_text,
                                               usage)
 from jarvis.sources.dag_board import board
 from jarvis.sources.dag_chain import MAX_STEPS, ChainRunner
@@ -471,9 +471,10 @@ PAGES = [
     ("/clients", "Clients"),
     ("/deadlines", "Deadlines"),
     ("/agents", "Agents"),
+    ("/claude", "Claude"),
     ("/bau", "BAU"),
 ]
-NAV_PAGES = [p for p in PAGES if p[0] != "/clients"]  # « BAU » toujours : la page de l'équipe intégration est suivie par défaut
+NAV_PAGES = [p for p in PAGES if p[0] not in ("/clients", "/claude")]  # « BAU » toujours : la page de l'équipe intégration est suivie par défaut
 
 
 CLIENT_COOKIE = "jarvis_client"  # client en cours : celui de la dernière fiche ouverte
@@ -1070,9 +1071,13 @@ def _agent_context(run) -> dict:
     relaunch = claude.relaunched(run.id) if run.group == KO else None  # seul un agent en erreur peut avoir été relancé
     waiting = claude.can_reply(run, follow_up)
     intro, questions = agent_questions(run.summary) if waiting else ("", [])  # contexte écrit par l'agent, puis ses questions
+    review = None if run.running or run.simulated else agent_review.build(run, path)
+    if review and run.slug == FREE_KEY and not (review.files or review.tests or review.refused):
+        review = None  # demande libre restée une question ou une analyse : pas de correctif à relire, donc pas d'alerte « pas de PR »
     return {"relaunch": relaunch, "relaunchable": run.group == KO and (relaunch is None or relaunch.group == KO),  # relance en échec : on peut réessayer
-            "run": run, "log": read_log(path), "review": None if run.running or run.simulated else agent_review.build(run, path),
-            "follow_up": follow_up, "waiting": waiting, "intro": intro, "questions": questions, "archivable": claude.archivable(run)}
+            "run": run, "log": read_log(path), "review": review,
+            "follow_up": follow_up, "waiting": waiting, "intro": intro, "questions": questions, "archivable": claude.archivable(run),
+            "sayable": claude.can_say(run)}
 
 
 @app.get("/agents/{run_id}", response_class=HTMLResponse)
@@ -1107,6 +1112,13 @@ async def agent_reply(request: Request, run_id: int):
     answer = answer_text(questions, answers, str(form.get("reponse", "")))
     result = await asyncio.to_thread(claude.reply, run_id, answer)  # git (vérifs, worktree) : hors de la boucle
     return _open_agent(request, result)
+
+
+@app.post("/agents/{run_id}/continuer")
+def agent_say(request: Request, run_id: int, message: str = Form("")):
+    """« Continuer » sur la page d'un agent fini : il repart avec ce message, sur la même fiche et la même branche."""
+    _run_or_404(run_id)
+    return _open_agent(request, claude.say(run_id, message))
 
 
 @app.post("/agents/{run_id}/relancer")
@@ -1155,6 +1167,101 @@ def agent_stop(run_id: int):
     _run_or_404(run_id)
     claude.stop(run_id)
     return RedirectResponse(f"/agents/{run_id}", status_code=303)
+
+
+# --- page Claude : parler à un agent comme dans une messagerie ---------------------------------------------------------
+def _sessions() -> list:
+    """Sessions de la page Claude : les agents lancés sur un texte libre, le plus récent d'abord."""
+    return [r for r in claude.runs if r.slug == FREE_KEY]
+
+
+def claude_status() -> SimpleNamespace | None:
+    """Ce que dit le champ « Demande à Claude… » de chaque page quand une session a besoin de toi ou travaille : celle qui
+    attend une réponse d'abord, sinon celle qui tourne ; rien à dire : None."""
+    sessions = _sessions()
+    for kind, wanted in (("waiting", lambda r: r.status == WAITING), ("running", lambda r: r.running)):
+        if (run := next((r for r in sessions if wanted(r)), None)):
+            return SimpleNamespace(kind=kind, run=run)
+    return None
+
+
+templates.env.globals["claude_status"] = claude_status
+
+
+def _session_context(run) -> dict:
+    waiting = claude.can_reply(run, claude.follow_up(run.id))
+    return {"run": run, "turns": thread(run, read_log(claude.log_path(run))), "waiting": waiting, "sayable": claude.can_say(run),
+            "options": waiting and any(q.options for q in agent_questions(run.summary)[1])}  # options à cocher : sur la page de l'agent
+
+
+IN_PANEL = {"HX-Retarget": "#claude-body", "HX-Reswap": "innerHTML"}  # la réponse remplace le contenu du panneau, d'où qu'elle soit demandée
+
+
+def _panel(request: Request, run=None, headers: dict | None = None) -> HTMLResponse:
+    """Contenu du panneau flottant : une session, ou l'accueil (champ d'écriture et sessions)."""
+    context = {"sessions": _sessions(), "run": run, "panel": True, "claude_problem": claude.problem(), **(_session_context(run) if run else {})}
+    return templates.TemplateResponse(request, "_claude_panel.html", context, headers=headers)
+
+
+def _open_session(request: Request, result: ActionResult, panel: bool = False) -> HTMLResponse:
+    """Refus affiché sous le champ d'écriture ; sinon la session s'ouvre (ou se recharge) sur son fil, dans le panneau ou en grand."""
+    if not result.ok:
+        return _result(request, result)
+    if panel:
+        return _panel(request, claude.get(int(result.run_id)), IN_PANEL)
+    return HTMLResponse("", headers={"HX-Redirect": f"/claude/{result.run_id}"})
+
+
+@app.get("/claude", response_class=HTMLResponse)
+def claude_home(request: Request):
+    """Nouvelle session : un champ pour écrire ce que l'agent doit faire, sans retour de recette ni demande BAU."""
+    return _render(request, "claude.html", "/claude", sessions=_sessions(), run=None)
+
+
+@app.post("/claude", response_class=HTMLResponse)
+def claude_new(request: Request, demande: str = Form(""), titre: str = Form(""), panneau: bool = False):
+    return _open_session(request, claude.launch_free(demande, titre), panneau)
+
+
+@app.get("/claude/panneau", response_class=HTMLResponse)
+def claude_panel_home(request: Request):
+    return _panel(request)
+
+
+@app.get("/claude/panneau/{run_id}", response_class=HTMLResponse)
+def claude_panel_session(request: Request, run_id: int):
+    """Session rouverte par le panneau après un changement de page ; si elle n'existe plus, l'accueil plutôt qu'une erreur."""
+    return _panel(request, claude.find(run_id))
+
+
+@app.get("/claude/{run_id}", response_class=HTMLResponse)
+def claude_session(request: Request, run_id: int):
+    """Fil d'un agent : ce que tu as écrit, ce qu'il a fait et répondu. Tout agent s'ouvre ainsi ; la liste ne montre que les sessions libres."""
+    return _render(request, "claude.html", "/claude", sessions=_sessions(), **_session_context(_run_or_404(run_id)))
+
+
+@app.get("/claude/{run_id}/fil", response_class=HTMLResponse)
+def claude_thread(request: Request, run_id: int, panneau: bool = False):
+    """Rafraîchi toutes les 3 s par la session tant que l'agent travaille ; dès qu'il a fini, le panneau (ou la page) se
+    recharge et le champ d'écriture se rouvre."""
+    run = _run_or_404(run_id)
+    if not run.running:
+        return _panel(request, run, IN_PANEL) if panneau else HTMLResponse("", headers={"HX-Refresh": "true"})
+    return templates.TemplateResponse(request, "_claude_thread.html", {**_session_context(run), "panel": panneau})
+
+
+@app.post("/claude/{run_id}/message", response_class=HTMLResponse)
+def claude_message(request: Request, run_id: int, message: str = Form(""), panneau: bool = False):
+    """Ce que tu écris dans une session : la réponse à ses questions s'il en attend une, sinon un message de suite."""
+    run = _run_or_404(run_id)
+    return _open_session(request, claude.reply(run_id, message) if run.status == WAITING else claude.say(run_id, message), panneau)
+
+
+@app.post("/claude/{run_id}/arreter")
+def claude_stop(request: Request, run_id: int, panneau: bool = False):
+    run = _run_or_404(run_id)
+    claude.stop(run_id)  # l'arrêt prend un instant : le fil rechargé le suit comme une fin d'agent
+    return _panel(request, run, IN_PANEL) if panneau else HTMLResponse("", headers={"HX-Refresh": "true"})
 
 
 def _watch_or_404(watch_id: int):
@@ -1661,13 +1768,16 @@ def ticket_url(slug: str, kind: str, ref: str) -> str:
 
 
 def run_origin(run) -> str:
-    """D'où vient un agent : la demande BAU qu'il traite, ou la recette de son client."""
+    """D'où vient un agent : la demande BAU qu'il traite, la recette de son client, ou sa session de la page Claude."""
+    if run.slug == FREE_KEY:
+        return f"/claude/{run.id}"
     if run.slug == bau.KEY:
         return f"/bau/demande/{run.subject.removeprefix('demande ')}" if run.subject.startswith("demande ") else "/bau"
     return f"/deploiements/{run.slug}/recette"
 
 
 templates.env.globals["run_origin"] = run_origin
+templates.env.globals["passage_label"] = lambda kind: PASSAGES.get(kind, ("", ""))[1]  # « ta réponse », « ton message » ; relance : vide
 
 
 templates.env.globals["ticket_url"] = ticket_url
