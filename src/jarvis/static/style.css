@@ -1741,7 +1741,8 @@ p.last-sync { margin: 4px 0 6px; }
 .cl-hero { text-align: center; margin-bottom: 18px; }
 .cl-hero h1 { margin: 10px 0 6px; font-size: 30px; letter-spacing: -.01em; }
 .cl-hero p { margin: 0; }
-.cl-mark { width: 40px; height: 40px; fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.claude-mark { flex: none; width: 24px; height: 24px; fill: none; stroke: #d97757; stroke-width: 2.3; stroke-linecap: round; }  /* orange de Claude, dans tous les thèmes */
+.cl-hero .claude-mark { width: 44px; height: 44px; }
 .cl-head h1 { margin: 0 0 4px; font-size: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cl-meta { margin: 0 0 8px; font-size: 13px; color: var(--muted); }
 .cl-thread { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; padding: 12px 4px 16px; border-top: 1px solid var(--border); }
@@ -1781,9 +1782,44 @@ details.cl-bubble pre { margin: 8px 0 0; max-height: 50vh; overflow: auto; }
   .cl-sessions { flex-direction: row; overflow: visible; }
   .cl-session { flex: none; max-width: 180px; }
   .cl-home .cl-main { padding: 6vh 0 0; }
-  .cl-thread { overflow: visible; }
-  .cl-composer { position: sticky; bottom: 12px; }
+  .cl .cl-thread { overflow: visible; }
+  .cl .cl-composer { position: sticky; bottom: 12px; }
 }
+/* Claude en bouton flottant, au-dessus de Notes et de la console, et son panneau : la même conversation, par-dessus la page */
+button.claude-fab, button.claude-fab:hover:not(:disabled), button.claude-fab:focus-visible { background: var(--surface); color: var(--text); }
+button.claude-fab { bottom: 156px; box-shadow: 0 0 0 2px var(--border), 0 10px 24px -10px rgba(0, 18, 53, .35); }
+button.claude-fab:hover:not(:disabled), button.claude-fab:focus-visible { box-shadow: 0 0 0 2px #d97757, 0 12px 26px -10px rgba(0, 18, 53, .4); }
+button.claude-fab kbd { border-color: var(--border); background: var(--bg); color: var(--muted); }
+html.claude-open .console-fab, html.notes-open .claude-fab { display: none; }  /* le panneau a sa croix ; le bloc-notes s'ouvre à la place du bouton */
+.claude-panel { position: fixed; right: 24px; bottom: 24px; z-index: 53; width: min(440px, calc(100vw - 32px));
+  height: min(680px, calc(100vh - var(--topbar-h, 61px) - 40px)); display: flex; flex-direction: column; overflow: hidden;
+  background: var(--surface); color: var(--text); border: 2px solid var(--border); border-radius: 16px;
+  box-shadow: 0 24px 50px -16px rgba(0, 18, 53, .45); animation: term-up .18s var(--ease); }
+.claude-panel[hidden] { display: none; }
+.claude-bar { display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--border); }
+.claude-bar .claude-mark { width: 20px; height: 20px; }
+.claude-bar strong { margin-right: auto; }
+.claude-bar-btn, button.claude-bar-btn { flex: none; display: grid; place-items: center; width: 30px; height: 30px; min-height: 0; padding: 0; border: 0; border-radius: 8px;
+  background: none; color: var(--muted); font-size: 19px; line-height: 1; text-decoration: none; cursor: pointer; }
+.claude-bar-btn:hover, button.claude-bar-btn:hover:not(:disabled) { background: var(--accent-soft); color: var(--text); }
+.claude-bar-btn .ic { width: 16px; height: 16px; }
+.claude-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.clp { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 12px; }
+.clp-head { display: flex; align-items: flex-start; gap: 6px; margin-left: -6px; }
+.clp-title { min-width: 0; display: grid; gap: 2px; }
+.clp-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clp .cl-meta { margin: 0; font-size: 12.5px; }
+.clp .cl-thread { padding: 10px 2px 8px; }
+.clp .cl-hero { margin: auto 0 4px; }
+.clp .cl-hero h2 { margin: 8px 0 4px; font-size: 21px; text-transform: none; letter-spacing: normal; color: var(--text); }
+.clp .cl-composer { box-shadow: none; background: var(--bg); }
+.clp .cl-side-label { margin: 10px 0 0; padding: 0 4px; }
+.clp .cl-sessions { flex: 0 1 auto; max-height: 32%; margin-bottom: auto; }
+.clp .cl-session { padding: 6px 8px; }
+.clp .cl-hint { margin: 0; text-align: left; }
+html.palette-open .claude-panel, html.drawer-open .claude-panel, html.term-open .claude-panel { display: none; }
+@media (max-width: 640px) { button.claude-fab { bottom: 140px; } .claude-panel { left: 8px; right: 8px; bottom: 8px; width: auto; height: min(78vh, 640px); } }
+@media print { .claude-panel { display: none; } }
 .agent-reply { display: grid; gap: 8px; margin-top: 12px; }
 .agent-reply textarea { width: 100%; font: inherit; }
 .agent-reply button { justify-self: start; }

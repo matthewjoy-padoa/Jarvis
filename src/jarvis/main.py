@@ -474,7 +474,7 @@ PAGES = [
     ("/claude", "Claude"),
     ("/bau", "BAU"),
 ]
-NAV_PAGES = [p for p in PAGES if p[0] != "/clients"]  # « BAU » toujours : la page de l'équipe intégration est suivie par défaut
+NAV_PAGES = [p for p in PAGES if p[0] not in ("/clients", "/claude")]  # « BAU » toujours : la page de l'équipe intégration est suivie par défaut
 
 
 CLIENT_COOKIE = "jarvis_client"  # client en cours : celui de la dernière fiche ouverte
@@ -1181,10 +1181,21 @@ def _session_context(run) -> dict:
             "options": waiting and any(q.options for q in agent_questions(run.summary)[1])}  # options à cocher : sur la page de l'agent
 
 
-def _open_session(request: Request, result: ActionResult) -> HTMLResponse:
-    """Refus affiché sous le champ d'écriture ; sinon la session s'ouvre (ou se recharge) sur son fil."""
+IN_PANEL = {"HX-Retarget": "#claude-body", "HX-Reswap": "innerHTML"}  # la réponse remplace le contenu du panneau, d'où qu'elle soit demandée
+
+
+def _panel(request: Request, run=None, headers: dict | None = None) -> HTMLResponse:
+    """Contenu du panneau flottant : une session, ou l'accueil (champ d'écriture et sessions)."""
+    context = {"sessions": _sessions(), "run": run, "panel": True, "claude_problem": claude.problem(), **(_session_context(run) if run else {})}
+    return templates.TemplateResponse(request, "_claude_panel.html", context, headers=headers)
+
+
+def _open_session(request: Request, result: ActionResult, panel: bool = False) -> HTMLResponse:
+    """Refus affiché sous le champ d'écriture ; sinon la session s'ouvre (ou se recharge) sur son fil, dans le panneau ou en grand."""
     if not result.ok:
         return _result(request, result)
+    if panel:
+        return _panel(request, claude.get(int(result.run_id)), IN_PANEL)
     return HTMLResponse("", headers={"HX-Redirect": f"/claude/{result.run_id}"})
 
 
@@ -1195,8 +1206,19 @@ def claude_home(request: Request):
 
 
 @app.post("/claude", response_class=HTMLResponse)
-def claude_new(request: Request, demande: str = Form(""), titre: str = Form("")):
-    return _open_session(request, claude.launch_free(demande, titre))
+def claude_new(request: Request, demande: str = Form(""), titre: str = Form(""), panneau: bool = False):
+    return _open_session(request, claude.launch_free(demande, titre), panneau)
+
+
+@app.get("/claude/panneau", response_class=HTMLResponse)
+def claude_panel_home(request: Request):
+    return _panel(request)
+
+
+@app.get("/claude/panneau/{run_id}", response_class=HTMLResponse)
+def claude_panel_session(request: Request, run_id: int):
+    """Session rouverte par le panneau après un changement de page ; si elle n'existe plus, l'accueil plutôt qu'une erreur."""
+    return _panel(request, claude.find(run_id))
 
 
 @app.get("/claude/{run_id}", response_class=HTMLResponse)
@@ -1206,27 +1228,27 @@ def claude_session(request: Request, run_id: int):
 
 
 @app.get("/claude/{run_id}/fil", response_class=HTMLResponse)
-def claude_thread(request: Request, run_id: int):
-    """Rafraîchi toutes les 3 s par la session tant que l'agent travaille ; dès qu'il a fini, la page se recharge et le
-    champ d'écriture se rouvre."""
+def claude_thread(request: Request, run_id: int, panneau: bool = False):
+    """Rafraîchi toutes les 3 s par la session tant que l'agent travaille ; dès qu'il a fini, le panneau (ou la page) se
+    recharge et le champ d'écriture se rouvre."""
     run = _run_or_404(run_id)
     if not run.running:
-        return HTMLResponse("", headers={"HX-Refresh": "true"})
-    return templates.TemplateResponse(request, "_claude_thread.html", _session_context(run))
+        return _panel(request, run, IN_PANEL) if panneau else HTMLResponse("", headers={"HX-Refresh": "true"})
+    return templates.TemplateResponse(request, "_claude_thread.html", {**_session_context(run), "panel": panneau})
 
 
 @app.post("/claude/{run_id}/message", response_class=HTMLResponse)
-def claude_message(request: Request, run_id: int, message: str = Form("")):
+def claude_message(request: Request, run_id: int, message: str = Form(""), panneau: bool = False):
     """Ce que tu écris dans une session : la réponse à ses questions s'il en attend une, sinon un message de suite."""
     run = _run_or_404(run_id)
-    return _open_session(request, claude.reply(run_id, message) if run.status == WAITING else claude.say(run_id, message))
+    return _open_session(request, claude.reply(run_id, message) if run.status == WAITING else claude.say(run_id, message), panneau)
 
 
 @app.post("/claude/{run_id}/arreter")
-def claude_stop(run_id: int):
-    _run_or_404(run_id)
-    claude.stop(run_id)
-    return HTMLResponse("", headers={"HX-Refresh": "true"})  # le fil se recharge, puis suit l'arrêt comme une fin d'agent
+def claude_stop(request: Request, run_id: int, panneau: bool = False):
+    run = _run_or_404(run_id)
+    claude.stop(run_id)  # l'arrêt prend un instant : le fil rechargé le suit comme une fin d'agent
+    return _panel(request, run, IN_PANEL) if panneau else HTMLResponse("", headers={"HX-Refresh": "true"})
 
 
 def _watch_or_404(watch_id: int):

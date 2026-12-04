@@ -1,6 +1,7 @@
-{# Fil d'une session de la page Claude (claude_runner.thread) : rechargé toutes les 3 s tant que l'agent travaille. Quand il a
-   fini, /claude/<id>/fil fait recharger la page entière : le champ d'écriture se rouvre. Attend : run, turns. #}
-<div class="cl-thread" id="cl-thread"{% if run.running %} hx-get="/claude/{{ run.id }}/fil" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
+{# Fil d'une session de Claude (claude_runner.thread), dans le panneau comme sur la page : rechargé toutes les 3 s tant que
+   l'agent travaille. Quand il a fini, /claude/<id>/fil fait recharger le panneau (ou la page) : le champ d'écriture se
+   rouvre. Attend : run, turns, et panel dans le panneau. #}
+<div class="cl-thread" id="cl-thread"{% if run.running %} hx-get="/claude/{{ run.id }}/fil{{ '?panneau=1' if panel }}" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
   {% for t in turns %}
   {% if t.role == "toi" %}
   <article class="cl-msg cl-user" aria-label="Toi">

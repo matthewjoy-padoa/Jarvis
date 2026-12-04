@@ -499,7 +499,7 @@ def test_the_claude_page_starts_a_session_and_the_talk_goes_on():
     claude.runs.clear()
     home = client.get("/claude").text
     assert "Sur quoi on travaille" in home and 'hx-post="/claude"' in home and "Aucune session" in home
-    assert 'href="/claude" class="nav-item' in client.get("/agents").text  # dans le menu de toutes les pages
+    assert 'href="/claude"' in client.get("/agents").text  # lien de la page Agents
     nothing = client.post("/claude", data={"demande": "  "})
     assert "Écris ce que l'agent doit faire" in unescape(nothing.text) and "HX-Redirect" not in nothing.headers and not claude.runs
     sent = client.post("/claude", data={"demande": "Explique le transform des visites", "titre": "Transform visites"})
@@ -531,6 +531,37 @@ def test_the_claude_page_starts_a_session_and_the_talk_goes_on():
     run.status = "terminé"
     assert client.get(f"/claude/{run.id}/fil").headers["HX-Refresh"] == "true"  # fini : la page se recharge, le champ se rouvre
     assert client.get("/claude/9999").status_code == 404 and client.post("/claude/9999/message", data={"message": "x"}).status_code == 404
+
+
+def test_claude_opens_in_a_floating_panel_on_every_page():
+    """Bouton flottant, comme la console : la conversation s'ouvre dans un panneau par-dessus la page et s'y remplace sur place."""
+    from html import unescape
+    claude.runs.clear()
+    page = client.get("/agents").text
+    assert "data-claude-open" in page and 'id="claude-panel"' in page and "/static/claude.js" in page
+    assert 'href="/claude" class="nav-item' not in page  # un bouton flottant, pas une entrée de menu
+    assert "data-claude-open" not in client.get("/claude").text  # en grand : pas de panneau par-dessus la même chose
+    home = client.get("/claude/panneau").text
+    assert "<html" not in home and 'hx-post="/claude?panneau=1"' in home and "Sur quoi on travaille" in home
+    assert 'data-claude-url="/claude/panneau"' in home and 'data-claude-page="/claude"' in home
+    refused = client.post("/claude?panneau=1", data={"demande": " "})
+    assert "HX-Retarget" not in refused.headers and "Écris ce que l'agent doit faire" in unescape(refused.text)  # sous le champ
+    sent = client.post("/claude?panneau=1", data={"demande": "Explique le transform"})
+    run = claude.runs[0]
+    assert sent.headers["HX-Retarget"] == "#claude-body" and "HX-Redirect" not in sent.headers  # la session s'ouvre dans le panneau
+    assert f'data-claude-url="/claude/panneau/{run.id}"' in sent.text and f'data-claude-page="/claude/{run.id}"' in sent.text
+    assert '<div class="cl-bubble">Explique le transform</div>' in sent.text and f'hx-post="/claude/{run.id}/message?panneau=1"' in sent.text
+    said = client.post(f"/claude/{run.id}/message?panneau=1", data={"message": "Et ensuite ?"})
+    assert said.headers["HX-Retarget"] == "#claude-body" and '<div class="cl-bubble">Et ensuite ?</div>' in said.text
+    assert f'hx-get="/claude/panneau/{run.id}"' in client.get("/claude/panneau").text  # la session est dans la liste de l'accueil
+    run.status = "en cours"
+    working = client.get(f"/claude/panneau/{run.id}").text
+    assert f'hx-get="/claude/{run.id}/fil?panneau=1"' in working and f'hx-post="/claude/{run.id}/arreter?panneau=1"' in working
+    assert "Claude travaille" in client.get(f"/claude/{run.id}/fil?panneau=1").text
+    run.status = "terminé"
+    done = client.get(f"/claude/{run.id}/fil?panneau=1")  # fini : le panneau se recharge, pas la page qu'on est en train de lire
+    assert done.headers["HX-Retarget"] == "#claude-body" and "HX-Refresh" not in done.headers and "data-claude-url" in done.text
+    assert "Sur quoi on travaille" in client.get("/claude/panneau/9999").text  # session mémorisée disparue : l'accueil, pas une erreur
 
 
 def test_a_finished_agent_gets_a_message_from_its_page():

@@ -64,6 +64,9 @@ html:root[data-style="sobre"] {
   button.notes-fab { bottom: calc(var(--fab-bottom) + var(--fab-h) + var(--fab-gap)); background: var(--surface); color: var(--text); }
   button.notes-fab, button.notes-fab:hover:not(:disabled) { box-shadow: 0 0 0 1px var(--border), var(--shadow-lift); }
   button.notes-fab kbd { border-color: var(--border); background: var(--bg); color: var(--muted); }
+  button.claude-fab { bottom: calc(var(--fab-bottom) + 2 * (var(--fab-h) + var(--fab-gap))); }
+  button.claude-fab, button.claude-fab:hover:not(:disabled) { box-shadow: 0 0 0 1px var(--border), var(--shadow-lift); }
+  button.claude-fab .claude-mark { width: 16px; height: 16px; }
   &.notes-open button.notes-fab { background: var(--accent); color: var(--on-accent); }
   &.notes-open button.notes-fab kbd { border-color: transparent; background: none; color: inherit; }
   .notes { --notes-bottom: calc(var(--fab-bottom) + 2 * (var(--fab-h) + var(--fab-gap))); bottom: var(--notes-bottom); max-height: calc(100vh - var(--notes-bottom) - 32px); }
