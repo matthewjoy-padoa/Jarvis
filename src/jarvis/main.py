@@ -1071,7 +1071,7 @@ def _agent_context(run) -> dict:
     relaunch = claude.relaunched(run.id) if run.group == KO else None  # seul un agent en erreur peut avoir été relancé
     waiting = claude.can_reply(run, follow_up)
     intro, questions = agent_questions(run.summary) if waiting else ("", [])  # contexte écrit par l'agent, puis ses questions
-    review = None if run.running or run.simulated else agent_review.build(run, path)
+    review = None if run.running or run.simulated or run.chat else agent_review.build(run, path)  # discussion : pas de branche à relire
     if review and run.slug == FREE_KEY and not (review.files or review.tests or review.refused):
         review = None  # demande libre restée une question ou une analyse : pas de correctif à relire, donc pas d'alerte « pas de PR »
     return {"relaunch": relaunch, "relaunchable": run.group == KO and (relaunch is None or relaunch.group == KO),  # relance en échec : on peut réessayer
@@ -1177,11 +1177,13 @@ def _sessions() -> list:
 
 def claude_status() -> SimpleNamespace | None:
     """Ce que dit le champ « Demande à Claude… » de chaque page quand une session a besoin de toi ou travaille : celle qui
-    attend une réponse d'abord, sinon celle qui tourne ; rien à dire : None."""
+    demande une autorisation ou attend une réponse d'abord, sinon celle qui tourne ; rien à dire : None."""
     sessions = _sessions()
-    for kind, wanted in (("waiting", lambda r: r.status == WAITING), ("running", lambda r: r.running)):
+    for kind, text, wanted in (("waiting", "Claude demande une autorisation", lambda r: bool(claude.pending(r))),
+                               ("waiting", "Claude attend ta réponse", lambda r: r.status == WAITING),
+                               ("running", "Claude travaille", lambda r: r.running)):
         if (run := next((r for r in sessions if wanted(r)), None)):
-            return SimpleNamespace(kind=kind, run=run)
+            return SimpleNamespace(kind=kind, text=text, run=run)
     return None
 
 
@@ -1191,6 +1193,7 @@ templates.env.globals["claude_status"] = claude_status
 def _session_context(run) -> dict:
     waiting = claude.can_reply(run, claude.follow_up(run.id))
     return {"run": run, "turns": thread(run, read_log(claude.log_path(run))), "waiting": waiting, "sayable": claude.can_say(run),
+            "asks": claude.pending(run),  # autorisations que Claude attend dans une discussion
             "options": waiting and any(q.options for q in agent_questions(run.summary)[1])}  # options à cocher : sur la page de l'agent
 
 
@@ -1244,10 +1247,14 @@ def claude_session(request: Request, run_id: int):
 def claude_thread(request: Request, run_id: int, panneau: bool = False):
     """Rafraîchi toutes les 3 s par la session tant que l'agent travaille ; dès qu'il a fini, le panneau (ou la page) se
     recharge et le champ d'écriture se rouvre."""
-    run = _run_or_404(run_id)
+    return _thread(request, _run_or_404(run_id), panneau)
+
+
+def _thread(request: Request, run, panel: bool) -> HTMLResponse:
+    """Fil d'une session qui travaille ; finie : le panneau (ou la page) se recharge."""
     if not run.running:
-        return _panel(request, run, IN_PANEL) if panneau else HTMLResponse("", headers={"HX-Refresh": "true"})
-    return templates.TemplateResponse(request, "_claude_thread.html", {**_session_context(run), "panel": panneau})
+        return _panel(request, run, IN_PANEL) if panel else HTMLResponse("", headers={"HX-Refresh": "true"})
+    return templates.TemplateResponse(request, "_claude_thread.html", {**_session_context(run), "panel": panel})
 
 
 @app.post("/claude/{run_id}/message", response_class=HTMLResponse)
@@ -1255,6 +1262,14 @@ def claude_message(request: Request, run_id: int, message: str = Form(""), panne
     """Ce que tu écris dans une session : la réponse à ses questions s'il en attend une, sinon un message de suite."""
     run = _run_or_404(run_id)
     return _open_session(request, claude.reply(run_id, message) if run.status == WAITING else claude.say(run_id, message), panneau)
+
+
+@app.post("/claude/{run_id}/autorisation/{ask_id}", response_class=HTMLResponse)
+def claude_permission(request: Request, run_id: int, ask_id: str, choix: str = Form("non"), panneau: bool = False):
+    """Ta réponse à une autorisation que Claude demande dans une discussion : « oui », « toujours » (pour la suite de la
+    discussion) ou « non ». Le fil revient à jour ; une demande déjà partie (répondue ailleurs, discussion finie) ne change rien."""
+    claude.answer(run_id, ask_id, choix)
+    return _thread(request, _run_or_404(run_id), panneau)
 
 
 @app.post("/claude/{run_id}/arreter")

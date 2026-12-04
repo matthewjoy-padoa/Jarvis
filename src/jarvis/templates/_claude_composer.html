@@ -5,13 +5,14 @@
 {% macro composer(action, field, placeholder, new=false, off="") %}
 {% set q = "?panneau=1" if panel else "" %}
 <form class="cl-composer" hx-post="{{ action }}{{ q }}" hx-target="#cl-out" hx-disabled-elt="find button[type=submit]" data-composer>
-  <label class="sr-only" for="cl-text">{{ "Ce que l'agent doit faire" if new else "Ton message à l'agent" }}</label>
+  <label class="sr-only" for="cl-text">Ton message à Claude</label>
   <textarea id="cl-text" name="{{ field }}" rows="{{ 3 if new else 1 }}" required placeholder="{{ off or placeholder }}"{% if off %} disabled{% else %} autofocus{% endif %}></textarea>
   <div class="cl-composer-bar">
-    <span class="cl-chip" title="L'agent travaille dans son propre worktree de l'orchestrator, créé depuis origin/main">{{ ic.icon("folder") }} integration-orchestrator</span>
-    {% if new %}<input name="titre" maxlength="120" placeholder="Nom de la session (facultatif)" aria-label="Nom de la session (facultatif) : il donne aussi le nom de la branche">{% endif %}
+    <span class="cl-chip" title="{{ "Cette session a son propre worktree de l'orchestrator, sur la branche " ~ run.branch if run and run.branch else "Claude est dans ton clone de l'orchestrator, tel qu'il est : ni worktree ni branche. Ce qu'il veut modifier ou lancer, il te le demande ici." }}">{{ ic.icon("folder") }} integration-orchestrator</span>
+    {% if run and run.granted %}<span class="cl-chip" title="Accordé avec « Toujours autoriser… » : vaut pour la suite de cette discussion, Claude ne redemande pas">Sans redemander : {{ run.granted | join(", ") }}</span>{% endif %}
+    {% if new %}<input name="titre" maxlength="120" placeholder="Nom de la session (facultatif)" aria-label="Nom de la session (facultatif)">{% endif %}
     {% if run and run.running and not run.simulated %}
-    <button type="button" class="cl-send cl-stop" hx-post="/claude/{{ run.id }}/arreter{{ q }}" hx-confirm="Arrêter l'agent #{{ run.id }} ?" aria-label="Arrêter l'agent" title="Arrêter l'agent">
+    <button type="button" class="cl-send cl-stop" hx-post="/claude/{{ run.id }}/arreter{{ q }}" hx-confirm="Arrêter Claude ?" aria-label="Arrêter Claude" title="Arrêter Claude">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></svg></button>
     {% else %}
     <button type="submit" class="cl-send" aria-label="Envoyer" title="Envoyer (Entrée)"{% if off or claude_problem %} disabled{% endif %}>
@@ -26,5 +27,5 @@
 {% if waiting and options %}<p class="cl-hint muted">L'agent propose des options : <a href="/agents/{{ run.id }}#repondre">réponds en les cochant</a>, ou écris ta réponse ici.</p>{% endif %}
 {% if run.archived_at %}<p class="cl-hint muted">Session archivée le {{ run.archived_at.strftime("%d/%m/%Y") }} : <a href="/agents/{{ run.id }}">ressors-la des archives</a> pour lui écrire.</p>
 {% else %}{{ composer("/claude/" ~ run.id ~ "/message", "message", "Réponds à ses questions…" if waiting else "Répondre à Claude…",
-                      off="" if (waiting or sayable) else "L'agent travaille : tu pourras lui écrire quand il aura fini.") }}{% endif %}
+                      off="" if (waiting or sayable) else ("Réponds à sa demande d'autorisation, au-dessus." if asks else "Claude travaille : tu pourras lui écrire quand il aura fini.")) }}{% endif %}
 {% endmacro %}

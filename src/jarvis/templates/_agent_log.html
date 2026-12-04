@@ -37,9 +37,9 @@
   {% endif %}
   {% if relaunchable %}
   <form class="toolbar" hx-post="/agents/{{ run.id }}/relancer" hx-target="#relaunch-out-{{ run.id }}" hx-disabled-elt="find button"
-        hx-confirm="Relancer l'agent #{{ run.id }} avec le même brief, sur la branche {{ run.branch }} ?">
+        hx-confirm="Relancer l'agent #{{ run.id }} avec le même brief{{ (', sur la branche ' ~ run.branch) if run.branch }} ?">
     <button type="submit">Relancer l'agent</button>
-    <span class="muted">Même brief, même branche : l'agent repart sur cette fiche et reprend le worktree là où il s'est arrêté.</span>
+    <span class="muted">{% if run.chat %}La discussion reprend sa session, avec ton dernier message.{% else %}Même brief, même branche : l'agent repart sur cette fiche et reprend le worktree là où il s'est arrêté.{% endif %}</span>
     <div id="relaunch-out-{{ run.id }}"></div>
   </form>
   {% elif relaunch %}<p class="muted">Relancé dans <a href="/agents/{{ relaunch.id }}">l'agent #{{ relaunch.id }}</a>.</p>{% endif %}
@@ -89,7 +89,7 @@
       <label class="sr-only" for="message-{{ run.id }}">Ton message à l'agent</label>
       <div class="field"><textarea id="message-{{ run.id }}" name="message" rows="3" required placeholder="Écris la suite : une précision, une correction, une autre question… (⌘ Entrée pour envoyer)"></textarea></div>
       <div class="agent-actions"><button type="submit">Envoyer</button>
-        <span class="muted">L'agent repart sur cette fiche et la branche <code>{{ run.branch }}</code> ; il garde ce qu'il a déjà lu s'il retrouve son worktree.</span></div>
+        <span class="muted">{% if run.chat %}La discussion reprend avec ce message.{% else %}L'agent repart sur cette fiche et la branche <code>{{ run.branch }}</code> ; il garde ce qu'il a déjà lu s'il retrouve son worktree.{% endif %}</span></div>
       <div id="say-out-{{ run.id }}"></div>
     </form>
   </section>

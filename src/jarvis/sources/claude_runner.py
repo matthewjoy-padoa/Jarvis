@@ -4,6 +4,11 @@ Chaque agent a son worktree, créé depuis origin/main sous JARVIS_WORKTREES_DIR
 l'orchestrator (celui qu'utilise l'Airflow local) n'est jamais touché. Le brief part sur l'entrée standard,
 la sortie stream-json va dans data/agents/<id>.jsonl, l'historique dans data/agents/agents.json.
 Sans --bare, l'agent charge comme une session normale ~/.claude/CLAUDE.md, ses hooks et le CLAUDE.md du dépôt.
+
+Une discussion (page Claude, launch_free) fait exception : c'est Claude Code tel qu'on l'ouvre dans un terminal ou un
+éditeur, lancé dans le clone de travail lui-même, sans worktree ni branche. Ce que tu écris est son message, à chaque
+tour (--resume). Ce qu'il veut modifier ou lancer et qui n'est pas déjà permis, il te le demande dans la discussion :
+le hook permission_hook.py dépose sa demande dans <id>.asks/, la page la montre, ta réponse lui revient.
 """
 
 import inspect
@@ -13,10 +18,13 @@ import os
 import re
 import signal
 import getpass
+import shlex
 import shutil
 import subprocess
+import sys
 import textwrap
 import threading
+import time
 import unicodedata
 from dataclasses import asdict, dataclass, field
 from statistics import median
@@ -27,6 +35,7 @@ from jarvis.bau import KEY as BAU_KEY, LABEL as BAU_LABEL, Demande
 from jarvis.safe_write import write_json
 from jarvis.config import ORCHESTRATOR_REPO, child_environment, git_origin
 from jarvis.models import DONE, IN_PROGRESS, KO, TODO, Deployment, RetourRecette, status_group
+from jarvis import permission_hook
 from jarvis.sources import ActionResult
 
 
@@ -72,7 +81,20 @@ class AgentRun:
     log_removed: bool = False  # journal effacé par le rangement automatique : la fiche garde compte rendu, coût et PR
     title: str = ""  # nom donné à la main ; vide : le sujet (« retour 1B7052 »), qui reste la clé du retour
     pinned: bool = False  # épinglé : en tête de sa colonne, jamais archivé par le rangement automatique
-    request: str = ""  # agent lancé sur un texte libre : ce que tu as écrit, tel quel (le brief, prompt, l'encadre)
+    request: str = ""  # ancienne session libre lancée sur une branche : ce que tu as écrit, tel quel (son brief, prompt, l'encadre)
+    # Discussion : ce que tu as accordé « pour la suite » en répondant à une demande d'autorisation, repris à chaque tour.
+    permission_mode: str = ""  # mode de Claude Code (« acceptEdits » : il modifie les fichiers sans redemander) ; vide : il demande
+    grants: list[str] = field(default_factory=list)  # règles autorisées en plus, ex. « Bash(git commit *) »
+
+    @property
+    def granted(self) -> list[str]:
+        """Ce que Claude fait sans redemander dans cette discussion, en clair."""
+        return granted_labels(bool(self.permission_mode), self.grants)
+
+    @property
+    def chat(self) -> bool:
+        """Discussion de la page Claude : dans le clone de travail tel qu'il est, sans worktree ni branche."""
+        return self.slug == FREE_KEY and not self.branch
 
     @property
     def name(self) -> str:
@@ -307,8 +329,9 @@ def chosen_answer(question: Question, choice: str, text: str) -> str:
 
 
 def final_status(run: "AgentRun") -> str:
-    """« terminé » sans PR, sur des questions : l'agent attend une réponse, ce n'est pas un succès."""
-    return WAITING if not run.pr_url and agent_questions(run.summary)[1] else "terminé"
+    """« terminé » sans PR, sur des questions : l'agent attend une réponse, ce n'est pas un succès. Une discussion, elle,
+    a simplement fini son tour : une question de Claude y est un message comme un autre."""
+    return WAITING if not run.chat and not run.pr_url and agent_questions(run.summary)[1] else "terminé"
 # Outils accordés à l'agent (JARVIS_AGENT_ALLOWED_TOOLS, séparés par « ; ») : lire, modifier, tester, committer, pousser
 # sa branche, ouvrir la PR. Le reste est refusé (pas de question en mode -p). guard.sh bloque push sur main et push forcé.
 # Pas de Read/Edit/Write : sans chemin ils vaudraient partout. acceptEdits autorise déjà les modifications dans le worktree
@@ -318,6 +341,100 @@ DEFAULT_TOOLS = ("Bash(uv run *)", "Bash(uv sync *)", "Bash(ls *)", "Bash(cat *)
                  "Bash(git status *)", "Bash(git diff *)", "Bash(git log *)", "Bash(git show *)", "Bash(git ls-files *)",
                  "Bash(git grep *)", "Bash(git blame *)", "Bash(git add *)", "Bash(git commit *)", "Bash(git push *)",
                  "Bash(gh pr create *)", "Bash(gh pr view *)")
+# Discussion : rien n'est permis d'avance par Jarvis. Claude Code laisse passer seul ce qu'il sait être de la lecture (ses
+# outils de lecture, les commandes sans effet) ; le reste passe par une demande d'autorisation dans la discussion, sauf ce
+# que tu as accordé pour la suite (AgentRun.permission_mode, AgentRun.grants). Pas de règle comme « Bash(find *) » ici : elle laisserait
+# passer « find -delete » dans le clone de travail.
+CHAT_MODE = "default"  # mode de permission de Claude Code où ce qui n'est pas permis d'avance se demande
+CHAT_FRAME = (
+    "Tu es ouvert depuis Jarvis, l'outil de l'équipe intégration de Padoa, pour une discussion : la personne t'écrit, tu réponds, "
+    "elle peut te réécrire ensuite. Tu es dans son clone de travail de integration-orchestrator, sur la branche qui s'y trouve, "
+    "avec son travail en cours. Ne crée ni branche, ni worktree, ni commit, ni PR, et ne modifie un fichier que si elle le "
+    "demande. Ce que tu veux modifier ou lancer et qui n'est pas déjà permis lui est proposé dans la discussion : elle "
+    "l'accepte ou le refuse ; après un refus, ne retente pas l'action, dis ce que tu voulais faire. Une question se pose en "
+    "clair dans ta réponse, pas avec un outil. Ne lis pas les logs des "
+    "DAGs Airflow ; ne pousse jamais sur main et ne force aucun push ; aucune donnée client (matricule, nom, exemple) dans le "
+    "code, un commit ou une PR. Réponds en français, court, en citant les fichiers (fichier:ligne).")
+ASK_TIMEOUT = permission_hook.WAIT + 300  # secondes laissées par Claude Code au hook d'autorisation, qui attend ta réponse un peu moins
+PERMISSION_HOOK = Path(permission_hook.__file__).resolve()
+GONE = "Cette demande d'autorisation n'attend plus de réponse."
+DENIED = "Refusé par la personne dans Jarvis. Ne retente pas cette action : dis ce que tu voulais faire et attends son prochain message."
+ASK_TITLES = {"Bash": "lancer une commande", "Edit": "modifier un fichier", "MultiEdit": "modifier un fichier", "Write": "écrire un fichier",
+              "NotebookEdit": "modifier un notebook", "WebFetch": "lire une page web", "WebSearch": "chercher sur le web"}
+ASK_LINES = 40  # lignes montrées d'une modification ou d'un fichier à écrire
+
+
+def session_grants(suggestions) -> list[dict]:
+    """Ce que Claude Code propose d'accorder « pour la suite » avec une demande d'autorisation, réduit à ce que Jarvis accepte :
+    ne plus demander pour les modifications de fichiers, ou autoriser une règle. Toujours pour la session seulement : rien
+    n'est écrit dans les réglages du clone (Claude Code propose parfois « localSettings »)."""
+    kept = []
+    for s in suggestions if isinstance(suggestions, list) else []:
+        if not isinstance(s, dict):
+            continue
+        if s.get("type") == "setMode" and s.get("mode") == "acceptEdits":
+            kept.append({"type": "setMode", "mode": "acceptEdits", "destination": "session"})
+        elif s.get("type") == "addRules" and s.get("behavior") == "allow":
+            rules = [{k: r[k] for k in ("toolName", "ruleContent") if isinstance(r.get(k), str) and r[k]}
+                     for r in s.get("rules") or [] if isinstance(r, dict) and isinstance(r.get("toolName"), str) and r["toolName"]]
+            if rules:
+                kept.append({"type": "addRules", "rules": rules, "behavior": "allow", "destination": "session"})
+    return kept
+
+
+def granted_labels(edits: bool, rules: list[str]) -> list[str]:
+    return (["modifications de fichiers"] if edits else []) + rules
+
+
+def grant_rules(grants: list[dict]) -> list[str]:
+    """Règles d'une liste session_grants, écrites comme pour --allowedTools : « Bash(git commit *) », « WebFetch »."""
+    return [f"{r['toolName']}({r['ruleContent']})" if r.get("ruleContent") else r["toolName"]
+            for g in grants if g["type"] == "addRules" for r in g["rules"]]
+
+
+@dataclass
+class Ask:
+    """Autorisation que Claude attend dans une discussion (déposée par permission_hook.py)."""
+    id: str
+    tool: str
+    input: dict = field(default_factory=dict)
+    grants: list[dict] = field(default_factory=list)  # ce que « Toujours autoriser » accorderait (session_grants)
+
+    @property
+    def title(self) -> str:
+        return ASK_TITLES.get(self.tool, f"utiliser l'outil {self.tool}")
+
+    @property
+    def target(self) -> str:
+        """Ce sur quoi porte la demande, en une ligne : le fichier, l'adresse, ou la raison donnée par Claude pour une commande."""
+        return str(self.input.get("file_path") or self.input.get("notebook_path") or self.input.get("url") or self.input.get("description") or "")
+
+    @property
+    def detail(self) -> str:
+        """Ce qui serait fait : la commande, la modification (lignes retirées et ajoutées), le début du fichier à écrire."""
+        args = self.input
+        if self.tool == "Bash":
+            return str(args.get("command") or "")
+        if "old_string" in args or "new_string" in args:
+            lines = [f"- {line}" for line in str(args.get("old_string") or "").splitlines()] + [f"+ {line}" for line in str(args.get("new_string") or "").splitlines()]
+        elif "content" in args:
+            lines = str(args["content"]).splitlines()
+        else:
+            lines = json.dumps({k: v for k, v in args.items() if k not in ("file_path", "url", "description")}, ensure_ascii=False, indent=1).splitlines()
+            lines = [] if lines == ["{}"] else lines
+        more = len(lines) - ASK_LINES
+        return "\n".join(lines[:ASK_LINES] + ([f"… {more} ligne{'s' if more > 1 else ''} de plus"] if more > 0 else []))
+
+    @property
+    def edits(self) -> bool:
+        """« Toujours autoriser » passerait la discussion en modifications acceptées."""
+        return any(g["type"] == "setMode" for g in self.grants)
+
+    @property
+    def always(self) -> str:
+        """Libellé du bouton « pour la suite » ; vide : Claude Code n'a rien proposé que Jarvis accepte d'accorder."""
+        parts = granted_labels(self.edits, grant_rules(self.grants))
+        return "Toujours autoriser " + ", ".join(parts).replace("modifications", "toutes les modifications", 1) if parts else ""
 
 
 def duration_text(d: timedelta | None) -> str:
@@ -560,41 +677,6 @@ def free_subject(text: str) -> str:
     return line if len(line) <= SUBJECT_MAX else line[:SUBJECT_MAX - 1].rstrip() + "…"
 
 
-def free_branch(name: str, runs: list[AgentRun] = ()) -> str:
-    """Branche d'un agent lancé sur un texte libre : libre-<premiers mots du nom ou de la demande>, chiffres retirés comme
-    pour un retour (ni matricule ni identifiant dans un nom poussé sur GitHub). Chaque demande libre est un travail à part :
-    si un agent, suivi ou archivé, porte déjà ce nom de branche, un numéro s'ajoute (libre-…-2)."""
-    base = _topic_branch(("libre",), name)
-    taken, branch, n = {run.branch for run in runs}, base, 2
-    while branch in taken:
-        branch, n = f"{base}-{n}", n + 1
-    return branch
-
-
-def free_prompt(text: str, branch: str) -> str:
-    """Brief d'un agent lancé sur un texte libre : la demande telle qu'elle a été écrite, puis le cadre commun aux agents
-    de Jarvis (où il travaille, limites, compte rendu, format des questions que lit « Répondre et relancer »)."""
-    return "\n\n".join([
-        "Tu es lancé depuis Jarvis sur une demande écrite librement par une personne de l'équipe intégration de Padoa. "
-        f"Tu travailles dans un worktree du dépôt integration-orchestrator, créé depuis origin/main, sur la branche `{branch}`. "
-        "Lis tout avant d'agir.",
-        _tag("demande", text),
-        _tag("cadre", "\n".join([
-            "- Une question ou une analyse : réponds dans ton compte rendu, sans rien modifier.",
-            f"- Un changement de code : le plus petit qui répond à la demande, commité sur `{branch}`, avec les tests concernés "
-            "lancés (cite la commande et son résultat). Ouvre une PR en brouillon (`gh pr create --draft`) quand il est prêt à "
-            "relire, sauf si la demande dit de ne pas en ouvrir.",
-            "- Limites : ne lis pas les logs des DAGs Airflow ; ne pousse pas sur main et ne force pas de push ; aucune donnée "
-            "client (matricule, nom, exemple) dans le code, les tests, les commits ou la PR ; rien hors de ce que couvre la demande.",
-        ])),
-        _tag("compte_rendu", "Termine par ce que tu as trouvé ou fait, adossé à des chemins (fichier:ligne), les commandes lancées "
-                             "et leur résultat, le lien de la PR s'il y en a une, et ce qui reste à vérifier. "
-                             "Si la demande est trop floue ou demande un choix métier, ne devine pas : ne modifie rien, n'ouvre pas "
-                             "de PR et écris d'abord en Markdown ce que tu as compris et vérifié, sans lister tes questions. "
-                             + QUESTIONS_FORMAT),
-    ])
-
-
 class ClaudeRunner:
     """Agents Claude, lancés pour de vrai (claude -p). L'historique survit aux redémarrages de Jarvis."""
 
@@ -691,6 +773,7 @@ class ClaudeRunner:
                 run.status = final_status(run)
             if run.running:  # le process est parti avec l'ancienne exécution de Jarvis
                 run.status, run.ended_at = "interrompu", run.ended_at or datetime.now()
+                self._drop_asks(run)  # une autorisation qu'il attendait encore : refusée (permission_hook.py)
                 run.summary = run.summary or "Jarvis a redémarré pendant que l'agent travaillait."
             runs.append(run)
         return runs
@@ -782,7 +865,7 @@ class ClaudeRunner:
         """Retire le worktree d'un agent archivé, sauf si un agent suivi travaille sur la même branche ou s'il reste des
         modifications non commitées (git refuse sans --force : on garde). Renvoie la raison quand il est gardé."""
         path = Path(run.worktree) if run.worktree else None
-        if not path or not path.is_dir() or any(r.branch == run.branch for r in self.runs):
+        if run.chat or not path or not path.is_dir() or any(r.branch == run.branch for r in self.runs):  # discussion : c'est le clone
             return ""
         done = self._git("worktree", "remove", str(path), check=False)
         return "" if done.returncode == 0 else (done.stderr or done.stdout).strip()[:200]
@@ -822,11 +905,17 @@ class ClaudeRunner:
         return read_log(self.log_path(run))
 
     # --- lancement --------------------------------------------------------------------------------------------
-    def build_command(self, resume: str = "") -> list[str]:
+    def build_command(self, resume: str = "", chat: AgentRun | None = None) -> list[str]:
         """Le brief n'est pas dans la commande (trop long) : il part sur l'entrée standard. resume : session reprise,
-        l'entrée standard porte alors la réponse aux questions de l'agent."""
-        cmd = [self.claude_bin, "-p", RESUME_INSTRUCTION if resume else INSTRUCTION, "--output-format", "stream-json", "--verbose",
-               "--permission-mode", self.permission_mode]
+        l'entrée standard porte alors la réponse aux questions de l'agent. chat : discussion ; ton message, seul, est
+        l'entrée standard, le cadre passe en consigne système, et ce qui demande une autorisation t'est proposé dans la
+        discussion par le hook permission_hook.py (réglage passé à ce lancement seulement, rien n'est écrit dans le clone)."""
+        instruction, mode, tools = ([], chat.permission_mode or CHAT_MODE, chat.grants) if chat else (
+            [RESUME_INSTRUCTION if resume else INSTRUCTION], self.permission_mode, self.allowed_tools)
+        cmd = [self.claude_bin, "-p", *instruction, "--output-format", "stream-json", "--verbose", "--permission-mode", mode]
+        if chat:
+            hook = {"type": "command", "command": f"{shlex.quote(sys.executable)} {shlex.quote(str(PERMISSION_HOOK))}", "timeout": ASK_TIMEOUT}
+            cmd += ["--append-system-prompt", CHAT_FRAME, "--settings", json.dumps({"hooks": {"PermissionRequest": [{"matcher": "", "hooks": [hook]}]}})]
         if resume:
             cmd += ["--resume", resume]
         if self.model:
@@ -837,7 +926,7 @@ class ClaudeRunner:
                 cmd += [option, str(value)]
         for d in self.add_dirs:
             cmd += ["--add-dir", str(d)]
-        return cmd + ["--allowedTools", *self.allowed_tools]  # en dernier : l'option prend tous les arguments qui suivent
+        return cmd + ["--allowedTools", *tools] if tools else cmd  # en dernier : l'option prend tous les arguments qui suivent
 
     def problem(self) -> str | None:
         """Ce qui empêche de lancer un agent (None : rien) : dit quoi régler, au lieu de faire semblant."""
@@ -861,12 +950,10 @@ class ClaudeRunner:
         if (problem := self.problem()):
             return ActionResult(False, problem, False)
         with self._lock:
-            if any(r.running and r.branch == branch for r in self.runs):
-                return ActionResult(False, f"Un agent travaille déjà sur la branche {branch} : attends sa fin ou arrête-le (Agents).", False)
-            if sum(r.running for r in self.runs) >= self.max_running:
-                return ActionResult(False, f"Déjà {self.max_running} agent(s) en cours : attends qu'un se termine.", False)
             run = AgentRun(max((r.id for r in self.runs), default=0) + 1, slug, client, subject, branch, prompt,
                            datetime.now(), "préparation", category=category, **extra)
+            if (blocked := self._blocked(run)):
+                return ActionResult(False, blocked, False)
             self.runs.insert(0, run)
         self._save()
         self._start(run)
@@ -875,7 +962,26 @@ class ClaudeRunner:
                 self.on_launch(run)
             except Exception:  # noqa: BLE001 : l'agent est parti, la suite ne doit pas faire croire à un échec
                 logging.getLogger("uvicorn.error").exception("Suite du lancement d'un agent en échec")
-        return ActionResult(True, f"Agent #{run.id} lancé sur {subject}, branche {branch}. Suivi dans Agents.", False, str(run.id))
+        where = f"lancé sur {subject}, branche {branch}. Suivi dans Agents." if branch else "ouvert en discussion."
+        return ActionResult(True, f"Agent #{run.id} {where}", False, str(run.id))
+
+    def _full(self) -> bool:
+        """Limite d'agents en cours atteinte. Les discussions n'y comptent pas : elles avancent à ton rythme, et une
+        discussion qui attend ton autorisation ne doit pas empêcher de lancer un agent."""
+        return sum(r.running and not r.chat for r in self.runs) >= self.max_running
+
+    def _blocked(self, run: AgentRun) -> str:
+        """Ce qui empêche ce passage de partir ("" : rien) : un autre agent sur sa branche, ou la limite d'agents. Une
+        discussion n'a ni branche à se réserver ni limite."""
+        if run.chat:
+            return ""
+        if any(r.running and r.branch == run.branch for r in self.runs if r is not run):
+            return f"Un agent travaille déjà sur la branche {run.branch} : attends sa fin ou arrête-le (Agents)."
+        return f"Déjà {self.max_running} agent(s) en cours : attends qu'un se termine." if self._full() else ""
+
+    def workplace(self, run: AgentRun) -> Path:
+        """Dossier où tourne le process : le clone de travail pour une discussion, sinon le worktree de la branche."""
+        return self.orchestrator_dir if run.chat else self.worktree_of(run.branch)
 
     def _git(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
         return subprocess.run(["git", "-C", str(self.orchestrator_dir), *args], capture_output=True, text=True, timeout=300, check=check)
@@ -906,8 +1012,11 @@ class ClaudeRunner:
         return child_environment()
 
     def _work(self, run: AgentRun) -> None:
+        self._drop_asks(run)  # demande d'un tour mort (Jarvis coupé) : jamais montrée dans celui-ci
         try:
-            run.worktree = str(self.prepare_worktree(run.branch))
+            if not run.chat:  # une discussion tourne dans le clone tel qu'il est : rien à préparer
+                self.prepare_worktree(run.branch)
+            run.worktree = str(self.workplace(run))
         except Exception as e:  # noqa: BLE001 : tout échec doit finir en notification, pas en thread mort
             cause = (e.stderr or e.stdout or "").strip()[-400:] if isinstance(e, subprocess.CalledProcessError) else str(e)
             run.summary = f"Worktree impossible : {cause}"
@@ -918,27 +1027,26 @@ class ClaudeRunner:
         timed_out = False
         try:
             with log.open("a" if run.passages else "w", encoding="utf-8") as out:
-                proc = subprocess.Popen(self.build_command(run.resume), cwd=run.worktree, stdin=subprocess.PIPE, stdout=out,
-                                        stderr=subprocess.STDOUT, text=True, env=self._env())
+                env = {**self._env(), permission_hook.FOLDER_ENV: str(self.asks_dir(run))} if run.chat else self._env()
+                proc = subprocess.Popen(self.build_command(run.resume, run if run.chat else None), cwd=run.worktree, stdin=subprocess.PIPE,
+                                        stdout=out, stderr=subprocess.STDOUT, text=True, env=env)
                 self._procs[run.id] = proc
                 try:
                     proc.stdin.write(run.stdin or run.prompt)
                     proc.stdin.close()
                 except BrokenPipeError:  # claude est déjà sorti (non connecté, option refusée) : son message est au journal
                     pass
-                try:
-                    code = proc.wait(timeout=self.timeout)
-                except subprocess.TimeoutExpired:
-                    timed_out = True
-                    code = self._interrupt(proc)
+                code, timed_out = self._wait(run, proc)
         except Exception as e:  # noqa: BLE001
             run.summary = f"Lancement impossible : {e}"
             return self.finished(run, "échec")
         finally:
             self._procs.pop(run.id, None)
+            self._drop_asks(run)  # demande restée sans réponse : son hook s'arrête en la voyant partir
         whole = log.read_text(encoding="utf-8", errors="replace")  # lu une fois : résultat final et lien de la PR
         text = whole.encode("utf-8")[run.log_offset:].decode("utf-8", errors="replace")  # ce passage seulement
-        result = next((e for e in reversed(list(_events(text))) if e.get("type") == "result"), {})
+        events = list(_events(text))
+        result = next((e for e in reversed(events) if e.get("type") == "result"), {})
         run.cost_usd = result.get("total_cost_usd")
         run.num_turns = result.get("num_turns")
         read_tokens(run, result)
@@ -950,6 +1058,8 @@ class ClaudeRunner:
         run.summary = (result.get("result") or "").strip()
         run.pr_url = find_pr(whole)  # une PR ouverte à un passage précédent reste celle de la fiche
         run.session_id = result.get("session_id") or run.session_id
+        if run.chat and not run.session_id:  # tour arrêté avant sa fin : la session annoncée au démarrage se reprend au message suivant
+            run.session_id = next((e["session_id"] for e in events if e.get("type") == "system" and e.get("session_id")), run.session_id)
         if run.id in self._stopped:
             status = "arrêté"
         elif timed_out:
@@ -960,6 +1070,75 @@ class ClaudeRunner:
             status = "échec"
             run.summary = run.summary or f"Code de sortie {code} : voir le journal."
         self.finished(run, status)
+
+    def _wait(self, run: AgentRun, proc: subprocess.Popen) -> tuple[int, bool]:
+        """Attend la fin du process : (code de sortie, délai dépassé). Une discussion est regardée chaque seconde, pour
+        notifier une autorisation que Claude vient de demander (tu n'es peut-être pas sur sa page)."""
+        deadline, told = time.monotonic() + self.timeout, set()  # told : pas de relecture du fichier des notifications chaque seconde
+        while True:
+            try:
+                return proc.wait(timeout=1 if run.chat else self.timeout), False
+            except subprocess.TimeoutExpired:
+                if time.monotonic() >= deadline:
+                    return self._interrupt(proc), True
+            for ask in self.pending(run):
+                if ask.id not in told and self.notifications:
+                    self.notifications.add(f"agent:{run.id}:autorisation:{ask.id}", "agent", "warning", f"Claude demande une autorisation · {run.name}",
+                                           f"Il veut {ask.title} : {(ask.target or ask.detail)[:200]}", f"/claude/{run.id}", run.client)
+                told.add(ask.id)
+
+    def asks_dir(self, run: AgentRun) -> Path:
+        return self.state_dir / f"{run.id}.asks"
+
+    def _drop_asks(self, run: AgentRun) -> None:
+        """Retire les demandes d'autorisation de la discussion : un hook qui attend encore voit la sienne partir et refuse."""
+        shutil.rmtree(self.asks_dir(run), ignore_errors=True)
+
+    def pending(self, run: AgentRun) -> list[Ask]:
+        """Autorisations que Claude attend dans cette discussion, la plus ancienne d'abord : les demandes déposées par
+        permission_hook.py auxquelles tu n'as pas encore répondu."""
+        if not run.chat or run.status != "en cours":  # en préparation : le dossier n'est pas encore vidé du tour d'avant (_work)
+            return []
+        found = []
+        for path in self.asks_dir(run).glob(f"*{permission_hook.ASK}"):
+            try:
+                if path.with_suffix(permission_hook.ANSWER).exists():
+                    continue
+                item, at = json.loads(path.read_text(encoding="utf-8")), path.stat().st_mtime
+            except (OSError, ValueError):  # demande partie entre-temps (réponse lue par le hook, discussion arrêtée)
+                continue
+            args = item.get("input")
+            found.append((at, Ask(path.stem, str(item.get("tool") or "?"), args if isinstance(args, dict) else {}, session_grants(item.get("suggestions")))))
+        return [ask for _, ask in sorted(found, key=lambda pair: pair[0])]
+
+    def answer(self, run_id: int, ask_id: str, choice: str) -> ActionResult:
+        """Ta réponse à une autorisation demandée : « oui », « toujours » (oui, et ne plus demander pour la suite de la
+        discussion : accordé au process en cours, et noté sur la fiche pour les tours suivants) ou refus."""
+        run = self.get(run_id)
+        ask = run and next((a for a in self.pending(run) if a.id == ask_id), None)  # l'identifiant vient donc d'une demande déposée
+        if not ask:
+            return ActionResult(False, GONE, False)
+        grants = ask.grants if choice == "toujours" else []
+        if choice in ("oui", "toujours"):
+            decision = {"behavior": "allow", **({"updatedPermissions": grants} if grants else {})}
+        else:
+            decision = {"behavior": "deny", "message": DENIED}
+        if grants:
+            def keep(run: AgentRun) -> None:
+                run.permission_mode = "acceptEdits" if ask.edits else run.permission_mode
+                run.grants += [rule for rule in grant_rules(grants) if rule not in run.grants]
+            self._edit(run.id, keep)
+        answer = self.asks_dir(run) / f"{ask.id}{permission_hook.ANSWER}"
+        write_json(answer, decision)
+        if not answer.with_suffix(permission_hook.ASK).is_file() and answer.is_file():
+            # demande partie avant la réponse (délai du hook, tour fini) : personne ne la lira, rien ne reste (les autres demandes, si)
+            answer.unlink(missing_ok=True)
+            try:
+                answer.parent.rmdir()
+            except OSError:
+                pass
+            return ActionResult(False, GONE, False)
+        return ActionResult(True, "Refusé." if decision["behavior"] == "deny" else "Autorisé.", False, str(run.id))
 
     @staticmethod
     def _interrupt(proc: subprocess.Popen) -> int:
@@ -990,10 +1169,10 @@ class ClaudeRunner:
         if self.notifications:
             ok = run.group == DONE
             report = "" if ok else run.report
-            body = run.pr_url or f"{run.subject} · branche {run.branch}" + (f" · {report[:200]}" if report else "")
-            title = f"Agent #{run.id} {status}{' (simulé)' if run.simulated else ''} · {run.client}"
+            body = run.pr_url or run.subject + (f" · branche {run.branch}" if run.branch else "") + (f" · {report[:200]}" if report else "")
+            title = f"Claude a répondu · {run.name}" if run.chat and ok else f"Agent #{run.id} {status}{' (simulé)' if run.simulated else ''} · {run.client}"
             self.notifications.add(f"agent:{run.id}:{(run.passage_started_at or run.started_at).isoformat()}", "agent", "info" if ok else "warning",
-                                   title, body, f"/agents/{run.id}", run.client)
+                                   title, body, f"/claude/{run.id}" if run.chat else f"/agents/{run.id}", run.client)
 
     def launch(self, d: Deployment, resource: str) -> ActionResult:
         prompt = f"Ressource {resource} du client {d.client} (logiciel {d.software}) : lis la fiche de déploiement, code, teste, ouvre la PR."
@@ -1012,14 +1191,13 @@ class ClaudeRunner:
                             prompt.strip() or demande_prompt(x, description, branch), x.resources[0] if x.resources else BAU_LABEL)
 
     def launch_free(self, text: str, title: str = "") -> ActionResult:
-        """Agent lancé sur un texte libre (page Agents) : même parcours qu'un retour (worktree, suivi, questions, PR).
-        title : nom donné à l'agent, qui sert aussi au nom de sa branche ; vide : les premiers mots du texte."""
+        """Discussion ouverte depuis Claude : ce que tu écris part tel quel à Claude Code, lancé dans le clone de travail de
+        l'orchestrator comme dans un terminal ou un éditeur. Ni worktree, ni branche (branch vide), ni PR d'office.
+        title : nom donné à la discussion ; vide : les premiers mots du texte."""
         text, title = (text or "").strip(), _clean_title(title)
         if not text:
-            return ActionResult(False, "Écris ce que l'agent doit faire.", False)
-        with self._lock:
-            branch = free_branch(title or text, [*self.runs, *self.archived()])
-        return self._launch(FREE_KEY, FREE_LABEL, free_subject(text), branch, free_prompt(text, branch), "demande libre", title=title, request=text)
+            return ActionResult(False, "Écris ton message.", False)
+        return self._launch(FREE_KEY, FREE_LABEL, free_subject(text), "", text, "discussion", title=title)
 
     def demande_branch(self, x: Demande) -> str:
         with self._lock:
@@ -1062,6 +1240,8 @@ class ClaudeRunner:
             return self._launch(run.slug, run.client, run.subject, run.branch, prompt, run.category, relaunch_of=run.id)
         last = run.passages[-1] if run.passages else {}
         answer = last.get("answer", "") if last.get("next") in PASSAGES else ""  # ta réponse, ou ton message de suite
+        if run.chat and run.session_id:  # discussion : tout l'échange est dans sa session, qui reprend avec ce qu'elle venait de recevoir
+            return self._resume(run, RELAUNCH, "", run.stdin or run.prompt, resume=run.session_id)
         stdin = "\n\n".join([run.prompt, _tag(PASSAGES[last["next"]][0], answer)]) if answer else ""
         return self._resume(run, RELAUNCH, "", stdin, resume="")
 
@@ -1105,7 +1285,7 @@ class ClaudeRunner:
     def _carry_on(self, run: AgentRun, why: str, text: str, recap: str, closing: str, fresh: bool = False) -> ActionResult:
         """Nouveau passage avec ce que tu as écrit (réponse ou message). Worktree retrouvé et session connue : la session
         Claude reprend (--resume) et ne reçoit que ton texte ; sinon (ou fresh) l'agent repart du brief, avec son compte rendu."""
-        here = self.worktree_of(run.branch)  # celui que prepare_worktree reprendra
+        here = self.workplace(run)
         same_place = not fresh and bool(run.session_id) and run.worktree == str(here) and (here / ".git").exists()
         stdin = text if same_place else "\n\n".join([
             self._brief(run),
@@ -1119,10 +1299,9 @@ class ClaudeRunner:
         if (problem := self.problem()):
             return ActionResult(False, problem, False)
         with self._lock:
-            if run.running or any(r.running and r.branch == run.branch for r in self.runs):
-                return ActionResult(False, f"Un agent travaille déjà sur la branche {run.branch} : attends sa fin ou arrête-le (Agents).", False)
-            if sum(r.running for r in self.runs) >= self.max_running:
-                return ActionResult(False, f"Déjà {self.max_running} agent(s) en cours : attends qu'un se termine.", False)
+            blocked = f"L'agent #{run.id} travaille déjà : attends sa fin ou arrête-le." if run.running else self._blocked(run)
+            if blocked:
+                return ActionResult(False, blocked, False)
             before = {name: sum(p[name] for p in run.passages if p.get(name) is not None) for name in COUNTED}
             run.passages.append({
                 "started_at": run.passage_started_at or run.started_at, "ended_at": run.ended_at, "status": run.status,
@@ -1139,7 +1318,7 @@ class ClaudeRunner:
         self._save()
         self._start(run)
         what = f"reprend avec {PASSAGES[why][1]}" if why in PASSAGES else "relancé"
-        return ActionResult(True, f"Agent #{run.id} {what}, branche {run.branch}. Suivi sur sa page.", False, str(run.id))
+        return ActionResult(True, f"Agent #{run.id} {what}{f', branche {run.branch}' if run.branch else ''}. Suivi sur sa page.", False, str(run.id))
 
 @dataclass
 class Turn:

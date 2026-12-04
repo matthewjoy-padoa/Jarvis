@@ -1,3 +1,4 @@
+import json
 import os
 import re
 from datetime import date, datetime, timedelta
@@ -501,17 +502,18 @@ def test_the_claude_page_starts_a_session_and_the_talk_goes_on():
     assert "Sur quoi on travaille" in home and 'hx-post="/claude"' in home and "Aucune session" in home
     assert 'href="/claude"' in client.get("/agents").text  # lien de la page Agents
     nothing = client.post("/claude", data={"demande": "  "})
-    assert "Écris ce que l'agent doit faire" in unescape(nothing.text) and "HX-Redirect" not in nothing.headers and not claude.runs
+    assert "Écris ton message" in unescape(nothing.text) and "HX-Redirect" not in nothing.headers and not claude.runs
     sent = client.post("/claude", data={"demande": "Explique le transform des visites", "titre": "Transform visites"})
     run = claude.runs[0]
     assert sent.headers["HX-Redirect"] == f"/claude/{run.id}"
-    assert (run.slug, run.branch, run.request) == ("_libre", "libre-transform-visites", "Explique le transform des visites")
+    assert (run.slug, run.branch, run.prompt) == ("_libre", "", "Explique le transform des visites") and run.chat
     page = unescape(client.get(f"/claude/{run.id}").text)
     assert '<div class="cl-bubble">Explique le transform des visites</div>' in page and "<demande>" not in page  # ta demande, pas le brief
     assert f'hx-post="/claude/{run.id}/message"' in page and "every 3s" not in page  # fini : on lui écrit, plus de rafraîchissement
     assert f'<a href="/claude/{run.id}" class="cl-session active"' in page and "Transform visites" in page
     detail = unescape(client.get(f"/agents/{run.id}").text)  # sa page d'agent mène à la session, sans alerte « pas de PR »
-    assert f'href="/claude/{run.id}"' in detail and "<demande>\nExplique le transform des visites" in detail and "Relecture guidée" not in detail
+    assert f'href="/claude/{run.id}"' in detail and "Explique le transform des visites" in detail and "Relecture guidée" not in detail
+    assert "discussion dans le clone" in detail and "<demande>" not in detail  # ni branche ni brief : ton message, tel quel
     assert "/deploiements/_libre" not in client.get("/agents").text  # pas de fiche client derrière « Libre »
     blank = client.post(f"/claude/{run.id}/message", data={"message": " "})
     assert "Écris ton message" in unescape(blank.text) and not run.passages
@@ -519,6 +521,7 @@ def test_the_claude_page_starts_a_session_and_the_talk_goes_on():
     assert said.headers["HX-Redirect"] == f"/claude/{run.id}" and len(claude.runs) == 1  # la même fiche repart
     assert run.passages[-1]["next"] == "message" and "<suite>\nEt pour les examens ?" in run.stdin
     assert '<div class="cl-bubble">Et pour les examens ?</div>' in unescape(client.get(f"/claude/{run.id}").text)
+    run.branch = "libre-transform-visites"  # session d'avant les discussions, lancée comme un agent sur sa branche : elle peut attendre des réponses
     run.status, run.summary = WAITING, "Rien modifié.\nQuestions :\n1. Client ou logiciel ?"  # il pose une question : ce qu'on écrit est la réponse
     assert "Réponds à ses questions" in unescape(client.get(f"/claude/{run.id}").text)
     client.post(f"/claude/{run.id}/message", data={"message": "Au niveau client."})
@@ -528,8 +531,27 @@ def test_the_claude_page_starts_a_session_and_the_talk_goes_on():
     assert "tu pourras lui écrire" in working and f'hx-post="/claude/{run.id}/arreter"' in working and 'hx-trigger="every 3s"' in working
     thread = client.get(f"/claude/{run.id}/fil")
     assert "Claude travaille" in thread.text and "<html" not in thread.text
+    run.branch = ""  # une discussion : ce que Claude veut faire sans y être autorisé se demande dans le fil
+    from jarvis.safe_write import write_json
+    ask = claude.asks_dir(run) / "abc123.json"
+    write_json(ask, {"tool": "Edit", "input": {"file_path": "src/visit.py", "old_string": "a = 1", "new_string": "a = 2"},
+                     "suggestions": [{"type": "setMode", "mode": "acceptEdits", "destination": "session"}]})
+    asking = unescape(client.get(f"/claude/{run.id}").text)
+    assert "Claude veut <strong>modifier un fichier</strong>" in asking and "src/visit.py" in asking and "- a = 1\n+ a = 2" in asking
+    assert f'hx-post="/claude/{run.id}/autorisation/abc123"' in asking and "Toujours autoriser toutes les modifications de fichiers" in asking
+    assert "Réponds à sa demande d'autorisation" in asking and "cl-shimmer" not in asking
+    field = client.get("/agents").text  # le champ de chaque page le dit
+    assert 'class="claude-ask is-waiting"' in field and "Claude demande une autorisation" in field
+    assert client.post(f"/claude/{run.id}/autorisation/inconnue", data={"choix": "oui"}).status_code == 200 and not list(claude.asks_dir(run).glob("*.reponse"))
+    answered = client.post(f"/claude/{run.id}/autorisation/abc123", data={"choix": "toujours"})
+    assert "Claude veut" not in answered.text and "Claude travaille" in answered.text and "<html" not in answered.text  # le fil, à jour
+    assert json.loads(ask.with_suffix(".reponse").read_text()) == {
+        "behavior": "allow", "updatedPermissions": [{"type": "setMode", "mode": "acceptEdits", "destination": "session"}]}
+    assert run.permission_mode == "acceptEdits" and "Sans redemander : modifications de fichiers" in unescape(client.get(f"/claude/{run.id}").text) and "Claude demande une autorisation" not in client.get("/agents").text
+    ask.unlink(), ask.with_suffix(".reponse").unlink()
     run.status = "terminé"
     assert client.get(f"/claude/{run.id}/fil").headers["HX-Refresh"] == "true"  # fini : la page se recharge, le champ se rouvre
+    assert client.post(f"/claude/9999/autorisation/abc123", data={"choix": "oui"}).status_code == 404
     assert client.get("/claude/9999").status_code == 404 and client.post("/claude/9999/message", data={"message": "x"}).status_code == 404
 
 
@@ -548,7 +570,7 @@ def test_claude_opens_in_a_floating_panel_on_every_page():
     assert "<html" not in home and 'hx-post="/claude?panneau=1"' in home and "Sur quoi on travaille" in home
     assert 'data-claude-url="/claude/panneau"' in home and 'data-claude-page="/claude"' in home
     refused = client.post("/claude?panneau=1", data={"demande": " "})
-    assert "HX-Retarget" not in refused.headers and "Écris ce que l'agent doit faire" in unescape(refused.text)  # sous le champ
+    assert "HX-Retarget" not in refused.headers and "Écris ton message" in unescape(refused.text)  # sous le champ
     sent = client.post("/claude?panneau=1", data={"demande": "Explique le transform"})
     run = claude.runs[0]
     assert sent.headers["HX-Retarget"] == "#claude-body" and "HX-Redirect" not in sent.headers  # la session s'ouvre dans le panneau

@@ -1910,6 +1910,16 @@ html.palette-open .claude-panel, html.drawer-open .claude-panel, html.term-open 
   .cl-steps li { color: var(--c-muted); }
   .cl-steps .cl-step-texte { font-family: var(--c-serif); font-size: 14.5px; color: var(--c-text); }
   .cl-sign { margin: 12px 0 0; line-height: 0; }
+  /* autorisation que Claude demande dans une discussion : ce qu'il veut faire, puis Autoriser, Toujours, Refuser */
+  .cl-ask { margin: 8px 0 4px; padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--c-send) 45%, var(--c-border)); border-radius: 14px; background: var(--c-surface); box-shadow: var(--c-shadow); font-family: inherit; }
+  .cl-ask-title { margin: 0 0 8px; font-size: 15px; color: var(--c-text); }
+  .cl-ask-target { display: block; margin-top: 2px; font-size: 13px; color: var(--c-muted); overflow-wrap: anywhere; }
+  pre.cl-ask-detail { margin: 0 0 12px; max-height: 240px; overflow: auto; padding: 10px 12px; border: 1px solid var(--c-border); border-radius: 10px; background: var(--c-bg); font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .cl-ask-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+  .cl-ask-actions button, .cl-ask-actions button:hover:not(:disabled), .cl-ask-actions button:focus-visible { min-height: 34px; padding: 0 14px; border: 1px solid var(--c-border); border-radius: 10px; background: transparent; color: var(--c-text); font-size: 14px; font-weight: 500; box-shadow: none; transform: none; }
+  .cl-ask-actions button:hover:not(:disabled) { background: var(--c-hover); }
+  .cl-ask-actions button.cl-ask-yes, .cl-ask-actions button.cl-ask-yes:focus-visible { border-color: var(--c-send); background: var(--c-send); color: #fff; }
+  .cl-ask-actions button.cl-ask-yes:hover:not(:disabled) { border-color: var(--c-send-hover); background: var(--c-send-hover); color: #fff; }
   .cl-sign .claude-mark { width: 22px; height: 22px; }
   .cl-working { gap: 10px; font-size: 15px; }
   .cl-spark { display: grid; line-height: 0; }

@@ -319,7 +319,7 @@ class Index:
             self.items += _client_items(d, tabs) + _retour_items(d, today, ticket_url) + _action_items(d, today, ticket_url)
             self.items += [Item("regle", g.title, f"/deploiements/{d.slug}/regles", slug=d.slug, badge=g.status,
                                 sub=" · ".join(p for p in (d.client, g.resource_table, g.type) if p)) for g in d.regles]
-        self.items += [Item("agent", f"Agent #{r.id} · {r.subject}", f"/agents/{r.id}", sub=f"{r.client} · {r.branch}",
+        self.items += [Item("agent", f"Agent #{r.id} · {r.subject}", f"/agents/{r.id}", sub=f"{r.client} · {r.branch or 'discussion'}",
                             badge=r.status, group=r.group, ref=str(r.id), slug=r.slug) for r in runs]
         # Console : les verbes se trouvent aussi en tapant « >da… » ; leurs cibles ne sortent qu'avec le verbe.
         self.verbs = [Item("commande", f">{verb}", "#", sub=about, fill=f">{verb} ", syntax=args) for verb, (args, about) in VERBS.items()]
