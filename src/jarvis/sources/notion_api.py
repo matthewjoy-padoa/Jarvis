@@ -186,7 +186,8 @@ class NotionClient:
             try:
                 names[user_id] = self._call("GET", f"/v1/users/{user_id}").get("name") or ""
             except SyncError as e:
-                if "(404)" in str(e):  # compte supprimé : on passe au suivant
+                if "(404)" in str(e):  # compte supprimé : noté introuvable (nom vide), on passe au suivant
+                    names[user_id] = ""
                     continue
                 break  # 403 : l'intégration n'a pas le droit de lire les utilisateurs
         if names:

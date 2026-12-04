@@ -284,6 +284,27 @@ def test_responsables_are_named_from_the_directory(tmp_path):
     assert _names(["a-1", "b-2"], {"a-1": "Alice"}) == ["Alice", "Inconnu (b-2)"]
 
 
+def test_a_user_notion_does_not_know_is_not_asked_again_for_a_week(tmp_path):
+    """Notion ne renvoie personne pour un identifiant (compte supprimé, intégration) : la routine donne un nom vide. Il
+    revenait à chaque synchro, signalée en échec (vu le 2026-12-03)."""
+    from datetime import date, timedelta
+    from jarvis.sync_notion import UNFOUND_RETRY, UNFOUND_USERS, add_users, unknown_users, users_path
+    cache = tmp_path / "data" / "notion" / "acme" / "cache-recette.json"
+    cache.parent.mkdir(parents=True)
+    cache.write_text(json.dumps({"u": {"url": "u", "responsables": '["user://a-1", "user://b-2", "user://c-3"]'}}))
+    add_users({"a-1": "Alice", "user://b-2": "", "c-3": None}, tmp_path)
+    assert unknown_users(tmp_path) == []
+    assert json.loads(users_path(tmp_path).read_text()) == {"a-1": "Alice"}  # l'annuaire ne reçoit que de vrais noms
+    unfound = users_path(tmp_path).with_name(UNFOUND_USERS)
+    assert json.loads(unfound.read_text()) == {"b-2": date.today().isoformat(), "c-3": date.today().isoformat()}
+    add_users({"b-2": "Bob"}, tmp_path)  # retrouvé plus tard : il quitte la liste des introuvables
+    assert json.loads(unfound.read_text()) == {"c-3": date.today().isoformat()}
+    unfound.write_text(json.dumps({"c-3": (date.today() - UNFOUND_RETRY).isoformat()}))  # le délai passé, il est redemandé
+    assert unknown_users(tmp_path) == ["c-3"]
+    add_users({"a-1": ""}, tmp_path)  # un nom vide n'efface pas un nom connu
+    assert json.loads(users_path(tmp_path).read_text())["a-1"] == "Alice" and "a-1" not in json.loads(unfound.read_text())
+
+
 def test_a_copied_tool_result_file_is_read_as_is(root):
     rows = json.loads((FIXTURES / "regles.json").read_text())
     (raw(root) / "regles.json").write_text(json.dumps([{"type": "text", "text": json.dumps(rows)}]))

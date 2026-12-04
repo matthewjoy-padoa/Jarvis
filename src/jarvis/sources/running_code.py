@@ -28,6 +28,9 @@ from jarvis.sources.flow_digger import (  # même git fetch, sans question, que 
 )
 
 APP_PATHS = ("src", "pyproject.toml", "uv.lock")  # ce qui fait le code qui tourne ; docs, tests, CHANGELOG : sans effet
+# Ce qu'une mise à jour apporte : le code, et la consigne de synchro (sync/routine.md). Elle est relue sur le disque à
+# chaque synchro, donc sans relance après un git pull, mais publiée seule elle ne proposait aucune mise à jour.
+PUBLISHED_PATHS = (*APP_PATHS, "sync")
 GIT_TIMEOUT = 10  # secondes
 FETCH_TIMEOUT = 20  # secondes : git fetch passe par le réseau
 SYNC_TIMEOUT = 300  # secondes : uv sync peut télécharger des paquets
@@ -80,12 +83,13 @@ class Published:
 
 
 def published(root: Path = PROJECT_ROOT, timeout: float = FETCH_TIMEOUT) -> Published:
-    """Après un « git fetch » : la branche suivie a-t-elle du code de l'app (APP_PATHS) que le dossier n'a pas ? Rien si
-    le dossier ne suit aucune branche distante (HEAD détachée, dépôt local) ou si seuls des fichiers sans effet ont changé."""
+    """Après un « git fetch » : la branche suivie a-t-elle du code de l'app ou une consigne (PUBLISHED_PATHS) que le
+    dossier n'a pas ? Rien si le dossier ne suit aucune branche distante (HEAD détachée, dépôt local) ou si seuls des
+    fichiers sans effet ont changé."""
     count, error = behind(root, timeout=timeout)
     if not count:
         return Published(error=error)
-    diff = _git(root, "diff", "--quiet", "HEAD...@{upstream}", "--", *APP_PATHS)  # depuis l'ancêtre commun : ses commits à lui
+    diff = _git(root, "diff", "--quiet", "HEAD...@{upstream}", "--", *PUBLISHED_PATHS)  # depuis l'ancêtre commun : ses commits à lui
     if diff is None or diff.returncode != 1:
         return Published()
     commit = _git(root, "rev-parse", "--short", "@{upstream}")

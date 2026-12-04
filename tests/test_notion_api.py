@@ -270,3 +270,14 @@ def test_token_comes_from_env_file(tmp_path, monkeypatch):
 def test_people_column_keeps_notion_ids():
     assert notion_api.value({"type": "people", "people": [{"id": "u-1", "name": "X"}, {"id": "u-2"}]}) == '["user://u-1", "user://u-2"]'
     assert notion_api.value({"type": "people", "people": []}) is None
+
+
+def test_a_deleted_notion_user_is_noted_and_not_asked_again(tmp_path):
+    """GET /v1/users/<id> en 404 (compte supprimé) : l'identifiant est noté introuvable, pas redemandé à chaque synchro."""
+    from jarvis.sync_notion import unknown_users
+    cache = tmp_path / "data" / "notion" / "acme" / "cache-recette.json"
+    cache.parent.mkdir(parents=True)
+    cache.write_text(json.dumps({"u": {"url": "u", "responsables": '["user://a-1"]'}}))
+    assert unknown_users(tmp_path) == ["a-1"]
+    NotionClient("jeton-de-test", transport=httpx.MockTransport(lambda request: httpx.Response(404, json={})), pause=0).name_users(tmp_path)
+    assert unknown_users(tmp_path) == []

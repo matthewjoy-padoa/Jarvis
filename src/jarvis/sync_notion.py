@@ -212,21 +212,37 @@ def users_path(root: Path = PROJECT_ROOT) -> Path:
     return data_dir(root) / "notion" / "utilisateurs.json"
 
 
+UNFOUND_USERS = "utilisateurs-introuvables.json"  # data/notion/… : uuid → jour où Notion n'a renvoyé personne pour lui
+UNFOUND_RETRY = timedelta(days=7)  # délai avant de redemander un tel identifiant (compte supprimé, intégration…)
+
+
+def _unfound_users(root: Path) -> dict[str, str]:
+    """Identifiants pour lesquels Notion n'a renvoyé personne depuis moins de UNFOUND_RETRY : pas redemandés d'ici là.
+    Sans cela ils revenaient à chaque synchro, et la routine la signalait en échec (vu le 2026-12-03)."""
+    limit = (date.today() - UNFOUND_RETRY).isoformat()
+    return {u: day for u, day in _load_json(users_path(root).with_name(UNFOUND_USERS), {}).items() if day > limit}
+
+
 def unknown_users(root: Path = PROJECT_ROOT) -> list[str]:
     """Responsables présents dans les caches de recette (et responsables et référents des demandes BAU) mais absents de
-    l'annuaire : à faire traduire par la synchro."""
+    l'annuaire : à faire traduire par la synchro. Sauf ceux que Notion vient de ne pas reconnaître (_unfound_users)."""
     from jarvis import bau
     known = _load_json(users_path(root), {})
     seen = {u for cache in (data_dir(root) / "notion").glob("*/cache-recette.json")
             for row in _load_json(cache, {}).values() for u in user_ids(row.get("responsables"))}
-    return sorted((seen | bau.cached_user_ids(root)) - set(known))
+    return sorted((seen | bau.cached_user_ids(root)) - set(known) - set(_unfound_users(root)))
 
 
 def add_users(names: dict[str, str], root: Path = PROJECT_ROOT) -> None:
+    """Range les noms dans l'annuaire. Un nom vide dit que Notion n'a renvoyé personne pour cet identifiant : il est noté
+    à part avec le jour, et reste « Inconnu » dans l'app sans être redemandé avant UNFOUND_RETRY."""
+    names = {k.removeprefix("user://"): str(v or "").strip() for k, v in names.items()}
     path = users_path(root)
     known = _load_json(path, {})
-    known.update({k.removeprefix("user://"): v for k, v in names.items() if v})
+    known.update({k: v for k, v in names.items() if v})
     write_json(path, known, indent=1, sort_keys=True)
+    unfound = {**_unfound_users(root), **{k: date.today().isoformat() for k, v in names.items() if not v}}
+    write_json(path.with_name(UNFOUND_USERS), {k: day for k, day in unfound.items() if k not in known}, indent=1, sort_keys=True)
 
 
 def _retour(r: dict) -> dict:
@@ -1109,7 +1125,7 @@ if __name__ == "__main__":
     # uv run python -m jarvis.sync_notion plan            → d'après l'empreinte : les seules requêtes à exécuter
     # uv run python -m jarvis.sync_notion fusionner       → fusionne les résultats déposés, écrit les fiches
     # uv run python -m jarvis.sync_notion utilisateurs     → uuids des responsables sans nom dans l'annuaire
-    # uv run python -m jarvis.sync_notion utilisateurs '{"<uuid>": "<nom>"}'  → ajoute ces noms à l'annuaire
+    # uv run python -m jarvis.sync_notion utilisateurs '{"<uuid>": "<nom>"}'  → ajoute ces noms à l'annuaire (nom vide : introuvable)
     # uv run python -m jarvis.sync_notion clients | requetes <slug> | <slug>   → outils unitaires
     from jarvis import client_config
     show = lambda value: print(json.dumps(value, ensure_ascii=False))

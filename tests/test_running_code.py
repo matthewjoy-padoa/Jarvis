@@ -42,6 +42,7 @@ def test_the_code_is_newer_only_when_the_app_itself_changed(tmp_path):
     assert len(started) == 40 and running_code.newer_code(started, tmp_path) == ""  # même commit
     commit(tmp_path, "CHANGELOG.md", "une ligne")
     commit(tmp_path, "tests/test_app.py", "un test")
+    commit(tmp_path, "sync/routine.md", "consigne")  # relue sur le disque à chaque synchro
     assert running_code.newer_code(started, tmp_path) == ""  # ni le code ni les dépendances : rien à relancer
     deployed = commit(tmp_path, "src/app.py", "v2")
     assert running_code.newer_code(started, tmp_path) == deployed != started
@@ -122,6 +123,8 @@ def test_a_published_version_is_seen_without_git_pull(clone, tmp_path):
     assert published(folder) == running_code.Published()  # rien de neuf
     publish("CHANGELOG.md", "une ligne")
     assert published(folder).commit == ""  # ni le code ni les dépendances : rien à proposer
+    routine = publish("sync/routine.md", "consigne")
+    assert published(folder).commit == routine  # la consigne de synchro seule : une mise à jour à proposer
     publish("src/app.py", "v2")
     seen = publish("pyproject.toml", '[project]\nname = "jarvis"\nversion = "0.9.0"\n')
     assert published(folder) == running_code.Published(commit=seen, version="0.9.0")
