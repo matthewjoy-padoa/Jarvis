@@ -567,6 +567,10 @@ def test_the_thread_of_a_session_reads_like_a_conversation():
     run.request, run.status = "", "en cours"
     turns = thread(run, [])
     assert turns[0].text == "BRIEF" and turns[-1].running  # agent d'un retour : son brief ouvre le fil
+    run.summary = ""  # pendant le tour, son dernier texte s'écrit déjà en réponse, et quitte la liste des actions
+    live = thread(run, [("outil", "Read a.py"), ("texte", "Je regarde."), ("outil", "Bash ls"), ("texte", " La cause est ligne 12. ")])
+    assert (live[-1].text, live[-1].steps) == ("La cause est ligne 12.", [("outil", "Read a.py"), ("texte", "Je regarde."), ("outil", "Bash ls")])
+    assert thread(run, [("outil", "Read a.py")])[-1].text == ""  # rien écrit encore : seulement « Claude travaille… »
 
 
 def test_a_finished_agent_carries_on_with_a_message(repo, fake_claude, tmp_path, monkeypatch):

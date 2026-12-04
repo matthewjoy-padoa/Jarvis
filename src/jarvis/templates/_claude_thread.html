@@ -18,6 +18,7 @@
       <ol>{% for kind, text in (t.steps[-8:] if t.running else t.steps) %}<li class="cl-step-{{ kind }}">{{ text }}</li>{% endfor %}</ol>
     </details>
     {% endif %}
+    {% if t.running and t.text %}<div class="md cl-live">{{ t.text | md }}</div>{% endif %}{# la réponse qui s'écrit, au rythme du rafraîchissement #}
     {% if t.running and asks %}
     {% for ask in asks %}
     <section class="cl-ask" role="group" aria-label="Autorisation demandée par Claude">

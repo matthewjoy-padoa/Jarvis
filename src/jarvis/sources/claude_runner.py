@@ -1374,7 +1374,7 @@ def session_groups(sessions: list[AgentRun], now: datetime | None = None) -> lis
 class Turn:
     """Un tour du fil d'une session (page Claude)."""
     role: str  # « toi » : ce que tu as écrit ; « claude » : un passage de l'agent ; « relance » : reparti avec le même brief
-    text: str = ""
+    text: str = ""  # sa réponse ; pendant le tour, le dernier texte qu'il a écrit (la réponse qui s'écrit, comme dans l'app)
     steps: list[tuple[str, str]] = field(default_factory=list)  # activité du passage, lue dans le journal (read_log)
     status: str = ""  # état du passage
     running: bool = False
@@ -1398,7 +1398,12 @@ def thread(run: AgentRun, lines: list[tuple[str, str]]) -> list[Turn]:
         report = report_of(p.get("summary"))
         steps = segments[i] if aligned else (segments[-1] if last else [])
         steps = [(kind, text) for kind, text in steps if not (kind == "texte" and text.strip() == report)]  # sa réponse n'est pas une action
-        turns.append(Turn("claude", report, steps, p.get("status") or "", last and run.running))
+        running = last and run.running
+        if running and not report:  # pendant le tour, son dernier texte s'affiche déjà en réponse, et quitte la liste des actions
+            at = next((n for n in range(len(steps) - 1, -1, -1) if steps[n][0] == "texte"), None)
+            if at is not None:
+                report, steps = steps[at][1].strip(), steps[:at] + steps[at + 1:]
+        turns.append(Turn("claude", report, steps, p.get("status") or "", running))
         if not last:
             turns.append(Turn("toi", p["answer"]) if p.get("answer") else Turn("relance"))
     return turns
