@@ -110,7 +110,7 @@ def test_a_vm_that_is_off_is_retried_until_it_is_back_then_the_launch_sequence_i
     run = tunnel()
     waiting = steps(run.until("essai n° 3"))
     assert waiting[0] == "»» … Connexion à ma-vm"  # une seule fois : l'écran ne se remplit pas d'essais
-    assert waiting[1:] == [f"» ↻ La VM ne répond pas (éteinte, ou hors d'atteinte de ce réseau ?) depuis {waiting[1].split('depuis ')[1][:5]}, essai n° {n} : "
+    assert waiting[1:] == [f"» ↻ La VM ne répond pas (éteinte, ou VPN non connecté ?) depuis {waiting[1].split('depuis ')[1][:5]}, essai n° {n} : "
                            "nouvel essai dans 5 s" for n in (1, 2, 3)]
     assert not any("✓" in line or "Ouverture du tunnel" in line for line in waiting)  # un essai manqué n'est pas coché
 
