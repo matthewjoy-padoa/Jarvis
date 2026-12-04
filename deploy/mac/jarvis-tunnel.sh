@@ -1,61 +1,101 @@
 #!/bin/sh
-# Tunnel SSH vers la VM de Jarvis, relancé après chaque coupure (veille, réseau) : jarvis-tunnel.sh <hôte ssh> <port>...
+# Tunnel SSH vers la VM de Jarvis, tenu tant que l'app est ouverte : jarvis-tunnel.sh <hôte ssh> <port>...
 # Chaque port local est transféré vers le même port de la VM. Un port déjà servi sur le poste (transfert de VS Code,
-# autre tunnel) est laissé tel quel, et repris dès qu'il se libère. Lancé par Jarvis.app (deploy/mac/Jarvis.applescript),
+# autre tunnel) est laissé tel quel, et repris dès qu'il se libère. Lancé par Jarvis.app (deploy/mac/Jarvis.swift),
 # arrêté quand on la quitte.
+# Reprise : à chaque connexion (ouverture de l'app, coupure, veille, VM éteinte puis rallumée), la même séquence est
+# rejouée : joindre la VM, y lancer Jarvis s'il ne tourne pas, ouvrir le tunnel. VM injoignable : nouvel essai toutes les
+# $retry_every secondes, sans fin, et tout de suite quand l'app le demande (fichier $retry_file).
 # JARVIS_VM_DIR (dossier de Jarvis sur la VM) : si Jarvis n'y tourne pas, il est lancé avant d'ouvrir le tunnel.
 # Agent SSH : la connexion du tunnel transfère l'agent du poste, et tient à jour sur la VM le lien ~/.ssh/jarvis-agent.sock
 # vers lui. Jarvis, lancé avec ce lien comme SSH_AUTH_SOCK, joint GitHub (git fetch, git push des agents) tant que l'app
 # est ouverte, quelle que soit la session ssh qui l'a démarré : l'agent d'une session terminée, lui, ne répond plus.
+#
+# Ce que l'app lit dans la sortie (le reste ne va qu'au journal, ~/Library/Logs/jarvis-tunnel.log) :
+#   « »» texte » : première étape d'une séquence, l'écran de chargement repart de là ;
+#   « » texte »  : étape suivante ; son premier caractère dit son état : ✓ faite, ✗ en échec, … en cours,
+#                  ↻ attente avant un nouvel essai (« … dans N s » : l'écran fait le décompte).
 host=$1
 shift
 pidfile="$HOME/Library/Caches/jarvis-tunnel.pid"
+retry_file=${JARVIS_RETRY_FILE:-$HOME/Library/Caches/jarvis-tunnel.retry}
+retry_every=5
 old=$(cat "$pidfile" 2>/dev/null)  # tunnel resté d'un lancement précédent (et pas un autre processus au même PID)
 [ -n "$old" ] && ps -p "$old" -o command= 2>/dev/null | grep -q jarvis-tunnel.sh && kill "$old"
 echo $$ > "$pidfile"
+rm -f "$retry_file"
+err=$(mktemp)  # dernier message d'erreur de ssh : la raison donnée à l'écran quand la VM est injoignable
 child=
-trap '[ -n "$child" ] && kill "$child" 2>/dev/null; rm -f "$pidfile"; exit 0' TERM INT HUP
+# Remplacé par un nouveau lancement, le fichier de PID est déjà le sien : on ne l'efface que s'il est encore le nôtre.
+trap '[ -n "$child" ] && kill "$child" 2>/dev/null; [ "$(cat "$pidfile" 2>/dev/null)" = $$ ] && rm -f "$pidfile"; rm -f "$err"; exit 0' TERM INT HUP
 
-# Jarvis arrêté sur la VM : son service s'il est installé, sinon une session tmux « jarvis » (« tmux attach -t jarvis »
-# pour voir sa sortie). Sans effet s'il répond déjà. Ses options (JARVIS_SHELL=1…) se mettent dans son .env.
-# Les lignes « » … » sont les étapes de l'écran de chargement de l'app (Jarvis.swift) : la connexion, puis les
-# vérifications que Jarvis affiche à son démarrage (« Jarvis · Claude Code : ✓ connecté »…), relues dans sa sortie.
-start_jarvis() {
-    [ -n "${JARVIS_VM_DIR:-}" ] || return 0
-    echo "» … Connexion à $host"
-    ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" sh -s -- "$1" "$JARVIS_VM_DIR" <<'REMOTE' | sed 's/^/» /'
+# Attend $1 secondes ; s'arrête avant (code 1) si l'app demande un essai tout de suite : bouton « Réessayer maintenant »,
+# réveil du Mac, retour sur l'app (Jarvis.swift pose alors le fichier).
+pause() {
+    left=$1
+    while [ "$left" -gt 0 ]; do
+        [ -e "$retry_file" ] && { rm -f "$retry_file"; return 1; }
+        sleep 1
+        left=$((left - 1))
+    done
+}
+
+# Pourquoi la VM est injoignable, d'après le dernier message de ssh.
+why() {
+    case $(tail -n 1 "$err" 2>/dev/null) in
+        *"timed out"* | *"not responding"*) echo "La VM ne répond pas (éteinte ?)" ;;
+        *refused*) echo "La VM refuse encore la connexion (elle démarre ?)" ;;
+        *unreachable* | *"not resolve"*) echo "Pas de réseau vers la VM" ;;
+        *"Permission denied"* | *"verification failed"*) echo "La VM refuse la connexion SSH (clé, hôte connu)" ;;
+        *) echo "VM injoignable" ;;
+    esac
+}
+
+# Joint la VM et y lance Jarvis s'il est arrêté : son service s'il est installé, sinon une session tmux « jarvis »
+# (« tmux attach -t jarvis » pour voir sa sortie). Sans effet s'il répond déjà. Ses options (JARVIS_SHELL=1…) se mettent
+# dans son .env. Les étapes affichées : la connexion, puis les vérifications que Jarvis écrit à son démarrage
+# (« Jarvis · Claude Code : ✓ connecté »…), relues dans sa sortie.
+# Code 255 (celui de ssh) : VM injoignable.
+connect() {
+    ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+        "$host" sh -s -- "$1" "${JARVIS_VM_DIR:-}" 2>"$err" <<'REMOTE'
 port=$1 folder=$2
 up() { ss -ltn 2>/dev/null | grep -q ":$port "; }
-echo "✓ Connecté à la VM"
-if up; then echo "✓ Jarvis tourne déjà"; exit 0; fi
+echo "» ✓ Connecté à la VM"
+[ -n "$folder" ] || exit 0
+if up; then echo "» ✓ Jarvis tourne déjà"; exit 0; fi
 if systemctl --user is-enabled jarvis >/dev/null 2>&1; then
     systemctl --user start jarvis
     output() { journalctl --user -u jarvis -o cat --since "-1min" 2>/dev/null; }
 elif tmux has-session -t jarvis 2>/dev/null; then
     output() { tmux capture-pane -p -J -t jarvis -S -200 2>/dev/null; }
 else
-    cd "$folder" || { echo "✗ Dossier de Jarvis introuvable : $folder"; exit 1; }
+    cd "$folder" || { echo "» ✗ Dossier de Jarvis introuvable : $folder"; exit 1; }
     PATH=$HOME/.local/bin:$PATH tmux new-session -d -s jarvis \
         "SSH_AUTH_SOCK=$HOME/.ssh/jarvis-agent.sock uv run uvicorn jarvis.main:app --host 127.0.0.1 --port $port" ||
-        { echo "✗ Lancement impossible (tmux)"; exit 1; }
+        { echo "» ✗ Lancement impossible (tmux)"; exit 1; }
     output() { tmux capture-pane -p -J -t jarvis -S -200 2>/dev/null; }
 fi
-echo "… Lancement de Jarvis"
+echo "» … Lancement de Jarvis"
 seen=0 tries=0
 while [ $tries -lt 80 ]; do  # 40 s au plus
-    checks=$(output | grep -o "Jarvis · .* : .*" | sed -E 's/^Jarvis · (.*) : (✓|✗) (.*)$/\2 \1 : \3/')
+    checks=$(output | grep -o "Jarvis · .* : .*" | sed -E 's/^Jarvis · (.*) : (✓|✗) (.*)$/\2 \1 : \3/; s/^/» /')
     count=$(printf '%s\n' "$checks" | grep -c .)
     [ "$count" -gt "$seen" ] && printf '%s\n' "$checks" | sed -n "$((seen + 1)),\$p" && seen=$count
-    if up; then echo "✓ Jarvis est lancé"; exit 0; fi
+    if up; then echo "» ✓ Jarvis est lancé"; exit 0; fi
     sleep 0.5
     tries=$((tries + 1))
 done
-echo "✗ Jarvis ne répond pas : regarde sa sortie sur la VM (tmux attach -t jarvis)"
+echo "» ✗ Jarvis ne répond pas : regarde sa sortie sur la VM (tmux attach -t jarvis)"
+exit 1
 REMOTE
-    return 0
+    code=$?
+    # Le message de ssh va au journal, sauf quand il répète celui de l'essai d'avant (VM éteinte toute la nuit).
+    { [ $code -eq 255 ] && [ "$down" -gt 0 ]; } || cat "$err" >&2
+    return $code
 }
 jarvis_port=$1
-start_jarvis "$jarvis_port"
+answers() { curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$jarvis_port/jarvis/demarrage"; }  # toute réponse HTTP
 
 free() { ! lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }  # sans s'y connecter
 
@@ -65,7 +105,20 @@ free() { ! lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }  # sans s'y conne
 keep_agent='[ -S "$SSH_AUTH_SOCK" ] && mkdir -p "$HOME/.ssh" && ln -sfn "$SSH_AUTH_SOCK" "$HOME/.ssh/jarvis-agent.sock"
 while kill -0 $PPID 2>/dev/null; do sleep 5; done'
 
+down=0 since=  # essais de connexion manqués d'affilée, et depuis quelle heure
 while :; do
+    [ $down -eq 0 ] && echo "»» … Connexion à $host"
+    connect "$jarvis_port"
+    if [ $? -eq 255 ]; then  # VM éteinte, réseau coupé : on réessaie jusqu'à ce qu'elle revienne
+        [ $down -eq 0 ] && since=$(date '+%H:%M') && echo "$(date '+%F %T') $host injoignable, nouvel essai toutes les $retry_every s"
+        down=$((down + 1))
+        echo "» ↻ $(why) depuis $since, essai n° $down : nouvel essai dans $retry_every s"
+        pause $retry_every
+        continue
+    fi
+    [ $down -gt 0 ] && echo "$(date '+%F %T') $host de nouveau joignable (injoignable depuis $since, $down essais)"
+    down=0
+
     forwards= taken=
     for port in "$@"; do
         if free "$port"; then forwards="$forwards -L 127.0.0.1:$port:localhost:$port"; else taken="$taken $port"; fi
@@ -79,17 +132,20 @@ while :; do
     child=$!
     silent=0
     while kill -0 "$child" 2>/dev/null; do  # un port laissé à un autre se libère : on reconnecte pour le prendre
-        sleep 5
-        # Jarvis ne répond plus depuis 15 s (arrêté, planté) : on le relance, sans toucher à un Jarvis en train de redémarrer.
-        if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$jarvis_port/"; then silent=0; else silent=$((silent + 1)); fi
-        [ $silent -ge 3 ] && { silent=0; start_jarvis "$jarvis_port"; }
+        # Jarvis ne répond plus depuis 15 s (arrêté, planté, tunnel figé après une veille) : on ferme ce tunnel et la
+        # séquence repart du début, sans toucher à un Jarvis en train de redémarrer. L'app demande un essai (réveil du
+        # Mac) : un contrôle manqué de moins suffit. Sans JARVIS_VM_DIR, rien ne serait relancé : le tunnel reste.
+        pause 5 || { [ $silent -lt 1 ] && silent=1; }
+        if answers; then silent=0; else silent=$((silent + 1)); fi
+        [ $silent -ge 3 ] && [ -n "${JARVIS_VM_DIR:-}" ] && kill "$child" 2>/dev/null
         for port in $taken; do
             free "$port" && { kill "$child" 2>/dev/null; break; }
         done
     done
     wait "$child"
     code=$?
-    echo "$(date '+%F %T') tunnel coupé (code $code), nouvel essai dans 3 s"
+    echo "$(date '+%F %T') tunnel coupé (code $code), nouvelle connexion dans 3 s"
+    echo "» ✗ Connexion à Jarvis perdue"
     child=
-    sleep 3
+    pause 3
 done

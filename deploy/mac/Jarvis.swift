@@ -1,5 +1,8 @@
 // Jarvis.app : Jarvis dans sa propre fenêtre, sur un Mac. Fabriquée par deploy/mac/jarvis-app.sh (swiftc).
-// - À l'ouverture : tunnel SSH vers la VM (jarvis-tunnel.sh, relancé après chaque coupure), puis la page de Jarvis.
+// - À l'ouverture : tunnel SSH vers la VM (jarvis-tunnel.sh), puis la page de Jarvis.
+// - Reprise sans quitter l'app : VM éteinte ou réseau coupé, l'écran de chargement dit ce qu'il attend et l'essai suivant ;
+//   la VM revenue, la séquence d'ouverture est rejouée (connexion, Jarvis lancé s'il ne tourne pas, tunnel) et la page
+//   revient. Essai immédiat au réveil du Mac, au retour sur l'app et par le bouton « Réessayer maintenant ».
 // - Fermer la fenêtre la cache (les notifications continuent) ; clic sur l'icône : elle revient ; Quitter arrête le tunnel.
 // - Ce que le navigateur faisait seul est refait ici : liens externes dans le navigateur par défaut, fenêtres à part
 //   (Flow Digger), confirm/alert/prompt, choix de fichiers, téléchargements, et l'API Notification de la page,
@@ -48,40 +51,11 @@ func notificationShim(permission: String) -> String {
     """
 }
 
-/// Écran de chargement : les étapes du lancement (jarvis-tunnel.sh, lignes « » … »), dont les vérifications que Jarvis
-/// affiche à son démarrage sur la VM. `add(texte)` en ajoute une ; le premier caractère dit son état (✓, ✗, …).
-func waitingPage(steps: [String]) -> String {
-    let known = (try? JSONSerialization.data(withJSONObject: steps)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-    return """
-    <!doctype html><meta charset="utf-8"><title>Jarvis</title>
-    <style>
-      body { margin: 0; height: 100vh; display: grid; place-items: center; background: #001235; color: #fff; font: 15px -apple-system; }
-      main { width: min(560px, 80vw); }
-      h1 { font-size: 22px; font-weight: 600; margin: 0 0 4px; }
-      p { opacity: .6; margin: 0 0 22px; }
-      ul { list-style: none; margin: 0; padding: 0; }
-      li { display: flex; gap: 10px; padding: 5px 0; line-height: 1.35; animation: in .25s ease-out; }
-      li b { flex: none; width: 18px; text-align: center; font-weight: 600; }
-      li.ok b { color: #5fd38d; } li.ko b { color: #ff8a7a; } li.ko { opacity: .85; }
-      li.run b { animation: spin 1s linear infinite; display: inline-block; }
-      @keyframes in { from { opacity: 0; transform: translateY(4px); } }
-      @keyframes spin { to { transform: rotate(360deg); } }
-      @media (prefers-reduced-motion: reduce) { li, li.run b { animation: none; } }
-    </style>
-    <main><h1>Jarvis</h1><p>Démarrage sur \(sshHost)</p><ul id="steps"></ul></main>
-    <script>
-      const list = document.getElementById("steps");
-      function add(text) {
-        const mark = text[0], kind = mark === "✓" ? "ok" : mark === "✗" ? "ko" : "run";
-        list.querySelectorAll("li.run").forEach((li) => { li.className = "ok"; li.firstChild.textContent = "✓"; });  // l'étape d'avant est finie
-        const li = document.createElement("li"), b = document.createElement("b"), span = document.createElement("span");
-        li.className = kind; b.textContent = kind === "run" ? "◌" : mark; span.textContent = text.slice(1).trim();
-        li.append(b, span); list.append(li);
-      }
-      const known = \(known);
-      known.length ? known.forEach(add) : add("… Connexion à Jarvis");
-    </script>
-    """
+/// Écran de chargement (jarvis-attente.html) : les étapes écrites par jarvis-tunnel.sh, dont les vérifications que Jarvis
+/// affiche à son démarrage sur la VM, et l'attente quand la VM ne répond pas. `show(étapes)` y redessine la liste.
+func waitingPage() -> String {
+    let page = Bundle.main.url(forResource: "jarvis-attente", withExtension: "html").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+    return (page ?? "<title>Jarvis</title>").replacingOccurrences(of: "__HOST__", with: sshHost)
 }
 
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate,
@@ -94,8 +68,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
     var tunnel: Process?
     var probe: Timer?
     var pending = home  // page à ouvrir dès que Jarvis répond
-    var steps: [String] = []  // étapes du lancement, montrées sur l'écran de chargement
+    var steps: [String] = []  // étapes de la séquence de connexion en cours, montrées sur l'écran de chargement
     var lastStep = Date.distantPast
+    var waits = 0  // attentes « ↻ » d'affilée : essais de connexion manqués (VM éteinte, réseau coupé)
+    let retryFile = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/jarvis-tunnel.retry")
     var permission = "default"  // notifications : celle de macOS, telle que les pages la voient
     let configuration = WKWebViewConfiguration()
     let center = UNUserNotificationCenter.current()
@@ -106,6 +82,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
         buildMenu()
         startTunnel()
         center.delegate = self
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
+            self.retryNow()  // sortie de veille : le tunnel est sans doute figé, on n'attend pas que ssh s'en aperçoive
+        }
         configuration.userContentController.add(self, name: "jarvis")
         webView = makeWebView(configuration)
         webView.allowsBackForwardNavigationGestures = true
@@ -124,7 +103,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
 
     func applicationWillTerminate(_ notification: Notification) { tunnel?.terminate() }
 
-    func applicationDidBecomeActive(_ notification: Notification) { refreshPermission() }  // changée dans Réglages Système ?
+    func applicationDidBecomeActive(_ notification: Notification) {
+        refreshPermission()  // changée dans Réglages Système ?
+        if probe != nil { retryNow() }  // on revient sur l'écran de chargement : pas la peine d'attendre l'essai suivant
+    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
@@ -140,10 +122,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = [script, sshHost] + ports
-        if let folder = info["JarvisDir"] as? String, !folder.isEmpty {  // dossier de Jarvis sur la VM : lancé s'il ne tourne pas
-            process.environment = ProcessInfo.processInfo.environment.merging(["JARVIS_VM_DIR": folder]) { _, new in new }
-        }
-        // Sortie du script : recopiée dans le journal ; ses lignes « » … » sont les étapes de l'écran de chargement.
+        var environment = ProcessInfo.processInfo.environment
+        environment["JARVIS_RETRY_FILE"] = retryFile.path
+        if let folder = info["JarvisDir"] as? String, !folder.isEmpty { environment["JARVIS_VM_DIR"] = folder }  // Jarvis lancé s'il ne tourne pas
+        process.environment = environment
+        // Sortie du script : recopiée dans le journal ; ses lignes « » … » sont les étapes de l'écran de chargement, et
+        // « »» … » la première d'une nouvelle séquence de connexion (la liste repart de là).
         let handle = try? FileHandle(forWritingTo: log)
         handle?.seekToEndOfFile()
         let pipe = Pipe()
@@ -158,25 +142,56 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
             rest += String(decoding: data, as: UTF8.self)
             var lines = rest.components(separatedBy: "\n")
             rest = lines.removeLast()
-            let found = lines.filter { $0.hasPrefix("» ") }.map { String($0.dropFirst(2)) }
-            if !found.isEmpty { DispatchQueue.main.async { found.forEach(self.addStep) } }
+            let found = lines.filter { $0.hasPrefix("» ") || $0.hasPrefix("»» ") }
+            if !found.isEmpty {
+                DispatchQueue.main.async { found.forEach { self.addStep(String($0.drop { $0 == "»" || $0 == " " }), first: $0.hasPrefix("»» ")) } }
+            }
+        }
+        // Le script ne s'arrête de lui-même que sur demande (code 0 : on quitte, ou une autre Jarvis.app a pris le relais).
+        // Tout autre arrêt : on le relance, sinon plus rien ne rétablirait la connexion.
+        process.terminationHandler = { ended in
+            DispatchQueue.main.async {
+                guard self.tunnel === ended, ended.terminationReason == .uncaughtSignal || ended.terminationStatus != 0 else { return }
+                self.addStep("✗ Le tunnel s'est arrêté : il est relancé dans 5 s", first: true)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { if self.tunnel === ended { self.startTunnel() } }
+            }
         }
         try? process.run()
         tunnel = process
     }
 
-    func addStep(_ step: String) {
+    /// Une étape de plus. `first` : une nouvelle séquence de connexion commence, les étapes d'avant sont oubliées.
+    /// Une attente (« ↻ … nouvel essai dans 5 s ») remplace la précédente et s'efface dès qu'une autre étape arrive.
+    func addStep(_ step: String, first: Bool = false) {
+        if first { steps = [] }
+        if steps.last?.hasPrefix("↻") == true { steps.removeLast() }
         steps.append(step)
+        waits = step.hasPrefix("↻") ? waits + 1 : 0
         lastStep = Date()
-        guard probe != nil, let json = try? JSONSerialization.data(withJSONObject: [step]),
-              let list = String(data: json, encoding: .utf8) else { return }
-        webView.evaluateJavaScript("\(list).forEach(add)")
+        if probe != nil {
+            showSteps()
+        } else if waits >= 6 {
+            // La VM ne répond plus depuis un moment (éteinte pour la nuit) alors qu'une page est affichée : l'écran de
+            // chargement dit pourquoi, et la même page revient d'elle-même quand Jarvis répond de nouveau. En dessous de
+            // six essais manqués (une coupure de réseau, une sortie de veille), la page reste telle quelle.
+            if let url = webView.url, Self.isJarvis(url) { pending = url }
+            waitForJarvis()
+        }
     }
+
+    /// Redessine les étapes sur l'écran de chargement (sans effet tant qu'il n'a pas fini de se charger : `didFinish` y revient).
+    func showSteps() {
+        guard !steps.isEmpty, let list = try? JSONSerialization.data(withJSONObject: steps) else { return }
+        webView.evaluateJavaScript("show(\(String(decoding: list, as: UTF8.self)))")
+    }
+
+    /// Nouvel essai de connexion tout de suite : jarvis-tunnel.sh guette ce fichier pendant ses attentes.
+    func retryNow() { FileManager.default.createFile(atPath: retryFile.path, contents: nil) }
 
     /// Page d'attente, puis la page demandée dès que Jarvis répond (tunnel pas encore ouvert, coupure, Jarvis relancé).
     func waitForJarvis() {
         guard probe == nil else { return }
-        webView.loadHTMLString(waitingPage(steps: steps), baseURL: nil)
+        webView.loadHTMLString(waitingPage(), baseURL: nil)
         probe = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
             var request = URLRequest(url: home, timeoutInterval: 2)
             request.httpMethod = "HEAD"
@@ -285,7 +300,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
         waitForJarvis()
     }
 
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
+    /// L'écran de chargement vient de s'afficher : les étapes déjà passées y sont mises.
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if webView === self.webView, probe != nil { showSteps() }
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if webView === self.webView, probe != nil { webView.loadHTMLString(waitingPage(), baseURL: nil) } else { webView.reload() }
+    }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
@@ -412,7 +434,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: String], let type = body["type"] else { return }
-        if type == "permission" {
+        if type == "retry" {  // bouton « Réessayer maintenant » de l'écran de chargement
+            retryNow()
+        } else if type == "permission" {
             // macOS pose la question dans une bannière : la réponse peut venir bien après, on la guette deux minutes.
             // Déjà refusées : macOS ne repose pas la question, on ouvre son réglage des notifications de Jarvis.
             center.requestAuthorization(options: [.alert, .sound]) { _, _ in
