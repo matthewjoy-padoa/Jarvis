@@ -33,7 +33,7 @@ from jarvis.sources import dags as dag_catalogue
 from jarvis.sources.airflow import CONFIRM_PROD, PADOA_ENVS, AirflowSource
 from jarvis.rendu import md, md_inline
 from jarvis.sources.claude_runner import (AGENT_STATUSES, FREE_KEY, PASSAGES, TO_FILL, WAITING, ClaudeRunner, agent_questions, answer_text, chosen_answer,
-                                              demande_prompt, duration_text, read_log, report_of, retour_prompt, tokens_text,
+                                              demande_prompt, duration_text, read_log, report_of, retour_prompt, thread, tokens_text,
                                               usage)
 from jarvis.sources.dag_board import board
 from jarvis.sources.dag_chain import MAX_STEPS, ChainRunner
@@ -471,6 +471,7 @@ PAGES = [
     ("/clients", "Clients"),
     ("/deadlines", "Deadlines"),
     ("/agents", "Agents"),
+    ("/claude", "Claude"),
     ("/bau", "BAU"),
 ]
 NAV_PAGES = [p for p in PAGES if p[0] != "/clients"]  # « BAU » toujours : la page de l'équipe intégration est suivie par défaut
@@ -1046,13 +1047,6 @@ def agents_archives(request: Request):
                    log_days=claude.log_days)
 
 
-@app.post("/agents/libre", response_class=HTMLResponse)
-def launch_free_agent(request: Request, demande: str = Form(""), titre: str = Form("")):
-    """« Nouvel agent » de la page Agents : un texte libre, sans retour ni demande. Refus affiché sous le bouton ; sinon la
-    page de l'agent s'ouvre."""
-    return _open_agent(request, claude.launch_free(demande, titre))
-
-
 @app.post("/agents/ordre")
 async def agents_order(request: Request):
     """Ordre d'une colonne du schéma après un glisser-déposer : « ids » = numéros dans l'ordre voulu."""
@@ -1173,6 +1167,66 @@ def agent_stop(run_id: int):
     _run_or_404(run_id)
     claude.stop(run_id)
     return RedirectResponse(f"/agents/{run_id}", status_code=303)
+
+
+# --- page Claude : parler à un agent comme dans une messagerie ---------------------------------------------------------
+def _sessions() -> list:
+    """Sessions de la page Claude : les agents lancés sur un texte libre, le plus récent d'abord."""
+    return [r for r in claude.runs if r.slug == FREE_KEY]
+
+
+def _session_context(run) -> dict:
+    waiting = claude.can_reply(run, claude.follow_up(run.id))
+    return {"run": run, "turns": thread(run, read_log(claude.log_path(run))), "waiting": waiting, "sayable": claude.can_say(run),
+            "options": waiting and any(q.options for q in agent_questions(run.summary)[1])}  # options à cocher : sur la page de l'agent
+
+
+def _open_session(request: Request, result: ActionResult) -> HTMLResponse:
+    """Refus affiché sous le champ d'écriture ; sinon la session s'ouvre (ou se recharge) sur son fil."""
+    if not result.ok:
+        return _result(request, result)
+    return HTMLResponse("", headers={"HX-Redirect": f"/claude/{result.run_id}"})
+
+
+@app.get("/claude", response_class=HTMLResponse)
+def claude_home(request: Request):
+    """Nouvelle session : un champ pour écrire ce que l'agent doit faire, sans retour de recette ni demande BAU."""
+    return _render(request, "claude.html", "/claude", sessions=_sessions(), run=None)
+
+
+@app.post("/claude", response_class=HTMLResponse)
+def claude_new(request: Request, demande: str = Form(""), titre: str = Form("")):
+    return _open_session(request, claude.launch_free(demande, titre))
+
+
+@app.get("/claude/{run_id}", response_class=HTMLResponse)
+def claude_session(request: Request, run_id: int):
+    """Fil d'un agent : ce que tu as écrit, ce qu'il a fait et répondu. Tout agent s'ouvre ainsi ; la liste ne montre que les sessions libres."""
+    return _render(request, "claude.html", "/claude", sessions=_sessions(), **_session_context(_run_or_404(run_id)))
+
+
+@app.get("/claude/{run_id}/fil", response_class=HTMLResponse)
+def claude_thread(request: Request, run_id: int):
+    """Rafraîchi toutes les 3 s par la session tant que l'agent travaille ; dès qu'il a fini, la page se recharge et le
+    champ d'écriture se rouvre."""
+    run = _run_or_404(run_id)
+    if not run.running:
+        return HTMLResponse("", headers={"HX-Refresh": "true"})
+    return templates.TemplateResponse(request, "_claude_thread.html", _session_context(run))
+
+
+@app.post("/claude/{run_id}/message", response_class=HTMLResponse)
+def claude_message(request: Request, run_id: int, message: str = Form("")):
+    """Ce que tu écris dans une session : la réponse à ses questions s'il en attend une, sinon un message de suite."""
+    run = _run_or_404(run_id)
+    return _open_session(request, claude.reply(run_id, message) if run.status == WAITING else claude.say(run_id, message))
+
+
+@app.post("/claude/{run_id}/arreter")
+def claude_stop(run_id: int):
+    _run_or_404(run_id)
+    claude.stop(run_id)
+    return HTMLResponse("", headers={"HX-Refresh": "true"})  # le fil se recharge, puis suit l'arrêt comme une fin d'agent
 
 
 def _watch_or_404(watch_id: int):
@@ -1679,9 +1733,9 @@ def ticket_url(slug: str, kind: str, ref: str) -> str:
 
 
 def run_origin(run) -> str:
-    """D'où vient un agent : la demande BAU qu'il traite, ou la recette de son client ; lancé sur un texte libre, rien (« »)."""
+    """D'où vient un agent : la demande BAU qu'il traite, la recette de son client, ou sa session de la page Claude."""
     if run.slug == FREE_KEY:
-        return ""
+        return f"/claude/{run.id}"
     if run.slug == bau.KEY:
         return f"/bau/demande/{run.subject.removeprefix('demande ')}" if run.subject.startswith("demande ") else "/bau"
     return f"/deploiements/{run.slug}/recette"

@@ -72,6 +72,7 @@ class AgentRun:
     log_removed: bool = False  # journal effacé par le rangement automatique : la fiche garde compte rendu, coût et PR
     title: str = ""  # nom donné à la main ; vide : le sujet (« retour 1B7052 »), qui reste la clé du retour
     pinned: bool = False  # épinglé : en tête de sa colonne, jamais archivé par le rangement automatique
+    request: str = ""  # agent lancé sur un texte libre : ce que tu as écrit, tel quel (le brief, prompt, l'encadre)
 
     @property
     def name(self) -> str:
@@ -1018,7 +1019,7 @@ class ClaudeRunner:
             return ActionResult(False, "Écris ce que l'agent doit faire.", False)
         with self._lock:
             branch = free_branch(title or text, [*self.runs, *self.archived()])
-        return self._launch(FREE_KEY, FREE_LABEL, free_subject(text), branch, free_prompt(text, branch), "demande libre", title=title)
+        return self._launch(FREE_KEY, FREE_LABEL, free_subject(text), branch, free_prompt(text, branch), "demande libre", title=title, request=text)
 
     def demande_branch(self, x: Demande) -> str:
         with self._lock:
@@ -1139,6 +1140,40 @@ class ClaudeRunner:
         self._start(run)
         what = f"reprend avec {PASSAGES[why][1]}" if why in PASSAGES else "relancé"
         return ActionResult(True, f"Agent #{run.id} {what}, branche {run.branch}. Suivi sur sa page.", False, str(run.id))
+
+@dataclass
+class Turn:
+    """Un tour du fil d'une session (page Claude)."""
+    role: str  # « toi » : ce que tu as écrit ; « claude » : un passage de l'agent ; « relance » : reparti avec le même brief
+    text: str = ""
+    steps: list[tuple[str, str]] = field(default_factory=list)  # activité du passage, lue dans le journal (read_log)
+    status: str = ""  # état du passage
+    running: bool = False
+
+
+def thread(run: AgentRun, lines: list[tuple[str, str]]) -> list[Turn]:
+    """Fil d'un agent, comme une conversation : ta demande, puis pour chaque passage ce que l'agent a fait (lignes du
+    journal, read_log) et répondu, et ce que tu lui as écrit ensuite. Le journal se découpe aux repères que Jarvis y écrit
+    entre deux passages ; s'il en manque (journal effacé ou réécrit), seule l'activité du dernier passage est montrée."""
+    segments: list[list[tuple[str, str]]] = [[]]
+    for kind, text in lines:
+        if kind in (REPLY, FOLLOW, RELAUNCH):
+            segments.append([])
+        elif kind != "fin":
+            segments[-1].append((kind, text))
+    passages = [*run.passages, {"summary": run.summary, "status": run.status}]
+    aligned = len(segments) == len(passages)
+    turns = [Turn("toi", run.request or run.prompt)]
+    for i, p in enumerate(passages):
+        last = i == len(passages) - 1
+        report = report_of(p.get("summary"))
+        steps = segments[i] if aligned else (segments[-1] if last else [])
+        steps = [(kind, text) for kind, text in steps if not (kind == "texte" and text.strip() == report)]  # sa réponse n'est pas une action
+        turns.append(Turn("claude", report, steps, p.get("status") or "", last and run.running))
+        if not last:
+            turns.append(Turn("toi", p["answer"]) if p.get("answer") else Turn("relance"))
+    return turns
+
 
 def message_of(event: dict) -> dict:
     """Message d'un événement du journal de claude -p : un objet en général, mais Claude Code écrit aussi des événements

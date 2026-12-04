@@ -12,7 +12,7 @@ import pytest
 
 from jarvis.sources.claude_runner import (FREE_KEY, INSTRUCTION, RESUME_INSTRUCTION, WAITING, AgentRun, ClaudeRunner, agent_branch,
                                                agent_questions, answer_text, chosen_answer, find_pr, final_status, free_branch,
-                                               free_subject, read_log, report_of, split_questions)
+                                               free_subject, read_log, report_of, split_questions, thread)
 from jarvis.sources.notifications import NotificationStore
 
 from conftest import instant_agents
@@ -426,6 +426,24 @@ def test_the_subject_and_the_branch_of_a_free_text():
     assert free_branch("Été 2026 : matricule 00123 !") == "libre-ete-matricule"  # ni accent, ni chiffre, ni ponctuation
     assert free_branch("123") == "libre" and free_branch("x " * 60).count("-x") == 6  # rien à dire : « libre » ; six mots au plus
     assert free_branch("a", [AgentRun(1, "_libre", "Libre", "a", b, "p", datetime.now(), "terminé") for b in ("libre-a", "libre-a-2")]) == "libre-a-3"
+
+
+def test_the_thread_of_a_session_reads_like_a_conversation():
+    """Page Claude : la demande, puis par passage ce que l'agent a fait (journal découpé aux repères de Jarvis) et répondu."""
+    run = AgentRun(1, FREE_KEY, "Libre", "s", "libre-s", "BRIEF", datetime.now(), "terminé", request="Ma demande", summary="Deuxième réponse",
+                   passages=[{"summary": "Première réponse\n<questions>{}</questions>", "status": WAITING, "next": "réponse", "answer": "Au client"},
+                             {"summary": "", "status": "échec", "next": "relance", "answer": ""}])
+    lines = [("outil", "Bash ls"), ("texte", "Première réponse"), ("fin", "success · 2 tours"), ("réponse", "Au client"), ("refus", "non"),
+             ("relance", "Relancé avec le même brief."), ("outil", "Read a.py"), ("texte", "Je regarde."), ("texte", "Deuxième réponse")]
+    turns = thread(run, lines)
+    assert [(t.role, t.text) for t in turns] == [("toi", "Ma demande"), ("claude", "Première réponse"), ("toi", "Au client"), ("claude", ""),
+                                                 ("relance", ""), ("claude", "Deuxième réponse")]
+    assert [t.steps for t in turns if t.role == "claude"] == [[("outil", "Bash ls")], [("refus", "non")], [("outil", "Read a.py"), ("texte", "Je regarde.")]]
+    assert [t.status for t in turns if t.role == "claude"] == [WAITING, "échec", "terminé"] and not any(t.running for t in turns)
+    assert [t.steps for t in thread(run, [("outil", "x")]) if t.role == "claude"] == [[], [], [("outil", "x")]]  # journal sans repère : le dernier seul
+    run.request, run.status = "", "en cours"
+    turns = thread(run, [])
+    assert turns[0].text == "BRIEF" and turns[-1].running  # agent d'un retour : son brief ouvre le fil
 
 
 def test_a_finished_agent_carries_on_with_a_message(repo, fake_claude, tmp_path, monkeypatch):

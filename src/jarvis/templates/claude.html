@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% import "_icons.html" as ic %}
+{% block title %}{{ (run.name ~ " · ") if run }}Claude · Jarvis{% endblock %}
+{% block content %}
+{# Page « Claude » : parler à un agent comme dans une messagerie. À gauche les sessions (agents lancés sur un texte libre),
+   au centre le fil (ce que tu as écrit, ce que l'agent a répondu, ses actions repliées), en bas le champ d'écriture.
+   Attend (main.claude_home, main.claude_session) : sessions, et pour une session ouverte : run, turns, waiting, sayable, options. #}
+{% macro composer(action, field, placeholder, new=false, off="") %}
+<form class="cl-composer" hx-post="{{ action }}" hx-target="#cl-out" hx-disabled-elt="find button[type=submit]" data-composer>
+  <label class="sr-only" for="cl-text">{{ "Ce que l'agent doit faire" if new else "Ton message à l'agent" }}</label>
+  <textarea id="cl-text" name="{{ field }}" rows="{{ 3 if new else 1 }}" required placeholder="{{ off or placeholder }}"{% if off %} disabled{% endif %}{% if new %} autofocus{% endif %}></textarea>
+  <div class="cl-composer-bar">
+    <span class="cl-chip" title="L'agent travaille dans son propre worktree de l'orchestrator, créé depuis origin/main">{{ ic.icon("folder") }} integration-orchestrator</span>
+    {% if new %}<input name="titre" maxlength="120" placeholder="Nom de la session (facultatif)" aria-label="Nom de la session (facultatif) : il donne aussi le nom de la branche">{% endif %}
+    {% if run and run.running and not run.simulated %}
+    <button type="button" class="cl-send cl-stop" hx-post="/claude/{{ run.id }}/arreter" hx-confirm="Arrêter l'agent #{{ run.id }} ?" aria-label="Arrêter l'agent" title="Arrêter l'agent">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></svg></button>
+    {% else %}
+    <button type="submit" class="cl-send" aria-label="Envoyer" title="Envoyer (Entrée)"{% if off or claude_problem %} disabled{% endif %}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+    {% endif %}
+  </div>
+</form>
+<div id="cl-out"></div>
+{% endmacro %}
+<div class="cl{{ ' cl-home' if not run }}">
+  <aside class="cl-side" aria-label="Sessions Claude">
+    <a class="cl-new{{ ' active' if not run }}" href="/claude"><span aria-hidden="true">+</span> Nouvelle session</a>
+    <p class="cl-side-label">Sessions</p>
+    <nav class="cl-sessions" aria-label="Sessions">
+      {% for s in sessions %}
+      <a href="/claude/{{ s.id }}" class="cl-session{{ ' active' if run and s.id == run.id }}" title="{{ s.status }} · {{ s.branch }}"{% if run and s.id == run.id %} aria-current="page"{% endif %}>
+        <span class="cl-dot g-{{ s.group }}{{ ' is-running' if s.running }}" aria-hidden="true"></span><span class="cl-session-name">{{ s.name }}</span><span class="sr-only"> · {{ s.status }}</span></a>
+      {% else %}<p class="muted cl-none">Aucune session pour l'instant.</p>{% endfor %}
+    </nav>
+    <a class="cl-all" href="/agents">Tous les agents →</a>
+  </aside>
+  <section class="cl-main">
+    {% if claude_problem %}<p class="result ko" role="alert">L'agent ne peut pas partir : {{ claude_problem | reglages }} <a href="/reglages">Ouvrir les Réglages</a></p>{% endif %}
+    {% if run %}
+    <header class="cl-head">
+      <h1>{{ run.name }}</h1>
+      <p class="cl-meta"><span class="badge g-{{ run.group }}">{{ run.status }}</span> <code>{{ run.branch }}</code>
+        {% if run.pr_url %}· <a href="{{ run.pr_url }}" target="_blank" rel="noopener">Pull request ↗</a>{% endif %}
+        · <a href="/agents/{{ run.id }}" title="Journal complet, tokens, relecture guidée, archivage">Détail de l'agent #{{ run.id }}</a></p>
+    </header>
+    {% include "_claude_thread.html" %}
+    {% if waiting and options %}<p class="cl-hint muted">L'agent propose des options : <a href="/agents/{{ run.id }}#repondre">réponds en les cochant</a>, ou écris ta réponse ici.</p>{% endif %}
+    {% if run.archived_at %}<p class="cl-hint muted">Session archivée le {{ run.archived_at.strftime("%d/%m/%Y") }} : <a href="/agents/{{ run.id }}">ressors-la des archives</a> pour lui écrire.</p>
+    {% else %}{{ composer("/claude/" ~ run.id ~ "/message", "message", "Réponds à ses questions…" if waiting else "Écris la suite…",
+                          off="" if (waiting or sayable) else "L'agent travaille : tu pourras lui écrire quand il aura fini.") }}{% endif %}
+    {% else %}
+    <div class="cl-hero">
+      <svg class="cl-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 6.5A2.5 2.5 0 0 1 7 4h10a2.5 2.5 0 0 1 2.5 2.5v7A2.5 2.5 0 0 1 17 16h-5l-4.5 4v-4H7a2.5 2.5 0 0 1-2.5-2.5z"/></svg>
+      <h1>Sur quoi on travaille ?</h1>
+      <p class="muted">Écris ce que tu veux à Claude Code : une question sur le code, une analyse, un correctif.</p>
+    </div>
+    {{ composer("/claude", "demande", "Écris ta demande…", new=true) }}
+    <p class="cl-hint muted">Entrée pour envoyer · Maj Entrée pour aller à la ligne</p>
+    {% endif %}
+  </section>
+</div>
+<script>
+  (() => {
+    const area = document.querySelector("[data-composer] textarea");
+    if (area) {
+      const grow = () => { area.style.height = "auto"; area.style.height = Math.min(area.scrollHeight, innerHeight * .4) + "px"; };
+      area.addEventListener("input", grow);
+      grow();
+      // Comme dans une messagerie : Entrée envoie, Maj Entrée va à la ligne (pas pendant une saisie composée, accents ou kana).
+      area.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); area.form.requestSubmit(); }
+      });
+    }
+    // La page tient dans la fenêtre, quel que soit ce qui la précède (bandeau de mise à jour) : le fil défile, pas la page.
+    const box = document.querySelector(".cl"), narrow = matchMedia("(max-width: 820px)");
+    const fit = () => { box.style.height = narrow.matches ? "" : Math.max(440, innerHeight - box.getBoundingClientRect().top - scrollY - 24) + "px"; };
+    addEventListener("resize", fit);
+    fit();
+    // Le fil reste calé en bas, sauf si on est remonté lire : à l'ouverture, puis à chaque rafraîchissement pendant que l'agent travaille.
+    const end = () => {
+      const t = document.getElementById("cl-thread");
+      if (!t) return;
+      if (narrow.matches) scrollTo(0, document.documentElement.scrollHeight); else t.scrollTop = t.scrollHeight;
+    };
+    let follow = true;
+    document.body.addEventListener("htmx:beforeSwap", (e) => {
+      const t = document.getElementById("cl-thread");
+      if (t && e.detail.target === t) follow = t.scrollHeight - t.scrollTop - t.clientHeight < 80;
+    });
+    document.body.addEventListener("htmx:afterSettle", () => { if (follow) end(); });
+    end();
+  })();
+</script>
+{% endblock %}

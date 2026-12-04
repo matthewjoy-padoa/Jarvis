@@ -72,6 +72,7 @@ def test_index_lists_deployments():
         ("/recette", "Visites historiques"),
         ("/deadlines", "Freeze"),
         ("/agents", "Agents lancés"),
+        ("/claude", "Sur quoi on travaille"),
         ("/sources", "non connecté"),
     ],
 )
@@ -491,27 +492,57 @@ def test_agent_page_shows_status_brief_and_log():
     assert client.get("/agents/9999").status_code == 404
 
 
-def test_a_free_text_launches_an_agent_from_the_agents_page_and_the_talk_goes_on():
+def test_the_claude_page_starts_a_session_and_the_talk_goes_on():
+    """Page Claude : on écrit ce qu'on veut, l'agent part, et le fil se lit comme une conversation."""
+    from html import unescape
+    from jarvis.sources.claude_runner import WAITING
+    claude.runs.clear()
+    home = client.get("/claude").text
+    assert "Sur quoi on travaille" in home and 'hx-post="/claude"' in home and "Aucune session" in home
+    assert 'href="/claude" class="nav-item' in client.get("/agents").text  # dans le menu de toutes les pages
+    nothing = client.post("/claude", data={"demande": "  "})
+    assert "Écris ce que l'agent doit faire" in unescape(nothing.text) and "HX-Redirect" not in nothing.headers and not claude.runs
+    sent = client.post("/claude", data={"demande": "Explique le transform des visites", "titre": "Transform visites"})
+    run = claude.runs[0]
+    assert sent.headers["HX-Redirect"] == f"/claude/{run.id}"
+    assert (run.slug, run.branch, run.request) == ("_libre", "libre-transform-visites", "Explique le transform des visites")
+    page = unescape(client.get(f"/claude/{run.id}").text)
+    assert '<div class="cl-bubble">Explique le transform des visites</div>' in page and "<demande>" not in page  # ta demande, pas le brief
+    assert f'hx-post="/claude/{run.id}/message"' in page and "every 3s" not in page  # fini : on lui écrit, plus de rafraîchissement
+    assert f'<a href="/claude/{run.id}" class="cl-session active"' in page and "Transform visites" in page
+    detail = unescape(client.get(f"/agents/{run.id}").text)  # sa page d'agent mène à la session, sans alerte « pas de PR »
+    assert f'href="/claude/{run.id}"' in detail and "<demande>\nExplique le transform des visites" in detail and "Relecture guidée" not in detail
+    assert "/deploiements/_libre" not in client.get("/agents").text  # pas de fiche client derrière « Libre »
+    blank = client.post(f"/claude/{run.id}/message", data={"message": " "})
+    assert "Écris ton message" in unescape(blank.text) and not run.passages
+    said = client.post(f"/claude/{run.id}/message", data={"message": "Et pour les examens ?"})
+    assert said.headers["HX-Redirect"] == f"/claude/{run.id}" and len(claude.runs) == 1  # la même fiche repart
+    assert run.passages[-1]["next"] == "message" and "<suite>\nEt pour les examens ?" in run.stdin
+    assert '<div class="cl-bubble">Et pour les examens ?</div>' in unescape(client.get(f"/claude/{run.id}").text)
+    run.status, run.summary = WAITING, "Rien modifié.\nQuestions :\n1. Client ou logiciel ?"  # il pose une question : ce qu'on écrit est la réponse
+    assert "Réponds à ses questions" in unescape(client.get(f"/claude/{run.id}").text)
+    client.post(f"/claude/{run.id}/message", data={"message": "Au niveau client."})
+    assert [p["next"] for p in run.passages] == ["message", "réponse"] and run.passages[-1]["answer"] == "Au niveau client."
+    run.status = "en cours"  # il travaille : le fil se rafraîchit, on ne peut qu'arrêter
+    working = unescape(client.get(f"/claude/{run.id}").text)
+    assert "tu pourras lui écrire" in working and f'hx-post="/claude/{run.id}/arreter"' in working and 'hx-trigger="every 3s"' in working
+    thread = client.get(f"/claude/{run.id}/fil")
+    assert "Claude travaille" in thread.text and "<html" not in thread.text
+    run.status = "terminé"
+    assert client.get(f"/claude/{run.id}/fil").headers["HX-Refresh"] == "true"  # fini : la page se recharge, le champ se rouvre
+    assert client.get("/claude/9999").status_code == 404 and client.post("/claude/9999/message", data={"message": "x"}).status_code == 404
+
+
+def test_a_finished_agent_gets_a_message_from_its_page():
     from html import unescape
     claude.runs.clear()
-    empty_page = client.get("/agents").text
-    assert "Nouvel agent" in empty_page and 'hx-post="/agents/libre"' in empty_page  # là même sans aucun agent lancé
-    nothing = client.post("/agents/libre", data={"demande": "  "})
-    assert "Écris ce que l'agent doit faire" in unescape(nothing.text) and "HX-Redirect" not in nothing.headers and not claude.runs
-    sent = client.post("/agents/libre", data={"demande": "Explique le transform des visites", "titre": "Transform visites"})
+    client.post("/actions/agent-retour/client-demo/R-03", data={"prompt": "Brief"})
     run = claude.runs[0]
-    assert sent.headers["HX-Redirect"] == f"/agents/{run.id}" and (run.slug, run.branch) == ("_libre", "libre-transform-visites")
-    page = unescape(client.get(f"/agents/{run.id}").text)
-    assert "Transform visites" in page and "demande libre" in page and "<demande>\nExplique le transform des visites" in page
-    assert f'hx-post="/agents/{run.id}/continuer"' in page  # fini : on lui écrit la suite
-    assert "Relecture guidée" not in page  # il n'a rien changé : pas d'alerte « pas de PR » sur une simple question
-    listing = client.get("/agents").text
-    assert "/deploiements/_libre" not in listing and "libre-transform-visites" in listing  # pas de fiche client derrière « Libre »
+    assert f'hx-post="/agents/{run.id}/continuer"' in client.get(f"/agents/{run.id}").text
     blank = client.post(f"/agents/{run.id}/continuer", data={"message": " "})
     assert "Écris ton message" in unescape(blank.text) and not run.passages
-    said = client.post(f"/agents/{run.id}/continuer", data={"message": "Et pour les examens ?"})
-    assert said.headers["HX-Redirect"] == f"/agents/{run.id}" and len(claude.runs) == 1  # la même fiche repart
-    assert run.passages[-1]["next"] == "message" and "<suite>\nEt pour les examens ?" in run.stdin
+    said = client.post(f"/agents/{run.id}/continuer", data={"message": "Ajoute un test."})
+    assert said.headers["HX-Redirect"] == f"/agents/{run.id}" and run.passages[-1]["next"] == "message"
     page = unescape(client.get(f"/agents/{run.id}").text)
     assert "2 passages sur cette fiche" in page and "puis ton message" in page and "Ton message" in page
     assert client.post("/agents/9999/continuer", data={"message": "x"}).status_code == 404

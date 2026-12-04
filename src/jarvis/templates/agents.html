@@ -41,23 +41,7 @@
 {# Compteurs et tableau, sans armures : dans la vue classique (`plain`), et dans toute vue dès que les animations sont coupées (`still`). #}
 {% set counters = plain or still %}
 <p class="muted">Chaque agent travaille dans son propre worktree de l'orchestrator, créé depuis origin/main.
-  {% if not counters %}Attrape un agent : il s'envole. Pose-le ailleurs dans sa colonne pour changer sa place, ou sur « Archiver » pour le ranger. {% endif %}<a href="/agents/archives">Archivés ({{ archived_count }})</a></p>
-{# Nouvel agent : un texte libre, comme dans l'app de Claude. Il part dans un worktree de l'orchestrator, comme les autres. #}
-<section class="panel agent-new" id="nouveau" aria-labelledby="nouveau-titre">
-  <h2 id="nouveau-titre">Nouvel agent</h2>
-  {% if claude_problem %}<p class="result ko" role="alert">L'agent ne peut pas partir : {{ claude_problem | reglages }} <a href="/reglages">Ouvrir les Réglages</a></p>{% endif %}
-  <form class="agent-say" hx-post="/agents/libre" hx-target="#nouveau-out" hx-disabled-elt="find button[type=submit]" data-send-on-enter>
-    <label class="sr-only" for="nouveau-demande">Ce que l'agent doit faire</label>
-    <div class="field"><textarea id="nouveau-demande" name="demande" rows="3" required placeholder="Écris ce que l'agent doit faire : une question sur le code, une analyse, un correctif…"></textarea></div>
-    <div class="agent-actions">
-      <button type="submit"{% if claude_problem %} disabled{% endif %}>{{ ic.icon("bot") }} Lancer l'agent</button>
-      <label class="sr-only" for="nouveau-titre-champ">Nom de l'agent (facultatif)</label>
-      <span class="field"><input id="nouveau-titre-champ" name="titre" maxlength="120" placeholder="Nom (facultatif)"></span>
-      <span class="muted">⌘ Entrée pour lancer · le nom, sinon les premiers mots, donne la branche <code>libre-…</code></span>
-    </div>
-    <div id="nouveau-out"></div>
-  </form>
-</section>
+  {% if not counters %}Attrape un agent : il s'envole. Pose-le ailleurs dans sa colonne pour changer sa place, ou sur « Archiver » pour le ranger. {% endif %}<a href="/agents/archives">Archivés ({{ archived_count }})</a> · <a href="/claude">Écrire à Claude sans retour ni demande →</a></p>
 {% if runs %}
 {% set lanes = [
   ("in_progress", "En cours", "L'agent travaille dans son worktree · ? : attend ta réponse", runs | selectattr("group", "in", ["in_progress", "todo"]) | list),
@@ -289,7 +273,7 @@
   {% for r in runs %}
     <tr data-agent="{{ r.id }}" data-ticket-card title="Ouvrir l'agent #{{ r.id }}">
       <td><a href="/agents/{{ r.id }}" data-row-link>#{{ r.id }}</a></td><td class="muted">{{ r.started_at.strftime("%d/%m %H:%M") }}</td>
-      <td>{% set origin = run_origin(r) %}{% if origin %}<a href="{{ '/bau' if r.slug == '_bau' else origin }}">{{ r.client }}</a>{% else %}{{ r.client }}{% endif %}</td>
+      <td><a href="{{ '/bau' if r.slug == '_bau' else run_origin(r) }}">{{ r.client }}</a></td>
       <td>{% if r.pinned %}{{ ic.icon("pin", "Épinglé", "ic-pin") }} {% endif %}<a href="/agents/{{ r.id }}">{{ r.name }}</a>{% if r.title %} <span class="muted">· {{ r.subject }}</span>{% endif %}</td>
       <td><code>{{ r.branch }}</code></td>
       <td><span class="badge g-{{ r.group }}">{{ r.status }}</span>{% if r.simulated %} {{ ic.icon("flask", "Simulation", "ic-muted") }}{% endif %}</td>
