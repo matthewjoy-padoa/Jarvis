@@ -8,7 +8,7 @@
 {% macro composer(action, field, placeholder, new=false, off="") %}
 <form class="cl-composer" hx-post="{{ action }}" hx-target="#cl-out" hx-disabled-elt="find button[type=submit]" data-composer>
   <label class="sr-only" for="cl-text">{{ "Ce que l'agent doit faire" if new else "Ton message à l'agent" }}</label>
-  <textarea id="cl-text" name="{{ field }}" rows="{{ 3 if new else 1 }}" required placeholder="{{ off or placeholder }}"{% if off %} disabled{% endif %}{% if new %} autofocus{% endif %}></textarea>
+  <textarea id="cl-text" name="{{ field }}" rows="{{ 3 if new else 1 }}" required placeholder="{{ off or placeholder }}"{% if off %} disabled{% else %} autofocus{% endif %}></textarea>
   <div class="cl-composer-bar">
     <span class="cl-chip" title="L'agent travaille dans son propre worktree de l'orchestrator, créé depuis origin/main">{{ ic.icon("folder") }} integration-orchestrator</span>
     {% if new %}<input name="titre" maxlength="120" placeholder="Nom de la session (facultatif)" aria-label="Nom de la session (facultatif) : il donne aussi le nom de la branche">{% endif %}
