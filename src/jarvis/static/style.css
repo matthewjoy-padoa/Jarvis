@@ -1741,7 +1741,7 @@ p.last-sync { margin: 4px 0 6px; }
 .cl-hero { text-align: center; margin-bottom: 18px; }
 .cl-hero h1 { margin: 10px 0 6px; font-size: 30px; letter-spacing: -.01em; }
 .cl-hero p { margin: 0; }
-.claude-mark { flex: none; width: 24px; height: 24px; fill: none; stroke: var(--claude, #d97757); stroke-width: 2.3; stroke-linecap: round; }
+.claude-mark { flex: none; width: 24px; height: 24px; fill: var(--claude, #d97757); stroke: none; }
 .cl-hero .claude-mark { width: 44px; height: 44px; }
 .cl-head h1 { margin: 0 0 4px; font-size: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cl-meta { margin: 0 0 8px; font-size: 13px; color: var(--muted); }
@@ -1793,7 +1793,7 @@ details.cl-bubble pre { margin: 8px 0 0; max-height: 50vh; overflow: auto; }
 button.claude-ask { --ask-h: 54px; --ask-w: min(480px, calc(100vw - 220px)); --ask-mark: 26px; --ask-bw: 2px; --ask-ease: cubic-bezier(.45, 0, .2, 1);  /* part doucement, arrive doucement */
   position: fixed; left: 0; right: 0; bottom: 24px; z-index: 50; margin: 0 auto; width: var(--ask-h); height: var(--ask-h); min-height: 0;
   display: flex; align-items: center; justify-content: flex-start; gap: 12px; overflow: hidden; white-space: nowrap;
-  padding: 0 0 0 calc((var(--ask-h) - var(--ask-mark)) / 2 - var(--ask-bw));  /* replié : l'étoile au centre du rond */
+  padding: 0 0 0 calc((var(--ask-h) - var(--ask-mark)) / 2 - var(--ask-bw));  /* replié : le logo au centre du rond */
   border: var(--ask-bw) solid color-mix(in srgb, var(--claude) 45%, var(--border)); border-radius: 999px;
   background: var(--surface); color: var(--muted); font-size: 15px; font-weight: 400; text-align: left;
   box-shadow: 0 14px 34px -14px color-mix(in srgb, var(--claude) 70%, transparent), 0 3px 10px rgba(0, 18, 53, .1);

@@ -21,7 +21,7 @@
     {% elif t.text %}<div class="md">{{ t.text | md }}</div>
     {% else %}<p class="muted">Pas de compte rendu pour ce passage.</p>{% endif %}
     {% if not t.running and t.status != "terminé" %}<p class="cl-state"><span class="badge g-{{ t.status | agent_group }}">{{ t.status }}</span></p>{% endif %}
-    {% if loop.last and not t.running %}<p class="cl-sign" aria-hidden="true">{{ ic.claude_mark() }}</p>{% endif %}{# l'étoile sous la dernière réponse, comme dans l'app #}
+    {% if loop.last and not t.running %}<p class="cl-sign" aria-hidden="true">{{ ic.claude_mark() }}</p>{% endif %}{# le logo sous la dernière réponse, comme dans l'app #}
   </article>
   {% endif %}
   {% endfor %}
