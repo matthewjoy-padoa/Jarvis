@@ -1,6 +1,7 @@
 {# Fil d'une session de Claude (claude_runner.thread), dans le panneau comme sur la page : rechargé toutes les 3 s tant que
    l'agent travaille. Quand il a fini, /claude/<id>/fil fait recharger le panneau (ou la page) : le champ d'écriture se
    rouvre. Attend : run, turns, et panel dans le panneau. #}
+{% import "_icons.html" as ic %}
 <div class="cl-thread" id="cl-thread"{% if run.running %} hx-get="/claude/{{ run.id }}/fil{{ '?panneau=1' if panel }}" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
   {% for t in turns %}
   {% if t.role == "toi" %}
@@ -16,10 +17,11 @@
       <ol>{% for kind, text in (t.steps[-8:] if t.running else t.steps) %}<li class="cl-step-{{ kind }}">{{ text }}</li>{% endfor %}</ol>
     </details>
     {% endif %}
-    {% if t.running %}<p class="cl-working" role="status"><span class="cl-spinner" aria-hidden="true"></span> Claude travaille <span class="muted">· depuis {{ run.duration | duree }}</span></p>
+    {% if t.running %}<p class="cl-working" role="status"><span class="cl-spark" aria-hidden="true">{{ ic.claude_mark() }}</span><span class="cl-shimmer">Claude travaille…</span> <span class="muted">depuis {{ run.duration | duree }}</span></p>
     {% elif t.text %}<div class="md">{{ t.text | md }}</div>
     {% else %}<p class="muted">Pas de compte rendu pour ce passage.</p>{% endif %}
     {% if not t.running and t.status != "terminé" %}<p class="cl-state"><span class="badge g-{{ t.status | agent_group }}">{{ t.status }}</span></p>{% endif %}
+    {% if loop.last and not t.running %}<p class="cl-sign" aria-hidden="true">{{ ic.claude_mark() }}</p>{% endif %}{# le logo sous la dernière réponse, comme dans l'app #}
   </article>
   {% endif %}
   {% endfor %}

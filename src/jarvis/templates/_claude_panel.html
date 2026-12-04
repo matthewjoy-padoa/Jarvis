@@ -19,7 +19,7 @@
   {% else %}
   <div class="cl-hero">{{ ic.claude_mark() }}<h2>Sur quoi on travaille ?</h2>
     <p class="muted">Une question sur le code, une analyse, un correctif.</p></div>
-  {{ composer("/claude", "demande", "Écris ta demande…", new=true) }}
+  {{ composer("/claude", "demande", "Comment puis-je t'aider ?", new=true) }}
   {% if sessions %}
   <p class="cl-side-label">Sessions</p>
   <nav class="cl-sessions" aria-label="Sessions">

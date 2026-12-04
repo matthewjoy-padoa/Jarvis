@@ -25,6 +25,6 @@
 {% macro session_composer() %}
 {% if waiting and options %}<p class="cl-hint muted">L'agent propose des options : <a href="/agents/{{ run.id }}#repondre">réponds en les cochant</a>, ou écris ta réponse ici.</p>{% endif %}
 {% if run.archived_at %}<p class="cl-hint muted">Session archivée le {{ run.archived_at.strftime("%d/%m/%Y") }} : <a href="/agents/{{ run.id }}">ressors-la des archives</a> pour lui écrire.</p>
-{% else %}{{ composer("/claude/" ~ run.id ~ "/message", "message", "Réponds à ses questions…" if waiting else "Écris la suite…",
+{% else %}{{ composer("/claude/" ~ run.id ~ "/message", "message", "Réponds à ses questions…" if waiting else "Répondre à Claude…",
                       off="" if (waiting or sayable) else "L'agent travaille : tu pourras lui écrire quand il aura fini.") }}{% endif %}
 {% endmacro %}
