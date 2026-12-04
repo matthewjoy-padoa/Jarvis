@@ -83,6 +83,7 @@ class AgentRun:
     pinned: bool = False  # épinglé : en tête de sa colonne, jamais archivé par le rangement automatique
     request: str = ""  # ancienne session libre lancée sur une branche : ce que tu as écrit, tel quel (son brief, prompt, l'encadre)
     # Discussion : ce que tu as accordé « pour la suite » en répondant à une demande d'autorisation, repris à chaque tour.
+    unread: bool = False  # discussion : sa dernière réponse n'a pas encore été ouverte (pastille du bouton Claude, à la place d'une notification)
     folder: str = ""  # dossier où tu as rangé la session dans le volet de la page Claude ; vide : rangée par date
     permission_mode: str = ""  # mode de Claude Code (« acceptEdits » : il modifie les fichiers sans redemander) ; vide : il demande
     grants: list[str] = field(default_factory=list)  # règles autorisées en plus, ex. « Bash(git commit *) »
@@ -1170,20 +1171,27 @@ class ClaudeRunner:
         return True
 
     def finished(self, run: AgentRun, status: str) -> None:
-        """Fin d'un agent (summary et pr_url déjà remplis) : met à jour son état, l'enregistre et notifie."""
+        """Fin d'un agent (summary et pr_url déjà remplis) : met à jour son état, l'enregistre et notifie. Une discussion ne
+        notifie pas : sa réponse est marquée non lue (pastille du bouton Claude) ; seule une autorisation demandée notifie (_wait)."""
         run.status = status
         run.ended_at = datetime.now()
+        run.unread = run.chat or run.unread
         parent = self.get(run.reply_to) if run.reply_to else None
         if parent and parent.status == WAITING and run.group != KO:  # la réponse a servi : l'agent d'origine n'attend plus
             parent.status = ANSWERED
         self._save()
-        if self.notifications:
+        if self.notifications and not run.chat:
             ok = run.group == DONE
             report = "" if ok else run.report
             body = run.pr_url or run.subject + (f" · branche {run.branch}" if run.branch else "") + (f" · {report[:200]}" if report else "")
-            title = f"Claude a répondu · {run.name}" if run.chat and ok else f"Agent #{run.id} {status}{' (simulé)' if run.simulated else ''} · {run.client}"
+            title = f"Agent #{run.id} {status}{' (simulé)' if run.simulated else ''} · {run.client}"
             self.notifications.add(f"agent:{run.id}:{(run.passage_started_at or run.started_at).isoformat()}", "agent", "info" if ok else "warning",
-                                   title, body, f"/claude/{run.id}" if run.chat else f"/agents/{run.id}", run.client)
+                                   title, body, f"/agents/{run.id}", run.client)
+
+    def mark_read(self, run: AgentRun) -> None:
+        """Réponse d'une discussion ouverte : la pastille s'en va."""
+        if run.unread and not run.running:
+            self._edit(run.id, lambda r: setattr(r, "unread", False))
 
     def launch(self, d: Deployment, resource: str) -> ActionResult:
         prompt = f"Ressource {resource} du client {d.client} (logiciel {d.software}) : lis la fiche de déploiement, code, teste, ouvre la PR."

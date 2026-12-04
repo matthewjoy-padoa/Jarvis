@@ -104,6 +104,9 @@ def _wait(runner: ClaudeRunner, run_id: int, timeout: float = 20) -> None:
     def done() -> bool:
         run = runner.get(run_id)
         key = f"agent:{run_id}:{(run.passage_started_at or run.started_at).isoformat()}"
+        if run.chat:  # une discussion ne notifie pas : sa fin est enregistrée (non lue) dans le fichier des agents
+            saved = json.loads(runner.state_file.read_text()) if runner.state_file.is_file() else []
+            return not run.running and any(i["id"] == run_id and i["status"] == run.status and i["unread"] for i in saved)
         return not run.running and (not runner.notifications or any(n.key == key for n in runner.notifications.all()))
     while not done() and time.time() < end:
         time.sleep(0.05)
@@ -428,7 +431,9 @@ def test_a_discussion_runs_in_the_working_clone_without_worktree_or_branch(repo,
     hook = json.loads(argv[argv.index("--settings") + 1])["hooks"]["PermissionRequest"][0]["hooks"][0]
     assert "permission_hook.py" in hook["command"] and hook["timeout"] == 3600
     assert "--allowedTools" not in argv  # rien de permis d'avance par Jarvis : Claude Code ne laisse passer seul que la lecture
-    assert [n.title for n in runner.notifications.all()] == ["Claude a répondu · Mapping des visites"] and runner.notifications.all()[0].link == "/claude/1"
+    assert runner.notifications.all() == [] and run.unread  # pas de notification par réponse : la discussion est marquée non lue
+    runner.mark_read(run)
+    assert not run.unread and not ClaudeRunner(repo, tmp_path / "agents", claude_bin=str(fake_claude)).get(1).unread
     monkeypatch.setenv("FAKE_MODE", "question")  # Claude finit sur une question : c'est un message comme un autre, on lui répond en écrivant
     result = runner.say(1, "Et côté Kenora ?")
     assert result.ok and "branche" not in result.message
