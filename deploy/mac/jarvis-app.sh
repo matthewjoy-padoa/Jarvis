@@ -34,7 +34,7 @@ trap 'rm -rf "$work"' EXIT
 echo "Compilation…"
 mkdir -p "$work/Jarvis.app/Contents/MacOS" "$work/Jarvis.app/Contents/Resources"
 swiftc -O -swift-version 5 "$here/Jarvis.swift" -o "$work/Jarvis.app/Contents/MacOS/Jarvis"
-cp "$here/jarvis-tunnel.sh" "$work/Jarvis.app/Contents/Resources/"
+cp "$here/jarvis-tunnel.sh" "$here/jarvis-attente.html" "$work/Jarvis.app/Contents/Resources/"
 
 # Icône : le logo de Jarvis au format d'une icône macOS (carré arrondi, marge autour ; dessinée par deploy/mac/icone.py),
 # en taille simple et double pour rester nette dans le Dock.

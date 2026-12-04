@@ -1,10 +1,193 @@
-"""Jarvis.app (deploy/mac) : scripts shell valides, et les réglages lus par Jarvis.swift écrits dans Info.plist par jarvis-app.sh."""
+"""Jarvis.app (deploy/mac) : scripts shell valides, réglages lus par Jarvis.swift écrits dans Info.plist par jarvis-app.sh,
+et reprise de la connexion par jarvis-tunnel.sh (VM éteinte puis rallumée), joué pour de bon avec un faux ssh."""
+import os
+import queue
 import re
+import shutil
 import subprocess
+import threading
+import time
+
+import pytest
 
 from jarvis.config import PROJECT_ROOT
 
 MAC = PROJECT_ROOT / "deploy" / "mac"
+
+# Faux programmes mis devant le PATH de jarvis-tunnel.sh. L'état de la « VM » tient en fichiers dans $FAKE : vm_up (elle
+# répond), jarvis_up (Jarvis y tourne), ssh_error (le message de ssh quand elle ne répond pas).
+FAKES = {
+    "ssh": """#!/bin/sh
+echo "ssh $*" >> "$FAKE/calls"
+if [ ! -e "$FAKE/vm_up" ]; then
+    cat "$FAKE/ssh_error" >&2 2>/dev/null || echo "ssh: connect to host 203.0.113.7 port 22: Operation timed out" >&2
+    exit 255
+fi
+case " $* " in
+    *" sh -s "*)  # la séquence de connexion : joindre la VM, y lancer Jarvis s'il ne tourne pas
+        echo "» ✓ Connecté à la VM"
+        if [ -e "$FAKE/jarvis_up" ]; then echo "» ✓ Jarvis tourne déjà"; exit 0; fi
+        echo "» … Lancement de Jarvis"
+        touch "$FAKE/jarvis_up"
+        echo "» ✓ Jarvis est lancé" ;;
+    *)  # le tunnel : tient tant que la VM répond
+        while [ -e "$FAKE/vm_up" ]; do /bin/sleep 0.05; done
+        echo "Timeout, server 203.0.113.7 not responding." >&2
+        exit 255 ;;
+esac
+""",
+    "curl": '#!/bin/sh\n[ -e "$FAKE/vm_up" ] && [ -e "$FAKE/jarvis_up" ]\n',  # Jarvis répond par le tunnel
+    "lsof": "#!/bin/sh\nexit 1\n",  # aucun port déjà servi sur le poste
+    "sleep": '#!/bin/sh\nexec /bin/sleep "${FAKE_SLEEP:-0.02}"\n',  # les attentes du script, en accéléré
+}
+
+
+class Tunnel:
+    """jarvis-tunnel.sh lancé avec les faux programmes ; `until(texte)` lit sa sortie jusqu'à la ligne attendue."""
+
+    def __init__(self, tmp_path, second="0.02", error=""):
+        self.state = tmp_path / "vm"
+        bin_ = tmp_path / "bin"
+        for folder in (self.state, bin_, tmp_path / "Library" / "Caches"):
+            folder.mkdir(parents=True)
+        for name, body in FAKES.items():
+            (bin_ / name).write_text(body, encoding="utf-8")
+            (bin_ / name).chmod(0o755)
+        if error:
+            (self.state / "ssh_error").write_text(error + "\n", encoding="utf-8")
+        self.retry = tmp_path / "retry"
+        env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "HOME": str(tmp_path), "FAKE": str(self.state),
+               "FAKE_SLEEP": second, "JARVIS_VM_DIR": "/home/moi/Jarvis", "JARVIS_RETRY_FILE": str(self.retry)}
+        self.process = subprocess.Popen(["sh", str(MAC / "jarvis-tunnel.sh"), "ma-vm", "8765", "8888"], env=env,
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
+        self.lines: queue.Queue = queue.Queue()
+        self.seen: list[str] = []
+        threading.Thread(target=lambda: [self.lines.put(line.rstrip("\n")) for line in self.process.stdout], daemon=True).start()
+
+    def vm(self, up: bool, jarvis: bool = False):
+        for name, there in (("vm_up", up), ("jarvis_up", up and jarvis)):
+            (self.state / name).touch() if there else (self.state / name).unlink(missing_ok=True)
+
+    def until(self, text: str, timeout: float = 10) -> list[str]:
+        """Les lignes lues depuis le dernier appel, jusqu'à celle qui contient `text` (comprise)."""
+        read, end = [], time.monotonic() + timeout
+        while True:
+            try:
+                line = self.lines.get(timeout=max(0.01, end - time.monotonic()))
+            except queue.Empty:
+                raise AssertionError(f"« {text} » jamais écrit ; lu : {read}") from None
+            read.append(line)
+            self.seen.append(line)
+            if text in line:
+                return read
+
+    def stop(self):
+        self.process.terminate()
+        self.process.wait(timeout=10)
+
+
+@pytest.fixture
+def tunnel(tmp_path):
+    started: list[Tunnel] = []
+
+    def start(**options) -> Tunnel:
+        started.append(Tunnel(tmp_path, **options))
+        return started[-1]
+
+    yield start
+    for one in started:
+        one.stop()
+
+
+def steps(lines: list[str]) -> list[str]:
+    """Ce que l'écran de chargement reçoit : les lignes « » … » et « »» … », sans le journal."""
+    return [line for line in lines if line.startswith("»")]
+
+
+def test_a_vm_that_is_off_is_retried_until_it_is_back_then_the_launch_sequence_is_replayed(tunnel):
+    """Le cas de la nuit : VM éteinte, l'app reste ouverte. Le script dit ce qu'il attend, réessaie sans fin, et rejoue la
+    séquence d'ouverture (connexion, Jarvis lancé, tunnel) dès que la VM répond, sans qu'on relance l'app."""
+    run = tunnel()
+    waiting = steps(run.until("essai n° 3"))
+    assert waiting[0] == "»» … Connexion à ma-vm"  # une seule fois : l'écran ne se remplit pas d'essais
+    assert waiting[1:] == [f"» ↻ La VM ne répond pas (éteinte, ou hors d'atteinte de ce réseau ?) depuis {waiting[1].split('depuis ')[1][:5]}, essai n° {n} : "
+                           "nouvel essai dans 5 s" for n in (1, 2, 3)]
+    assert not any("✓" in line or "Ouverture du tunnel" in line for line in waiting)  # un essai manqué n'est pas coché
+
+    run.vm(up=True)  # la VM vient de redémarrer : Jarvis n'y tourne pas
+    back = steps(run.until("Ouverture du tunnel"))
+    assert [line for line in back if "↻" not in line] == [
+        "» ✓ Connecté à la VM", "» … Lancement de Jarvis", "» ✓ Jarvis est lancé", "» … Ouverture du tunnel"]
+    journal = "\n".join(run.seen)
+    assert "ma-vm injoignable, nouvel essai toutes les 5 s" in journal and "ma-vm de nouveau joignable" in journal
+    assert journal.count("Operation timed out") == 1  # le message de ssh n'est pas répété à chaque essai
+
+
+def test_a_vm_that_stops_while_the_tunnel_is_open_is_waited_for_and_jarvis_is_started_again(tunnel):
+    run = tunnel()
+    run.vm(up=True, jarvis=True)
+    assert steps(run.until("Ouverture du tunnel"))[-3:] == ["» ✓ Connecté à la VM", "» ✓ Jarvis tourne déjà", "» … Ouverture du tunnel"]
+
+    run.vm(up=False)  # extinction de la nuit : le tunnel tombe, Jarvis avec
+    off = steps(run.until("essai n° 2"))
+    assert "» ✗ Connexion à Jarvis perdue" in off and "»» … Connexion à ma-vm" in off
+    assert off.index("» ✗ Connexion à Jarvis perdue") < off.index("»» … Connexion à ma-vm")  # une nouvelle séquence repart
+
+    run.vm(up=True)
+    assert [line for line in steps(run.until("Ouverture du tunnel")) if "↻" not in line] == [
+        "» ✓ Connecté à la VM", "» … Lancement de Jarvis", "» ✓ Jarvis est lancé", "» … Ouverture du tunnel"]
+
+
+def test_jarvis_stopped_on_a_reachable_vm_is_started_again(tunnel):
+    run = tunnel()
+    run.vm(up=True, jarvis=True)
+    run.until("Ouverture du tunnel")
+    (run.state / "jarvis_up").unlink()  # Jarvis arrêté ou planté, la VM répond toujours : la séquence repart du début
+    assert steps(run.until("Ouverture du tunnel")) == [
+        "» ✗ Connexion à Jarvis perdue", "»» … Connexion à ma-vm", "» ✓ Connecté à la VM", "» … Lancement de Jarvis",
+        "» ✓ Jarvis est lancé", "» … Ouverture du tunnel"]
+
+
+@pytest.mark.parametrize("message, shown", [
+    ("ssh: connect to host 203.0.113.7 port 22: Connection refused", "La VM refuse encore la connexion (elle démarre ?)"),
+    ("ssh: connect to host 203.0.113.7 port 22: Network is unreachable", "Pas de réseau vers la VM"),
+    ("ssh: Could not resolve hostname ma-vm: nodename nor servname provided", "Pas de réseau vers la VM"),
+    ("moi@203.0.113.7: Permission denied (publickey).", "La VM refuse la connexion SSH (clé, hôte connu)"),
+    ("kex_exchange_identification: read: Connection reset by peer", "VM injoignable"),
+])
+def test_the_wait_says_why_the_vm_cannot_be_reached(tunnel, message, shown):
+    assert f"» ↻ {shown} depuis " in tunnel(error=message).until("essai n° 1")[-1]
+
+
+def test_the_app_can_ask_for_a_try_right_away(tunnel):
+    """Bouton « Réessayer maintenant », réveil du Mac : Jarvis.swift pose le fichier, l'attente en cours s'arrête."""
+    run = tunnel(second="1")  # attentes en temps réel : 5 s entre deux essais
+    run.until("essai n° 1")
+    asked = time.monotonic()
+    run.retry.touch()
+    run.until("essai n° 2")
+    assert time.monotonic() - asked < 3 and not run.retry.exists()
+
+
+def test_the_waiting_screen_and_the_app_follow_what_the_tunnel_script_writes():
+    """Les trois fichiers se tiennent : marques des étapes, fichier de l'essai immédiat, écran copié dans l'app."""
+    script, swift, page = ((MAC / name).read_text(encoding="utf-8") for name in ("jarvis-tunnel.sh", "Jarvis.swift", "jarvis-attente.html"))
+    assert '"$here/jarvis-attente.html"' in (MAC / "jarvis-app.sh").read_text(encoding="utf-8")
+    assert 'forResource: "jarvis-attente", withExtension: "html"' in swift
+    assert page.count("__HOST__") == 1 and '"__HOST__"' in swift  # ce que Jarvis.swift remplace dans la page
+    assert "function show(steps)" in page and 'evaluateJavaScript("show(' in swift
+    assert '"JARVIS_RETRY_FILE"' in swift and "${JARVIS_RETRY_FILE:-" in script  # l'essai tout de suite
+    assert "Library/Caches/jarvis-tunnel.retry" in swift and "Library/Caches/jarvis-tunnel.retry" in script  # même défaut
+    assert 'type == "retry"' in swift and 'type: "retry"' in page  # le bouton « Réessayer maintenant »
+    assert 'hasPrefix("»» ")' in swift and 'hasPrefix("↻")' in swift and '=== "↻"' in page  # marques écrites par le script
+    assert re.search(r"nouvel essai dans \$retry_every s\"", script) and r"dans (\d+) s$" in page  # le décompte de l'écran
+
+
+def test_the_app_compiles():
+    # Sur un Mac sans les outils d'Apple, /usr/bin/swiftc existe mais ne compile rien : xcrun le dit.
+    if not (shutil.which("swiftc") and shutil.which("xcrun")) or subprocess.run(["xcrun", "--find", "swiftc"], capture_output=True).returncode:
+        pytest.skip("swiftc absent (hors Mac, ou outils d'Apple non installés)")
+    subprocess.run(["swiftc", "-typecheck", "-swift-version", "5", str(MAC / "Jarvis.swift")], check=True)
 
 
 def test_the_mac_scripts_are_valid_shell():

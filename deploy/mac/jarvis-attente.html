@@ -1,0 +1,77 @@
+<!doctype html><meta charset="utf-8"><title>Jarvis</title>
+<!-- Écran de chargement de Jarvis.app (deploy/mac/Jarvis.swift le charge, y met l'hôte, puis appelle show).
+     Il montre les étapes écrites par jarvis-tunnel.sh ; show(étapes) redessine la liste à chaque nouvelle étape.
+     Premier caractère d'une étape : ✓ faite, ✗ en échec, … en cours, ↻ attente avant un nouvel essai (VM éteinte). -->
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #001235; color: #fff; font: 15px -apple-system; }
+  main { width: min(560px, 80vw); padding: 32px 0; }
+  h1 { font-size: 22px; font-weight: 600; margin: 0 0 4px; }
+  p { opacity: .6; margin: 0 0 22px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; gap: 10px; padding: 5px 0; line-height: 1.35; animation: in .25s ease-out; }
+  li b { flex: none; width: 18px; text-align: center; font-weight: 600; }
+  li.ok b { color: #5fd38d; } li.ko b { color: #ff8a7a; } li.ko { opacity: .85; } li.wait b { color: #ffd479; }
+  li.run b { animation: spin 1s linear infinite; display: inline-block; }
+  button { margin: 16px 0 0 28px; padding: 6px 14px; font: inherit; color: #fff; background: rgba(255, 255, 255, .12);
+           border: 1px solid rgba(255, 255, 255, .28); border-radius: 7px; cursor: pointer; }
+  button:hover { background: rgba(255, 255, 255, .2); } button:disabled { opacity: .5; cursor: default; }
+  @keyframes in { from { opacity: 0; transform: translateY(4px); } }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { li, li.run b { animation: none; } }
+</style>
+<main>
+  <h1>Jarvis</h1><p>Démarrage sur __HOST__</p>
+  <ul id="steps"></ul>
+  <button id="retry" type="button" hidden>Réessayer maintenant</button>
+</main>
+<script>
+  const list = document.getElementById("steps"), retry = document.getElementById("retry");
+  const icons = { ok: "✓", ko: "✗", wait: "↻", run: "◌" };
+  let ticking = null;
+
+  /** Redessine la liste. Une étape en cours (…) est finie dès qu'une autre la suit, sauf une attente (↻) : la connexion
+      que la VM éteinte fait attendre n'a pas abouti. */
+  function show(steps) {
+    clearInterval(ticking);
+    const waiting = steps[steps.length - 1][0] === "↻";  // toujours la dernière : Jarvis.swift n'en garde qu'une
+    steps.forEach((text, i) => {
+      const mark = text[0], followed = i < steps.length - (waiting ? 2 : 1);
+      const kind = mark === "✓" ? "ok" : mark === "✗" ? "ko" : mark === "↻" ? "wait" : followed ? "ok" : "run";
+      let li = list.children[i];
+      if (!li) {
+        li = document.createElement("li");
+        li.append(document.createElement("b"), document.createElement("span"));
+        list.append(li);
+      }
+      li.className = kind;
+      li.firstChild.textContent = icons[kind];
+      li.lastChild.textContent = text.slice(1).trim();
+    });
+    while (list.children.length > steps.length) list.lastChild.remove();
+    retry.hidden = !waiting;
+    retry.disabled = false;
+    if (waiting) countdown();
+  }
+
+  const wait = () => list.lastChild.lastChild;  // le texte de l'attente
+  const trying = () => { wait().textContent = wait().textContent.replace(/ dans \d+ s$/, " en cours…"); };
+
+  /** « … nouvel essai dans 5 s » : le décompte, puis « nouvel essai en cours… » jusqu'à l'étape suivante. */
+  function countdown() {
+    ticking = setInterval(() => {
+      const left = Number((wait().textContent.match(/ dans (\d+) s$/) || [])[1]) - 1;
+      if (left > 0) return void (wait().textContent = wait().textContent.replace(/\d+ s$/, `${left} s`));
+      trying();
+      clearInterval(ticking);
+    }, 1000);
+  }
+
+  retry.addEventListener("click", () => {
+    clearInterval(ticking);
+    retry.disabled = true;
+    trying();
+    window.webkit?.messageHandlers.jarvis.postMessage({ type: "retry" });  // Jarvis.swift : essai tout de suite
+  });
+
+  show(["… Connexion à Jarvis"]);  // en attendant les étapes
+</script>
