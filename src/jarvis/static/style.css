@@ -1852,6 +1852,109 @@ html.palette-open .claude-panel, html.drawer-open .claude-panel, html.term-open 
   .claude-panel { left: 8px; right: 8px; bottom: 8px; width: auto; height: min(78vh, 640px); }
 }
 @media print { .claude-panel, .claude-ask { display: none; } }
+
+/* ============================================================ Claude habillé comme son app (2026-12-04)
+   Le panneau et la page /claude quittent les couleurs de Jarvis pour celles d'une messagerie Claude : fond crème (ou anthracite la
+   nuit), réponses en caractères à empattements, bulle beige pour ce que tu écris, bouton d'envoi orange, étoile de Claude sous
+   la dernière réponse et pendant qu'il travaille. Mêmes gabarits, mêmes classes : ce bloc ne fait que les rhabiller. Les variables
+   --c-* ne valent qu'ici ; la nuit suit le thème de Jarvis (bouton de thème, ou le système en Auto). */
+:is(.cl, .claude-panel) {
+  --c-bg: #faf9f5; --c-side: #f3f1e9; --c-surface: #ffffff; --c-text: #1f1e1d; --c-muted: #73726c; --c-border: #e3e1d7;
+  --c-bubble: #f0eee6; --c-hover: #ebe9df; --c-send: #c96442; --c-send-hover: #b5573a; --c-shadow: 0 4px 20px rgba(31, 30, 29, .06);
+  --c-serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+  background: var(--c-bg); color: var(--c-text);
+
+  .muted { color: var(--c-muted); }
+  a { color: inherit; text-decoration: underline; text-decoration-color: var(--c-border); text-underline-offset: 3px; }
+  a:hover { text-decoration-color: currentColor; }
+  code { background: var(--c-bubble); color: inherit; }
+
+  /* sessions */
+  .cl-new { border: 0; background: none; padding: 7px 10px; font-weight: 500; color: var(--c-text); text-decoration: none; }
+  .cl-new span { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--c-send); color: #fff; font-size: 16px; line-height: 1; }
+  .cl-new:hover, .cl-new.active { background: var(--c-hover); color: var(--c-text); }
+  .cl-side-label { text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--c-muted); padding: 0 10px; }
+  .cl-session { padding: 7px 10px; color: var(--c-text); font-size: 14px; text-decoration: none; }
+  .cl-session:hover { background: var(--c-hover); }
+  .cl-session.active { background: var(--c-bubble); font-weight: 500; }
+  .cl-all { color: var(--c-muted); text-decoration: none; }
+  .cl-all:hover { color: var(--c-text); }
+
+  /* accueil et en-tête */
+  .cl-hero :is(h1, h2) { font-family: var(--c-serif); font-weight: 400; font-size: 32px; letter-spacing: -.01em; color: var(--c-text); }
+  .cl-hero .claude-mark { width: 40px; height: 40px; }
+  .cl-head h1 { font-size: 16px; font-weight: 600; }
+  .cl-meta { color: var(--c-muted); }
+  .cl-meta code { font-size: 12px; }
+
+  /* fil */
+  .cl-thread { gap: 22px; border-top: 0; padding-top: 6px; }
+  .cl-user { max-width: 78%; }
+  .cl-bubble { background: var(--c-bubble); color: var(--c-text); border-radius: 14px; padding: 10px 16px; font-size: 15px; line-height: 1.55; }
+  details.cl-bubble summary { color: var(--c-text); }
+  .cl-claude .md { font-family: var(--c-serif); font-size: 16.5px; line-height: 1.65; }
+  .cl-claude .md :is(code, pre) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+  pre { background: var(--c-surface); border-color: var(--c-border); color: var(--c-text); }
+  .md code { background: var(--c-bubble); }  /* les couleurs de Jarvis (fond bleu nuit) n'ont pas leur place ici */
+  .md pre code { background: none; }
+  .md table { background: transparent; font-family: inherit; font-size: 15px; }
+  .md :is(table, th, td) { border-color: var(--c-border); }
+  .md th { background: var(--c-bubble); color: var(--c-muted); }
+  .md tbody tr:hover td { background: var(--c-hover); }
+  .cl-steps summary { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 6px; padding: 3px 10px 3px 8px; border-radius: 8px; font-size: 13px; color: var(--c-muted); list-style: none; cursor: pointer; }
+  .cl-steps summary::-webkit-details-marker { display: none; }
+  .cl-steps summary::before { content: "›"; display: inline-block; font-size: 15px; line-height: 1; transition: transform .15s ease; }
+  .cl-steps[open] summary::before { transform: rotate(90deg); }
+  .cl-steps summary:hover { background: var(--c-hover); color: var(--c-text); }
+  .cl-steps ol { border-left-color: var(--c-border); margin-left: 12px; }
+  .cl-steps li { color: var(--c-muted); }
+  .cl-steps .cl-step-texte { font-family: var(--c-serif); font-size: 14.5px; color: var(--c-text); }
+  .cl-sign { margin: 12px 0 0; line-height: 0; }
+  .cl-sign .claude-mark { width: 22px; height: 22px; }
+  .cl-working { gap: 10px; font-size: 15px; }
+  .cl-spark { display: grid; line-height: 0; }
+  .cl-spark .claude-mark { width: 22px; height: 22px; animation: cl-spark 2.6s cubic-bezier(.45, 0, .2, 1) infinite; }
+  .cl-shimmer { color: var(--c-muted); }  /* lisible partout ; le reflet qui passe ne vient que si le navigateur sait peindre un fond dans le texte */
+  @supports ((background-clip: text) or (-webkit-background-clip: text)) {
+    .cl-shimmer { color: transparent; background: linear-gradient(90deg, var(--c-muted) 0%, var(--c-muted) 35%, var(--c-text) 50%, var(--c-muted) 65%, var(--c-muted) 100%) 0 0 / 220% 100%;
+      -webkit-background-clip: text; background-clip: text; animation: cl-shimmer 2.2s linear infinite; }
+  }
+
+  /* champ d'écriture */
+  .cl-composer { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 20px; padding: 14px 12px 10px 18px; box-shadow: var(--c-shadow); }
+  .cl-composer:focus-within { border-color: color-mix(in srgb, var(--c-text) 28%, var(--c-border)); }
+  .cl-composer textarea { color: var(--c-text); font-size: 16px; }
+  .cl-composer textarea::placeholder, .cl-composer-bar input::placeholder { color: var(--c-muted); opacity: .85; }
+  .cl-chip { border-color: var(--c-border); color: var(--c-muted); padding: 3px 10px; }
+  .cl-composer-bar input { color: var(--c-text); }
+  .cl-composer-bar input:focus { background: var(--c-bubble); }
+  button.cl-send, button.cl-send:hover:not(:disabled), button.cl-send:focus-visible { width: 34px; height: 34px; border: 0; border-radius: 10px; background: var(--c-send); color: #fff; box-shadow: none; transform: none; }
+  button.cl-send:hover:not(:disabled) { background: var(--c-send-hover); }
+  button.cl-send:disabled { opacity: .4; }
+  .cl-hint { color: var(--c-muted); }
+}
+@keyframes cl-spark { 0%, 100% { transform: rotate(0) scale(1); } 45% { transform: rotate(180deg) scale(.82); } 55% { transform: rotate(180deg) scale(.82); } }
+@keyframes cl-shimmer { from { background-position: 100% 0; } to { background-position: -120% 0; } }
+:root[data-motion="off"] :is(.cl-spark .claude-mark, .cl-shimmer) { animation: none; }
+:root[data-motion="off"] :is(.cl, .claude-panel) .cl-shimmer { color: var(--c-muted); background: none; }
+@media (prefers-reduced-motion: reduce) { .cl-spark .claude-mark, .cl-shimmer { animation: none !important; } }
+:root:is([data-theme="dark"], [data-theme="noel"]) :is(.cl, .claude-panel) { --c-bg: #262624; --c-side: #1f1e1d; --c-surface: #30302e; --c-text: #f3f1ea; --c-muted: #a6a39a; --c-border: #45443f; --c-bubble: #3a3936; --c-hover: #34332f; --c-send: #d97757; --c-send-hover: #e08a6d; --c-shadow: none; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) :is(.cl, .claude-panel) { --c-bg: #262624; --c-side: #1f1e1d; --c-surface: #30302e; --c-text: #f3f1ea; --c-muted: #a6a39a; --c-border: #45443f; --c-bubble: #3a3936; --c-hover: #34332f; --c-send: #d97757; --c-send-hover: #e08a6d; --c-shadow: none; } }
+/* page /claude : une seule feuille crème, les sessions dans un bandeau un peu plus sombre */
+.cl { gap: 0; border: 1px solid var(--c-border); border-radius: 18px; overflow: hidden; }
+.cl-side { background: var(--c-side); padding: 14px 10px; border-right: 1px solid var(--c-border); }
+.cl-main { padding: 16px 28px 20px; }
+@media (max-width: 820px) {
+  .cl-side { padding: 10px; margin-bottom: 0; border-right: 0; border-bottom: 1px solid var(--c-border); }
+  .cl-main { padding: 12px 14px 14px; }
+}
+/* panneau */
+.claude-panel { border: 1px solid var(--c-border); border-radius: 20px; box-shadow: 0 24px 60px -18px rgba(31, 30, 29, .45); }
+.claude-bar { border-bottom-color: var(--c-border); }
+.claude-bar-btn, button.claude-bar-btn { color: var(--c-muted); }
+.claude-bar-btn:hover, button.claude-bar-btn:hover:not(:disabled) { background: var(--c-hover); color: var(--c-text); }
+.clp .cl-hero :is(h1, h2) { font-size: 26px; }
+.clp .cl-composer { background: var(--c-surface); box-shadow: var(--c-shadow); }
 .agent-reply { display: grid; gap: 8px; margin-top: 12px; }
 .agent-reply textarea { width: 100%; font: inherit; }
 .agent-reply button { justify-self: start; }
