@@ -1746,6 +1746,11 @@ p.last-sync { margin: 4px 0 6px; }
 .cl-row { position: relative; display: flex; align-items: center; margin-top: 2px; border-radius: 8px; }
 .cl-row .cl-session { flex: 1; min-width: 0; }
 .cl-row.is-unread .cl-session-name { font-weight: 600; }
+/* choix du dossier de travail d'une nouvelle discussion : une pastille qui s'ouvre en liste */
+.cl-folder { position: relative; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.cl-folder select { appearance: none; -webkit-appearance: none; min-height: 0; max-width: 220px; margin: 0; padding: 0 14px 0 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-overflow: ellipsis; }
+.cl-folder::after { content: "▾"; position: absolute; right: 9px; pointer-events: none; font-size: 10px; }
+.cl-folder:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 .cl-unread { flex: none; width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: var(--claude); }
 .cl-group[hidden], .cl-row[hidden] { display: none; }
 .cl-menu { flex: none; }

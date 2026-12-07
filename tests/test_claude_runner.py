@@ -445,6 +445,32 @@ def test_a_discussion_runs_in_the_working_clone_without_worktree_or_branch(repo,
     assert archived.ok and "Worktree gardé" not in archived.message and (repo / ".git").is_dir()  # le clone n'est pas un worktree à retirer
 
 
+def test_a_discussion_runs_in_the_folder_you_choose(repo, fake_claude, tmp_path):
+    """Sous le champ d'écriture, le dossier de travail d'une nouvelle discussion : le clone de l'orchestrator d'abord, puis
+    les autres clones git de la machine. Seul un dossier de la liste est accepté."""
+    home = tmp_path / "maison"
+    for name in ("Dev/haw-backend-steroids", "Dev/Apps/Jarvis", "Dev/node_modules/paquet", ".cache/depot"):
+        (home / name / ".git").mkdir(parents=True)  # node_modules et les dossiers cachés ne sont pas parcourus
+    (home / "Dev" / "wt").mkdir()
+    (home / "Dev" / "wt" / ".git").write_text("gitdir: ailleurs")  # un worktree : pas un dossier de travail à part
+    runner = _runner(repo, fake_claude, tmp_path)
+    runner.search_home = home
+    assert runner.folders() == [repo, home / "Dev/haw-backend-steroids", home / "Dev/Apps/Jarvis"]
+    back = home / "Dev/haw-backend-steroids"
+    assert runner.launch_free("Où est le validator des visites ?", folder=str(back)).ok
+    _wait(runner, 1)
+    run = runner.get(1)
+    seen = json.loads((back / "argv.json").read_text())
+    assert run.workdir == str(back) and Path(run.worktree) == back and Path(seen["cwd"]).resolve() == back.resolve()
+    assert f"dossier de travail haw-backend-steroids ({back})" in seen["argv"][seen["argv"].index("--append-system-prompt") + 1]
+    assert runner.say(1, "Et le test ?").ok  # la suite reprend dans le même dossier
+    _wait(runner, 1)
+    assert json.loads((back / "argv.json").read_text())["brief"] == "Et le test ?" and "--resume" in json.loads((back / "argv.json").read_text())["argv"]
+    refused = runner.launch_free("x", folder=str(tmp_path))  # un chemin hors de la liste
+    assert not refused.ok and "Dossier inconnu" in refused.message and len(runner.runs) == 1
+    assert runner.launch_free("Et ici ?", folder=str(repo)).ok and runner.get(2).workdir == ""  # l'orchestrator : la valeur par défaut
+
+
 def test_a_discussion_asks_before_acting_and_the_answer_goes_back_to_claude(repo, fake_claude, tmp_path, monkeypatch):
     """Ce que Claude veut faire sans y être déjà autorisé se demande dans la discussion : le hook dépose la demande, Jarvis
     la montre et la notifie, la réponse revient à Claude Code. « Toujours » vaut pour la suite de la discussion, jamais plus."""

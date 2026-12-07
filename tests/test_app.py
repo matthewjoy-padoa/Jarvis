@@ -503,7 +503,9 @@ def test_the_claude_page_starts_a_session_and_the_talk_goes_on():
     assert 'href="/claude"' in client.get("/agents").text  # lien de la page Agents
     nothing = client.post("/claude", data={"demande": "  "})
     assert "Écris ton message" in unescape(nothing.text) and "HX-Redirect" not in nothing.headers and not claude.runs
-    sent = client.post("/claude", data={"demande": "Explique le transform des visites", "titre": "Transform visites"})
+    assert '<select name="dossier" data-cl-folder>' in home and f'<option value="{claude.orchestrator_dir}"' in home  # le dossier de travail se choisit
+    assert "Dossier inconnu" in unescape(client.post("/claude", data={"demande": "x", "dossier": "/etc"}).text) and not claude.runs
+    sent = client.post("/claude", data={"demande": "Explique le transform des visites", "titre": "Transform visites", "dossier": str(claude.orchestrator_dir)})
     run = claude.runs[0]
     assert sent.headers["HX-Redirect"] == f"/claude/{run.id}"
     assert (run.slug, run.branch, run.prompt) == ("_libre", "", "Explique le transform des visites") and run.chat
