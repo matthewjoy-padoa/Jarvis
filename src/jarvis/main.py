@@ -1187,16 +1187,19 @@ def claude_status() -> SimpleNamespace | None:
     sessions = _sessions()
     for kind, text, wanted in (("waiting", "Claude demande une autorisation", lambda r: bool(claude.pending(r))),
                                ("waiting", "Claude attend ta réponse", lambda r: r.status == WAITING),
-                               ("running", "Claude travaille", lambda r: r.running)):
+                               ("running", "Claude travaille", lambda r: r.running),
+                               ("unread", "Claude a répondu", lambda r: r.unread)):
         if (run := next((r for r in sessions if wanted(r)), None)):
             return SimpleNamespace(kind=kind, text=text, run=run)
     return None
 
 
 templates.env.globals["claude_status"] = claude_status
+templates.env.globals["claude_unread"] = lambda: sum(r.unread for r in _sessions())  # pastille du bouton Claude
 
 
 def _session_context(run) -> dict:
+    claude.mark_read(run)  # ouverte (page, panneau, fil rechargé à la fin du tour) : sa réponse est lue
     waiting = claude.can_reply(run, claude.follow_up(run.id))
     return {"run": run, "turns": thread(run, read_log(claude.log_path(run))), "waiting": waiting, "sayable": claude.can_say(run),
             "asks": claude.pending(run),  # autorisations que Claude attend dans une discussion

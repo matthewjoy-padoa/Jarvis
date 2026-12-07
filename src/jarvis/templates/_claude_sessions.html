@@ -8,9 +8,9 @@
   <details class="cl-group cl-group-{{ g.kind }}" data-cl-group="{{ g.key }}" open>
     <summary class="cl-side-label">{{ g.label }} <span class="cl-count">{{ g.sessions | length }}</span></summary>
     {% for s in g.sessions %}
-    <div class="cl-row" data-cl-name="{{ s.name | lower }}">
+    <div class="cl-row{{ ' is-unread' if s.unread }}" data-cl-name="{{ s.name | lower }}">
       <a href="/claude/{{ s.id }}"{% if panel %} hx-get="/claude/panneau/{{ s.id }}" hx-target="#claude-body"{% endif %} class="cl-session{{ ' active' if s.id == opened }}" title="{{ s.status }}{{ (' · ' ~ s.branch) if s.branch }}"{% if s.id == opened %} aria-current="page"{% endif %}>
-        <span class="cl-dot g-{{ s.group }}{{ ' is-running' if s.running }}" aria-hidden="true"></span><span class="cl-session-name">{{ s.name }}</span><span class="sr-only"> · {{ s.status }}</span></a>
+        <span class="cl-dot g-{{ s.group }}{{ ' is-running' if s.running }}" aria-hidden="true"></span><span class="cl-session-name">{{ s.name }}</span>{% if s.unread %}<span class="cl-unread" aria-hidden="true"></span>{% endif %}<span class="sr-only"> · {{ s.status }}{{ " · réponse non lue" if s.unread }}</span></a>
       {% if not panel %}
       <details class="cl-menu">
         <summary aria-label="Actions sur la session {{ s.name }}" title="Renommer, épingler, classer, archiver">⋯</summary>
