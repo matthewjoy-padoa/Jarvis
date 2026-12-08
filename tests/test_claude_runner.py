@@ -540,16 +540,44 @@ def test_what_can_be_granted_for_the_rest_of_a_discussion():
             "behavior": "allow", "destination": "projectSettings"}
     grants = session_grants([edits, rule, {"type": "setMode", "mode": "bypassPermissions", "destination": "session"},
                              {"type": "addRules", "rules": [{"toolName": "Bash"}], "behavior": "deny", "destination": "session"},
-                             {"type": "addDirectories", "directories": ["/"], "destination": "session"}, "n'importe quoi"])
+                             {"type": "addDirectories", "directories": ["/"], "destination": "session"}, "n'importe quoi",
+                             {"type": "addDirectories", "directories": ["/home/u/Dev/autre-depot", "relatif", "/", 3], "destination": "localSettings"}])
     assert grants == [edits, {"type": "addRules", "rules": [{"toolName": "WebFetch"}, {"toolName": "Bash", "ruleContent": "uv run *"}],
-                              "behavior": "allow", "destination": "session"}]
+                              "behavior": "allow", "destination": "session"},
+                      {"type": "addDirectories", "directories": ["/home/u/Dev/autre-depot"], "destination": "session"}]  # jamais la racine
     assert session_grants(None) == [] and session_grants("x") == []
     ask = Ask("a", "Edit", {"file_path": "src/a.py", "old_string": "x = 1\ny = 2", "new_string": "x = 3"}, grants)
     assert (ask.title, ask.target, ask.detail) == ("modifier un fichier", "src/a.py", "- x = 1\n- y = 2\n+ x = 3")
-    assert ask.always == "Toujours autoriser toutes les modifications de fichiers, WebFetch, Bash(uv run *)"
+    assert ask.always == "Toujours autoriser toutes les modifications de fichiers, le dossier autre-depot, WebFetch, Bash(uv run *)"
+    # Modifier un fichier hors du dossier de travail : Claude Code ne propose que d'ajouter son dossier, même en modifications
+    # acceptées ; sans ce bouton, chaque modification y serait redemandée.
+    outside = Ask("d", "Edit", {"file_path": "/home/u/Dev/autre-depot/a.py"}, session_grants([{"type": "addDirectories", "directories": ["/home/u/Dev/autre-depot"], "destination": "session"}]))
+    assert outside.always == "Toujours autoriser le dossier autre-depot" and not outside.edits
     assert Ask("b", "Write", {"file_path": "a.txt", "content": "\n".join(str(n) for n in range(50))}).detail.endswith("39\n… 10 lignes de plus")
     other = Ask("c", "Autre", {"url": "https://exemple.test", "x": 1})
     assert (other.title, other.target, other.always) == ("utiliser l'outil Autre", "https://exemple.test", "") and '"x": 1' in other.detail
+
+
+def test_a_folder_granted_in_a_discussion_is_added_to_the_next_turns(repo, fake_claude, tmp_path):
+    """Un dossier accordé « pour la suite » (modifier un autre clone que le dossier de travail) repart en --add-dir aux tours
+    suivants : Claude y modifie sans redemander, et la discussion le dit sous le champ."""
+    runner = _runner(repo, fake_claude, tmp_path)
+    run = AgentRun(1, FREE_KEY, "", "Discussion", "", "x", datetime.now(), "terminé", permission_mode="acceptEdits",
+                   dirs=["/home/u/Dev/autre-depot"])
+    argv = runner.build_command(chat=run)
+    added = [argv[i + 1] for i, a in enumerate(argv) if a == "--add-dir"]
+    assert added[-1] == "/home/u/Dev/autre-depot" and len(added) == len(runner.add_dirs) + 1 and argv[argv.index("--permission-mode") + 1] == "acceptEdits"
+    assert run.granted == ["modifications de fichiers", "le dossier autre-depot"]
+    runner.runs.insert(0, run)  # « Toujours » sur une modification ailleurs : le dossier est noté sur la fiche, une seule fois
+    run.status, run.dirs = "en cours", []
+    runner.asks_dir(run).mkdir(parents=True)
+    for n in ("a", "b"):
+        (runner.asks_dir(run) / f"{n}.json").write_text(json.dumps({"tool": "Edit", "input": {"file_path": f"/home/u/Dev/autre-depot/{n}.py"},
+            "suggestions": [{"type": "addDirectories", "directories": ["/home/u/Dev/autre-depot"], "destination": "session"}]}))
+        assert runner.answer(1, n, "toujours").ok
+    assert run.dirs == ["/home/u/Dev/autre-depot"] and run.permission_mode == "acceptEdits"
+    decision = json.loads((runner.asks_dir(run) / "b.reponse").read_text())
+    assert decision["updatedPermissions"] == [{"type": "addDirectories", "directories": ["/home/u/Dev/autre-depot"], "destination": "session"}]
 
 
 def test_the_subject_of_a_discussion():
