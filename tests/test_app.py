@@ -106,7 +106,7 @@ def test_demo_retours_have_owners_to_filter_on():
     assert 'data-responsable="Alex Martin|Sam Durand"' in html and 'data-responsable="Alex Martin"' in _tag(html, "<code>R-01</code>")
 
 
-def test_deadlines_skip_done_actions_and_closed_retours():
+def test_deadlines_skip_done_actions_and_closed_retours(demo_today):
     r = TestClient(app).get("/deadlines").text  # sans cookie : le client en cours est Client Démo, quel que soit l'ordre des tests
     assert "Recevoir l'extraction complète" not in r  # action terminée
     assert "R-02" in r and "R-01" not in r
@@ -712,7 +712,7 @@ def test_kanban_columns_follow_notion_order():
     assert [c["status"] for c in cols] == ["À faire", "INTE - En cours", "Validé"] and len(cols[0]["cards"]) == 2
 
 
-def test_charts_are_readable_and_lead_to_the_tickets_they_count():
+def test_charts_are_readable_and_lead_to_the_tickets_they_count(demo_today):
     """Accueil, page Clients et synthèse : jauge d'avancement, barres fines Injections et Recette, tout cliquable."""
     home = client.get("/").text
     glance = home.split('class="panel glance"', 1)[1].split("</section>", 1)[0]
