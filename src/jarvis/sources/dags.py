@@ -4,9 +4,9 @@ généré par sources/dag_source.py) ; à défaut, le catalogue versionné sync/
 
 import json
 from dataclasses import dataclass
-from typing import NamedTuple
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 
 from jarvis.config import PROJECT_ROOT, data_dir
 
