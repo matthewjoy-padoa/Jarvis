@@ -12,7 +12,7 @@ def fresh() -> TestClient:
     return TestClient(app)  # chaque test part sans cookie
 
 
-def test_default_client_is_the_closest_go_live():
+def test_default_client_is_the_closest_go_live(demo_today):
     nav = fresh().get("/").text.split("<main>", 1)[0]
     assert "Client en cours : Client Démo" in nav  # déploiement dans 25 jours, contre 67 pour Client Exemple
 

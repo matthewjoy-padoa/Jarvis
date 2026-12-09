@@ -107,7 +107,7 @@ def test_state_page_stands_alone_and_prints():
     assert "jarvis_client" not in page.headers.get("set-cookie", "")  # l'ouvrir ne change pas le client en cours
 
 
-def test_final_page_says_when_it_is_provisional():
+def test_final_page_says_when_it_is_provisional(demo_today):
     page = TestClient(main.app).get(f"{FICHE}/rapport/bilan").text
     assert "Bilan provisoire" in page and "Le déploiement en dates" in page and "Ce qui reste ouvert" in page
 
@@ -126,7 +126,7 @@ def test_unknown_client_has_no_report():
     assert TestClient(main.app).get("/deploiements/inconnu/rapport/bilan").status_code == 404
 
 
-def test_fiche_always_offers_the_state_page_and_the_final_one_only_once_ended():
+def test_fiche_always_offers_the_state_page_and_the_final_one_only_once_ended(demo_today):
     page = TestClient(main.app).get(f"{FICHE}/synthese").text
     assert f'href="{FICHE}/rapport/etat-des-lieux"' in page
     assert f'href="{FICHE}/rapport/bilan"' not in page and "Déploiement terminé" not in page
