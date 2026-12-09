@@ -533,6 +533,8 @@ def test_the_claude_page_starts_a_session_and_the_talk_goes_on():
     assert "tu pourras lui écrire" in working and f'hx-post="/claude/{run.id}/arreter"' in working and 'hx-trigger="every 3s"' in working
     thread = client.get(f"/claude/{run.id}/fil")
     assert "Claude travaille" in thread.text and "<html" not in thread.text
+    same = f'id="cl-thread" data-cl-run="{run.id}"'  # le fil redessiné dit de quelle session il est : claude.js le remet où on le lisait
+    assert same in thread.text and same in working and same in client.get(f"/claude/panneau/{run.id}").text
     run.branch = ""  # une discussion : ce que Claude veut faire sans y être autorisé se demande dans le fil
     from jarvis.safe_write import write_json
     ask = claude.asks_dir(run) / "abc123.json"

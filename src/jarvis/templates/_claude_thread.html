@@ -1,9 +1,10 @@
 {# Fil d'une session de Claude (claude_runner.thread), dans le panneau comme sur la page : rechargé toutes les 3 s tant que
    l'agent travaille. Quand il a fini, /claude/<id>/fil fait recharger le panneau (ou la page) : le champ d'écriture se
    rouvre. Dans une discussion, ce que Claude demande l'autorisation de faire (asks, ClaudeRunner.pending) s'affiche à la
-   place de « Claude travaille… », avec ses réponses. Attend : run, turns, asks, et panel dans le panneau. #}
+   place de « Claude travaille… », avec ses réponses. data-cl-run : la session, pour que claude.js remette le fil où on le
+   lisait après chaque remplacement. Attend : run, turns, asks, et panel dans le panneau. #}
 {% import "_icons.html" as ic %}
-<div class="cl-thread" id="cl-thread"{% if run.running %} hx-get="/claude/{{ run.id }}/fil{{ '?panneau=1' if panel }}" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
+<div class="cl-thread" id="cl-thread" data-cl-run="{{ run.id }}"{% if run.running %} hx-get="/claude/{{ run.id }}/fil{{ '?panneau=1' if panel }}" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
   {% for t in turns %}
   {% if t.role == "toi" %}
   <article class="cl-msg cl-user" aria-label="Toi">
