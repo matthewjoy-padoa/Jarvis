@@ -503,7 +503,7 @@ DEPLOYMENT_TABS = [
     ("accompagnement", "Accompagnement"),
 ]
 TABS_COOKIE = "jarvis_onglets"  # vue de la fiche, par navigateur : « simple:injections.recette.pr » ou « complete:… » (pas de virgule dans un cookie)
-SIMPLE_TABS = ("injections", "recette", "pr")  # onglets que garde la vue simplifiée tant qu'on n'en a pas choisi d'autres
+SIMPLE_TABS = ("injections", "mapping", "recette", "pr")  # onglets que garde la vue simplifiée tant qu'on n'en a pas choisi d'autres
 
 
 def _deployments(request: Request) -> list[Deployment]:
