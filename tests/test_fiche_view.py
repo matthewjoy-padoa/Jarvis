@@ -30,7 +30,7 @@ def test_simple_view_keeps_its_default_tabs_and_leaves_the_tab_that_goes_away():
     c = TestClient(app)
     r = post(c, vue="simple", vers=f"{FICHE}/synthese")
     assert r.status_code == 303 and r.headers["location"] == f"{FICHE}/injections"  # la synthèse sort de la vue
-    assert r.cookies.get(TABS_COOKIE) == "simple:injections.mapping.recette.pr"
+    assert r.cookies.get(TABS_COOKIE) == "simple:"  # onglets par défaut : pas de liste figée dans le cookie
     page = c.get(f"{FICHE}/recette").text
     assert tabs_of(page) == ["injections", "mapping", "recette", "pr"] and 'name="vue" value="complete" aria-pressed="true"' in page
     assert post(c, vue="simple", vers=f"{FICHE}/recette?vue=kanban").headers["location"] == f"{FICHE}/recette?vue=kanban"  # onglet gardé : on reste
@@ -74,3 +74,12 @@ def test_view_choice_never_redirects_outside_jarvis_and_ignores_a_bad_cookie():
     assert post(c, vue="simple", vers="//ailleurs.example").headers["location"] == "/"
     c.cookies.set(TABS_COOKIE, "simple:nimporte.quoi")
     assert tabs_of(c.get(f"{FICHE}/recette").text) == ["injections", "mapping", "recette", "pr"]
+
+
+def test_a_former_default_list_in_the_cookie_gets_the_new_default_tabs():
+    """Cookie d'avant la 0.12.0 (liste par défaut d'alors enregistrée telle quelle) : l'onglet Mapping apparaît quand même."""
+    c = TestClient(app)
+    c.cookies.set(TABS_COOKIE, "simple:injections.recette.pr")
+    assert tabs_of(c.get(f"{FICHE}/recette").text) == ["injections", "mapping", "recette", "pr"]
+    c.cookies.set(TABS_COOKIE, "simple:recette.pr")  # un vrai choix, lui, est gardé
+    assert tabs_of(c.get(f"{FICHE}/recette").text) == ["recette", "pr"]
