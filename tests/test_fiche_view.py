@@ -36,7 +36,7 @@ def test_simple_view_keeps_three_tabs_and_leaves_the_tab_that_goes_away():
     assert post(c, vue="simple", vers=f"{FICHE}/recette?vue=kanban").headers["location"] == f"{FICHE}/recette?vue=kanban"  # onglet gardé : on reste
 
 
-def test_simple_view_opens_fiches_on_its_first_tab():
+def test_simple_view_opens_fiches_on_its_first_tab(demo_today):
     c = TestClient(app)
     post(c, vue="simple")
     assert c.get(FICHE, follow_redirects=False).headers["location"] == f"{FICHE}/injections"

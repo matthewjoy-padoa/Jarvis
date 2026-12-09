@@ -26,12 +26,37 @@ os.environ["INTECG_DIR"] = tempfile.mkdtemp()  # dossier vide : pas le dépôt d
 os.environ["FLOW_DIGGER_DIR"] = tempfile.mkdtemp()
 
 import json
+import sys
 import threading
 from dataclasses import dataclass, field
+from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 import pytest  # noqa: E402
+
+# Jour où les fiches de demo/ sont « en cours » : Client Démo à 25 jours de sa mise en service, Client Exemple à 67.
+DEMO_TODAY = date(2026, 11, 12)
+
+
+@pytest.fixture
+def demo_today(monkeypatch):
+    """Pour un test qui lit les fiches de demo/, aux dates écrites en dur, et suppose leur déploiement à venir : l'app se
+    croit le DEMO_TODAY, quel que soit le jour où tournent les tests. Seul date.today() est figé, dans les modules de jarvis ;
+    datetime.now() reste l'heure réelle."""
+    class Kind(type):
+        def __instancecheck__(cls, value):  # une vraie date reste une date pour le code de l'app
+            return isinstance(value, date)
+
+    class DemoDate(date, metaclass=Kind):
+        @classmethod
+        def today(cls):
+            return DEMO_TODAY
+
+    for name, module in list(sys.modules.items()):
+        if name.split(".")[0] == "jarvis" and getattr(module, "date", None) is date:
+            monkeypatch.setattr(module, "date", DemoDate)
+    return DEMO_TODAY
 
 
 def instant_agents(runner):
