@@ -43,7 +43,7 @@ pause() {
 # Pourquoi la VM est injoignable, d'après le dernier message de ssh.
 why() {
     case $(tail -n 1 "$err" 2>/dev/null) in
-        *"timed out"* | *"not responding"*) echo "La VM ne répond pas (éteinte, ou hors d'atteinte de ce réseau ?)" ;;
+        *"timed out"* | *"not responding"*) echo "La VM ne répond pas (éteinte, ou VPN non connecté ?)" ;;
         *refused*) echo "La VM refuse encore la connexion (elle démarre ?)" ;;
         *unreachable* | *"not resolve"*) echo "Pas de réseau vers la VM" ;;
         *"Permission denied"* | *"verification failed"*) echo "La VM refuse la connexion SSH (clé, hôte connu)" ;;
