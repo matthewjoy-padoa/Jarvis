@@ -13,7 +13,7 @@
       <tr>
         <td><strong>{{ m.kind.label }}</strong><br><span class="muted">{{ m.kind.help }}</span></td>
         <td><code>{{ m.dag_id }}</code></td>
-        <td class="actions">
+        <td class="actions always">
           {% if m.kind.launch == "airflow" %}
           <span class="muted">Paramètres à fournir (Google Sheet) : à lancer depuis Airflow.</span>
           {% else %}

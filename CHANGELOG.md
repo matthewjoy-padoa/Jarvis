@@ -13,7 +13,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 ## [0.12.0] · 2026-12-09
 
-- Onglet **Mapping** sur la fiche d'un client : ses DAGs de mapping de l'orchestrator, absents des injections parce qu'ils ne traitent aucune ressource. Lieux, Standard et Secteurs utilisateurs se lancent sur la stack choisie ; Mappings inverses se lance sans stack (le DAG n'a pas `padoa_env`) ; Suivi des mappings reste à lancer depuis Airflow (il attend un Google Sheet). Même lancement que les injections : aperçu, confirmation, suivi dans Agents → DAG. Le catalogue généré depuis ton clone les liste (clé `mappings`). L'onglet fait partie de la vue simplifiée par défaut (Injections, Mapping, Recette, PR).
+- Onglet **Mapping** sur la fiche d'un client : ses DAGs de mapping de l'orchestrator, absents des injections parce qu'ils ne traitent aucune ressource. Lieux, Standard et Secteurs utilisateurs se lancent sur la stack choisie ; Mappings inverses se lance sans stack (le DAG n'a pas `padoa_env`) ; Suivi des mappings reste à lancer depuis Airflow (il attend un Google Sheet). Même lancement que les injections : aperçu, confirmation, suivi dans Agents → DAG. Le catalogue généré depuis ton clone les liste (clé `mappings`). L'onglet fait partie de la vue simplifiée par défaut (Injections, Mapping, Recette, PR). Son bouton **Lancer** reste visible, sans survol.
 
 ## [0.11.0] · 2026-12-04
 
