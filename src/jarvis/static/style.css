@@ -1736,7 +1736,7 @@ p.last-sync { margin: 4px 0 6px; }
 .cl-all:hover { color: var(--accent); }
 /* volet des sessions (_claude_sessions.html) : recherche, groupes repliables (épinglées, dossiers, dates), menu « ⋯ » par session */
 .cl-search { width: 100%; box-sizing: border-box; min-height: 0; margin: 6px 0 2px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 13.5px; }
-.cl-side-list { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 8px; }
+.cl-side-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 8px; }  /* en bout de liste ou de fil, la molette ne fait pas défiler la page derrière */
 .cl-group > summary { display: flex; align-items: center; gap: 6px; list-style: none; cursor: pointer; user-select: none; }
 .cl-group > summary::-webkit-details-marker { display: none; }
 .cl-group > summary::before { content: "›"; display: inline-block; transition: transform .15s ease; }
@@ -1785,7 +1785,7 @@ p.last-sync { margin: 4px 0 6px; }
 .cl-hero .claude-mark { width: 44px; height: 44px; }
 .cl-head h1 { margin: 0 0 4px; font-size: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cl-meta { margin: 0 0 8px; font-size: 13px; color: var(--muted); }
-.cl-thread { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; padding: 12px 4px 16px; border-top: 1px solid var(--border); }
+.cl-thread { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 18px; padding: 12px 4px 16px; border-top: 1px solid var(--border); }
 .cl-msg { min-width: 0; }
 .cl-user { align-self: flex-end; max-width: 85%; }
 .cl-bubble { background: var(--accent-soft); color: var(--text); border-radius: 16px 16px 4px 16px; padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }

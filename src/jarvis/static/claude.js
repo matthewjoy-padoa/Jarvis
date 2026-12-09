@@ -12,18 +12,25 @@
   const grow = (area) => { area.style.height = "auto"; area.style.height = Math.min(area.scrollHeight, innerHeight * .4) + "px"; };
   document.addEventListener("input", (e) => { if (e.target.matches && e.target.matches("[data-composer] textarea")) grow(e.target); });
 
-  // Le fil reste calé en bas, sauf si on est remonté lire : à l'ouverture, puis à chaque rafraîchissement (agent au travail).
+  // Le fil reste calé en bas, sauf si on est remonté lire : là, il garde sa place. À l'ouverture, puis à chaque remplacement
+  // par htmx : le fil est redessiné en entier toutes les 3 s tant que Claude travaille (_claude_thread.html), et un élément
+  // neuf arrive tout en haut. Sa place est remise dès « afterSwap », avant que le navigateur ne peigne. Ce qui défile : le
+  // fil, ou la page entière quand elle est étroite (hors du panneau).
   const narrow = matchMedia("(max-width: 820px)");
-  const end = () => document.querySelectorAll(".cl-thread").forEach((t) => {
-    if (narrow.matches && !t.closest(".claude-panel")) scrollTo(0, root.scrollHeight);  // page étroite : c'est elle qui défile
-    else t.scrollTop = t.scrollHeight;
-  });
-  let follow = true;
-  document.addEventListener("htmx:beforeSwap", (e) => {
-    const t = e.detail.target;
-    follow = !(t.classList && t.classList.contains("cl-thread")) || t.scrollHeight - t.scrollTop - t.clientHeight < 80;
-  });
-  document.addEventListener("htmx:afterSettle", (e) => { if (follow && e.target.closest && e.target.closest(".cl, .claude-panel")) end(); });
+  const thread = () => document.querySelector(".cl-thread");
+  const scroller = (t) => narrow.matches && !t.closest(".claude-panel") ? root : t;
+  const where = () => {
+    const t = thread(), s = t && scroller(t);
+    return t && { run: t.dataset.clRun, top: s.scrollTop, end: s.scrollHeight - s.scrollTop - s.clientHeight < 80 };
+  };
+  const place = (at) => {  // at : où en était la lecture (where) ; rien, ou une autre session : en bas
+    const t = thread(), s = t && scroller(t);
+    if (t) s.scrollTop = at && !at.end && at.run === t.dataset.clRun ? at.top : s.scrollHeight;
+  };
+  let before = null;
+  document.addEventListener("htmx:beforeSwap", () => { before = where(); });
+  document.addEventListener("htmx:afterSwap", (e) => { if (e.target.closest && e.target.closest(".cl, .claude-panel")) place(before); });
+  document.addEventListener("submit", (e) => { if (e.target.matches("[data-composer]")) place(); });  // message envoyé : on le voit partir, en bas
 
   // Dossier de travail d'une nouvelle discussion : le dernier choisi est repris (par navigateur), s'il est encore proposé.
   const FOLDER = "jarvis-claude-dossier";
@@ -84,12 +91,20 @@
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") shutMenus(); });
 
   // Page /claude : elle tient dans la fenêtre, quel que soit ce qui la précède (bandeau de mise à jour) ; le fil défile, pas la page.
+  // Rechargée par Jarvis (fin du tour, arrêt, session renommée : HX-Refresh), elle retrouve aussi la place où on lisait.
   const box = document.querySelector(".cl");
   if (box) {
     const fit = () => { box.style.height = narrow.matches ? "" : Math.max(440, innerHeight - box.getBoundingClientRect().top - scrollY - 24) + "px"; };
+    const READ = "jarvis-claude-lecture";
+    let read = null;
+    try {
+      const nav = performance.getEntriesByType("navigation")[0];
+      if (nav && nav.type === "reload") read = JSON.parse(sessionStorage.getItem(READ));
+    } catch (e) { /* stockage refusé : le fil s'ouvre en bas */ }
+    addEventListener("pagehide", () => { try { sessionStorage.setItem(READ, JSON.stringify(where())); } catch (e) { /* rien */ } });
     addEventListener("resize", fit);
     fit();
-    end();
+    place(read);
   }
 
   // Panneau flottant (absent de la page /claude, qui est la même chose en grand).
