@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.12.0] · 2026-12-09
+
+- Onglet **Mapping** sur la fiche d'un client : ses DAGs de mapping de l'orchestrator, absents des injections parce qu'ils ne traitent aucune ressource. Lieux, Standard et Secteurs utilisateurs se lancent sur la stack choisie ; Mappings inverses se lance sans stack (le DAG n'a pas `padoa_env`) ; Suivi des mappings reste à lancer depuis Airflow (il attend un Google Sheet). Même lancement que les injections : aperçu, confirmation, suivi dans Agents → DAG. Le catalogue généré depuis ton clone les liste (clé `mappings`).
+
 ## [0.11.0] · 2026-12-04
 
 - Une nouvelle discussion avec Claude se lance dans le dossier de ton choix : la pastille du dossier, sous le champ d'écriture, s'ouvre sur les clones git de la machine (l'orchestrator d'abord, puis haw-backend-steroids, keycloak-rights, Jarvis…, trouvés sur cinq niveaux sous ton dossier personnel). Le dernier choix est retenu par ton navigateur, et la session garde son dossier pour la suite. Un ajout dans une fonctionnalité de la 0.11.0, pas encore déployée : pas de nouveau numéro.

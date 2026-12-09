@@ -33,6 +33,8 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 OUT = Path(__file__).with_name("catalogue.json")
+# Noms des DAGs de mapping dans DagName ; leurs valeurs (types) ont un libellé dans src/jarvis/sources/dags.py (MAPPING_KINDS).
+MAPPING_DAG_NAMES = ("MAPPING_LOCATION", "MAPPING_STANDARD", "MAPPING_USER_SECTOR", "MAPPING_TRACKING", "REVERSE_MAPPINGS")
 # Modules remplacés par des modules vides : Airflow et les connecteurs, inutiles pour lire la config.
 STUBS = {
     "airflow", "azure", "paramiko", "pysftp", "snowflake", "sqlalchemy", "psycopg2", "pymysql", "pyodbc", "pymssql",
@@ -110,12 +112,18 @@ def main(repo: Path) -> dict:
                     "ressources": [str(r) for r in groups.get(group, ())],
                 }
         entry = {"logiciel": str(config.get("software_version") or config.get("software")), "dags": dags}
+        # DAGs de mapping (sans ressource : onglet Mapping de Jarvis). getattr : une version de l'orchestrator peut ne pas
+        # tous les avoir. Identifiant {client}-{type} (dags/dags_generate_mapping_*.py, dag_mapping_tracking.py, dags_reverse_mappings.py)
+        kinds = (getattr(DagName, name, None) for name in MAPPING_DAG_NAMES)
+        mappings = {f"{customer}-{kind}": str(kind) for kind in kinds if kind and active.get(kind) is True}
+        if mappings:
+            entry["mappings"] = mappings
         if active.get(DagName.CED) is True:
             try:
                 entry["ced"] = _ced(customer, config, repo)
             except Exception as e:  # un client mal configuré ne bloque pas le catalogue
                 entry["ced_erreur"] = f"{type(e).__name__}: {e}"[:300]
-        if dags or entry.get("ced"):
+        if dags or entry.get("ced") or mappings:
             clients[str(customer)] = entry
 
     commit = subprocess.run(["git", "-C", str(repo), "log", "-1", "--format=%h %cs"], capture_output=True, text=True, check=False).stdout.strip()

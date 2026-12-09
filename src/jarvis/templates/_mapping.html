@@ -1,0 +1,41 @@
+{# Onglet Mapping : DAGs de mapping du client dans l'orchestrator (sans ressource, donc absents des injections).
+   Attend : deployments, show_client. Catalogue : clé « mappings » (sync/dags/generer_catalogue.py), lue par mappings_for.
+   Lancer passe par la même route que les injections (aperçu d'air.py, confirmation, suivi dans Agents → DAG). #}
+{% for d in deployments %}
+{% set maps = mappings_for(d.orchestrator) %}
+{% if show_client %}<h2>{{ d.client }}</h2>{% endif %}
+{% if maps %}
+<section class="panel">
+  <table>
+    <thead><tr><th>Mapping</th><th>DAG</th><th>Lancer</th></tr></thead>
+    <tbody>
+    {% for m in maps %}
+      <tr>
+        <td><strong>{{ m.kind.label }}</strong><br><span class="muted">{{ m.kind.help }}</span></td>
+        <td><code>{{ m.dag_id }}</code></td>
+        <td class="actions">
+          {% if m.kind.launch == "airflow" %}
+          <span class="muted">Paramètres à fournir (Google Sheet) : à lancer depuis Airflow.</span>
+          {% else %}
+          <form class="dag-form" hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" data-dag-form>
+            <input type="hidden" name="dag_id" value="{{ m.dag_id }}">
+            <input type="hidden" name="card" value="Mapping {{ m.kind.label }}">
+            {% if m.kind.launch == "stack" %}
+            <select name="padoa_env" aria-label="Stack cible">{% for e in padoa_envs %}<option value="{{ e }}">{{ e }}</option>{% endfor %}</select>
+            {% else %}
+            <input type="hidden" name="padoa_env" value="{{ padoa_envs[0] }}"><span class="muted" title="Ce DAG n'a pas de paramètre padoa_env : la stack que cite la confirmation n'a pas d'effet">sans stack</span>
+            {% endif %}
+            <button type="submit" class="secondary">Lancer</button>
+          </form>
+          <div class="dag-out"></div>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% else %}
+<p class="muted">Aucun DAG de mapping pour {{ d.client }}{% if not d.orchestrator %} : le client n'est pas encore rattaché à l'orchestrator (clés orchestrator de sa fiche){% else %} : aucun n'est actif dans <code>dags/config_deployment.py</code>, ou le catalogue en service ne les contient pas encore. Ils viennent du catalogue généré depuis ton clone (<a href="/reglages#reglage-ORCHESTRATOR_DIR">ORCHESTRATOR_DIR</a>, puis « Régénérer » dans l'onglet Injections) ; la copie figée de main n'en a pas{% endif %}.</p>
+{% endif %}
+{% endfor %}

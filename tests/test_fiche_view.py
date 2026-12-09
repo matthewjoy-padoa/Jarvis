@@ -20,7 +20,7 @@ def post(c: TestClient, **form):
 
 def test_full_view_by_default_with_the_simple_view_one_click_away():
     page = TestClient(app).get(f"{FICHE}/synthese").text
-    assert tabs_of(page) == ["synthese", "injections", "actions", "recette", "pr", "regles", "accompagnement"]
+    assert tabs_of(page) == ["synthese", "injections", "mapping", "actions", "recette", "pr", "regles", "accompagnement"]
     assert 'name="vue" value="simple" aria-pressed="false"' in page and "Ne garder que : Injections, Recette, PR" in page
     picker = page.split('id="tabs-pick"', 1)[1].split("</form>", 1)[0]
     assert re.findall(r'value="([a-z]+)" checked', picker) == ["injections", "recette", "pr"]  # ce que garde la vue simplifiée
@@ -63,7 +63,7 @@ def test_choosing_tabs_turns_the_simple_view_on_and_survives_the_full_view():
     assert c.get(FICHE, follow_redirects=False).headers["location"] == f"{FICHE}/synthese"  # synthèse gardée : on y ouvre
     post(c, vue="complete")
     page = c.get(f"{FICHE}/pr").text
-    assert len(tabs_of(page)) == 7 and "Ne garder que : Synthèse, PR" in page  # le choix est gardé pour la prochaine fois
+    assert len(tabs_of(page)) == 8 and "Ne garder que : Synthèse, PR" in page  # le choix est gardé pour la prochaine fois
     post(c, vue="simple", onglets=[])  # rien de coché : les onglets d'avant
     assert tabs_of(c.get(f"{FICHE}/pr").text) == ["synthese", "pr"]
 

@@ -495,6 +495,7 @@ CROSS_PAGES = [
 DEPLOYMENT_TABS = [
     ("synthese", "Synthèse"),
     ("injections", "Injections"),
+    ("mapping", "Mapping"),
     ("actions", "Actions"),
     ("recette", "Recette"),
     ("pr", "PR"),
@@ -606,6 +607,7 @@ def _render(request: Request, template: str, active: str, **context) -> HTMLResp
             "airflow": airflow,
             "dags_for": dag_catalogue.dags_for,
             "ced_for": dag_catalogue.ced_for,
+            "mappings_for": dag_catalogue.mappings_for,
             "groups_for": dag_catalogue.groups_for,
             "padoa_envs": PADOA_ENVS,
             "notion_ready": notion_api.load_token() is not None or sync_routine.problem() is None,  # jeton, ou routine via Claude
@@ -1731,8 +1733,7 @@ def _launch_watched(dag_id: str, padoa_env: str, d: Deployment | None = None, ca
     w = None
     if result.ok and result.run_id:
         customers = d.orchestrator if d else []
-        customer = next((c.customer for c in dag_catalogue.dags_for(customers) if c.dag_id == dag_id), "") or \
-            next((c["customer"] for c in dag_catalogue.ced_for(customers) if c["dag_id"] == dag_id), "")  # client du catalogue
+        customer = dag_catalogue.dag_customer(customers, dag_id)  # client du catalogue
         w = dag_watch.start(d.slug if d else "", d.client if d else "", customer, dag_id, result.run_id, padoa_env, card)
         result.message += f" · suivi #{w.id} lancé (relances automatiques, rapport à la fin) : Agents → DAG"
         boosters.earned("dag", w.id, w.started_at, "DAG lancé", w.client)
