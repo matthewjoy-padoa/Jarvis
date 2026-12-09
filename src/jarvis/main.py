@@ -495,14 +495,18 @@ CROSS_PAGES = [
 DEPLOYMENT_TABS = [
     ("synthese", "Synthèse"),
     ("injections", "Injections"),
+    ("mapping", "Mapping"),
     ("actions", "Actions"),
     ("recette", "Recette"),
     ("pr", "PR"),
     ("regles", "Règles"),
     ("accompagnement", "Accompagnement"),
 ]
-TABS_COOKIE = "jarvis_onglets"  # vue de la fiche, par navigateur : « simple:injections.recette.pr » ou « complete:… » (pas de virgule dans un cookie)
-SIMPLE_TABS = ("injections", "recette", "pr")  # onglets que garde la vue simplifiée tant qu'on n'en a pas choisi d'autres
+TABS_COOKIE = "jarvis_onglets"  # vue de la fiche, par navigateur : « simple:recette.pr » (onglets choisis), « simple: » (par défaut) ou « complete:… » (pas de virgule dans un cookie)
+SIMPLE_TABS = ("injections", "mapping", "recette", "pr")  # onglets que garde la vue simplifiée tant qu'on n'en a pas choisi d'autres
+# Anciennes listes par défaut, enregistrées telles quelles dans les cookies d'avant : relues comme « par défaut », pour qu'un
+# onglet ajouté par défaut (Mapping, 0.12.0) apparaisse aussi chez qui avait déjà basculé de vue.
+FORMER_SIMPLE_TABS = ({"injections", "recette", "pr"},)
 
 
 def _deployments(request: Request) -> list[Deployment]:
@@ -552,7 +556,8 @@ def _list_view(request: Request, page: str) -> dict:
 def _tab_view(request: Request) -> tuple[bool, list[str]]:
     """Vue de la fiche (cookie) : la vue simplifiée est-elle active, et les onglets qu'elle garde, dans l'ordre de la fiche."""
     mode, _, keys = request.cookies.get(TABS_COOKIE, "").partition(":")
-    return mode == "simple", _known_tabs(keys.split(".")) or list(SIMPLE_TABS)
+    kept = _known_tabs(keys.split("."))
+    return mode == "simple", kept if kept and set(kept) not in FORMER_SIMPLE_TABS else list(SIMPLE_TABS)
 
 
 def _known_tabs(keys) -> list[str]:
@@ -606,6 +611,7 @@ def _render(request: Request, template: str, active: str, **context) -> HTMLResp
             "airflow": airflow,
             "dags_for": dag_catalogue.dags_for,
             "ced_for": dag_catalogue.ced_for,
+            "mappings_for": dag_catalogue.mappings_for,
             "groups_for": dag_catalogue.groups_for,
             "padoa_envs": PADOA_ENVS,
             "notion_ready": notion_api.load_token() is not None or sync_routine.problem() is None,  # jeton, ou routine via Claude
@@ -1564,7 +1570,8 @@ def fiche_view(request: Request, vue: str = Form("complete"), onglets: list[str]
     target = _local_path(vers, "/")
     if simple and (m := re.match(r"^(/deploiements/[^/]+)/([a-z]+)$", target.partition("?")[0])) and m[2] not in kept:
         target = f"{m[1]}/{kept[0]}"  # l'onglet ouvert sort de la vue : on passe au premier gardé
-    return _keep(RedirectResponse(target, status_code=303), TABS_COOKIE, f"{'simple' if simple else 'complete'}:{'.'.join(kept)}")
+    chosen = "" if kept == list(SIMPLE_TABS) else ".".join(kept)  # onglets par défaut : rien d'enregistré, ils suivent la version
+    return _keep(RedirectResponse(target, status_code=303), TABS_COOKIE, f"{'simple' if simple else 'complete'}:{chosen}")
 
 
 def _softwares(d) -> set[str]:
@@ -1731,8 +1738,7 @@ def _launch_watched(dag_id: str, padoa_env: str, d: Deployment | None = None, ca
     w = None
     if result.ok and result.run_id:
         customers = d.orchestrator if d else []
-        customer = next((c.customer for c in dag_catalogue.dags_for(customers) if c.dag_id == dag_id), "") or \
-            next((c["customer"] for c in dag_catalogue.ced_for(customers) if c["dag_id"] == dag_id), "")  # client du catalogue
+        customer = dag_catalogue.dag_customer(customers, dag_id)  # client du catalogue
         w = dag_watch.start(d.slug if d else "", d.client if d else "", customer, dag_id, result.run_id, padoa_env, card)
         result.message += f" · suivi #{w.id} lancé (relances automatiques, rapport à la fin) : Agents → DAG"
         boosters.earned("dag", w.id, w.started_at, "DAG lancé", w.client)

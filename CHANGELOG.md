@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.12.0] · 2026-12-09
+
+- Onglet **Mapping** sur la fiche d'un client : ses DAGs de mapping de l'orchestrator, absents des injections parce qu'ils ne traitent aucune ressource. Lieux, Standard et Secteurs utilisateurs se lancent sur la stack choisie ; Mappings inverses se lance sans stack (le DAG n'a pas `padoa_env`) ; Suivi des mappings reste à lancer depuis Airflow (il attend un Google Sheet). Même lancement que les injections : aperçu, confirmation, suivi dans Agents → DAG. Le catalogue généré depuis ton clone les liste (clé `mappings`). L'onglet fait partie de la vue simplifiée par défaut (Injections, Mapping, Recette, PR). Son bouton **Lancer** reste visible, sans survol.
+
 ## [0.11.0] · 2026-12-04
 
 - Correction : dans une discussion avec Claude, le fil ne bouge plus tout seul pendant que tu lis. Tant que Claude travaille, le fil est redessiné toutes les 3 s : si tu étais remonté lire, il repartait tout en haut de la conversation (sur la page et dans le panneau) ; sur une fenêtre étroite, la page redescendait de force en bas. Il garde maintenant ta place, et ne suit la réponse que si tu es en bas. La place est aussi gardée quand la page se recharge à la fin du tour, ou après une action du volet des sessions. En bout de fil ou de liste, la molette ne fait plus défiler la page derrière.

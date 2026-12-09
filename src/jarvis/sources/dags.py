@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 
 from jarvis.config import PROJECT_ROOT, data_dir
 
@@ -89,10 +90,60 @@ def ced_for(customers: list[str], path: Path | None = None) -> list[dict]:
     return out
 
 
-def known_dag(customers: list[str], dag_id: str, path: Path | None = None) -> bool:
+class MappingKind(NamedTuple):
+    label: str
+    help: str
+    launch: str  # « stack » (choix de la stack), « sans stack » (le DAG n'a pas padoa_env), « airflow » (paramètres à fournir dans Airflow)
+
+
+# DAGs de mapping (sans ressource), par type (valeur de DagName ; liste du générateur : MAPPING_DAG_NAMES).
+# Paramètres dans l'orchestrator (dags/dag_params/dag_params.py) : EXTRACT (avec padoa_env) pour les trois « mapping-* »,
+# REVERSE_MAPPING (sans padoa_env) pour reverse-mappings ; mapping-tracking exige un Google Sheet : à lancer depuis Airflow.
+MAPPING_KINDS = {
+    "mapping-location": MappingKind("Lieux", "Génère le mapping des lieux (centres, salles)", "stack"),
+    "mapping-standard": MappingKind("Standard", "Génère les mappings standard du client", "stack"),
+    "mapping-user_sector": MappingKind("Secteurs utilisateurs", "Génère le mapping des secteurs des utilisateurs", "stack"),
+    "reverse-mappings": MappingKind("Mappings inverses", "Réécrit les mappings à partir de leur état actuel", "sans stack"),
+    "mapping-tracking": MappingKind("Suivi des mappings", "Crée les pages de suivi dans Notion depuis un Google Sheet", "airflow"),
+}
+MAPPING_ORDER = {kind: i for i, kind in enumerate(MAPPING_KINDS)}
+
+
+@dataclass(frozen=True)
+class MappingChoice:
+    dag_id: str
+    customer: str
+    type: str
+
+    @property
+    def kind(self) -> MappingKind:
+        """Libellé, aide et mode de lancement ; un type inconnu de Jarvis n'est pas lancé d'ici (« airflow »)."""
+        return MAPPING_KINDS.get(self.type) or MappingKind(self.type, "", "airflow")
+
+
+def mappings_for(customers: list[str], path: Path | None = None) -> list[MappingChoice]:
+    """DAGs de mapping actifs des clients orchestrator donnés, dans l'ordre de MAPPING_KINDS."""
     clients = catalogue(path)["clients"]
-    return any(dag_id in (clients.get(c) or {}).get("dags", {}) or dag_id == ((clients.get(c) or {}).get("ced") or {}).get("dag_id")
-               for c in customers)
+    choices = [MappingChoice(dag_id, customer, kind) for customer in customers
+               for dag_id, kind in ((clients.get(customer) or {}).get("mappings") or {}).items()]
+    return sorted(choices, key=lambda m: (m.customer, MAPPING_ORDER.get(m.type, len(MAPPING_ORDER))))
+
+
+def dag_customer(customers: list[str], dag_id: str, path: Path | None = None) -> str:
+    """Client orchestrator dont ce DAG se lance depuis Jarvis (injection, CED, ou mapping qui ne se lance pas depuis
+    Airflow seulement) ; "" sinon. Sert à refuser un DAG inconnu et à rattacher le suivi du run au bon client."""
+    clients = catalogue(path)["clients"]
+    for customer in customers:
+        entry = clients.get(customer) or {}
+        kind = (entry.get("mappings") or {}).get(dag_id)
+        if dag_id in (entry.get("dags") or {}) or dag_id == (entry.get("ced") or {}).get("dag_id") or \
+                (kind and MappingChoice(dag_id, customer, kind).kind.launch != "airflow"):
+            return customer
+    return ""
+
+
+def known_dag(customers: list[str], dag_id: str, path: Path | None = None) -> bool:
+    return bool(dag_customer(customers, dag_id, path))
 
 
 def softwares_of(customers: list[str], path: Path | None = None) -> set[str]:

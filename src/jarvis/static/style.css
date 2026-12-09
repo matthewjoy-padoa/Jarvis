@@ -1659,6 +1659,8 @@ td.actions select { font-size: 12.5px; }
 @media (hover: hover) {
   td.actions > .dag-form, td.actions > button { transition: opacity .12s; }
   tr:not(:hover):not(:focus-within) > td.actions > .dag-form, tr:not(:hover):not(:focus-within) > td.actions > button { opacity: 0; }
+  /* Onglet Mapping : le bouton Lancer reste visible, sans survol */
+  tr:not(:hover):not(:focus-within) > td.actions.always > .dag-form { opacity: 1; }
 }
 /* Cartes de retour : « Voir le retour » et « Lancer un agent » sur une ligne ; celui qu'on ouvre se déplie dessous, en pleine largeur */
 .retour-more { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 6px; }
