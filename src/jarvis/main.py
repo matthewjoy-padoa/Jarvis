@@ -950,6 +950,7 @@ def _client_db(request: Request, slug: str, state: client_db.State | None = None
     config = client_config.load(slug)
     return templates.TemplateResponse(request, "_client_db.html", {
         "slug": slug, "cfg": config, "ask": ask, "free_port": client_config.free_db_port() if config and not config.db_name else 0,  # proposé au premier clic seulement
+        "usual_name": client_config.usual_db_name(slug),
         "db": state or (databases.state(config) if config else client_db.State())})
 
 

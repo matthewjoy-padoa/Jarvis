@@ -315,6 +315,7 @@ def set_auto_sync(slug: str, on: bool, root: Path = PROJECT_ROOT) -> bool:
     return True
 
 
+DB_NAME_HABIT = "integration-db-{client}-cnpg"  # nom habituel de la base d'un client : proposé, jamais imposé
 DB_FIRST_PORT = 15432  # premier port proposé pour le tunnel d'un client ; les suivants montent de un en un
 
 
@@ -328,6 +329,11 @@ def _check_database_port(slug: str, db_port: int, root: Path) -> None:
     taken = next((c.client for c in all_configs(root) if c.slug != slug and c.db_port == db_port), "") if db_port else ""
     if taken:
         raise ConfigError(f"Base de données : le port {db_port} est déjà celui de {taken}. Un port par client.")
+
+
+def usual_db_name(slug: str) -> str:
+    """Nom de base à proposer au premier clic, d'après l'identifiant du client : à vérifier par qui le valide."""
+    return DB_NAME_HABIT.format(client=slug)
 
 
 def free_db_port(root: Path = PROJECT_ROOT) -> int:
