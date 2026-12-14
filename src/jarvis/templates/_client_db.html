@@ -1,6 +1,6 @@
 {# Bouton « Base » de la fiche d'un client : le tunnel vers sa base de données d'intégration (sources/client_db.py).
    Attend : slug, cfg (sa configuration, ou None), db (client_db.State), ask (None, ou la saisie refusée à réafficher),
-   free_port (port proposé). Le bloc se remplace lui-même : un clic ouvre ou coupe (POST /clients/<slug>/base), et il se
+   free_port et usual_name (port et nom proposés au premier clic). Le bloc se remplace lui-même : un clic ouvre ou coupe (POST /clients/<slug>/base), et il se
    relit seul tant que l'ouverture est en cours. La base et le port se saisissent dans une petite fenêtre : au premier
    « Ouvrir la base » (toi seul connais le nom de la base), puis par la roue dentée pour les modifier. #}
 {% import "_icons.html" as ic %}
@@ -37,8 +37,8 @@
       <p class="muted">{% if known %}Si tu changes la base ou le port, le tunnel ouvert est coupé.{% else %}Jarvis ne peut pas deviner la base d'un client : dis-lui laquelle une fois, il la retient.{% endif %}</p>
       <input type="hidden" name="action" value="{{ 'enregistrer' if known else 'ouvrir' }}">
       <label class="field">Nom de la base
-        <input name="db_name" value="{{ ask.db_name if ask else cfg.db_name }}" required autofocus pattern="[a-z0-9][a-z0-9._\-]*" placeholder="celui que tu passes à connect_db.sh">
-        <small class="muted">Le nom que tu donnes au script de connexion de l'équipe.</small></label>
+        <input name="db_name" value="{{ ask.db_name if ask else (cfg.db_name or usual_name) }}" required autofocus pattern="[a-z0-9][a-z0-9._\-]*" placeholder="celui que tu passes à connect_db.sh">
+        <small class="muted">Le nom que tu donnes au script de connexion de l'équipe.{% if not known and not ask %} Proposé d'après le nom du client : vérifie-le.{% endif %}</small></label>
       <label class="field">Port local
         <input name="db_port" type="number" min="1024" max="65535" value="{{ ask.db_port if ask else (cfg.db_port or free_port) }}" required>
         <small class="muted">Sur la machine de Jarvis, un port par client.{% if not known %} Proposé : le premier libre.{% endif %}</small></label>

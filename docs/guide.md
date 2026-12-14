@@ -34,7 +34,7 @@ Synthèse et jalons, injections par ressource (une liste : l'état de chaque res
 
 Sur la fiche d'un client, **« Ouvrir la base »** ouvre le tunnel vers sa base de données d'intégration, comme le fait le script de connexion de l'équipe dans un terminal.
 
-- **Premier clic** : une fenêtre demande le nom de la base (celui que tu passes au script) et un port local. Jarvis les retient pour ce client ; la roue dentée à côté du bouton les modifie, la page de configuration du client aussi. Un port par client.
+- **Premier clic** : une fenêtre demande le nom de la base (celui que tu passes au script) et un port local. Les deux sont proposés : le nom d'après celui du client, à vérifier, et le premier port libre. Jarvis les retient pour ce client ; la roue dentée à côté du bouton les modifie, la page de configuration du client aussi. Un port par client.
 - **Vault** : si ta connexion à Vault a expiré, le bouton affiche « Se connecter à Vault ↗ ». Le lien s'ouvre dans ton navigateur ; la connexion faite, le tunnel s'ouvre seul. Sans connexion au bout de dix minutes, l'ouverture est abandonnée.
 - **Ouverte** : le bouton affiche le nom de la base et son port, sur la machine de Jarvis. « Relancer » relit les identifiants et relance le tunnel, « Couper » le retire.
 
