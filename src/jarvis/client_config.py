@@ -20,6 +20,7 @@ from jarvis.queries import ConfigError, page_id_of
 HEADER = ("# Client suivi par Jarvis : configuration locale (hors git), modifiable depuis l'app (Clients → Configurer).\n"
           "# L'app réécrit ce fichier : les commentaires ne sont pas conservés, les clés ajoutées à la main si.\n")
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
+DB_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,80}$")  # passé tel quel au script de connexion (sources/client_db.py)
 
 
 def slugify(name: str) -> str:
@@ -33,6 +34,14 @@ def _day(value) -> date | None:
         return value if isinstance(value, date) else date.fromisoformat(str(value))
     except ValueError:
         return None
+
+
+def _port(value) -> int:
+    """Port lu dans un yaml ou un formulaire ; 0 s'il manque ou n'est pas un nombre."""
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return 0
 
 
 def _list(value) -> list[str]:
@@ -58,6 +67,8 @@ class ClientConfig:
     archived: bool = False  # on ne travaille plus dessus : hors menu, accueil, notifications et synchro ; fiche gardée, consultable
     archived_at: date | None = None  # jour de l'archivage ; None si le client est suivi (ou la date illisible)
     auto_sync: bool = False  # Jarvis relit Notion tout seul pour ce client (bouton de sa fiche) ; non par défaut : à la demande
+    db_name: str = ""  # base de données d'intégration du client, ouverte par un tunnel depuis sa fiche (sources/client_db.py)
+    db_port: int = 0  # port local de ce tunnel sur la machine de Jarvis ; 0 : non renseigné
 
     @property
     def stacks_text(self) -> str:
@@ -82,6 +93,8 @@ class ClientConfig:
             del data["auto_sync"]
         if not self.notion_label:
             del data["notion_label"]
+        if not self.db_name:
+            del data["db_name"], data["db_port"]
         return HEADER + yaml.safe_dump(data, allow_unicode=True, sort_keys=False)
 
     @classmethod
@@ -108,6 +121,7 @@ def _normalize(slug: str, data: dict) -> ClientConfig:
                     if isinstance(l, dict) and is_notion(str(l.get("url") or ""))],
         archived=bool(data.get("archived")), archived_at=_day(data.get("archived_at")) if data.get("archived") else None,
         auto_sync=bool(data.get("auto_sync")),
+        db_name=str(data.get("db_name") or "").strip(), db_port=_port(data.get("db_port")),
     )
 
 
@@ -204,6 +218,9 @@ def from_form(form: dict, existing_slug: str | None = None) -> ClientConfig:
     dashboard = (form.get("notion_url") or "").strip()
     if dashboard and not dashboard.startswith(("http://", "https://")):
         raise ConfigError("Le lien du dashboard Notion doit être une adresse https://")
+    db_name, db_port = (form.get("db_name") or "").strip(), _port(form.get("db_port"))
+    if db_name:
+        check_database_form(db_name, db_port)
     return ClientConfig(
         slug=slug,
         client=name,
@@ -216,6 +233,7 @@ def from_form(form: dict, existing_slug: str | None = None) -> ClientConfig:
         stacks=parse_stacks(form.get("stacks") or ""),
         drive=parse_drive(form.get("drive") or ""),
         dashboards=parse_dashboards(form.get("dashboards") or ""),
+        db_name=db_name, db_port=db_port,
     )
 
 
@@ -255,6 +273,7 @@ def save(config: ClientConfig, root: Path = PROJECT_ROOT, new: bool = False) -> 
     twin = next((c for c in all_configs(root) if c.slug != config.slug and c.page_id and c.page_id == config.page_id), None)
     if twin:  # deux clients sur la même fiche Notion : l'un des deux affiche les données de l'autre
         raise ConfigError(f"Cette fiche Notion est déjà celle du client « {twin.client} » ({twin.slug}).")
+    _check_database_port(config.slug, config.db_port, root)
     _write(path, config)
     queries.write(config.slug, asdict(config), root)
     return path
@@ -294,6 +313,42 @@ def set_auto_sync(slug: str, on: bool, root: Path = PROJECT_ROOT) -> bool:
         return False
     _write(clients_dir(root) / f"{slug}.yaml", replace(config, auto_sync=on))
     return True
+
+
+DB_FIRST_PORT = 15432  # premier port proposé pour le tunnel d'un client ; les suivants montent de un en un
+
+
+def check_database_form(db_name: str, db_port: int) -> None:
+    if not (DB_NAME.match(db_name) and 1024 <= db_port <= 65535):
+        raise ConfigError("Base de données : un nom en minuscules, chiffres et tirets, et un port local entre 1024 et 65535.")
+
+
+def _check_database_port(slug: str, db_port: int, root: Path) -> None:
+    """Un port par client : « base ouverte » se lit sur lui."""
+    taken = next((c.client for c in all_configs(root) if c.slug != slug and c.db_port == db_port), "") if db_port else ""
+    if taken:
+        raise ConfigError(f"Base de données : le port {db_port} est déjà celui de {taken}. Un port par client.")
+
+
+def free_db_port(root: Path = PROJECT_ROOT) -> int:
+    """Port à proposer pour le tunnel d'un client qui n'en a pas : le premier que n'a aucun autre client."""
+    taken = {c.db_port for c in all_configs(root)}
+    return next(port for port in range(DB_FIRST_PORT, 65536) if port not in taken)
+
+
+def set_database(slug: str, db_name: str, db_port, root: Path = PROJECT_ROOT) -> ClientConfig:
+    """Base du client et port local de son tunnel, saisis au premier clic sur « Ouvrir la base ». Seul son yaml change."""
+    config = load(slug, root)
+    if config is None:
+        raise ConfigError(f"Client inconnu : {slug}")
+    db_name, db_port = db_name.strip(), _port(db_port)
+    if not db_name:
+        raise ConfigError("Base de données : indique le nom de la base du client.")
+    check_database_form(db_name, db_port)
+    _check_database_port(slug, db_port, root)
+    config = replace(config, db_name=db_name, db_port=db_port)
+    _write(clients_dir(root) / f"{slug}.yaml", config)
+    return config
 
 
 def set_orchestrator(config: ClientConfig, keys: list[str], software: str, root: Path = PROJECT_ROOT) -> None:

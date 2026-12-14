@@ -16,6 +16,7 @@
       <a class="btn-link" href="/deploiements/{{ d.slug }}/rapport/etat-des-lieux" target="_blank" rel="noopener" title="Page à imprimer : où en est le projet aujourd'hui">État des lieux</a>
       {% if ended %}<a class="btn-link" href="/deploiements/{{ d.slug }}/rapport/bilan" target="_blank" rel="noopener" title="Page à imprimer : le résumé du déploiement terminé">Bilan final</a>{% endif %}
     </div>
+    {% if d.configured and not d.archived %}<div class="refresh"><div hx-get="/clients/{{ d.slug }}/base" hx-trigger="load" hx-swap="outerHTML"></div></div>{% endif %}
     <div class="refresh">
   <span class="muted last-sync" title="Dernière fois que Jarvis a lu Notion pour ce client">{% if d.last_sync %}Dernière synchro : {{ d.last_sync | quand }}{% else %}Jamais synchronisé{% endif %}</span>
   {% if not d.archived %}{# archivé : plus synchronisé, le bandeau propose de le désarchiver #}

@@ -45,7 +45,7 @@ from jarvis.sources.sync_routine import SyncRoutine
 from jarvis.sources import connections, flow_digger, notion_api, running_code
 from jarvis.sources.external import external_statuses
 from jarvis.sources.journal import changes_since, group_changes
-from jarvis.sources import intecg
+from jarvis.sources import client_db, intecg
 from jarvis.sources import watchers
 from jarvis.sources.notifications import Notification, NotificationStore
 from jarvis.sources.personal import PersonalStore, remind_date
@@ -79,6 +79,7 @@ dag_watch.on_end = dag_chains.watch_ended
 # InteCG (jeu de cartes de l'équipe, dépôt à part) : un DAG ou un agent lancé ici a une chance de rapporter un booster,
 # gardé ici jusqu'à ce que le lien InteCG le porte au jeu.
 boosters = intecg.Boosters(notifications)
+databases = client_db.ClientDatabases()  # tunnels vers les bases des clients, ouverts depuis leur fiche
 claude.on_launch = lambda run: boosters.earned("agent", run.id, run.started_at, "Agent lancé", run.client)
 web_push = WebPush(data_dir() / "push")  # notifications du Mac même onglet fermé (voir sources/web_push.py)
 personal = PersonalStore(data_dir() / "perso.json")  # épingles, notes et rappels : à moi seul, jamais dans Notion
@@ -942,6 +943,43 @@ def client_auto_sync(request: Request, slug: str, actif: str = Form("")):
     except client_config.ConfigError as e:
         raise HTTPException(404, str(e))
     return templates.TemplateResponse(request, "_auto_sync.html", {"d": _get(slug)})
+
+
+def _client_db(request: Request, slug: str, state: client_db.State | None = None, ask: dict | None = None):
+    """ask : la fenêtre « quelle base, quel port ? » à rouvrir, avec la saisie refusée et pourquoi."""
+    config = client_config.load(slug)
+    return templates.TemplateResponse(request, "_client_db.html", {
+        "slug": slug, "cfg": config, "ask": ask, "free_port": client_config.free_db_port() if config and not config.db_name else 0,  # proposé au premier clic seulement
+        "db": state or (databases.state(config) if config else client_db.State())})
+
+
+@app.get("/clients/{slug}/base", response_class=HTMLResponse)
+def client_db_state(request: Request, slug: str):
+    """Bouton « Base » de la fiche : où en est le tunnel vers la base du client (relu seul pendant une ouverture)."""
+    return _client_db(request, slug)
+
+
+@app.post("/clients/{slug}/base", response_class=HTMLResponse)
+def client_db_action(request: Request, slug: str, action: str = Form(""), db_name: str = Form(""), db_port: str = Form("")):
+    """Ouvre (ou relance) le tunnel vers la base du client avec le script de connexion de l'équipe, ou le coupe.
+    La fenêtre du bouton envoie aussi la base et le port : au premier clic (« ouvrir » : enregistrés, puis le tunnel
+    s'ouvre) ou pour les modifier (« enregistrer » : le tunnel ouvert sur l'ancien réglage est coupé)."""
+    config = client_config.load(slug)
+    if not config:
+        raise HTTPException(404, f"Client inconnu : {slug}")
+    if action == "couper":
+        return _client_db(request, slug, databases.close(config))
+    if db_name.strip() or action == "enregistrer" or not config.db_name:
+        try:
+            saved = client_config.set_database(slug, db_name, db_port)
+        except client_config.ConfigError as e:
+            return _client_db(request, slug, ask={"db_name": db_name.strip(), "db_port": db_port.strip(), "error": str(e)})
+        if config.db_name and (config.db_name, config.db_port) != (saved.db_name, saved.db_port):
+            databases.close(config)  # l'ancien tunnel ne correspond plus à ce qui est affiché
+        config = saved
+    if action == "enregistrer":
+        return _client_db(request, slug)
+    return _client_db(request, slug, databases.open(config))
 
 
 @app.post("/clients/{slug}/archiver")
