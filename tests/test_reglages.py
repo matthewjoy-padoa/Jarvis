@@ -225,14 +225,15 @@ def test_first_launch_notes_the_folders_found_on_the_machine_once(env, monkeypat
     orchestrator, old, game = tmp_path / "Dev" / "integration-orchestrator", tmp_path / "integration-orchestrator", tmp_path / "ailleurs" / "jeu"
     searched = []
     monkeypatch.setattr(first_launch, "git_clones", lambda repos: searched.append(repos) or {
-        "integration-orchestrator": [orchestrator, old], "flow-digger": [], "intecg": [game]})
+        "integration-orchestrator": [orchestrator, old], "flow-digger": [], "intecg": [game], "integration-db-builder": []})
     assert first_launch.note_folders() == ["ORCHESTRATOR_DIR", "INTECG_DIR"]
     lines = env.read_text().splitlines()
     assert f"ORCHESTRATOR_DIR={orchestrator}" in lines and f"INTECG_DIR={game}" in lines and "CLAUDE_BIN=claude  # garde-moi" in lines
     assert not any(line.startswith("FLOW_DIGGER_DIR") for line in lines) and os.environ["ORCHESTRATOR_DIR"] == str(orchestrator)
     page = TestClient(main.app).get("/reglages").text
     assert f'name="ORCHESTRATOR_DIR" value="{orchestrator}"' in page and f'name="INTECG_DIR" value="{game}"' in page
-    assert first_launch.note_folders() == [] and searched == [("integration-orchestrator", "flow-digger", "intecg"), ("flow-digger",)]
+    assert first_launch.note_folders() == [] and searched == [("integration-orchestrator", "flow-digger", "intecg", "integration-db-builder"), ("flow-digger", "integration-db-builder")]
     monkeypatch.setenv("FLOW_DIGGER_DIR", str(tmp_path))  # tout est réglé : plus de recherche
+    monkeypatch.setenv("DB_BUILDER_DIR", str(tmp_path))
     monkeypatch.setattr(first_launch, "git_clones", lambda repos: pytest.fail("tout est réglé : pas de recherche"))
     assert first_launch.note_folders() == []

@@ -82,6 +82,14 @@
         <small class="muted">Retours de recette à inclure par leur champ « Client », en plus de ceux liés à la fiche.</small></label>
       <label class="field">Stacks Padoa
         <textarea name="stacks" rows="3" placeholder="une par ligne : env | libellé | adresse&#10;prod | Production | https://…">{{ val('stacks', cfg.stacks_text if cfg else '') }}</textarea></label>
+      <div class="field-row" id="base">
+        <label class="field">Base de données d'intégration
+          <input name="db_name" value="{{ val('db_name', cfg.db_name if cfg else '') }}" pattern="[a-z0-9][a-z0-9._-]*" placeholder="facultatif : nom de la base du client">
+          <small class="muted">Le bouton « Base » de la fiche ouvre le tunnel vers elle, avec le script de connexion de l'équipe.</small></label>
+        <label class="field">Port local du tunnel
+          <input name="db_port" type="number" min="1024" max="65535" value="{{ val('db_port', cfg.db_port if cfg and cfg.db_port else '') }}" placeholder="ex. 15432">
+          <small class="muted">Un port par client, sur la machine de Jarvis.</small></label>
+      </div>
       <label class="field">Dossiers et fichiers Google Drive
         <textarea name="drive" rows="3" placeholder="un par ligne : libellé | adresse&#10;Dossier client | https://drive.google.com/drive/folders/…">{{ val('drive', cfg.drive_text if cfg else '') }}</textarea>
         <small class="muted">Ouverts dans ton navigateur, avec ton compte Google. Jarvis ne lit jamais leur contenu et ne les donne pas aux agents Claude.</small></label>

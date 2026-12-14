@@ -68,6 +68,9 @@ FIELDS = (
     Field("INTECG_DIR", "Dossier d'InteCG (jeu de cartes)", "path",
           "Dépôt intecg, s'il est sur cette machine : le lien InteCG du pied de page le met à jour et le démarre. Facultatif : "
           "sans lui, le lien ouvre le jeu là où il tourne. Vide au premier lancement : cherché sur la machine, puis noté ici", section=FOLDERS),
+    Field("DB_BUILDER_DIR", "Dossier de integration-db-builder", "path",
+          "Son script tools/connect_db.sh ouvre le tunnel vers la base d'un client (bouton « Base » de sa fiche). Vide au "
+          "premier lancement : cherché sur la machine, puis noté ici", section=FOLDERS),
     Field("INTECG_URL", "Adresse d'InteCG", "text",
           "Où ton navigateur trouve le jeu, qui encaisse les boosters gagnés ici. Vide : http://localhost:5173 (le jeu sur ton poste). "
           "« aucun » : ni lien ni booster", section=FOLDERS),

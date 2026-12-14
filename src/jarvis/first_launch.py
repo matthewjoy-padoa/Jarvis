@@ -7,8 +7,10 @@ import os
 
 from jarvis import env_file
 from jarvis.config import ORCHESTRATOR_REPO, git_clones
+from jarvis.sources import client_db
 
-FOLDERS = {"ORCHESTRATOR_DIR": ORCHESTRATOR_REPO, "FLOW_DIGGER_DIR": "flow-digger", "INTECG_DIR": "intecg"}  # réglage → nom du dépôt dans l'origine
+FOLDERS = {"ORCHESTRATOR_DIR": ORCHESTRATOR_REPO, "FLOW_DIGGER_DIR": "flow-digger", "INTECG_DIR": "intecg",
+           "DB_BUILDER_DIR": client_db.REPO}  # réglage → nom du dépôt dans l'origine
 
 
 def note_folders() -> list[str]:

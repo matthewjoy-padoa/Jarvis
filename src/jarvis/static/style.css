@@ -251,6 +251,23 @@ tbody tr:hover td { background: var(--bg); }
 .refresh .refresh-out .result, .refresh .request-error { margin: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px;
   background: var(--surface); box-shadow: var(--shadow-lift); font-size: 13px; cursor: pointer; }
 .refresh.htmx-request .refresh-out { display: none; }
+.client-db { display: inline-flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 8px; font-size: 12.5px; }  /* bouton « Base » de la fiche : tunnel vers la base du client */
+.client-db-state { color: var(--muted); }
+.client-db-state.is-open { color: var(--ok); }
+.client-db-off { color: var(--muted); }
+.client-db-edit { padding: 4px 8px; color: var(--muted); }  /* roue dentée : modifier la base et le port */
+.client-db-edit .ic { margin: 0; }
+.client-db-dialog { width: min(440px, calc(100vw - 32px)); padding: 22px 26px 24px; border: var(--line) solid var(--border); border-radius: 20px;
+  background: var(--surface); color: var(--text); box-shadow: 0 24px 60px -20px rgba(0, 18, 53, .45); text-align: left; font-size: 14px; }
+.client-db-dialog[open] { animation: pop .18s var(--ease); }
+.client-db-dialog::backdrop { background: rgba(0, 18, 53, .4); backdrop-filter: blur(2px); }
+.client-db-dialog form { display: grid; gap: 14px; margin: 0; }
+.client-db-dialog h2 { margin: 0; font-size: 18px; }
+.client-db-dialog p { margin: 0; }
+.client-db-dialog .client-db-error { text-align: left; max-width: none; margin: 0; }
+.client-db-dialog .form-actions { justify-content: flex-start; flex-direction: row-reverse; margin-top: 4px; }
+@media (prefers-reduced-motion: reduce) { .client-db-dialog[open] { animation: none; } }
+.client-db-error { flex-basis: 100%; text-align: right; color: var(--danger); max-width: 46ch; margin-left: auto; }
 .auto-sync-box { display: inline-flex; align-items: center; gap: 8px; }  /* « · prochaine vers 14:15 » puis le bouton */
 .auto-sync:not([aria-pressed="true"]) { color: var(--muted); }  /* petit bouton bascule : mêmes règles que « Vue simplifiée » */
 /* Bouton « Rafraîchir » qui se remplit : les deux libellés sont superposés (la largeur est celle du plus long, le bouton ne

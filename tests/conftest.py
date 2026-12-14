@@ -24,6 +24,7 @@ os.environ["INTECG_URL"] = "aucun"
 os.environ["INTECG_DIR"] = tempfile.mkdtemp()  # dossier vide : pas le dépôt du jeu du développeur
 # Dossiers tous réglés : le premier lancement (first_launch) ne cherche rien sur la machine du développeur et n'écrit aucun .env.
 os.environ["FLOW_DIGGER_DIR"] = tempfile.mkdtemp()
+os.environ["DB_BUILDER_DIR"] = tempfile.mkdtemp()  # dossier vide : pas le script de connexion aux bases du développeur
 
 import json
 import sys

@@ -4,6 +4,7 @@ Tout ce que fait Jarvis, fonction par fonction. Pour installer et démarrer : le
 
 - [Ajouter un client](#ajouter-un-client)
 - [Fiche client](#fiche-client)
+- [Ouvrir la base d'un client](#ouvrir-la-base-dun-client)
 - [Synchroniser avec Notion](#synchroniser-avec-notion)
 - [Demandes BAU](#demandes-bau)
 - [Lancer des DAGs](#lancer-des-dags)
@@ -28,6 +29,16 @@ Le client s'ouvre aussitôt, et sa première synchro Notion part toute seule (pa
 Synthèse et jalons, injections par ressource (une liste : l'état de chaque ressource, ce qui bloque en haut, la stack choisie une fois et un bouton « Lancer » par ligne, pour chaque ressource et chaque groupe de ressources ; ouvrir une ligne montre ses cartes et ses derniers DAG lancés, qui mènent à leur suivi), actions par équipe, retours de recette (avec brief pour un agent Claude), règles de reprise, CED.
 
 **Raccourcis à droite** : les liens du client (Google Drive, dashboards Notion, stacks), ouverts dans ton navigateur. Le « + » en bas ouvre la page « Liens » : un groupe par sorte de lien, un lien par ligne avec ↗ pour l'ouvrir et ✕ pour le retirer (« Remettre » tant que rien n'est enregistré), « + Ajouter » pour une nouvelle ligne, puis « Enregistrer ». Les liens lus dans la fiche Notion du client y sont listés à part : ceux-là se retirent dans Notion, puis « Rafraîchir ».
+
+## Ouvrir la base d'un client
+
+Sur la fiche d'un client, **« Ouvrir la base »** ouvre le tunnel vers sa base de données d'intégration, comme le fait le script de connexion de l'équipe dans un terminal.
+
+- **Premier clic** : une fenêtre demande le nom de la base (celui que tu passes au script) et un port local. Jarvis les retient pour ce client ; la roue dentée à côté du bouton les modifie, la page de configuration du client aussi. Un port par client.
+- **Vault** : si ta connexion à Vault a expiré, le bouton affiche « Se connecter à Vault ↗ ». Le lien s'ouvre dans ton navigateur ; la connexion faite, le tunnel s'ouvre seul. Sans connexion au bout de dix minutes, l'ouverture est abandonnée.
+- **Ouverte** : le bouton affiche le nom de la base et son port, sur la machine de Jarvis. « Relancer » relit les identifiants et relance le tunnel, « Couper » le retire.
+
+Jarvis ne réécrit pas le script : il lance `tools/connect_db.sh` du clone `integration-db-builder` (`DB_BUILDER_DIR`, cherché sur la machine au premier lancement). Il faut donc ce clone, `vault` et `docker` sur la machine de Jarvis. Rien de la sortie du script n'est gardé : les identifiants de la base ne passent ni par la page ni par un fichier. « Ouverte » se lit sur le port : un tunnel ouvert à la main sur le même port s'affiche de la même façon.
 
 ## Synchroniser avec Notion
 
