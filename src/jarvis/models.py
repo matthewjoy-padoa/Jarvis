@@ -83,6 +83,7 @@ RETOUR_STATUSES = {
 
 
 GROUP_LABELS = {TODO: "À faire", IN_PROGRESS: "En cours", KO: "KO", OTHER: "À classer", DONE: "Terminé"}
+GROUP_RANK = {KO: 0, IN_PROGRESS: 1, TODO: 2, DONE: 3}  # ordre d'attention : ce qui coince d'abord, le terminé en dernier
 
 
 def kanban_columns(cards: list[tuple], statuses: dict[str, str]) -> list[dict]:
@@ -385,7 +386,7 @@ class Deployment:
         for a in self.injection_cards:
             for key in keys_of(a):
                 blocks.setdefault(key, []).append(a)
-        rank = {KO: 0, IN_PROGRESS: 1, TODO: 2, DONE: 3}
+        rank = GROUP_RANK
         out = []
         for key, cards in blocks.items():
             counts = group_counts([a.injection_group for a in cards])

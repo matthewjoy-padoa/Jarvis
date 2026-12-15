@@ -25,7 +25,7 @@ from jarvis import client_config
 from jarvis.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
 from jarvis.models import (ACTION_STATUSES, DONE, INJECTION_STATUSES, KO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
                                actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
-from jarvis import bau, brief, console, duplicates, env_file, first_launch, history, report, shell, sync_notion
+from jarvis import bau, brief, cockpit, console, duplicates, env_file, first_launch, history, report, shell, sync_notion
 from jarvis.search import Index, christmas
 from jarvis.sources import ActionResult
 from jarvis.sources import brochures
@@ -378,9 +378,11 @@ app.add_middleware(SameOriginOnly)
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 # Choix d'affichage de ce navigateur, connus de tous les gabarits, fragments htmx compris : `plain`, la vue classique (cookie
 # STYLE_COOKIE) ; `still`, animations coupées (MOTION_COOKIE). Un gabarit relu sur le disque avant la relance, par un processus
-# qui ne les fournit pas encore, les voit faux : vue originale, animations actives.
+# qui ne les fournit pas encore, les voit faux : vue originale, animations actives. `cockpit` : l'interface cockpit
+# (INTERFACE_COOKIE), barre du haut réduite et écran du client rangé par étape ; faux : l'interface d'avant.
 templates = Jinja2Templates(directory=HERE / "templates", context_processors=[lambda request: {
-    "plain": request.cookies.get(STYLE_COOKIE) == "sobre", "still": request.cookies.get(MOTION_COOKIE) == "off"}])
+    "plain": request.cookies.get(STYLE_COOKIE) == "sobre", "still": request.cookies.get(MOTION_COOKIE) == "off",
+    "cockpit": _in_cockpit(request)}])
 def when_text(moment: datetime | None) -> str:
     """« aujourd'hui à 14:04 », « hier à 16:00 », « le 12/11 à 09:03 » (« le 12/11/2025 à … » une autre année)."""
     if not moment:
@@ -485,6 +487,15 @@ CLIENT_COOKIE = "jarvis_client"  # client en cours : celui de la dernière fiche
 # telle quelle dès le premier affichage. Les noms affichés des vues ne sont écrits qu'ici : « sobre » (cookie, data-style,
 # sobre.css) et `plain` (gabarits) désignent la vue « Classique » de l'écran ; l'identifiant reste, pour les cookies déjà posés.
 STYLE_COOKIE, MOTION_COOKIE = "jarvis_affichage", "jarvis_animations"
+# Interface, par navigateur : « cockpit » (cockpit.py, _cockpit_bar.html, cockpit.html) ou, sans cookie, celle d'avant. Chacun
+# passe de l'une à l'autre par la bascule de la barre du haut (cockpit) ou du pied de page (interface d'avant).
+INTERFACE_COOKIE = "jarvis_interface"
+
+
+def _in_cockpit(request: Request) -> bool:
+    return request.cookies.get(INTERFACE_COOKIE) == "cockpit"
+
+
 templates.env.globals["style_names"] = {"jarvis": "Originale", "sobre": "Classique"}  # pied de page, Réglages
 templates.env.globals["christmas"] = lambda: christmas(date.today())  # le thème Noël existe encore (Réglages)
 # Vues tous clients, proposées sur la page Clients (et toujours joignables par leur URL).
@@ -502,6 +513,7 @@ DEPLOYMENT_TABS = [
     ("regles", "Règles"),
     ("accompagnement", "Accompagnement"),
 ]
+templates.env.globals["deployment_tabs"] = DEPLOYMENT_TABS  # menu « ⋯ » du cockpit : les onglets de la fiche, en vues en grand
 TABS_COOKIE = "jarvis_onglets"  # vue de la fiche, par navigateur : « simple:injections.recette.pr » ou « complete:… » (pas de virgule dans un cookie)
 SIMPLE_TABS = ("injections", "recette", "pr")  # onglets que garde la vue simplifiée tant qu'on n'en a pas choisi d'autres
 
@@ -562,7 +574,9 @@ def _known_tabs(keys) -> list[str]:
 
 def _fiche_url(request: Request, slug: str) -> str:
     """Onglet sur lequel s'ouvre une fiche : la synthèse, sauf si la vue simplifiée ne la garde pas. Les liens « ouvrir la
-    fiche » visent /deploiements/<slug>, qui redirige ici."""
+    fiche » visent /deploiements/<slug>, qui redirige ici. Dans le cockpit, la fiche est son écran, sans onglet."""
+    if _in_cockpit(request):
+        return f"/deploiements/{slug}"
     simple, kept = _tab_view(request)
     return f"/deploiements/{slug}/{kept[0] if simple and 'synthese' not in kept else 'synthese'}"
 
@@ -584,6 +598,20 @@ def display_style(affichage: str = Form(""), animations: str = Form(""), vers: s
         elif choice:  # le choix par défaut ne laisse pas de cookie
             response.delete_cookie(cookie)
     return response
+
+
+@app.post("/interface")
+def interface(interface: str = Form(""), vers: str = Form("")):
+    """Bascule entre le cockpit et l'interface d'avant, pour ce navigateur. Retour à la page d'où vient le choix ; depuis un
+    onglet de fiche, le cockpit s'ouvre sur l'écran du client (c'est lui qu'on vient essayer)."""
+    target = _local_path(vers, "/")
+    if interface != "cockpit":
+        response = RedirectResponse(target, status_code=303)
+        response.delete_cookie(INTERFACE_COOKIE)
+        return response
+    if (m := re.match(r"^(/deploiements/[^/]+)/([a-z]+)$", target.partition("?")[0])) and m[2] in dict(DEPLOYMENT_TABS):
+        target = m[1]
+    return _keep(RedirectResponse(target, status_code=303), INTERFACE_COOKIE, "cockpit")
 
 
 def _remember(response, slug: str):
@@ -1407,8 +1435,23 @@ def sources(request: Request):
 
 
 @app.get("/deploiements/{slug}")
-def deployment_root(request: Request, slug: str):
-    return RedirectResponse(_fiche_url(request, slug))
+def deployment_root(request: Request, slug: str, etape: str = ""):
+    """Fiche d'un client : dans le cockpit, son écran par étape ; sinon l'onglet sur lequel s'ouvrent les fiches."""
+    if not _in_cockpit(request):
+        return RedirectResponse(_fiche_url(request, slug))
+    d = _get(slug)
+    request.state.current = d  # la fiche ouverte devient le client en cours
+    shown, real = cockpit.pick_stage(d, etape)
+    mine = [r for r in claude.runs if r.slug == d.slug]
+    # En cours : les agents qui travaillent et ceux qui attendent encore une réponse (pas ceux dont la suite la traite déjà).
+    busy = [r for r in mine if r.running or (r.status == WAITING and claude.can_reply(r, claude.follow_up(r.id)))]
+    page = _render(
+        request, "cockpit.html", f"/deploiements/{slug}", d=d, stages=cockpit.STAGES, shown=shown, real=real,
+        marks=report.milestones(d, date.today()), setup=cockpit.setup_steps(d), open_first=cockpit.open_first,
+        agents=busy, agent_prs=[r for r in mine if r.pr_url and r not in busy][:3],
+        watches=[w for w in dag_watch.watches if w.slug == d.slug and w.running],
+    )
+    return page if d.archived else _remember(page, slug)  # une fiche archivée se consulte sans devenir le client en cours
 
 
 ICON_NAME = re.compile(r"icone\.(png|jpg|gif|webp)")

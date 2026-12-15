@@ -1,0 +1,77 @@
+{# Barre du haut du cockpit (base.html, quand `cockpit`) : le client, la recherche, puis cinq icônes : notes, console, retour à
+   l'interface d'avant, notifications et « ⋯ », le menu de tout ce que Jarvis fait. Pas de navigation : on passe d'un écran à
+   l'autre par le client, la recherche (⌘K) et ce menu. Les icônes portent les mêmes attributs que les boutons flottants de
+   l'interface d'avant (data-notes-open, data-console-open), que notes.js et console.js écoutent ; les menus se ferment par
+   le script des menus déroulants de base.html (data-ck-menu). Attend : page_url (base.html). #}
+{% import "_icons.html" as ic %}
+<header class="topbar ck-bar">
+  <div class="ck-bar-side">
+    <a href="/" class="brand" aria-label="Jarvis, accueil" title="Accueil">{{ ic.jarvis_mark(26) }}</a>
+    {% include "_client_switch.html" %}
+  </div>
+  <button type="button" class="ck-search" data-palette-open aria-label="Rechercher dans Jarvis" title="Demander à Jarvis">{{ ic.icon("search") }}<span class="ck-search-label">Rechercher, lancer un DAG, ouvrir une page…</span><kbd data-palette-key>⌘K</kbd></button>
+  <div class="ck-bar-side ck-bar-end">
+    <button type="button" class="ck-icon" data-notes-open aria-label="Notes et to-do" aria-expanded="false" aria-controls="notes" title="Notes et to-do (touche n)">{{ ic.icon("note") }}</button>
+    <button type="button" class="ck-icon" data-console-open aria-label="Console" title="Console : commandes Jarvis et shell de la VM (touche >)">{{ ic.icon("terminal") }}</button>
+    <form method="post" action="/interface" class="ck-switch">
+      <input type="hidden" name="vers" value="{{ page_url }}">
+      <button type="submit" class="ck-icon ck-quiet" name="interface" value="classique" aria-label="Revenir à l'ancienne version de Jarvis" title="Revenir à l'ancienne version">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15l-3.5-3.5M20 16H5l3.5 3.5"/></svg></button>
+    </form>
+    {% with bell_class = "ck-icon ck-framed" %}{% include "_bell.html" %}{% endwith %}
+    <details class="ck-more" data-ck-menu>
+      <summary class="ck-icon ck-framed" aria-label="Tout Jarvis" title="Tout Jarvis">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg></summary>
+      <div class="ck-menu">
+        {% if current %}
+        <section aria-label="{{ current.client }}">
+          <h2>{{ current.client }}</h2>
+          <a href="/deploiements/{{ current.slug }}">Cockpit du client</a>
+          <a href="/clients/{{ current.slug }}/configuration">Configuration</a>
+          <a href="/clients/{{ current.slug }}/liens?vers={{ page_url | urlencode }}">Liens à modifier</a>
+          <a href="/deploiements/{{ current.slug }}/rapport/etat-des-lieux" target="_blank" rel="noopener">État des lieux</a>
+          {% if current.ended_on() %}<a href="/deploiements/{{ current.slug }}/rapport/bilan" target="_blank" rel="noopener">Bilan final</a>{% endif %}
+          {% for name, url in env_links(current) %}<a href="{{ url }}" target="_blank" rel="noopener">Padoa · {{ name }} ↗</a>{% endfor %}
+          {% for st in current.stacks %}<a href="{{ st.url }}" target="_blank" rel="noopener">Stack · {{ st.env or st.label }} ↗</a>{% endfor %}
+          {% if current.notion_url %}<a href="{{ current.notion_url }}" target="_blank" rel="noopener">Notion · {{ current.notion_label or "Dashboard" }} ↗</a>{% endif %}
+          {% for l in current.dashboards %}<a href="{{ l.url }}" target="_blank" rel="noopener">Notion · {{ l.label }} ↗</a>{% endfor %}
+          {% for l in current.drive %}<a href="{{ l.url }}" target="_blank" rel="noopener noreferrer">Drive · {{ l.label }} ↗</a>{% endfor %}
+          {% for l in current.links %}<a href="{{ l.url }}" target="_blank" rel="noopener">{{ l.label }} ↗</a>{% endfor %}
+        </section>
+        <section aria-label="Vues en grand">
+          <h2>Vues en grand</h2>
+          {% for key, label in deployment_tabs %}<a href="/deploiements/{{ current.slug }}/{{ key }}">{{ label }}</a>
+          {% endfor %}
+        </section>
+        {% endif %}
+        <section aria-label="Agents et équipe">
+          <h2>Agents et Claude</h2>
+          <a href="/agents">Agents et suivis de DAG</a>
+          <a href="/claude">Sessions Claude</a>
+          <a href="/agents/archives">Archives</a>
+          <h2>Équipe</h2>
+          <a href="/">Accueil</a>
+          <a href="/deadlines">Échéances</a>
+          <a href="/clients">Tous les clients</a>
+          <a href="/clients/nouveau">Ajouter un client</a>
+          <a href="/bau">BAU</a>
+        </section>
+        <section aria-label="Outils et Jarvis">
+          <h2>Outils</h2>
+          <form method="post" action="/outils/flow-digger" target="flow-digger" data-own-window>
+            <button type="submit" title="Ouvrir Flow Digger dans une autre fenêtre (le démarre sur la VM s'il ne tourne pas)">Flow Digger ↗</button>
+          </form>
+          <h2>Jarvis</h2>
+          <a href="/reglages">Réglages</a>
+          <a href="/sources">État des systèmes</a>
+          <a href="/notifications">Notifications</a>
+          <button type="button" class="theme-toggle" id="theme-toggle" title="Changer de thème" aria-label="Thème">Auto</button>
+          <form method="post" action="/interface">
+            <input type="hidden" name="vers" value="{{ page_url }}">
+            <button type="submit" name="interface" value="classique">Ancienne version</button>
+          </form>
+        </section>
+      </div>
+    </details>
+  </div>
+</header>

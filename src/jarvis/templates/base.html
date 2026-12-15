@@ -2,7 +2,7 @@
 {# Choix de ce navigateur, fournis à tous les gabarits par main.py. `plain` : vue classique, même squelette que la vue originale
    (barre du haut, dock, boutons flottants), sobre.css en change les couleurs et les formes. `still` : animations coupées,
    dans les deux vues (data-motion="off", style.css). #}
-<html lang="fr"{% if plain %} data-style="sobre"{% endif %}{% if still %} data-motion="off"{% endif %}>
+<html lang="fr"{% if plain %} data-style="sobre"{% endif %}{% if still %} data-motion="off"{% endif %}{% if cockpit %} data-interface="cockpit"{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -55,6 +55,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="/static/style.css?v=217">
   {% if plain %}<link rel="stylesheet" href="/static/sobre.css?v=14">{% endif %}
+  {% if cockpit %}<link rel="stylesheet" href="/static/cockpit.css?v=1">{% endif %}
   <script src="https://unpkg.com/htmx.org@1.9.12" defer></script>
   <script src="/static/filters.js?v=12" defer></script>
   <script src="/static/dag.js?v=3" defer></script>
@@ -74,6 +75,9 @@
 <body{% if current %} data-current-client="{{ current.client }}"{% endif %}>
   {% import "_icons.html" as ic %}
   {% set cross = cross_pages | map(attribute=0) | list %}
+  {% set page_url = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}{# la page affichée : où revenir après un choix #}
+  {# Interface cockpit : sa propre barre (_cockpit_bar.html), sans navigation ; le reste de la page est le même. #}
+  {% if cockpit %}{% include "_cockpit_bar.html" %}{% else %}
   <header class="topbar">
     <div class="bar-left">
     <a href="/" class="brand" aria-label="Jarvis, accueil" title="Just A Rather Very Intelligent System">
@@ -86,31 +90,7 @@
       "/agents": '<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9.5 13h.01M14.5 13h.01M9.5 16.5h5"/>',
       "/bau": '<path d="M4 6.5h16l-1.5 12a1 1 0 0 1-1 .9h-11a1 1 0 0 1-1-.9z"/><path d="M4 12.5h4.5l1 2h5l1-2H20"/>',
     } %}
-    {# Le client en cours : on travaille sur un client à la fois ; les autres sont dans le menu, pas à côté. #}
-    {% if current %}
-    <details class="client-switch" data-client-switch>
-      <summary class="client-chip strong h-{{ current.health_level }}"
-               title="Client en cours : {{ current.client }} · {{ current.progress }} % intégré{% if current.go_live %} · déploiement le {{ current.go_live.strftime('%d/%m/%Y') }}{% endif %}">
-        <span class="dot" aria-hidden="true"></span>{{ ic.client_emoji(current) }}<span class="client-name">{{ current.client }}</span>{{ ic.countdown(current) }}
-        <svg class="switch-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></summary>
-      <div class="client-menu" role="menu">
-        <a role="menuitem" href="/deploiements/{{ current.slug }}">Ouvrir la fiche de {{ current.client }}</a>
-        {% if clients | rejectattr("slug", "equalto", current.slug) | list %}{# sur une fiche archivée, tous les clients suivis sont « les autres » #}
-        <p class="client-menu-label">Changer de client</p>
-        {% for d in clients if d.slug != current.slug %}
-        <div class="client-menu-row">
-        <a role="menuitem" class="client-menu-item" href="/client/{{ d.slug }}?vers={{ (request.url.path ~ ('?' ~ request.url.query if request.url.query else '')) | urlencode }}" title="Passer à {{ d.client }} sur cette page">
-          <span class="health h-{{ d.health_level }}" aria-hidden="true"></span>{{ ic.client_emoji(d) }}{{ d.client }}{{ ic.countdown(d) }}</a>
-        <a role="menuitem" class="client-menu-fiche" href="/client/{{ d.slug }}?vers=/deploiements/{{ d.slug }}" title="Ouvrir la fiche de {{ d.client }}" aria-label="Fiche de {{ d.client }}">Fiche</a>
-        </div>
-        {% endfor %}
-        {% endif %}
-        <a role="menuitem" class="client-menu-all" href="/clients">Tous les clients et réglages</a>
-      </div>
-    </details>
-    {% else %}{# Aucun client : le sélecteur (et son lien vers Clients) n'existe pas ; on garde un chemin pour en ajouter un. #}
-    <a class="client-chip client-add" href="/clients/nouveau" title="Ajouter un client à suivre">+ Ajouter un client</a>
-    {% endif %}
+    {% include "_client_switch.html" %}
     <nav class="nav" aria-label="Navigation">
       <div class="nav-group">
         {% for path, label in pages %}
@@ -132,15 +112,12 @@
       <button type="submit" class="secondary" title="Ouvrir Flow Digger dans une autre fenêtre (le démarre sur la VM s'il ne tourne pas)">{{ ic.icon("shovel") }}<span class="tool-launch-label">Flow Digger</span><span class="tool-launch-ext" aria-hidden="true">↗</span></button>
     </form>
     <span class="bar-sep" aria-hidden="true"></span>
-    <div class="bell-wrap">
-      <button type="button" class="bell secondary bar-icon" aria-label="Notifications" aria-haspopup="true" aria-expanded="false"
-              hx-get="/notifications/panneau" hx-target="#notif-panel" hx-trigger="click">{{ ic.icon("bell") }}<span id="bell-count" hx-target="this" hx-get="/notifications/compte" hx-trigger="load, every 60s, notifs-changed from:body" hx-swap="innerHTML"></span></button>
-      <div id="notif-panel" class="notif-panel" hidden></div>
-    </div>
+    {% include "_bell.html" %}
     <button type="button" class="theme-toggle bar-icon" id="theme-toggle" title="Changer de thème" aria-label="Thème">Auto</button>
     <a href="/reglages" class="settings-link bar-icon {{ 'active' if active == '/reglages' }}" aria-label="Réglages" title="Réglages : Airflow, Notion, dossiers, affichage">{{ ic.icon("gear") }}</a>
     </div>
   </header>
+  {% endif %}
   <script>
     // Thème : Auto (suit le Mac) → Nuit → Clair → Noël nuit → Noël clair → Auto. Tout choix est retenu dans le navigateur, Auto compris
     // ("") : Noël, imposé une fois en décembre (script du <head>), ne revient pas une fois qu'on a choisi autre chose.
@@ -241,12 +218,13 @@
     }));
     // Résultat d'un rafraîchissement (encart sous le bouton) : un clic le ferme.
     document.addEventListener("click", (e) => { const r = e.target.closest(".refresh-out > .result, .refresh .request-error"); if (r) r.remove(); });
-    // Sélecteur du client en cours : se ferme au clic ailleurs et à Échap.
+    // Menus déroulants (sélecteur du client en cours ; « ⋯ » et « Autre étape » du cockpit) : fermés au clic ailleurs et à Échap.
     (function () {
-      const menu = document.querySelector("[data-client-switch]");
-      if (!menu) return;
-      document.addEventListener("click", (e) => { if (menu.open && !menu.contains(e.target)) menu.open = false; });
-      document.addEventListener("keydown", (e) => { if (e.key === "Escape" && menu.open) { menu.open = false; menu.querySelector("summary").focus(); } });
+      const opened = () => document.querySelectorAll("details[data-client-switch][open], details[data-ck-menu][open]");
+      document.addEventListener("click", (e) => opened().forEach((menu) => { if (!menu.contains(e.target)) menu.open = false; }));
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") opened().forEach((menu) => { menu.open = false; menu.querySelector("summary").focus(); });
+      });
     })();
   </script>
   <script>
@@ -291,6 +269,7 @@
     </div>
   </div>
   {# Console (>dag, >agent…) : bouton flottant en bas à droite, comme un bouton de discussion ; la touche « > » fait pareil. #}
+  {% if not cockpit %}{# cockpit : la console et les notes s'ouvrent par les icônes de sa barre #}
   <button type="button" class="console-fab" data-console-open aria-label="Console Jarvis" title="Console Jarvis : tape des commandes comme dans un terminal (touche >)">
     {{ ic.icon("terminal") }}<span class="console-fab-label">Console</span><kbd>&gt;</kbd></button>
   {# Notes : bouton flottant au-dessus de celui de la console ; ouvre un bloc-notes (client en cours et notes générales),
@@ -298,6 +277,7 @@
   <button type="button" class="console-fab notes-fab" data-notes-open aria-label="Mes notes" aria-expanded="false" aria-controls="notes"
           title="Mes notes : bloc-notes perso, jamais envoyé dans Notion (touche n)">
     {{ ic.icon("note") }}<span class="console-fab-label">Notes</span><kbd>n</kbd></button>
+  {% endif %}
   {# Claude : à part des deux autres, un bouton rond en bas au centre de chaque page, qui se déplie au survol en champ « Demande à
      Claude… » (style.css). Un clic (ou la touche « c » hors d'un champ) ouvre à sa place une conversation avec un agent, dans un
      panneau par-dessus la page (contenu : /claude/panneau, _claude_panel.html). Quand une session travaille ou attend une réponse,
@@ -355,12 +335,16 @@
     </div>
   </section>
   <footer class="footer muted">{% if plain %}Jarvis · outil de l'équipe Integration{% else %}Jarvis · <em>Just A Rather Very Intelligent System</em>, au service de l'équipe Integration{% endif %} · <a href="/sources">État des systèmes</a>{% if intecg %}{# InteCG (jeu de cartes de l'équipe, dépôt intecg) : ouvert dans sa propre fenêtre, avec les boosters gagnés ici à encaisser. #}{% set waiting = intecg_waiting() %} · <form method="post" action="/outils/intecg" target="intecg" class="footer-tool" data-own-window><button type="submit" title="Ouvrir InteCG, le jeu de cartes de l'équipe, dans une autre fenêtre{% if waiting %} : il y encaisse {{ waiting }} booster{{ 's' if waiting > 1 }} gagné{{ 's' if waiting > 1 }} ici{% endif %}">InteCG ↗{% if waiting %} · {{ waiting }} booster{{ 's' if waiting > 1 }} à récupérer{% endif %}</button></form>{% endif %}
-    · <form method="post" action="/affichage" class="footer-style"><input type="hidden" name="vers" value="{{ request.url.path }}{{ '?' ~ request.url.query if request.url.query }}">
+    {% if not cockpit %}{# le retour à cette interface-ci est dans la barre et le menu « ⋯ » du cockpit #}
+    · <form method="post" action="/interface" class="footer-style"><input type="hidden" name="vers" value="{{ page_url }}">
+      <button type="submit" name="interface" value="cockpit" class="link-button" title="Une autre interface, pour ce navigateur : l'écran d'un client rangé par étape du projet">Essayer le cockpit</button></form>
+    {% endif %}
+    · <form method="post" action="/affichage" class="footer-style"><input type="hidden" name="vers" value="{{ page_url }}">
       <button type="submit" name="affichage" value="{{ 'jarvis' if plain else 'sobre' }}" class="link-button" title="Changer de vue, pour ce navigateur ; aussi dans Réglages, avec les animations">Vue {{ (style_names.jarvis if plain else style_names.sobre) | lower }}</button></form>{% if jarvis_version %} · <a href="https://github.com/matthewjoy-padoa/Jarvis/blob/main/CHANGELOG.md" title="Historique des versions{% if jarvis_commit %} · commit {{ jarvis_commit }}{% endif %}">v{{ jarvis_version }}</a>{% endif %}</footer>
   {# Raccourcis du client en cours : dock de boutons ronds au bord droit, nom du lien en bulle au survol.
      Liens ouverts dans le navigateur : Jarvis ne lit jamais leur contenu. #}
   {% if current or bau_dock is not none %}
-  {% set here = (request.url.path ~ ('?' ~ request.url.query if request.url.query else '')) | urlencode %}
+  {% set here = page_url | urlencode %}
   {% from "_dock_icons.html" import dock_icon %}
   {% if bau_dock is not none %}
   {# Raccourcis de l'équipe BAU : ses liens (config/bau.yaml), sur ses pages et quand aucun client n'est suivi. #}
@@ -370,7 +354,7 @@
     <a class="dock-btn dock-add" href="/bau/liens?vers={{ here }}" data-tip="Ajouter ou modifier les liens de l'équipe" aria-label="Ajouter ou modifier les liens de l'équipe BAU">{{ dock_icon("add") }}</a>
   </nav>
   </div>
-  {% else %}
+  {% elif not cockpit %}{# cockpit : les liens du client sont sous son nom (stacks) et dans le menu « ⋯ » #}
   <div class="dock-wrap">
   {# Environnements Padoa du client : bouton à part, au-dessus du dock ; trois adresses bâties sur le modèle PADOA_ENV_URL. #}
   <div class="dock-envs">

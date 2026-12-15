@@ -4,6 +4,7 @@ Tout ce que fait Jarvis, fonction par fonction. Pour installer et démarrer : le
 
 - [Ajouter un client](#ajouter-un-client)
 - [Fiche client](#fiche-client)
+- [Cockpit](#cockpit)
 - [Ouvrir la base d'un client](#ouvrir-la-base-dun-client)
 - [Synchroniser avec Notion](#synchroniser-avec-notion)
 - [Demandes BAU](#demandes-bau)
@@ -29,6 +30,15 @@ Le client s'ouvre aussitôt, et sa première synchro Notion part toute seule (pa
 Synthèse et jalons, injections par ressource (une liste : l'état de chaque ressource, ce qui bloque en haut, la stack choisie une fois et un bouton « Lancer » par ligne, pour chaque ressource et chaque groupe de ressources ; ouvrir une ligne montre ses cartes et ses derniers DAG lancés, qui mènent à leur suivi), actions par équipe, retours de recette (avec brief pour un agent Claude), règles de reprise, CED.
 
 **Raccourcis à droite** : les liens du client (Google Drive, dashboards Notion, stacks), ouverts dans ton navigateur. Le « + » en bas ouvre la page « Liens » : un groupe par sorte de lien, un lien par ligne avec ↗ pour l'ouvrir et ✕ pour le retirer (« Remettre » tant que rien n'est enregistré), « + Ajouter » pour une nouvelle ligne, puis « Enregistrer ». Les liens lus dans la fiche Notion du client y sont listés à part : ceux-là se retirent dans Notion, puis « Rafraîchir ».
+
+## Cockpit
+
+Une autre interface, à essayer : **« Essayer le cockpit »** en pied de page. Le choix vaut pour ton navigateur ; l'icône à deux flèches de la barre du haut ramène à l'ancienne version.
+
+- **Barre du haut** : le client, la recherche (⌘K), puis notes, console, retour à l'ancienne version, notifications et **« ⋯ »**, le menu de tout Jarvis.
+- **Écran d'un client** : son nom, ses environnements Padoa et sa base, ses jalons, le compte à rebours ; dessous, trois colonnes qui changent avec l'**étape du projet**.
+- **Étape** : déduite des jalons de Notion (cadrage, construction dès la réception des données, recette dès la recette 1, mise en production dès le freeze, après le déploiement). « Autre étape » montre l'écran d'une autre étape.
+- Une ligne ouvre le ticket ; « Tout voir » ouvre la vue complète (les onglets de la fiche), où se lancent les DAGs.
 
 ## Ouvrir la base d'un client
 
