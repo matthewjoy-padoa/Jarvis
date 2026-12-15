@@ -43,6 +43,7 @@ class Milestone:
     state: str  # past | next | future
     gap: int | None  # jours depuis le jalon précédent
     delta: int  # jours entre aujourd'hui et le jalon (négatif : passé)
+    key: str = ""  # clé du jalon dans Deployment.milestones (lien vers sa carte, cockpit)
 
 
 @dataclass
@@ -229,7 +230,7 @@ def milestones(d: Deployment, today: date) -> list[Milestone]:
     for key, day in sorted(d.milestones.items(), key=lambda kv: kv[1]):
         state = "past" if day < today else "next" if upcoming else "future"
         upcoming = upcoming and state == "past"
-        out.append(Milestone(MILESTONE_LABELS.get(key, key), day, state, (day - previous).days if previous else None, (day - today).days))
+        out.append(Milestone(MILESTONE_LABELS.get(key, key), day, state, (day - previous).days if previous else None, (day - today).days, key))
         previous = day
     return out
 

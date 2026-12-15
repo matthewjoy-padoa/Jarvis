@@ -61,7 +61,9 @@ summary.ck-icon .ic { fill: currentColor; }
 
 /* Jalons (report.milestones) : passés, le prochain, à venir. */
 .ck-timeline { flex: 999 1 560px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); min-width: 0; margin: 0; padding: 0; list-style: none; }
-.ck-timeline li { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; font-size: 12px; line-height: 18px; }
+.ck-timeline li { position: relative; text-align: center; font-size: 12px; line-height: 18px; }
+.ck-timeline li > a { display: flex; flex-direction: column; align-items: center; color: inherit; }  /* un jalon ouvre sa carte */
+.ck-timeline li > a:hover strong { color: var(--accent); }
 .ck-timeline li::before { content: ""; position: absolute; top: 5px; right: 50%; width: 100%; height: 2px; background: var(--border); }
 .ck-timeline li:first-child::before { display: none; }
 .ck-timeline li.is-past::before, .ck-timeline li.is-next::before { background: var(--accent); }
@@ -75,15 +77,17 @@ summary.ck-icon .ic { fill: currentColor; }
 .ck-timeline-empty { flex: 999 1 560px; margin: 0; }
 
 .ck-count { flex: 0 1 300px; min-width: 0; }
-.ck-days { display: flex; align-items: baseline; gap: 10px; margin: 0 0 8px; }
+.ck-days { display: flex; align-items: baseline; gap: 10px; margin: 0 0 8px; color: var(--text); }
+a.ck-days:hover strong { color: var(--accent); }
 .ck-days strong { font-size: 32px; line-height: 36px; font-weight: 700; white-space: nowrap; }
 
 .ck-stage { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 16px var(--ck-gutter) 0; }
-.ck-stage-badge { padding: 2px 10px; border-radius: 999px; background: var(--text); color: var(--surface); font-size: 12px; font-weight: 700; white-space: nowrap; }
+a.ck-stage-badge { padding: 2px 10px; border-radius: 999px; background: var(--text); color: var(--surface); font-size: 12px; font-weight: 700; white-space: nowrap; }  /* « a. » : passe devant a[data-ticket] de style.css */
 .ck-stage-purpose { flex: 1 1 320px; min-width: 0; }
 .ck-stage-link { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
                  color: var(--text); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .ck-stage-link:hover { border-color: var(--accent); }
+a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 .ck-stage-pick > summary { margin: 0; padding: 6px 4px; color: var(--muted); font-size: 13px; font-weight: 500; list-style: none; white-space: nowrap; }
 .ck-stage-pick > summary::-webkit-details-marker { display: none; }
 .ck-stage-pick > summary::after { content: " ▾"; }
@@ -113,11 +117,19 @@ summary.ck-icon .ic { fill: currentColor; }
 .ck-check.is-done .ck-box { border-color: var(--st-done); background: var(--st-done); color: var(--on-status); }
 .ck-check.is-done .ck-row-text > span { color: var(--muted); font-weight: 500; }
 .ck-box .ic { width: 12px; height: 12px; margin: 0; stroke-width: 3; }
-.ck-figures { display: grid; grid-template-columns: 1fr 1fr; margin: 0; border-top: 1px solid var(--border); }
-.ck-figures div { padding: 12px 20px; }
-.ck-figures dt { color: var(--muted); font-size: 12px; }
-.ck-figures dd { margin: 0; font-size: 20px; font-weight: 700; }
+.ck-figures { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--border); }
+.ck-figures a { display: flex; flex-direction: column; padding: 12px 20px; color: var(--text); }  /* un chiffre ouvre sa vue en grand */
+.ck-figures a:hover { background: color-mix(in srgb, var(--accent-soft) 40%, transparent); }
+.ck-figures small { color: var(--muted); font-size: 12px; }
+.ck-figures strong { font-size: 20px; font-weight: 700; }
 .ck-sync { display: flex; justify-content: flex-end; padding: 14px var(--ck-gutter) 0; }
+
+/* Cartes de détail (_cockpit_card.html), dans la fenêtre des tickets : elles en reprennent l'habillage (.ticket-*). */
+.ck-card-nav { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; }
+.ck-card-nav a { padding: 2px 10px; border: 1px solid var(--border); border-radius: 999px; color: var(--text); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+.ck-card-nav a:hover { border-color: var(--accent); }
+.ck-card-nav a[aria-current] { border-color: var(--text); background: var(--text); color: var(--surface); }
+.ck-card .ticket-history .ck-dot { display: inline-block; margin: 0 8px 1px 0; }
 
 @media (max-width: 760px) {
   [data-interface="cockpit"] { --ck-gutter: 16px; }

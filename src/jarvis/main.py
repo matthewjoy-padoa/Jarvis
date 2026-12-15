@@ -1454,6 +1454,76 @@ def deployment_root(request: Request, slug: str, etape: str = ""):
     return page if d.archived else _remember(page, slug)  # une fiche archivée se consulte sans devenir le client en cours
 
 
+templates.env.globals["card_url"] = cockpit.card_url
+templates.env.globals["card_key"] = cockpit.card_key
+
+
+def _stage_card(d: Deployment, ref: str) -> dict | None:
+    index = next((i for i, s in enumerate(cockpit.STAGES) if s.key == ref), None)
+    if index is None:
+        return None
+    return {"report": cockpit.stage_report(
+        d, index, changes=changes_since(d, settings.deployments_dir, datetime.min), watches=[w for w in dag_watch.watches if w.slug == d.slug],
+        runs=[r for r in claude.runs + claude.archived() if r.slug == d.slug], points=history.load(history.path(settings.deployments_dir, d.slug)),
+        journal_days=sync_notion.JOURNAL_DAYS)}
+
+
+def _milestone_card(d: Deployment, ref: str) -> dict | None:
+    mark = next((m for m in report.milestones(d, date.today()) if m.key == ref), None)
+    if mark is None:
+        return None
+    return {"mark": mark, "due": sorted((a for a in d.actions if a.due and a.due <= mark.day and a.group != DONE), key=lambda a: a.due)}
+
+
+def _resource_card(d: Deployment, ref: str) -> dict | None:
+    block = next((b for b in d.injection_lines if ref in b["resources"] or b["id"] == ref), None)
+    resource = next((r for r in d.resources if r.name == ref), None)
+    if not block and not resource:
+        return None
+    return {"block": block, "resource": resource, "choices": dag_catalogue.dags_for(d.orchestrator, [ref]),
+            "retours": [r for r in d.open_retours if r.resource == ref]}
+
+
+def _listed_card(items):
+    """Carte d'une règle ou d'une remontée, retrouvée par sa clé de contenu (cockpit.card_key)."""
+    def build(d: Deployment, ref: str) -> dict | None:
+        item = next((i for i in items(d) if cockpit.card_key(i) == ref), None)
+        return item and {"item": item}
+    return build
+
+
+def _agent_card(d: Deployment, ref: str) -> dict | None:
+    run = claude.find(int(ref)) if ref.isdecimal() else None
+    if not run or run.slug != d.slug:
+        return None
+    return {"item": run, "can_reply": claude.can_reply(run, claude.follow_up(run.id))}
+
+
+def _watch_card(d: Deployment, ref: str) -> dict | None:
+    watch = dag_watch.get(int(ref)) if ref.isdecimal() else None
+    return {"item": watch} if watch and watch.slug == d.slug else None
+
+
+# Sortes de carte du cockpit, chacune avec ce qu'elle montre (None : la référence ne désigne rien chez ce client). Un retour
+# ou une action ont déjà leur fenêtre : le ticket.
+CARDS = {"etape": _stage_card, "jalon": _milestone_card, "ressource": _resource_card, "regle": _listed_card(lambda d: d.regles),
+         "remontee": _listed_card(lambda d: d.remontees), "agent": _agent_card, "suivi": _watch_card}
+
+
+@app.get("/deploiements/{slug}/carte/{kind}/{ref}", response_class=HTMLResponse)
+def cockpit_card(request: Request, slug: str, kind: str, ref: str):
+    """Carte de détail d'une ligne du cockpit (étape, jalon, ressource, règle, remontée, agent, suivi de DAG) : dans la
+    fenêtre de drawer.js quand la page l'appelle (htmx), page entière sinon (lien ouvert dans un nouvel onglet)."""
+    d = _get(slug)
+    context = CARDS[kind](d, ref) if kind in CARDS else None
+    if not context:
+        raise HTTPException(404, f"Carte inconnue : {kind} {ref}")
+    context |= {"d": d, "kind": kind, "ref": ref, "stages": cockpit.STAGES}
+    if request.headers.get("HX-Request"):
+        return templates.TemplateResponse(request, "_cockpit_card.html", context)
+    return _render(request, "cockpit_card.html", f"/deploiements/{slug}", **context)
+
+
 ICON_NAME = re.compile(r"icone\.(png|jpg|gif|webp)")
 
 

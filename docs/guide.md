@@ -38,7 +38,8 @@ Une autre interface, à essayer : **« Essayer le cockpit »** en pied de page. 
 - **Barre du haut** : le client, la recherche (⌘K), puis notes, console, retour à l'ancienne version, notifications et **« ⋯ »**, le menu de tout Jarvis.
 - **Écran d'un client** : son nom, ses environnements Padoa et sa base, ses jalons, le compte à rebours ; dessous, trois colonnes qui changent avec l'**étape du projet**.
 - **Étape** : déduite des jalons de Notion (cadrage, construction dès la réception des données, recette dès la recette 1, mise en production dès le freeze, après le déploiement). « Autre étape » montre l'écran d'une autre étape.
-- Une ligne ouvre le ticket ; « Tout voir » ouvre la vue complète (les onglets de la fiche), où se lancent les DAGs.
+- **Tout se clique** : une ligne, un jalon ou l'étape ouvrent leur carte par-dessus l'écran ; « Tout voir » ouvre la vue complète (les onglets de la fiche), où se lancent les DAGs.
+- **Résumé et historique d'une étape** : le bouton du même nom (ou « Étape N sur 5 ») ouvre ce que Jarvis a noté entre les deux dates de l'étape : jalons, runs de DAG suivis, agents lancés, changements de statut vus dans Notion (60 jours gardés).
 
 ## Ouvrir la base d'un client
 
