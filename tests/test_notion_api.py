@@ -33,8 +33,9 @@ SCHEMAS = {
                             "Client": ("cl", "relation"), "Actions à mener (manuel)": ("am", "multi_select"),
                             "Actions à mener - Bible": ("ab", "rollup"), "Ressources liées - Manuel": ("rm", "relation"),
                             "Ressources liées - Bible": ("rb", "rollup"), "Type de retour - inté": ("tr", "select"),
-                            "Parent item": ("pa", "relation"), "Responsable": ("re", "people")},
+                            "Parent item": ("pa", "relation"), "Responsable": ("re", "people"), "Jalon bible lié": ("jb", "rollup")},
     notion_api.RESOURCES_DS: {"Integration name": ("rn", "title")},
+    notion_api.JALONS_DS: {"Nom du sprint": ("jn", "title")},
     notion_api.RECETTE_DS: {"Statut": ("rs", "status"), "Type de données": ("rt", "rich_text"), "Logiciel": ("rl", "select"),
                             "Deadline": ("rd", "date"), "🏕️ Clients en déploiement": ("rc", "relation"), "Client": ("rcl", "select"),
                             "Commentaire client (NE PAS MODIFIER)": ("cc", "rich_text"), "Ligne du cahier de recette": ("rtitle", "title"),
@@ -64,7 +65,9 @@ def actions_pages(n):
                             "Actions à mener - Bible": prop("ab", "rollup", {"type": "array", "array": [prop("x", "multi_select", [{"name": "INTE Injection" if i % 3 == 1 else "INTE Requête"}])]}),
                             # ressource liée sur la carte (i pair), sinon via la carte Bible
                             "Ressources liées - Manuel": prop("rm", "relation", [{"id": "f" * 32}] if i % 2 == 0 else []),
-                            "Ressources liées - Bible": prop("rb", "rollup", {"type": "array", "array": [prop("y", "relation", [{"id": "e" * 32}])]})}}
+                            "Ressources liées - Bible": prop("rb", "rollup", {"type": "array", "array": [prop("y", "relation", [{"id": "e" * 32}])]}),
+                            # jalon de la carte Bible : aucun (i multiple de 3), un seul, ou deux pour la carte 4 (le plus petit numéro gagne)
+                            "Jalon bible lié": prop("jb", "rollup", {"type": "array", "array": [prop("z", "relation", [] if i % 3 == 0 else [{"id": "c" * 32}] + ([{"id": "d" * 32}] if i == 4 else []))]})}}
             for i in range(n)]
 
 
@@ -109,7 +112,10 @@ class FakeNotion:
             ds, body = m.group(1), json.loads(request.content)
             resources = [{"id": "f" * 32, "properties": {"Integration name": prop("rn", "title", [{"plain_text": "firm"}])}},
                          {"id": "e" * 32, "properties": {"Integration name": prop("rn", "title", [{"plain_text": "visit_histo"}])}}]
-            pages = {notion_api.ACTIONS_DS: self.actions, notion_api.RECETTE_DS: RECETTE_PAGES, notion_api.RESOURCES_DS: resources}.get(ds, [])
+            jalons = [{"id": "c" * 32, "properties": {"Nom du sprint": prop("jn", "title", [{"plain_text": "Jalon 12 : Prépa recette"}])}},
+                      {"id": "d" * 32, "properties": {"Nom du sprint": prop("jn", "title", [{"plain_text": "Jalon 2 : Salariés"}])}}]
+            pages = {notion_api.ACTIONS_DS: self.actions, notion_api.RECETTE_DS: RECETTE_PAGES, notion_api.RESOURCES_DS: resources,
+                     notion_api.JALONS_DS: jalons}.get(ds, [])
             start = int(body.get("start_cursor") or 0)
             chunk = pages[start:start + 100]
             more = start + 100 < len(pages)
@@ -139,6 +145,8 @@ def test_refresh_writes_the_fiche_from_notion(root):
     assert {a.title: a.resources for a in d.actions}["Carte 0"] == ["firm"] and {a.title: a.resources for a in d.actions}["Carte 1"] == ["visit_histo"]
     assert len(d.vigilance) == 1 and str(d.go_live) == "2026-11-17"
     assert [(x.title, x.retour_type, x.parent_ref) for x in d.exchanges] == [("Carte 2", "Retour CDP", "000001")]  # son ticket : la page liée
+    milestones = {a.title: a.milestone for a in d.actions}  # le jalon de la carte Bible ; de deux, celui du plus petit numéro
+    assert (milestones["Carte 0"], milestones["Carte 1"], milestones["Carte 4"]) == ("", "Jalon 12 : Prépa recette", "Jalon 2 : Salariés")
 
 
 @pytest.mark.parametrize(("icon", "emoji"), [
@@ -265,6 +273,7 @@ def test_both_ways_of_reading_the_actions_give_the_same_columns():
     assert by_sql == aliases("actions-delta.sql")
     direct = {key for key in notion_api.ACTIONS_PROPERTIES if not key.endswith(("_manuel", "_bible"))}  # ces quatre-là donnent ressources et types
     assert direct <= by_sql and {"type_retour_inte", "parent", "responsables"} <= direct
+    assert "jalon" in by_sql and "jalons_bible" in notion_api.ACTIONS_PROPERTIES  # le jalon : par la carte Bible, des deux côtés
 
 
 def test_recette_statuses_match_the_sql_allowlist():

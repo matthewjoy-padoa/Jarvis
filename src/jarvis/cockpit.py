@@ -10,7 +10,7 @@ from datetime import date, datetime, time, timedelta
 from urllib.parse import quote
 
 from jarvis import report
-from jarvis.models import DONE, GROUP_RANK, KO, TODO, Deployment
+from jarvis.models import DONE, GROUP_RANK, KO, TODO, Deployment, group_counts, milestone_number
 
 
 @dataclass(frozen=True)
@@ -128,11 +128,79 @@ def asked_elsewhere(stage: Stage, found: list, by_ticket: dict[str, list]) -> li
     return [a for a in found if a.ref in by_ticket and not ("bloquants" in stage.columns and a.vigilance)]
 
 
-def injection_lines(d: Deployment, by_ticket: dict[str, list], me: str = "") -> list[tuple]:
+def injection_lines(d: Deployment, by_ticket: dict[str, list], me: str = "", lines: list[dict] | None = None) -> list[tuple]:
     """Colonne « Injections » : (ligne de Deployment.injection_lines, retours inté ↔ delivery ouverts sur ses cartes).
-    me : seulement les lignes dont une carte est à moi ou qui portent un retour qui m'attend."""
-    found = [(b, [x for a in b["cards"] for x in by_ticket.get(a.ref, ())]) for b in d.injection_lines]
+    me : seulement les lignes dont une carte est à moi ou qui portent un retour qui m'attend. lines : ces lignes-là
+    seulement (celles d'un jalon) au lieu de toutes."""
+    found = [(b, [x for a in b["cards"] for x in by_ticket.get(a.ref, ())]) for b in (d.injection_lines if lines is None else lines)]
     return [(b, exchanges) for b, exchanges in found if not me or exchanges or any(is_mine(a, me) for a in b["cards"])]
+
+
+NO_MILESTONE = "sans"  # référence, dans une adresse de carte, des cartes d'injection sans jalon
+
+
+def _milestone_order(name: str) -> tuple:
+    """Ordre des jalons inté : par numéro, puis ceux qui n'en ont pas, les cartes sans jalon à la fin."""
+    number = milestone_number(name)
+    return (not name, number is None, number or 0, name)
+
+
+@dataclass
+class MilestoneGroup:
+    """Les cartes d'injection d'un jalon inté (Action.milestone, la colonne « Jalon » du dashboard Notion)."""
+    name: str  # « Jalon 12 : Prépa recette » ; vide : les cartes sans jalon
+    cards: list  # ses cartes d'injection, les plus en retard d'abord
+    lines: list[tuple]  # (ligne d'injection réduite à ses cartes, retours inté ↔ delivery ouverts), ce qui coince d'abord
+
+    @property
+    def number(self) -> int | None:
+        return milestone_number(self.name)
+
+    @property
+    def ref(self) -> str:
+        """Référence du jalon dans l'adresse de sa carte : son numéro ; sans numéro, un condensé de son nom (qui peut porter
+        un « / ») ; « sans » pour les cartes sans jalon."""
+        return NO_MILESTONE if not self.name else _digest(self.name) if self.number is None else str(self.number)
+
+    @property
+    def label(self) -> str:
+        return self.name or "Sans jalon"
+
+    @property
+    def counts(self) -> dict[str, int]:
+        return group_counts([a.injection_group for a in self.cards])
+
+    @property
+    def worst(self) -> str:
+        return self.cards[0].injection_group
+
+    @property
+    def done(self) -> bool:
+        return all(a.injection_group == DONE for a in self.cards)
+
+
+def injection_milestones(d: Deployment, by_ticket: dict[str, list], me: str = "") -> list[MilestoneGroup]:
+    """Les cartes d'injection rangées par jalon inté, dans l'ordre des numéros ; les cartes sans jalon à la fin. Chaque jalon
+    porte ses lignes d'injection (une par ressource), réduites à ses cartes. me : seulement les lignes qui m'attendent."""
+    by_name: dict[str, list] = {}
+    for a in d.injection_cards:
+        by_name.setdefault(a.milestone, []).append(a)
+    rank = lambda a: (GROUP_RANK[a.injection_group], a.due or date.max, a.title)
+    groups = [MilestoneGroup(name, sorted(cards, key=rank), injection_lines(d, by_ticket, me, d.lines_of(cards))) for name, cards in by_name.items()]
+    return sorted((g for g in groups if g.lines or not me), key=lambda g: _milestone_order(g.name))
+
+
+def milestone_group(d: Deployment, ref: str) -> MilestoneGroup | None:
+    """Le jalon inté que désigne une référence de carte (MilestoneGroup.ref), avec toutes ses lignes."""
+    return next((g for g in injection_milestones(d, {}) if g.ref == ref), None)
+
+
+def by_milestone(cards) -> list[tuple[str, list]]:
+    """Des cartes (celles d'une ressource) rangées par jalon inté, dans l'ordre des numéros : (nom du jalon, ses cartes)."""
+    found: dict[str, list] = {}
+    for a in cards:
+        found.setdefault(a.milestone, []).append(a)
+    return sorted(found.items(), key=lambda kv: _milestone_order(kv[0]))
 
 
 @dataclass
@@ -166,12 +234,15 @@ def card_url(slug: str, kind: str, ref) -> str:
     return f"/deploiements/{slug}/carte/{kind}/{quote(str(ref), safe='')}"
 
 
+def _digest(text: str) -> str:
+    return hashlib.sha1(text.encode()).hexdigest()[:10]
+
+
 def card_key(item) -> str:
     """Référence d'une règle ou d'une remontée dans l'adresse de sa carte : Notion ne leur donne pas d'identifiant dans la
     fiche, alors un condensé de leur contenu. Après une synchro qui les change, un vieux lien ne mène plus à rien, au lieu
     de mener à la ligne voisine comme le ferait un numéro de ligne."""
-    content = "|".join(str(getattr(item, name, "")) for name in ("title", "type", "resource_table", "posted", "slack_url"))
-    return hashlib.sha1(content.encode()).hexdigest()[:10]
+    return _digest("|".join(str(getattr(item, name, "")) for name in ("title", "type", "resource_table", "posted", "slack_url")))
 
 
 # --- Résumé et historique d'une étape (carte « étape ») ---------------------------------------------------------------------

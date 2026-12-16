@@ -292,6 +292,75 @@ def test_injection_lines_open_a_card_that_launches_the_dag(demo_today, monkeypat
     assert re.findall(r'<option value="(demo_[a-z]+_firm)"', listed) == ["demo_etl_firm", "demo_tl_firm"]
 
 
+J1, J4, J12 = "Jalon 1 : Adhérents", "Jalon 4 : Dossiers", "Jalon 12 : Prépa recette"
+
+
+def injection(title: str, n: int, resource: str, status: str, milestone: str, **more) -> Action:
+    return Action(title=title, injection=True, injection_status=status, resources=[resource] if resource else [], milestone=milestone,
+                  notion_url=f"https://www.notion.so/x-{n:032x}", **more)
+
+
+INJECTIONS = [injection("Adhérents", 0xC01, "firm", "Ressource injectée en prod", J1),
+              injection("Visites anciennes", 0xC02, "visit_histo", "Vérification KO recette", J4),
+              injection("Types de visite", 0xC03, "visit_histo", "En cours de dev", J4),
+              injection("Vaccins", 0xC04, "vaccine_injection", "En cours de dev", J4),
+              injection("Notes", 0xC05, "note_academic", "A faire", J4),
+              injection("Examens", 0xC06, "med_tag", "A faire", J4),
+              injection("Documents des visites", 0xC07, "visit_histo", "A faire", J12),
+              injection("Rappels", 0xC08, "manual_reminder", "A faire", "")]
+
+
+def test_injection_cards_are_grouped_by_their_notion_milestone():
+    from jarvis.models import milestone_number
+    from jarvis.sync_notion import _action
+    assert [milestone_number(n) for n in (J12, "Jalon 0 : Setup", "Hors jalon", "")] == [12, 0, None, None]
+    read = lambda jalon: _action({"intitule": "Carte", "url": "", "jalon": jalon})["milestone"]
+    assert (read(f"{J12}|{J4}"), read(J1), read(None), read("")) == (J4, J1, "", "")  # de deux jalons, celui du plus petit numéro
+    d = Deployment(slug="x", client="X", software="Logiciel", actions=INJECTIONS + [Action(title="Action hors injection", milestone=J1)])
+    groups = cockpit.injection_milestones(d, {})
+    assert [(g.label, g.ref, len(g.cards), g.done) for g in groups] == [(J1, "1", 1, True), (J4, "4", 5, False), (J12, "12", 1, False), ("Sans jalon", "sans", 1, False)]
+    j4 = groups[1]  # ses lignes : une par ressource, réduites aux cartes du jalon, ce qui coince d'abord
+    assert [(b["label"], [a.title for a in b["cards"]]) for b, _ in j4.lines][0] == ("visit_histo", ["Visites anciennes", "Types de visite"])
+    assert j4.worst == "ko" and j4.counts == {"todo": 2, "in_progress": 2, "ko": 1, "done": 0}
+    assert cockpit.MilestoneGroup("Hors/série", [], []).ref.isalnum()  # sans numéro : un condensé, sûr dans une adresse
+    assert cockpit.milestone_group(d, "12").name == J12 and cockpit.milestone_group(d, "sans").cards[0].title == "Rappels" and cockpit.milestone_group(d, "99") is None
+    line = next(b for b in d.injection_lines if b["label"] == "visit_histo")  # la carte d'une ressource range ses cartes par jalon
+    assert [(name, [a.title for a in cards]) for name, cards in cockpit.by_milestone(line["cards"])] == [
+        (J4, ["Visites anciennes", "Types de visite"]), (J12, ["Documents des visites"])]
+    d.actions[1].owners = [ME]  # « Moi » : seuls les jalons dont une ligne m'attend
+    assert [g.label for g in cockpit.injection_milestones(d, {}, ME)] == [J4]
+
+
+def test_injections_column_can_be_sorted_by_milestone(demo_today, monkeypatch):
+    from dataclasses import replace
+    demo = main.fiches.get_deployment("client-demo")
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: replace(demo, actions=demo.actions + INJECTIONS))
+    monkeypatch.setenv("JARVIS_NOTION_ME", ME)
+    c = in_cockpit()
+    by_resource = column(c.get(FICHE).text, "injections")  # par défaut : une ligne par ressource, comme avant
+    assert 'class="active" data-view="cockpit.injections:ressource"' in by_resource and "ck-group" not in by_resource
+    page = c.get(f"{FICHE}?injections=jalon")
+    sorted_ = column(page.text, "injections")
+    assert 'class="active" data-view="cockpit.injections:jalon"' in sorted_ and "1 jalon terminé sur 3" in sorted_
+    groups = re.findall(r'<li class="ck-row ck-group".*?href="[^"]+/carte/jalon-inte/([a-z0-9]+)">([^<]+)</a><small>([^<]*)</small>.*?>(\d+/\d+)</span>', sorted_, re.S)
+    assert groups == [("4", J4, "1 KO · 2 en cours · 2 à faire", "0/5"), ("12", J12, "1 à faire", "0/1"),
+                      ("sans", "Sans jalon", "1 à faire", "0/1")]  # le jalon 1, terminé, ne prend plus de place
+    lines = re.findall(r'/carte/ressource/([a-z_]+)">', sorted_)  # 3 lignes sous chacun des deux premiers jalons ouverts, le reste dans sa carte
+    assert lines == ["visit_histo", "vaccine_injection", "med_tag", "visit_histo"] and "+ 1 autre ligne" in sorted_
+    assert f'href="{FICHE}?qui=moi&amp;injections=jalon"' in page.text  # « Moi / Tous » garde le rangement, et inversement
+    assert f'href="{FICHE}?qui=moi&amp;injections=ressource"' in c.get(f"{FICHE}?qui=moi&injections=jalon").text
+    c.cookies.set("jarvis_vues", "cockpit.injections:jalon")  # choix gardé par le navigateur
+    assert "ck-group" in column(c.get(FICHE).text, "injections")
+    assert_cards_open(c, sorted_)
+    jalon = card(c, "jalon-inte", "4").text
+    assert "Jalon inté" in jalon and J4 in jalon and "Ressources" in jalon and jalon.count("/carte/ressource/") == 4 and "Notes" in jalon
+    resource = card(c, "ressource", "visit_histo").text
+    assert [g.strip() for g in re.findall(r'<p class="ck-card-group">([^<]+)<', resource)] == [J4, J12]
+    assert card(c, "jalon-inte", "99").status_code == 404
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: replace(demo, actions=[replace(a, milestone="") for a in INJECTIONS]))
+    assert "Aucun jalon lu dans Notion pour ces cartes" in column(c.get(f"{FICHE}?injections=jalon").text, "injections")
+
+
 ME = "Alex Martin"  # u-alex dans demo/notion/utilisateurs.json : responsable d'un ticket et d'un retour de Client Démo
 
 

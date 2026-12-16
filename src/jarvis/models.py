@@ -129,6 +129,12 @@ def notion_link(url: str) -> str:
     return f"https://app.notion.com/p/{match.group(1)}" if match else url
 
 
+def milestone_number(name: str) -> int | None:
+    """Numéro d'un jalon inté (« Jalon 12 : Prépa recette » → 12), comme la formule « N° jalon » de Notion. None : aucun."""
+    found = re.match(r"Jalon (\d+)", name or "")
+    return int(found.group(1)) if found else None
+
+
 def status_group(status: str, statuses: dict[str, str], unknown: str = TODO) -> str:
     return statuses.get(status, unknown)
 
@@ -171,6 +177,7 @@ class Action:
     owners: list[str] = field(default_factory=list)  # « Responsable » : noms (uuids Notion dans la fiche, traduits à la lecture)
     retour_type: str = ""  # « Type de retour - inté » : « Demande inté » ou « Retour CDP » ; vide : pas un retour inté ↔ delivery
     parent_ref: str = ""  # référence (ref) du ticket auquel la carte est rattachée (« Parent item ») ; vide : aucun
+    milestone: str = ""  # jalon inté de la carte, celui de sa carte Bible (« Jalon 12 : Prépa recette ») ; vide : aucun
 
     @property
     def group(self) -> str:
@@ -391,11 +398,15 @@ class Deployment:
     def injection_lines(self) -> list[dict]:
         """Lignes de l'onglet Injections : comme injection_blocks, mais une ressource par ligne (donc un DAG à lancer) ;
         une carte liée à plusieurs ressources est sous chacune. Les cartes sans ressource liée forment la dernière ligne."""
-        return self._injection_blocks(lambda a: [(r,) for r in a.resources] or [()])
+        return self.lines_of(self.injection_cards)
 
-    def _injection_blocks(self, keys_of) -> list[dict]:
+    def lines_of(self, cards: list[Action]) -> list[dict]:
+        """Les lignes d'injection (une par ressource) de ces cartes seulement : celles d'un jalon, par exemple."""
+        return self._injection_blocks(lambda a: [(r,) for r in a.resources] or [()], cards)
+
+    def _injection_blocks(self, keys_of, cards: list[Action] | None = None) -> list[dict]:
         blocks: dict[tuple[str, ...], list[Action]] = {}
-        for a in self.injection_cards:
+        for a in self.injection_cards if cards is None else cards:
             for key in keys_of(a):
                 blocks.setdefault(key, []).append(a)
         rank = GROUP_RANK

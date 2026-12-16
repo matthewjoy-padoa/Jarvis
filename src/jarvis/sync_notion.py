@@ -34,7 +34,7 @@ from jarvis.safe_write import write_json, write_text
 from jarvis.config import PROJECT_ROOT, data_dir
 from jarvis import history, queries
 from jarvis.queries import ConfigError, page_id_of
-from jarvis.models import ACTION_STATUSES, DONE, INJECTION_STATUSES, KO, RETOUR_STATUSES, status_group
+from jarvis.models import ACTION_STATUSES, DONE, INJECTION_STATUSES, KO, RETOUR_STATUSES, milestone_number, status_group
 from jarvis.sources.notifications import NotificationStore
 
 # Colonnes admises pour la base « Retours Recette » : tout autre champ arrête la synchro.
@@ -196,6 +196,7 @@ def _action(a: dict) -> dict:
         "retour_type": a.get("type_retour_inte") or "",
         "parent_ref": _parent_ref(a.get("parent")),
         "owners": user_ids(a.get("responsables")),
+        "milestone": _first_milestone(a.get("jalon")),
         "notion_url": a.get("url", ""),
     }
 
@@ -215,6 +216,13 @@ def _ref(url: str) -> str:
     """Référence courte d'une page (6 derniers caractères de son id, en majuscules), comme Action.ref : celle des adresses
     de tickets. Vide : pas une page."""
     return _page_id(url)[-6:].upper()
+
+
+def _first_milestone(value) -> str:
+    """Jalon inté d'une carte (« Jalon 12 : Prépa recette »), parmi ceux de sa carte Bible séparés par « | » : celui du
+    plus petit numéro, comme la colonne « N° jalon » de Notion. Vide : la carte n'a pas de jalon."""
+    names = [n.strip() for n in (value or "").split("|") if n.strip()]
+    return min(names, key=lambda n: (milestone_number(n) is None, milestone_number(n) or 0, n), default="")
 
 
 def _parent_ref(value) -> str:

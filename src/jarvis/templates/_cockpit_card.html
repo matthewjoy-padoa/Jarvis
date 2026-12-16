@@ -4,6 +4,7 @@
    (ressource), item (regle, remontee, agent, suivi) et can_reply (agent : il attend encore une réponse). Un lien
    [data-ticket] ouvre une autre carte, ou un ticket, à la place. #}
 {% set fiche = "/deploiements/" ~ d.slug %}
+{% set group_words = {"todo": "à faire", "in_progress": "en cours", "ko": "KO", "done": "terminé"} %}
 {# Une ligne d'une carte : un statut, un intitulé qui ouvre sa carte ou son ticket (href), une note. #}
 {% macro line(group, status, title, href="", note="") %}
 <p class="ticket-run"{% if href %} data-ticket-card{% endif %}><span class="badge g-{{ group }}">{{ status }}</span>
@@ -75,10 +76,28 @@
   {% else %}<p class="muted">Aucune action ouverte avec une échéance avant cette date.</p>{% endfor %}
 </section>
 
+{% elif kind == "jalon-inte" %}
+{% call head("Jalon inté", group.label) %}
+  <div class="ticket-badges">{% for g, count in group.counts.items() if count %}<span class="badge g-{{ g }}">{{ count }} {{ group_words.get(g, g) }}</span>{% endfor %}</div>
+{% endcall %}
+<section class="ticket-section">
+  <h3>Ressources <span class="muted">· {{ group.lines | length }}</span></h3>
+  {% for b, exchanges in group.lines %}
+  {{ line(b.cards[0].injection_group, b.cards[0].injection_status or b.cards[0].status, b.label, card_url(d.slug, "ressource", (b.resources or [b.id])[0]),
+          (b.cards | length) ~ " carte" ~ ("s" if b.cards | length > 1 else "")) }}
+  {% endfor %}
+</section>
+<section class="ticket-section">
+  <h3>Cartes d'injection <span class="muted">· {{ group.cards | length }}</span></h3>
+  {% for a in group.cards %}
+  {{ line(a.injection_group, a.injection_status or a.status, a.title, ticket_url(d.slug, "action", a.ref) if a.ref else "", a.resources | join(", ")) }}
+  {% endfor %}
+</section>
+
 {% elif kind == "ressource" %}
 {% call head("Injection", block.label if block else resource.name) %}
   <div class="ticket-badges">
-    {% if block %}{% for g, count in block.counts.items() if count %}<span class="badge g-{{ g }}">{{ count }} {{ {"todo": "à faire", "in_progress": "en cours", "ko": "KO", "done": "terminé"}.get(g, g) }}</span>{% endfor %}
+    {% if block %}{% for g, count in block.counts.items() if count %}<span class="badge g-{{ g }}">{{ count }} {{ group_words.get(g, g) }}</span>{% endfor %}
     {% else %}<span class="badge g-{{ resource.group }}">{{ resource.status }}</span>{% endif %}
   </div>
   {# Lancer d'ici : le formulaire de l'onglet Injections (dag.js montre l'aperçu d'air.py et demande confirmation), sur une
@@ -104,8 +123,12 @@
 {% if block %}
 <section class="ticket-section">
   <h3>Cartes d'injection <span class="muted">· {{ block.cards | length }}</span></h3>
-  {% for a in block.cards %}
+  {# rangées par jalon inté (cockpit.by_milestone), dans l'ordre des numéros ; sans jalon lu, la liste reste d'un seul tenant #}
+  {% for name, cards in card_groups %}
+  {% if name or card_groups | length > 1 %}<p class="ck-card-group">{{ name or "Sans jalon" }} <span class="muted">· {{ cards | length }}</span></p>{% endif %}
+  {% for a in cards %}
   {{ line(a.injection_group, a.injection_status or a.status, a.title, ticket_url(d.slug, "action", a.ref) if a.ref else "", "échéance le " ~ a.due.strftime("%d/%m") if a.due else "") }}
+  {% endfor %}
   {% endfor %}
 </section>
 {% endif %}

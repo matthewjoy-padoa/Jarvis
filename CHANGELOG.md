@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.13.3] · 2026-12-16
+
+- Cockpit : les injections se rangent par **jalon inté**. La synchro lit le jalon de chaque carte (celui de sa carte Bible, la colonne « Jalon » du dashboard Notion) ; dans la colonne « Injections », « Ressource / Jalon » range les lignes sous leur jalon, dans l'ordre des numéros, les jalons terminés en moins. Un jalon ouvre sa carte (ses ressources, ses cartes) et la carte d'une ressource range ses cartes par jalon. La première synchro après la mise à jour relit toutes les actions (une colonne de plus).
+
 ## [0.13.2] · 2026-12-16
 
 - Cockpit : un DAG se lance depuis la colonne « Injections ». « Lancer », au bout d'une ligne, ouvre la carte de la ressource, où se choisissent le DAG et la stack de test (celle de l'étape proposée d'abord quand Airflow la connaît sous ce nom) ; l'aperçu et la confirmation sont ceux de l'onglet Injections. La prod reste à lancer de cet onglet.
