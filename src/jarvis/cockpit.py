@@ -113,11 +113,15 @@ def exchanges_by_ticket(d: Deployment, me: str = "") -> dict[str, list]:
     return found
 
 
+OUR_TEAM = "INTE"  # équipe (Action.teams, d'après les types d'action de la carte) dont le cockpit montre les cartes à traiter
+
+
 def tickets(d: Deployment, by_ticket: dict[str, list], me: str = "") -> list:
-    """Tickets à traiter : les actions à suivre, et celles qui portent un retour inté ↔ delivery ouvert (il s'affiche
-    dessous). Ni cartes d'injection (leur colonne), ni les retours eux-mêmes. me : seulement ce qui m'attend."""
+    """Tickets à traiter : les actions à suivre de l'équipe inté, et toute action qui porte un retour inté ↔ delivery ouvert
+    (il s'affiche dessous, et il nous concerne quelle que soit l'équipe du ticket). Ni cartes d'injection (leur colonne), ni
+    les retours eux-mêmes, ni les cartes des autres équipes (OPS, formation…). me : seulement ce qui m'attend."""
     return open_first(a for a in d.actions if not a.injection and not a.is_exchange
-                      and (a.ref in by_ticket or (a.is_active and (not me or is_mine(a, me)))))
+                      and (a.ref in by_ticket or (a.is_active and OUR_TEAM in a.teams and (not me or is_mine(a, me)))))
 
 
 def asked_elsewhere(stage: Stage, found: list, by_ticket: dict[str, list]) -> list:
