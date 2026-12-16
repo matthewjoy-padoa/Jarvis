@@ -488,6 +488,41 @@ def test_a_discussion_runs_in_the_folder_you_choose(repo, fake_claude, tmp_path)
     assert runner.launch_free("Et ici ?", folder=str(repo)).ok and runner.get(2).workdir == ""  # l'orchestrator : la valeur par défaut
 
 
+def test_a_discussion_opened_by_jarvis_remembers_what_was_allowed(repo, fake_claude, tmp_path, monkeypatch):
+    """Rapport des DAGs, création d'un DAG : un simple « Autoriser » vaut pour toute la suite de la discussion, la même
+    chose ne se redemande pas. Une discussion ouverte à la main garde ses deux boutons."""
+    monkeypatch.setenv("FAKE_MODE", "ask")
+    runner = _runner(repo, fake_claude, tmp_path)
+    assert runner.launch_about("Crée le DAG de firm.", "Créer le DAG · Acme · firm", "acme", "création DAG").ok
+    run = runner.get(1)
+    end = time.time() + 20
+    while not runner.pending(run) and time.time() < end:
+        time.sleep(0.05)
+    (ask,) = runner.pending(run)
+    assert run.remembers and runner.answer(1, ask.id, "oui").ok
+    _wait(runner, 1)
+    decision = json.loads(run.summary.removeprefix("Décision reçue : "))["hookSpecificOutput"]["decision"]
+    assert decision["behavior"] == "allow" and decision["updatedPermissions"][0]["rules"] == [{"toolName": "Bash", "ruleContent": "git commit *"}]
+    assert run.grants == ["Bash(git commit *)"]  # retenu : permis d'avance aux tours suivants
+    # … et aux discussions suivantes de la même sorte, pas aux autres ; « Oublier » remet tout à zéro
+    assert runner.kept("création DAG") == {"edits": False, "rules": ["Bash(git commit *)"]} and runner.kept_labels("création DAG") == ["Bash(git commit *)"]
+    assert runner.kept("rapport DAG") == {"edits": False, "rules": []}
+    assert runner.launch_about("Crée le DAG de visit_histo.", "Créer le DAG · Acme · visit_histo", "acme", "création DAG", ("mcp__lecture",)).ok
+    again = runner.get(2)
+    assert again.grants == ["mcp__lecture", "Bash(git commit *)"] and again.permission_mode == ""
+    while not runner.pending(again) and time.time() < end + 20:
+        time.sleep(0.05)
+    assert json.loads((repo / "argv.json").read_text())["argv"][-3:] == ["--allowedTools", "mcp__lecture", "Bash(git commit *)"]
+    assert runner.answer(2, runner.pending(again)[0].id, "non").ok
+    _wait(runner, 2)
+    assert _runner(repo, fake_claude, tmp_path).kept("création DAG")["rules"] == ["Bash(git commit *)"]  # gardé après un redémarrage
+    runner.forget("création DAG")
+    assert runner.kept("création DAG") == {"edits": False, "rules": []} and runner.kept_labels("création DAG") == []
+    runner._keep_for("création DAG", True, [])  # des modifications acceptées : la discussion suivante part en modifications acceptées
+    assert runner.kept_labels("création DAG") == ["modifications de fichiers"]
+    assert not AgentRun(2, FREE_KEY, "Libre", "x", "", "x", datetime.now(), "terminé").remembers  # une discussion à toi : « Toujours » reste un choix
+
+
 def test_a_discussion_asks_before_acting_and_the_answer_goes_back_to_claude(repo, fake_claude, tmp_path, monkeypatch):
     """Ce que Claude veut faire sans y être déjà autorisé se demande dans la discussion : le hook dépose la demande, Jarvis
     la montre et la notifie, la réponse revient à Claude Code. « Toujours » vaut pour la suite de la discussion, jamais plus."""

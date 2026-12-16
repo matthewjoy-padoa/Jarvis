@@ -147,6 +147,7 @@ a.ck-create { border-style: dashed; color: var(--muted); }  /* « Créer le DAG 
 .ck-card-group { margin: 12px 0 4px; font-size: 12px; font-weight: 600; }
 .ck-card-group:first-of-type { margin-top: 0; }
 .ck-launch { gap: 8px 12px; margin-top: 12px; }
+.ck-kept { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 8px 0 0; }
 .ck-launch label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
 .ck-launch + .dag-out:not(:empty) { margin-top: 8px; }
 .ck-sync { display: flex; justify-content: flex-end; padding: 14px var(--ck-gutter) 0; }

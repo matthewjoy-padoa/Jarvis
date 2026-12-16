@@ -101,6 +101,13 @@ class AgentRun:
         return self.slug == FREE_KEY and not self.branch
 
     @property
+    def remembers(self) -> bool:
+        """Discussion ouverte par Jarvis pour une tâche précise (rapport des DAGs, création d'un DAG) : ce que tu y autorises
+        vaut pour toute la suite de la discussion, sans avoir à choisir « Toujours autoriser », et pour les discussions
+        suivantes de la même sorte (ClaudeRunner.kept) ; la même chose ne se redemande pas."""
+        return bool(self.about)
+
+    @property
     def name(self) -> str:
         return self.title or self.subject
 
@@ -708,6 +715,7 @@ class ClaudeRunner:
         self.state_dir = state_dir
         self.state_file = state_dir / "agents.json"
         self.archive_file = state_dir / "agents-archive.json"  # lu seulement à la demande (page des archives, bilan)
+        self.kept_file = state_dir / "autorisations.json"  # ce qui reste permis aux discussions ouvertes par Jarvis, par sorte (kept)
         self.archive_days, self.log_days = archive_days, log_days
         self._tidied: datetime | None = None
         self.worktrees_dir = worktrees_dir or orchestrator_dir / ".claude" / "worktrees" / "jarvis"  # ignoré par git
@@ -1150,12 +1158,13 @@ class ClaudeRunner:
 
     def answer(self, run_id: int, ask_id: str, choice: str) -> ActionResult:
         """Ta réponse à une autorisation demandée : « oui », « toujours » (oui, et ne plus demander pour la suite de la
-        discussion : accordé au process en cours, et noté sur la fiche pour les tours suivants) ou refus."""
+        discussion : accordé au process en cours, et noté sur la fiche pour les tours suivants) ou refus. Dans une discussion
+        ouverte par Jarvis (AgentRun.remembers), « oui » vaut « toujours »."""
         run = self.get(run_id)
         ask = run and next((a for a in self.pending(run) if a.id == ask_id), None)  # l'identifiant vient donc d'une demande déposée
         if not ask:
             return ActionResult(False, GONE, False)
-        grants = ask.grants if choice == "toujours" else []
+        grants = ask.grants if choice == "toujours" or (choice == "oui" and run.remembers) else []
         if choice in ("oui", "toujours"):
             decision = {"behavior": "allow", **({"updatedPermissions": grants} if grants else {})}
         else:
@@ -1165,6 +1174,8 @@ class ClaudeRunner:
                 run.permission_mode = "acceptEdits" if ask.edits else run.permission_mode
                 run.grants += [rule for rule in grant_rules(grants) if rule not in run.grants]
             self._edit(run.id, keep)
+            if run.remembers:  # retenu aussi pour les prochaines discussions de cette sorte
+                self._keep_for(run.category, bool(ask.edits), grant_rules(grants))
         answer = self.asks_dir(run) / f"{ask.id}{permission_hook.ANSWER}"
         write_json(answer, decision)
         if not answer.with_suffix(permission_hook.ASK).is_file() and answer.is_file():
@@ -1253,8 +1264,42 @@ class ClaudeRunner:
         l'orchestrator tel qu'il est, sur sa branche. tools : outils permis d'avance (ceux, en lecture, d'un connecteur) ; tout
         le reste, modifier un fichier compris, se demande dans la discussion. Son compte rendu se lit sur la fiche du client et
         sur la page Claude."""
-        return self._launch(FREE_KEY, FREE_LABEL, free_subject(text), "", text, category, title=_clean_title(title),
-                            about=about, grants=list(tools))
+        kept = self.kept(category)  # ce que tu as déjà autorisé dans une discussion de cette sorte : permis d'avance
+        return self._launch(FREE_KEY, FREE_LABEL, free_subject(text), "", text, category, title=_clean_title(title), about=about,
+                            grants=list(dict.fromkeys([*tools, *kept["rules"]])), permission_mode="acceptEdits" if kept["edits"] else "")
+
+    # --- autorisations retenues d'une discussion à l'autre (discussions ouvertes par Jarvis) -------------------------
+    def _all_kept(self) -> dict:
+        try:
+            found = json.loads(self.kept_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return found if isinstance(found, dict) else {}
+
+    def kept(self, category: str) -> dict:
+        """Ce que tu as autorisé dans les discussions de cette sorte (« rapport DAG », « création DAG ») et qui reste permis
+        aux suivantes : {"edits": modifier des fichiers sans redemander, "rules": règles comme pour --allowedTools}."""
+        found = self._all_kept().get(category)
+        found = found if isinstance(found, dict) else {}
+        return {"edits": bool(found.get("edits")), "rules": [r for r in found.get("rules") or [] if isinstance(r, str)]}
+
+    def kept_labels(self, category: str) -> list[str]:
+        """Les mêmes, en clair, pour la carte qui ouvre ces discussions."""
+        kept = self.kept(category)
+        return granted_labels(kept["edits"], kept["rules"])
+
+    def _keep_for(self, category: str, edits: bool, rules: list[str]) -> None:
+        with self._lock:
+            everything, kept = self._all_kept(), self.kept(category)
+            everything[category] = {"edits": kept["edits"] or edits, "rules": list(dict.fromkeys([*kept["rules"], *rules]))}
+            write_json(self.kept_file, everything)
+
+    def forget(self, category: str) -> None:
+        """Oublie ce qui était retenu pour cette sorte de discussion : la prochaine redemande tout."""
+        with self._lock:
+            everything = self._all_kept()
+            if everything.pop(category, None) is not None:
+                write_json(self.kept_file, everything)
 
     def demande_branch(self, x: Demande) -> str:
         with self._lock:

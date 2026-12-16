@@ -440,6 +440,15 @@ def test_a_resource_without_dag_offers_to_create_it_on_the_branch_of_the_clone(d
                       status="en cours", about="client-demo", category="création DAG", title="Créer le DAG · Client Démo · amt_task")
     monkeypatch.setattr(main.claude, "runs", [asking])  # déjà demandée : la carte y renvoie
     assert f'href="{FICHE}/carte/agent/4">Création déjà demandée' in card(c, "ressource", "amt_task").text
+    assert "Déjà autorisé" not in card(c, "ressource", "amt_task").text  # rien de retenu : rien à oublier
+    kept, forgotten = {"création DAG": ["modifications de fichiers", "Bash(uv run *)"]}, []
+    monkeypatch.setattr(main.claude, "kept_labels", lambda category: kept.get(category, []))
+    monkeypatch.setattr(main.claude, "forget", forgotten.append)
+    remembered = card(c, "ressource", "amt_task").text  # ce qui reste permis aux prochaines créations, et de quoi l'oublier
+    assert "Déjà autorisé pour ces discussions, sans redemander : modifications de fichiers, Bash(uv run *)." in remembered
+    assert f'hx-post="{FICHE}/autorisations/oublier"' in remembered and 'name="sorte" value="création DAG"' in remembered
+    assert "Oublié" in c.post(f"{FICHE}/autorisations/oublier", data={"sorte": "création DAG"}).text and forgotten == ["création DAG"]
+    assert c.post(f"{FICHE}/autorisations/oublier", data={"sorte": "discussion"}).status_code == 404 and forgotten == ["création DAG"]
     monkeypatch.setattr(main.dag_source, "status", lambda versioned: {**source, "local": False})  # catalogue figé : pas de branche où créer
     frozen = card(c, "ressource", "amt_task").text
     assert "catalogue figé" in frozen and "creer-dag" not in frozen and "ck-create" not in column(c.get(FICHE).text, "injections")

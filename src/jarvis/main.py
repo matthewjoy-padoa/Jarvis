@@ -1530,6 +1530,7 @@ def _resource_card(d: Deployment, ref: str) -> dict | None:
     has_dag = bool(choices or (resource and resource.dag_id))
     return {"block": block, "resource": resource, "choices": choices, "source": source,
             "creation_problem": dag_creation.problem(d, ref, dag_report.resources(d), source, has_dag),
+            "kept": claude.kept_labels(dag_creation.CATEGORY), "kept_for": dag_creation.CATEGORY,
             "creation": next((r for r in claude.runs if r.about == d.slug and r.category == dag_creation.CATEGORY and r.title and dag_creation.title(d, ref).startswith(r.title)), None),
             "retours": [r for r in d.open_retours if r.resource == ref],
             "padoa_envs": [e for e in PADOA_ENVS if e != "prod"], "stack": cockpit.airflow_env(cockpit.STAGES[cockpit.stage_index(d)]),
@@ -1565,7 +1566,19 @@ def _dag_report_card(d: Deployment, ref: str) -> dict | None:
     """Carte « Rapport des DAGs » : la stack à choisir (celle de l'étape d'abord), et les rapports déjà faits."""
     return {"stacks": list(dag_report.channel_models()), "stack": cockpit.airflow_env(cockpit.STAGES[cockpit.stage_index(d)]),
             "problem": dag_report.problem(d), "reports": _dag_reports(d)[:5], "days": dag_report.DAYS,
+            "kept": claude.kept_labels(dag_report.CATEGORY), "kept_for": dag_report.CATEGORY,
             "resources": dag_report.resources(d)}
+
+
+@app.post("/deploiements/{slug}/autorisations/oublier", response_class=HTMLResponse)
+def kept_grants_forget(slug: str, sorte: str = Form(...)):
+    """« Oublier » d'une carte du cockpit : ce que tu avais autorisé aux discussions de cette sorte (rapport des DAGs, création
+    d'un DAG) n'est plus permis d'avance ; la prochaine redemande."""
+    _get(slug)
+    if sorte not in (dag_report.CATEGORY, dag_creation.CATEGORY):
+        raise HTTPException(404, f"Sorte de discussion inconnue : {sorte}")
+    claude.forget(sorte)
+    return HTMLResponse('<p class="muted ck-kept">Oublié : la prochaine discussion redemandera.</p>')
 
 
 @app.post("/deploiements/{slug}/creer-dag/{resource}", response_class=HTMLResponse)
@@ -1579,7 +1592,7 @@ def dag_creation_start(request: Request, slug: str, resource: str):
     result = claude.launch_about(dag_creation.brief(d, resource, source["label"], source["commit"]), dag_creation.title(d, resource), d.slug, dag_creation.CATEGORY)
     if result.ok:
         result = ActionResult(True, f"Discussion ouverte : Claude prépare le DAG de {resource} sur la branche {source['label']}. "
-                                    "Il te demande d'accepter chaque modification dans la page Claude.", result.simulated, result.run_id)
+                                    "Ce qu'il doit te demander arrive dans la page Claude ; ce que tu as déjà autorisé n'est pas redemandé.", result.simulated, result.run_id)
     return _result(request, result)
 
 
