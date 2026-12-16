@@ -15,7 +15,8 @@ from jarvis.config import PROJECT_ROOT
 MAC = PROJECT_ROOT / "deploy" / "mac"
 
 # Faux programmes mis devant le PATH de jarvis-tunnel.sh. L'état de la « VM » tient en fichiers dans $FAKE : vm_up (elle
-# répond), jarvis_up (Jarvis y tourne), ssh_error (le message de ssh quand elle ne répond pas).
+# répond), jarvis_up (Jarvis y tourne), ssh_error (le message de ssh quand elle ne répond pas), ports (ce que Jarvis
+# annonce sur /jarvis/ports : les ports des bases des clients), taken_<port> (port déjà servi sur le poste).
 FAKES = {
     "ssh": """#!/bin/sh
 echo "ssh $*" >> "$FAKE/calls"
@@ -24,6 +25,7 @@ if [ ! -e "$FAKE/vm_up" ]; then
     exit 255
 fi
 case " $* " in
+    *" -O "*) exit 0 ;;  # un port ajouté à la connexion ouverte, ou retiré : fait
     *" sh -s "*)  # la séquence de connexion : joindre la VM, y lancer Jarvis s'il ne tourne pas
         echo "» ✓ Connecté à la VM"
         if [ -e "$FAKE/jarvis_up" ]; then echo "» ✓ Jarvis tourne déjà"; exit 0; fi
@@ -36,8 +38,15 @@ case " $* " in
         exit 255 ;;
 esac
 """,
-    "curl": '#!/bin/sh\n[ -e "$FAKE/vm_up" ] && [ -e "$FAKE/jarvis_up" ]\n',  # Jarvis répond par le tunnel
-    "lsof": "#!/bin/sh\nexit 1\n",  # aucun port déjà servi sur le poste
+    "curl": """#!/bin/sh
+[ -e "$FAKE/vm_up" ] && [ -e "$FAKE/jarvis_up" ] || exit 7  # Jarvis répond par le tunnel
+case "$*" in */jarvis/ports*) cat "$FAKE/ports" 2>/dev/null || exit 22 ;; esac  # sans le fichier : un Jarvis d'avant (404)
+exit 0
+""",
+    "lsof": """#!/bin/sh
+for arg; do case $arg in -iTCP:*) [ -e "$FAKE/taken_${arg#-iTCP:}" ] && exit 0 ;; esac; done
+exit 1
+""",
     "sleep": '#!/bin/sh\nexec /bin/sleep "${FAKE_SLEEP:-0.02}"\n',  # les attentes du script, en accéléré
 }
 
@@ -80,6 +89,18 @@ class Tunnel:
             self.seen.append(line)
             if text in line:
                 return read
+
+    def calls(self, text: str) -> list[str]:
+        """Les appels à ssh qui contiennent `text`."""
+        made = (self.state / "calls").read_text(encoding="utf-8").splitlines() if (self.state / "calls").exists() else []
+        return [call for call in made if text in call]
+
+    def wait_for_call(self, text: str, timeout: float = 10) -> str:
+        end = time.monotonic() + timeout
+        while not (found := self.calls(text)):
+            assert time.monotonic() < end, f"ssh jamais appelé avec « {text} » ; appels : {self.calls('')}"
+            time.sleep(0.02)
+        return found[-1]
 
     def stop(self):
         self.process.terminate()
@@ -167,6 +188,29 @@ def test_the_app_can_ask_for_a_try_right_away(tunnel):
     run.retry.touch()
     run.until("essai n° 2")
     assert time.monotonic() - asked < 3 and not run.retry.exists()
+
+
+def test_the_port_of_each_client_database_is_added_to_the_open_tunnel_without_cutting_it(tunnel):
+    """Jarvis annonce les ports des bases de ses clients : le tunnel les ajoute à la connexion ouverte (aucune
+    reconnexion), laisse à VS Code celui qu'il sert déjà puis le prend, et retire celui qui n'est plus à personne."""
+    t = tunnel()
+    t.vm(up=True, jarvis=True)
+    (t.state / "taken_15441").touch()  # déjà transféré par VS Code
+    (t.state / "ports").write_text("15439\n15441\n8765\n80\n", encoding="utf-8")
+    t.until("Ouverture du tunnel")
+    added = t.wait_for_call("-O forward")
+    assert "-L 127.0.0.1:15439:localhost:15439 ma-vm" in added and "jarvis-tunnel.sock" in added
+    assert "ControlMaster=yes" in t.calls("ForwardAgent=yes")[0] and "15439" not in t.calls("ForwardAgent=yes")[0]
+    time.sleep(0.5)  # plusieurs relectures : ni le port tenu par VS Code, ni celui de Jarvis, ni un port réservé au système
+    assert [call.split("-L ")[1] for call in t.calls("-O forward")] == ["127.0.0.1:15439:localhost:15439 ma-vm"]
+
+    (t.state / "taken_15441").unlink()  # VS Code le lâche : pris sans reconnexion
+    assert "15441:localhost:15441" in t.wait_for_call("-O forward -L 127.0.0.1:15441")
+    (t.state / "ports").write_text("15441\n", encoding="utf-8")  # le client du 15439 a changé de port
+    assert "15439:localhost:15439" in t.wait_for_call("-O cancel")
+    (t.state / "ports").unlink()  # Jarvis ne répond plus à cette adresse : rien n'est retiré
+    time.sleep(0.3)
+    assert len(t.calls("-O cancel")) == 1 and len(t.calls("ForwardAgent=yes")) == 1  # et la connexion n'a jamais été refaite
 
 
 def test_the_waiting_screen_and_the_app_follow_what_the_tunnel_script_writes():

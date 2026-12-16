@@ -336,6 +336,11 @@ def usual_db_name(slug: str) -> str:
     return DB_NAME_HABIT.format(client=slug)
 
 
+def db_ports(root: Path = PROJECT_ROOT) -> list[int]:
+    """Ports des tunnels de base de tous les clients qui en ont un, dans l'ordre."""
+    return sorted({c.db_port for c in all_configs(root) if c.db_port})
+
+
 def free_db_port(root: Path = PROJECT_ROOT) -> int:
     """Port à proposer pour le tunnel d'un client qui n'en a pas : le premier que n'a aucun autre client."""
     taken = {c.db_port for c in all_configs(root)}

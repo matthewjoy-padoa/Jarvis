@@ -132,9 +132,11 @@ def test_the_base_button_of_a_client_page(app, builder, monkeypatch):
     assert "Base : à renseigner" in app.get("/clients/inconnu/base").text  # client sans configuration : rien à ouvrir
     form = app.get("/clients/acme/configuration").text
     assert 'name="db_name"' in form and 'name="db_port"' in form
+    assert app.get("/jarvis/ports").text == ""  # aucun client n'a encore de port : rien à transférer pour Jarvis.app
     port = _free_port()
     app.post("/clients/enregistrer", data={"existing_slug": "acme", "client": "Acme", "page_id": PAGE, "db_name": "base-acme-1", "db_port": str(port)}, follow_redirects=False)
     assert "Ouvrir la base" in app.get("/clients/acme/base").text
+    assert app.get("/jarvis/ports").text == str(port)  # le port saisi : Jarvis.app l'ajoute à son tunnel
     monkeypatch.setenv("FAKE_DB", "vault")
     monkeypatch.setattr(main, "databases", ClientDatabases())
     assert "Ouverture de la base" in app.post("/clients/acme/base", data={"action": "ouvrir"}).text

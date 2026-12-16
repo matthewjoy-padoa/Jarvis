@@ -3,6 +3,8 @@
 # Chaque port local est transféré vers le même port de la VM. Un port déjà servi sur le poste (transfert de VS Code,
 # autre tunnel) est laissé tel quel, et repris dès qu'il se libère. Lancé par Jarvis.app (deploy/mac/Jarvis.swift),
 # arrêté quand on la quitte.
+# Bases des clients : en plus des ports donnés, le tunnel transfère ceux que Jarvis annonce (/jarvis/ports : le port
+# saisi pour la base de chaque client). Relus toutes les 5 s et ajoutés à la connexion ouverte, sans la couper.
 # Reprise : à chaque connexion (ouverture de l'app, coupure, veille, VM éteinte puis rallumée), la même séquence est
 # rejouée : joindre la VM, y lancer Jarvis s'il ne tourne pas, ouvrir le tunnel. VM injoignable : nouvel essai toutes les
 # $retry_every secondes, sans fin, et tout de suite quand l'app le demande (fichier $retry_file).
@@ -20,6 +22,8 @@ shift
 pidfile="$HOME/Library/Caches/jarvis-tunnel.pid"
 retry_file=${JARVIS_RETRY_FILE:-$HOME/Library/Caches/jarvis-tunnel.retry}
 retry_every=5
+sock="$HOME/Library/Caches/jarvis-tunnel.sock"  # prise de commande de la connexion du tunnel : y ajouter un port sans la couper
+fixed=" $* "  # les ports donnés au lancement
 old=$(cat "$pidfile" 2>/dev/null)  # tunnel resté d'un lancement précédent (et pas un autre processus au même PID)
 [ -n "$old" ] && ps -p "$old" -o command= 2>/dev/null | grep -q jarvis-tunnel.sh && kill "$old"
 echo $$ > "$pidfile"
@@ -27,7 +31,7 @@ rm -f "$retry_file"
 err=$(mktemp)  # dernier message d'erreur de ssh : la raison donnée à l'écran quand la VM est injoignable
 child=
 # Remplacé par un nouveau lancement, le fichier de PID est déjà le sien : on ne l'efface que s'il est encore le nôtre.
-trap '[ -n "$child" ] && kill "$child" 2>/dev/null; [ "$(cat "$pidfile" 2>/dev/null)" = $$ ] && rm -f "$pidfile"; rm -f "$err"; exit 0' TERM INT HUP
+trap '[ -n "$child" ] && kill "$child" 2>/dev/null; [ "$(cat "$pidfile" 2>/dev/null)" = $$ ] && rm -f "$pidfile"; rm -f "$err" "$sock"; exit 0' TERM INT HUP
 
 # Attend $1 secondes ; s'arrête avant (code 1) si l'app demande un essai tout de suite : bouton « Réessayer maintenant »,
 # réveil du Mac, retour sur l'app (Jarvis.swift pose alors le fichier).
@@ -99,6 +103,28 @@ answers() { curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$jarvis_port/jar
 
 free() { ! lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }  # sans s'y connecter
 
+# Ports des bases des clients, annoncés par Jarvis : chacun est ajouté à la connexion ouverte dès qu'un client le reçoit,
+# et retiré quand plus aucun ne l'a. Comme pour les autres, un port déjà servi sur le poste est laissé, puis pris quand
+# il se libère. Jarvis ne répond pas, ou ne connaît pas encore cette adresse (version d'avant) : rien ne bouge.
+client_ports() {
+    list=$(curl -fs --max-time 2 "http://127.0.0.1:$jarvis_port/jarvis/ports") || return 0
+    wanted=" $(printf '%s' "$list" | tr -cs '0-9' ' ') "
+    for port in $wanted; do
+        case "$fixed$opened " in *" $port "*) continue ;; esac
+        [ "$port" -ge 1024 ] && [ "$port" -le 65535 ] && free "$port" || continue
+        ssh -S "$sock" -O forward -L "127.0.0.1:$port:localhost:$port" "$host" 2>/dev/null || continue
+        opened="$opened $port"
+        echo "$(date '+%F %T') port $port ajouté au tunnel (base d'un client)"
+    done
+    kept=
+    for port in $opened; do
+        case "$wanted" in *" $port "*) kept="$kept $port"; continue ;; esac
+        ssh -S "$sock" -O cancel -L "127.0.0.1:$port:localhost:$port" "$host" 2>/dev/null
+        echo "$(date '+%F %T') port $port retiré du tunnel (plus la base d'aucun client)"
+    done
+    opened=$kept
+}
+
 # Lancé sur la VM par la connexion du tunnel, à la place de « ssh -N » (sans commande, ssh n'ouvre pas de session, donc
 # pas d'agent) : pointe le lien vers l'agent de cette connexion, puis attend sans rien faire. La connexion coupée, son
 # sshd disparaît et la boucle finit d'elle-même ; la connexion suivante repointe le lien.
@@ -126,9 +152,12 @@ while :; do
     # Tous les ports déjà servis : la connexion reste utile, elle porte l'agent SSH.
     echo "$(date '+%F %T') connexion à $host :${forwards:- aucun port à transférer}${taken:+ (déjà servis :$taken)}"
     echo "» … Ouverture du tunnel"
+    rm -f "$sock"
+    opened=  # ports de bases ajoutés à cette connexion
     # shellcheck disable=SC2086  # $forwards : une option -L par port, à découper
     ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
-        -o ExitOnForwardFailure=yes -o ForwardAgent=yes $forwards "$host" "$keep_agent" </dev/null &
+        -o ExitOnForwardFailure=yes -o ControlMaster=yes -o ControlPath="$sock" -o ControlPersist=no \
+        -o ForwardAgent=yes $forwards "$host" "$keep_agent" </dev/null &
     child=$!
     silent=0
     while kill -0 "$child" 2>/dev/null; do  # un port laissé à un autre se libère : on reconnecte pour le prendre
@@ -136,7 +165,7 @@ while :; do
         # séquence repart du début, sans toucher à un Jarvis en train de redémarrer. L'app demande un essai (réveil du
         # Mac) : un contrôle manqué de moins suffit. Sans JARVIS_VM_DIR, rien ne serait relancé : le tunnel reste.
         pause 5 || { [ $silent -lt 1 ] && silent=1; }
-        if answers; then silent=0; else silent=$((silent + 1)); fi
+        if answers; then silent=0; client_ports; else silent=$((silent + 1)); fi
         [ $silent -ge 3 ] && [ -n "${JARVIS_VM_DIR:-}" ] && kill "$child" 2>/dev/null
         for port in $taken; do
             free "$port" && { kill "$child" 2>/dev/null; break; }

@@ -13,7 +13,7 @@
   {% elif not known %}
   <button type="button" class="secondary auto-sync" onclick="{{ show_form }}" title="Te demande d'abord le nom de la base du client et un port local, puis ouvre le tunnel">Ouvrir la base</button>
   {% elif db.status == "ouvert" %}
-  <span class="client-db-state is-open" title="Tunnel ouvert vers {{ cfg.db_name }} : la base répond sur le port {{ cfg.db_port }} de la machine de Jarvis">● {{ cfg.db_name }} ouverte · port {{ cfg.db_port }}</span>
+  <span class="client-db-state is-open" title="Tunnel ouvert vers {{ cfg.db_name }} : la base répond sur le port {{ cfg.db_port }} de la machine de Jarvis, et sur le même port de ton poste si tu passes par Jarvis.app">● {{ cfg.db_name }} ouverte · port {{ cfg.db_port }}</span>
   <button type="button" class="secondary auto-sync" hx-post="/clients/{{ slug }}/base" hx-vals='{"action": "ouvrir"}' hx-target="closest .client-db" hx-swap="outerHTML" hx-disabled-elt="this" title="Relit les identifiants dans Vault et relance le tunnel">Relancer</button>
   <button type="button" class="secondary auto-sync" hx-post="/clients/{{ slug }}/base" hx-vals='{"action": "couper"}' hx-target="closest .client-db" hx-swap="outerHTML" hx-disabled-elt="this">Couper</button>
   {% elif db.status == "vault" %}

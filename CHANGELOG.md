@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.14.1] · 2026-12-16
+
+- Jarvis.app transfère aussi le **port de la base de chaque client** (celui saisi sur sa fiche) : une base ouverte par « Ouvrir la base » répond sur `localhost` du Mac, sans passer par VS Code. Jarvis annonce ces ports (`/jarvis/ports`), le tunnel les relit toutes les 5 secondes et les ajoute à la connexion ouverte, sans la couper ; un port déjà tenu par VS Code lui est laissé, puis pris quand il se libère. L'app est à reconstruire une fois (`deploy/mac/jarvis-app.sh`).
+
 ## [0.14.0] · 2026-12-16
 
 - Cockpit : une page **Tous les DAGs** par client. Tous les DAGs du catalogue (ressources, groupes, CED) en liste dense sur deux colonnes, avec l'état de leur dernier run ; des filtres (type, dernier run, jalon) et une recherche ; une stack choisie une fois pour toute la page. Le triangle d'une ligne lance son DAG seul, un clic sur son nom montre ses derniers runs, et les cases cochées font un enchaînement, dans l'ordre des coches. On y arrive par le bas de la colonne « Injections » ou par « ⋯ ».
