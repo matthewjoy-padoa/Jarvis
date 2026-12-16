@@ -88,11 +88,12 @@ class AgentRun:
     folder: str = ""  # dossier où tu as rangé la session dans le volet de la page Claude ; vide : rangée par date
     permission_mode: str = ""  # mode de Claude Code (« acceptEdits » : il modifie les fichiers sans redemander) ; vide : il demande
     grants: list[str] = field(default_factory=list)  # règles autorisées en plus, ex. « Bash(git commit *) »
+    dirs: list[str] = field(default_factory=list)  # dossiers ajoutés hors du dossier de travail (--add-dir), ex. un autre clone à modifier
 
     @property
     def granted(self) -> list[str]:
         """Ce que Claude fait sans redemander dans cette discussion, en clair."""
-        return granted_labels(bool(self.permission_mode), self.grants)
+        return granted_labels(bool(self.permission_mode), self.grants, self.dirs)
 
     @property
     def chat(self) -> bool:
@@ -382,8 +383,10 @@ ASK_LINES = 40  # lignes montrées d'une modification ou d'un fichier à écrire
 
 def session_grants(suggestions) -> list[dict]:
     """Ce que Claude Code propose d'accorder « pour la suite » avec une demande d'autorisation, réduit à ce que Jarvis accepte :
-    ne plus demander pour les modifications de fichiers, ou autoriser une règle. Toujours pour la session seulement : rien
-    n'est écrit dans les réglages du clone (Claude Code propose parfois « localSettings »)."""
+    ne plus demander pour les modifications de fichiers, autoriser une règle, ou ajouter un dossier hors du dossier de
+    travail (seule proposition de Claude Code pour modifier un fichier ailleurs : sans elle, chaque modification y serait
+    redemandée, même en modifications acceptées). Toujours pour la session seulement : rien n'est écrit dans les réglages
+    du clone (Claude Code propose parfois « localSettings »)."""
     kept = []
     for s in suggestions if isinstance(suggestions, list) else []:
         if not isinstance(s, dict):
@@ -395,11 +398,20 @@ def session_grants(suggestions) -> list[dict]:
                      for r in s.get("rules") or [] if isinstance(r, dict) and isinstance(r.get("toolName"), str) and r["toolName"]]
             if rules:
                 kept.append({"type": "addRules", "rules": rules, "behavior": "allow", "destination": "session"})
+        elif s.get("type") == "addDirectories":
+            dirs = [d for d in s.get("directories") or [] if isinstance(d, str) and Path(d).is_absolute() and Path(d).parent != Path(d)]  # jamais la racine
+            if dirs:
+                kept.append({"type": "addDirectories", "directories": dirs, "destination": "session"})
     return kept
 
 
-def granted_labels(edits: bool, rules: list[str]) -> list[str]:
-    return (["modifications de fichiers"] if edits else []) + rules
+def granted_labels(edits: bool, rules: list[str], dirs: list[str] = ()) -> list[str]:
+    return (["modifications de fichiers"] if edits else []) + [f"le dossier {Path(d).name}" for d in dirs] + rules
+
+
+def grant_dirs(grants: list[dict]) -> list[str]:
+    """Dossiers d'une liste session_grants, ajoutés à la discussion (--add-dir aux tours suivants)."""
+    return [d for g in grants if g["type"] == "addDirectories" for d in g["directories"]]
 
 
 def grant_rules(grants: list[dict]) -> list[str]:
@@ -449,7 +461,7 @@ class Ask:
     @property
     def always(self) -> str:
         """Libellé du bouton « pour la suite » ; vide : Claude Code n'a rien proposé que Jarvis accepte d'accorder."""
-        parts = granted_labels(self.edits, grant_rules(self.grants))
+        parts = granted_labels(self.edits, grant_rules(self.grants), grant_dirs(self.grants))
         return "Toujours autoriser " + ", ".join(parts).replace("modifications", "toutes les modifications", 1) if parts else ""
 
 
@@ -947,7 +959,7 @@ class ClaudeRunner:
                               ("--max-budget-usd", self.max_budget_usd)):
             if value:
                 cmd += [option, str(value)]
-        for d in self.add_dirs:
+        for d in (*self.add_dirs, *(chat.dirs if chat else ())):
             cmd += ["--add-dir", str(d)]
         return cmd + ["--allowedTools", *tools] if tools else cmd  # en dernier : l'option prend tous les arguments qui suivent
 
@@ -1163,6 +1175,7 @@ class ClaudeRunner:
             def keep(run: AgentRun) -> None:
                 run.permission_mode = "acceptEdits" if ask.edits else run.permission_mode
                 run.grants += [rule for rule in grant_rules(grants) if rule not in run.grants]
+                run.dirs += [d for d in grant_dirs(grants) if d not in run.dirs]
             self._edit(run.id, keep)
         answer = self.asks_dir(run) / f"{ask.id}{permission_hook.ANSWER}"
         write_json(answer, decision)
