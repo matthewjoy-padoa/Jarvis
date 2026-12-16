@@ -1,10 +1,11 @@
 """Cockpit : l'écran d'un client rangé par étape du projet (interface choisie par navigateur, cookie INTERFACE_COOKIE de main.py).
 
-L'étape se déduit des jalons déjà lus dans Notion : aucun réglage. Chaque étape choisit les trois colonnes de l'écran, ses
+L'étape se déduit de la mise en place du client puis des jalons lus dans Notion : aucun réglage. Chaque étape choisit les colonnes de l'écran, ses
 deux raccourcis et l'environnement Padoa mis en avant ; le reste de Jarvis reste joignable par le menu « ⋯ » et par ⌘K.
 Ce découpage est une proposition : tout ce qui le décide est dans STAGES (dans l'ordre du projet) et stage_index."""
 
 import hashlib
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from urllib.parse import quote
@@ -18,9 +19,11 @@ class Stage:
     key: str
     label: str
     purpose: str
-    columns: tuple[str, str, str]  # blocs de cockpit.html, de gauche à droite
+    columns: tuple[str, ...]  # blocs de cockpit.html, de gauche à droite
     links: tuple[tuple[str, str], ...]  # (libellé, chemin avec {slug}) : raccourcis de l'étape
-    since: str = ""  # jalon qui ouvre l'étape (clé de Deployment.milestones) ; vide : la première, et la dernière (fin du projet)
+    # Jalon qui ouvre l'étape (clé de Deployment.milestones) ; vide : la première, et la dernière (fin du projet). Pour la
+    # construction, ce jalon ne borne que son résumé (stage_starts) : elle s'ouvre à la mise en place du client (stage_index).
+    since: str = ""
     stack: str = ""  # environnement Padoa (main.PADOA_STACKS) mis en avant à cette étape
 
 
@@ -36,14 +39,14 @@ def airflow_env(stage: "Stage") -> str:
 
 REPORT = ("État des lieux", "/deploiements/{slug}/rapport/etat-des-lieux")
 STAGES = (
-    Stage("cadrage", "Cadrage", "Poser le projet : configuration, liens, règles de reprise.",
-          ("a_traiter", "mise_en_place", "regles"),
+    Stage("cadrage", "Cadrage", "Poser le projet : configurer le client dans Jarvis, le relier à Notion et à l'orchestrator.",
+          ("a_traiter", "mise_en_place", "jalons"),
           (("Configuration", "/clients/{slug}/configuration"), ("Liens du client", "/clients/{slug}/liens"))),
-    Stage("construction", "Construction", "Injecter sur snap et corriger jusqu'à la première recette.",
-          ("a_traiter", "injections", "en_cours"),
+    Stage("construction", "Construction", "Injecter sur snap, compléter les mappings et corriger jusqu'à la première recette.",
+          ("a_traiter", "injections", "mappings", "en_cours"),
           (("Injections", "/deploiements/{slug}/injections"), ("PR", "/deploiements/{slug}/pr")), since="reception_donnees", stack="snap"),
     Stage("recette", "Recette", "Traiter les retours du client et réinjecter jusqu'au freeze.",
-          ("retours", "injections", "en_cours"),
+          ("retours", "injections", "mappings", "en_cours"),
           (("Recette", "/deploiements/{slug}/recette"), REPORT), since="recette_1", stack="snap-recette"),
     Stage("mise-en-production", "Mise en production", "Lever ce qui bloque, puis passer en production.",
           ("bloquants", "injections", "en_cours"),
@@ -54,14 +57,19 @@ STAGES = (
 )
 
 
+CONSTRUCTION = next(i for i, s in enumerate(STAGES) if s.key == "construction")
+
+
 def stage_index(d: Deployment, today: date | None = None) -> int:
     """Étape du projet (indice dans STAGES) : la dernière une fois la dernière mise en service passée (lot 2 compris) ou le
-    client archivé ; sinon la plus avancée dont le jalon d'ouverture est atteint. Un jalon absent ne compte pas : sans aucune
-    date, le projet est au cadrage."""
+    client archivé ; sinon la plus avancée dont le jalon d'ouverture est atteint. Un jalon absent ne compte pas. La
+    construction, elle, n'attend aucune date : elle commence dès que le client est mis en place (set_up) ; avant, c'est le
+    cadrage."""
     today = today or date.today()
     if d.ended_on(today):
         return len(STAGES) - 1
-    return max((i for i, s in enumerate(STAGES) if s.since in d.milestones and d.milestones[s.since] <= today), default=0)
+    reached = [i for i, s in enumerate(STAGES) if i != CONSTRUCTION and s.since in d.milestones and d.milestones[s.since] <= today]
+    return max(reached, default=CONSTRUCTION if set_up(d) else 0)
 
 
 def pick_stage(d: Deployment, asked: str = "") -> tuple[int, int]:
@@ -73,17 +81,51 @@ def pick_stage(d: Deployment, asked: str = "") -> tuple[int, int]:
 
 def setup_steps(d: Deployment) -> list[dict]:
     """Mise en place d'un client (colonne du cadrage) : ce que Jarvis sait vérifier seul, et où le régler (une page de
-    Jarvis, le bouton de synchro de l'écran, ou Notion pour les dates)."""
+    Jarvis ou le bouton de synchro de l'écran). required : ce qu'il faut pour commencer la construction (set_up) ; les
+    liens sont un confort."""
     config, links = f"/clients/{d.slug}/configuration", f"/clients/{d.slug}/liens"
     steps = [
-        ("Client configuré dans Jarvis", d.configured, config),
-        ("Dashboard Notion relié", bool(d.notion_url), config),
-        ("Première synchro Notion faite", not d.pending and d.last_sync is not None, "#synchro"),
-        ("Client de l'orchestrator renseigné", bool(d.orchestrator), config),
-        ("Liens du client (Drive, stacks)", bool(d.drive or d.links or d.stacks), links),
-        ("Dates de réception des données et de freeze", {"reception_donnees", "freeze"} <= d.milestones.keys(), d.notion_url or config),
+        ("Client configuré dans Jarvis", d.configured, config, True),
+        ("Dashboard Notion relié", bool(d.notion_url), config, True),
+        ("Première synchro Notion faite", not d.pending and d.last_sync is not None, "#synchro", True),
+        ("Client de l'orchestrator renseigné", bool(d.orchestrator), config, True),
+        ("Liens du client (Drive, stacks)", bool(d.drive or d.links or d.stacks), links, False),
     ]
-    return [{"label": label, "done": done, "href": href} for label, done, href in steps]
+    return [{"label": label, "done": done, "href": href, "required": required} for label, done, href, required in steps]
+
+
+def set_up(d: Deployment) -> bool:
+    """Le client est mis en place : tout ce qu'il faut pour injecter est réglé. La construction commence là."""
+    return all(s["done"] for s in setup_steps(d) if s["required"])
+
+
+# --- Mappings à compléter -------------------------------------------------------------------------------------------------
+
+# Ligne d'un mapping dans le rapport de fin d'un run (air.py, section « Mappings manquants ») : son nom, le nombre de valeurs
+# absentes et leur volumétrie. Les valeurs elles-mêmes restent dans le rapport.
+MAPPING_LINE = re.compile(r"^\*\*(?P<name>.+?)\*\* · (?P<values>\d+) valeurs? · volumétrie (?P<volume>[\d  ]+)$", re.M)
+
+
+@dataclass(frozen=True)
+class MissingMapping:
+    name: str
+    values: int  # valeurs lues dans les données du client et absentes du mapping
+    volume: str  # nombre de lignes qui les portent, tel que le rapport l'écrit
+    watch: object  # le suivi du run qui l'a relevé (DagWatch) : sa carte mène au rapport, prêt à coller
+
+
+def missing_mappings(watches, report) -> list[MissingMapping]:
+    """Mappings à compléter d'un client, d'après le dernier run terminé de chaque DAG qui a un rapport de fin.
+    watches : ses suivis, le plus récent d'abord ; report(suivi) : le texte de son rapport, vide s'il n'y en a pas.
+    Un mapping relevé par plusieurs DAGs n'est gardé qu'une fois, par le run le plus récent ; le plus de valeurs d'abord."""
+    seen, found = set(), {}
+    for w in watches:
+        if w.running or w.dag_id in seen or not (text := report(w)):
+            continue
+        seen.add(w.dag_id)
+        for m in MAPPING_LINE.finditer(text):
+            found.setdefault(m["name"], MissingMapping(m["name"], int(m["values"]), m["volume"].strip(), w))
+    return sorted(found.values(), key=lambda m: (-m.values, m.name))
 
 
 def open_first(items):
@@ -347,7 +389,7 @@ def _figures(out: StageReport, today: date, dags, agents, noted, points) -> list
     figures = []
     if start and out.state == "future":
         figures.append(("Commence", f"le {start:%d/%m/%Y}, dans {(start - today).days} j"))
-    elif start and out.state == "current":
+    elif start and start <= today and out.state == "current":  # la construction peut être ouverte avant la réception des données
         figures.append(("En cours", f"depuis {(today - start).days} j" + (f", encore {(end - today).days} j" if end and end > today else "")))
     elif start and end and end > start:  # des jalons saisis dans le désordre : pas de durée plutôt qu'une durée fausse
         figures.append(("Durée", f"{(end - start).days} j, du {start:%d/%m} au {end - timedelta(days=1):%d/%m/%Y}"))

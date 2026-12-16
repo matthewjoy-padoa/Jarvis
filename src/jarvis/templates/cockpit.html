@@ -243,20 +243,44 @@
 {% endcall %}
 
 {% elif key == "mise_en_place" %}
+{# Le client mis en place (toutes les cases nécessaires), le projet passe en construction : cockpit.set_up. #}
 {% call column(key, "Mise en place", setup | selectattr("done") | list | length ~ " sur " ~ setup | length, "", "/clients/" ~ d.slug ~ "/configuration", "Configuration du client") %}
   <ul>
     {% for s in setup %}
     <li class="ck-row ck-check{{ ' is-done' if s.done }}">
       <span class="ck-box" aria-hidden="true">{% if s.done %}{{ ic.icon("check") }}{% endif %}</span>
-      <span class="ck-row-text"><a href="{{ s.href }}"{% if s.href.startswith("http") %} target="_blank" rel="noopener"{% endif %}>{{ s.label }}</a>{% if not s.done %}<small>À faire</small>{% endif %}</span>
+      <span class="ck-row-text"><a href="{{ s.href }}">{{ s.label }}</a><small>{{ "Fait" if s.done else "À faire" if s.required else "Facultatif" }}</small></span>
     </li>
     {% endfor %}
   </ul>
 {% endcall %}
 
-{% elif key == "regles" %}
-{% call column(key, "Règles de reprise", d.regles | length, "" if d.regles else "Aucune règle de reprise lue dans Notion.", fiche ~ "/regles", "Toutes les règles") %}
-  <ul>{% for g in d.regles[:shown_rows] %}{{ bits.row("other", g.title, [g.type, g.status] | select | join(" · "), "", card_url(d.slug, "regle", card_key(g)), ticket=true) }}{% endfor %}</ul>
+{% elif key == "jalons" %}
+{# Ce qui attend le projet : les jalons inté du client, dans l'ordre, avec leurs cartes d'injection. #}
+{% set named = milestones | selectattr("name") | list %}
+{% call column(key, "Jalons de la reprise", n(named | length, "jalon") if named else "", "" if named else "Les jalons du client arrivent avec la première synchro Notion.",
+               fiche ~ "/injections", "Toutes les injections") %}
+  <ul>
+    {% for g in named[:shown_rows] %}
+    {{ bits.row("done" if g.done else g.worst, g.label, "terminé" if g.done else n(g.todo | length, "ligne") ~ " à faire · " ~ g.counts.done ~ "/" ~ g.cards | length ~ " cartes terminées", "",
+                card_url(d.slug, "jalon-inte", g.ref), ticket=true) }}
+    {% endfor %}
+    {% if named | length > shown_rows %}{% set rest = named | length - shown_rows %}<li class="ck-more-rows muted">+ {{ rest }} autre{{ "s" if rest > 1 }} jalon{{ "s" if rest > 1 }}, dans « Toutes les injections »</li>{% endif %}
+  </ul>
+{% endcall %}
+
+{% elif key == "mappings" %}
+{# Mappings à compléter : valeurs lues dans les données du client et absentes d'un mapping, relevées par le dernier run de
+   chaque DAG (cockpit.missing_mappings). La ligne ouvre le suivi du run : son rapport donne les valeurs, prêtes à coller. #}
+{% call column(key, "Mappings", (n(mappings | length, "mapping") ~ " à compléter") if mappings else "", "" if mappings else "Aucune valeur manquante relevée par les derniers runs suivis.",
+               fiche ~ "/dags", "Relancer un DAG pour revérifier") %}
+  <ul>
+    {% for m in mappings[:shown_rows] %}
+    {{ bits.row("ko", m.name, n(m.values, "valeur") ~ " manquante" ~ ("s" if m.values > 1) ~ " · " ~ m.volume ~ " lignes", m.watch.padoa_env,
+                card_url(d.slug, "suivi", m.watch.id), ticket=true) }}
+    {% endfor %}
+    {% if mappings | length > shown_rows %}{% set rest = mappings | length - shown_rows %}<li class="ck-more-rows muted">+ {{ rest }} autre{{ "s" if rest > 1 }} mapping{{ "s" if rest > 1 }}</li>{% endif %}
+  </ul>
 {% endcall %}
 
 {% elif key == "bloquants" %}
