@@ -142,15 +142,19 @@ a.ck-run:hover, .ck-launch button.ck-run:hover:not(:disabled) { border-color: va
 /* Colonne « Injections » rangée par jalon inté : le choix, la ligne d'un jalon, « + n autres lignes ». */
 .ck-col-tools { display: flex; align-items: flex-start; gap: 8px; padding: 0 20px 10px; }
 .ck-report-open { flex: none; margin-left: auto; }
-/* Choisir son jalon : une pastille par jalon inté (« J4 »), sur une ou deux rangées ; celui qui est choisi en plein. */
-.ck-jalons { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
-.ck-jalons a { min-width: 28px; padding: 1px 7px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); color: var(--text); font-size: 12px; font-weight: 500; line-height: 18px; text-align: center; }
-.ck-jalons a:hover { border-color: var(--accent); }
-.ck-jalons a.is-done { color: var(--muted); border-style: dashed; }  /* jalon terminé : encore choisissable, en retrait */
-.ck-jalons a.active { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 700; }
-.ck-jalon-name { margin: 0; padding: 8px 20px; border-top: 1px solid var(--border); background: var(--bg); font-size: 13px; }
-.ck-jalon-name a { color: var(--text); font-weight: 700; }
-.ck-jalon-name .muted { margin-left: 6px; font-size: 12px; }
+/* Choisir son jalon : un bouton « Jalon  Tous ▾ » qui ouvre la liste des jalons (le menu de « Autre étape », aligné à gauche). */
+.ck-jalon-pick { position: relative; min-width: 0; }
+.ck-col:has(.ck-jalon-pick[open]) { overflow: visible; }  /* la liste des jalons dépasse d'une colonne courte : ne pas la couper */
+.ck-jalon-pick > summary { display: flex; align-items: center; gap: 8px; max-width: 100%; height: 28px; margin: 0; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface); font-size: 13px; list-style: none; white-space: nowrap; }
+.ck-jalon-pick > summary::-webkit-details-marker { display: none; }
+.ck-jalon-pick > summary::after { content: "▾"; color: var(--muted); }
+.ck-jalon-pick > summary:hover, .ck-jalon-pick[open] > summary { border-color: var(--accent); }
+.ck-jalon-pick > summary span { color: var(--muted); font-size: 12px; }
+.ck-jalon-pick > summary strong { overflow: hidden; font-weight: 600; text-overflow: ellipsis; }
+.ck-jalon-pick > .ck-menu { left: 0; right: auto; width: max-content; max-width: min(420px, calc(100vw - 48px)); max-height: 340px; overflow: auto; }
+.ck-jalon-pick > .ck-menu a { display: flex; justify-content: space-between; gap: 16px; white-space: nowrap; }
+.ck-jalon-pick > .ck-menu a.active { background: var(--accent-soft); font-weight: 600; }
 .ck-more { padding: 6px 20px 8px 38px; border-top: 1px solid var(--border); font-size: 12px; }
 .ck-card-group { margin: 12px 0 4px; font-size: 12px; font-weight: 600; }
 .ck-card-group:first-of-type { margin-top: 0; }

@@ -195,22 +195,25 @@
   {% endif %}
   <div class="ck-col-tools">
     {% if cards_read and milestones | selectattr("name") | list %}
-    {# Choisir son jalon : une pastille par jalon inté du client, dans l'ordre ; le choix est gardé (data-view, filters.js). #}
-    <span class="ck-jalons" role="group" aria-label="Jalon dont montrer les injections à faire">
-      <a href="{{ fiche }}?{{ stage_query }}{{ who_query }}jalon=tous" class="{{ 'active' if not picked }}" data-view="cockpit.jalon:tous" title="Toutes les injections, par ressource">Tous</a>
-      {%- for g in milestones %}<a href="{{ fiche }}?{{ stage_query }}{{ who_query }}jalon={{ g.ref }}" class="{{ 'active' if picked and g.ref == picked.ref }}{{ ' is-done' if g.done }}" data-view="cockpit.jalon:{{ g.ref }}" title="{{ g.label }} : {{ g.todo | length }} ligne{{ 's' if g.todo | length > 1 }} à faire, {{ g.counts.done }}/{{ g.cards | length }} cartes terminées">{{ g.short }}</a>{% endfor %}
-    </span>
+    {# Choisir son jalon : un menu, « Jalon : Tous ▾ », avec les jalons inté du client dans l'ordre et ce qu'il reste à faire
+       dans chacun ; le choix est gardé (data-view, filters.js). Même menu déroulant que « Autre étape » (data-ck-menu). #}
+    <details class="ck-jalon-pick" data-ck-menu>
+      <summary title="Choisir le jalon dont voir les injections à faire">{% if not picked %}<span>Jalon</span>{% endif %}<strong>{{ picked.label if picked else "Tous" }}</strong></summary>
+      <div class="ck-menu">
+        <a href="{{ fiche }}?{{ stage_query }}{{ who_query }}jalon=tous" class="{{ 'active' if not picked }}" data-view="cockpit.jalon:tous">Tous les jalons <small>par ressource</small></a>
+        {% for g in milestones %}
+        <a href="{{ fiche }}?{{ stage_query }}{{ who_query }}jalon={{ g.ref }}" class="{{ 'active' if picked and g.ref == picked.ref }}" data-view="cockpit.jalon:{{ g.ref }}">{{ g.label }} <small>{{ "terminé" if g.done else (g.todo | length) ~ " à faire" }}</small></a>
+        {% endfor %}
+      </div>
+    </details>
     {% endif %}
     <a data-ticket class="ck-go ck-report-open" href="{{ card_url(d.slug, 'rapport-dags', 'nouveau') }}" title="Erreurs et incohérences des DAGs, toutes ressources, d'après le canal Slack de leurs reportings">Rapport des DAGs</a>
   </div>
-  {% if picked %}
-  <p class="ck-jalon-name"><a data-ticket href="{{ card_url(d.slug, 'jalon-inte', picked.ref) }}" title="Toutes les ressources et les cartes de ce jalon">{{ picked.label }}</a> <span class="muted">{{ tally(picked.counts) }}</span></p>
-  {% endif %}
   <ul>
     {{ line_rows(shown_lines[:milestone_rows if picked else shown_rows]) }}
     {% if picked %}
     {% set more = shown_lines | length - milestone_rows %}
-    {% if more > 0 %}<li class="ck-more"><a data-ticket href="{{ card_url(d.slug, 'jalon-inte', picked.ref) }}">+ {{ more }} autre{{ "s" if more > 1 }} ligne{{ "s" if more > 1 }}</a></li>{% endif %}
+    <li class="ck-more"><a data-ticket href="{{ card_url(d.slug, 'jalon-inte', picked.ref) }}">{% if more > 0 %}+ {{ more }} autre{{ "s" if more > 1 }} ligne{{ "s" if more > 1 }} · {% endif %}Tout le jalon : {{ n(picked.cards | length, "carte") }}</a></li>
     {% elif not cards_read %}{% for r in d.resources[:shown_rows] %}
     {% set card = card_url(d.slug, "ressource", r.name) %}
     {{ bits.row(r.group, r.name, r.status, line_action(card, r.dag_id or dags_for(d.orchestrator, [r.name]), [r.name]), card, ticket=true) }}
