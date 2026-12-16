@@ -49,6 +49,14 @@
 
 {# « Lancer » au bout d'une ligne d'injection : ouvre la carte de la ressource, où se choisissent le DAG et la stack. #}
 {% macro launch(card) %}<a data-ticket class="ck-go" href="{{ card }}" title="Choisir le DAG et la stack, puis lancer">Lancer</a>{% endmacro %}
+{# Ce qu'on peut faire d'une ressource, au bout de sa ligne : lancer son DAG ; sans DAG, le créer sur la branche du clone
+   orchestrator (rappelée dans l'info-bulle et dans la carte) quand Jarvis lit ce clone et connaît le client dans l'orchestrator. #}
+{% macro line_action(card, has_dag, resources) -%}
+{% set source = dag_source_status() %}
+{% if has_dag %}{{ launch(card) }}
+{% elif resources and d.orchestrator and source.local and source.label %}<a data-ticket class="ck-go ck-create" href="{{ card }}" title="Aucun DAG sur la branche {{ source.label }} du clone orchestrator : ouvrir la carte pour le créer">Créer le DAG</a>
+{% endif %}
+{%- endmacro %}
 
 {# « 2 KO · 3 en cours » : les cartes d'une ligne ou d'un jalon, par état, ce qui coince d'abord. #}
 {% macro tally(counts) -%}
@@ -59,7 +67,7 @@
 {% macro line_rows(pairs) %}
 {% for b, exchanges in pairs %}
 {% set card = card_url(d.slug, "ressource", (b.resources or [b.id])[0]) %}
-{{ bits.row(b.cards[0].injection_group, b.label, tally(b.counts), launch(card) if dags_for(d.orchestrator, b.resources) else "", card, ticket=true) }}
+{{ bits.row(b.cards[0].injection_group, b.label, tally(b.counts), line_action(card, dags_for(d.orchestrator, b.resources) | length > 0, b.resources), card, ticket=true) }}
 {{ exchange_rows(exchanges) }}
 {% endfor %}
 {% endmacro %}
@@ -215,7 +223,7 @@
     {{ line_rows(lines[:shown_rows]) }}
     {% if not cards_read %}{% for r in d.resources[:shown_rows] %}
     {% set card = card_url(d.slug, "ressource", r.name) %}
-    {{ bits.row(r.group, r.name, r.status, launch(card) if r.dag_id else "", card, ticket=true) }}
+    {{ bits.row(r.group, r.name, r.status, line_action(card, r.dag_id or dags_for(d.orchestrator, [r.name]), [r.name]), card, ticket=true) }}
     {% endfor %}{% endif %}
     {% endif %}
   </ul>

@@ -396,10 +396,10 @@ def test_dag_report_opens_a_claude_discussion_on_the_slack_channel_of_the_stack(
     form = card(c, "rapport-dags", "nouveau").text  # la stack de l'étape (recette) est proposée d'abord
     assert f'hx-post="{FICHE}/rapport-dags"' in form and re.findall(r'<option value="([a-z]+)"( selected)?>', form) == [("snap", ""), ("recette", " selected")]
     asked = []
-    monkeypatch.setattr(main.claude, "launch_reading", lambda *args: asked.append(args) or ActionResult(True, "Agent #9 ouvert en discussion.", False, "9"))
+    monkeypatch.setattr(main.claude, "launch_about", lambda *args: asked.append(args) or ActionResult(True, "Agent #9 ouvert en discussion.", False, "9"))
     done = c.post(f"{FICHE}/rapport-dags", data={"padoa_env": "recette"}).text
     assert "Claude lit #dags-demo-recette, #dags-demo_lot2-recette" in done
-    assert asked[0][1:] == ("Rapport des DAGs · Client Démo · recette", "client-demo", dag_report.READ_TOOLS, "rapport DAG") and asked[0][0] == brief
+    assert asked[0][1:] == ("Rapport des DAGs · Client Démo · recette", "client-demo", "rapport DAG", dag_report.READ_TOOLS) and asked[0][0] == brief
     assert all(tool.startswith("mcp__claude_ai_Slack__slack_") and "send" not in tool for tool in dag_report.READ_TOOLS)  # lecture seule
     assert "Aucun canal réglé pour la stack prod" in c.post(f"{FICHE}/rapport-dags", data={"padoa_env": "prod"}).text and len(asked) == 1
     report = AgentRun(id=9, slug="_libre", client="Libre", subject="Rapport", branch="", prompt="", started_at=datetime(2026, 11, 12, 9, 0),
@@ -410,6 +410,43 @@ def test_dag_report_opens_a_claude_discussion_on_the_slack_channel_of_the_stack(
     shown = card(c, "agent", 9).text
     assert "<table" in shown and 'href="/claude/9"' in shown and "2 ressources en erreur." in shown
     assert main._agent_card(replace(d, slug="autre-client"), "9") is None  # la discussion n'est celle que de son client
+
+
+def test_a_resource_without_dag_offers_to_create_it_on_the_branch_of_the_clone(demo_today, monkeypatch):
+    from dataclasses import replace
+    from jarvis.sources import ActionResult
+    demo = main.fiches.get_deployment("client-demo")
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: replace(demo, orchestrator=["demo"]))
+    source = {"local": True, "label": "ma-branche", "commit": "abc1234", "running": "", "error": ""}
+    monkeypatch.setattr(main.dag_source, "status", lambda versioned: source)
+    c = in_cockpit()
+    injections = column(c.get(FICHE).text, "injections")  # amt_task n'a pas de DAG : « Créer le DAG », la branche en info-bulle
+    assert re.findall(r'class="ck-go ck-create" href="[^"]+/carte/ressource/([a-z_]+)" title="([^"]+)"', injections) == [
+        ("amt_task", "Aucun DAG sur la branche ma-branche du clone orchestrator : ouvrir la carte pour le créer")]
+    assert len(re.findall(r'class="ck-go" href', injections)) == 4  # les autres se lancent
+    amt = card(c, "ressource", "amt_task").text
+    assert "sur la branche <code>ma-branche</code> de ton clone orchestrator (<code>abc1234</code>)" in amt
+    assert "Créer le DAG sur ma-branche" in amt and f'hx-post="{FICHE}/creer-dag/amt_task"' in amt and "data-dag-form" not in amt
+    asked = []
+    monkeypatch.setattr(main.claude, "launch_about", lambda *args: asked.append(args) or ActionResult(True, "Agent #4 ouvert en discussion.", False, "4"))
+    assert "prépare le DAG de amt_task sur la branche ma-branche" in c.post(f"{FICHE}/creer-dag/amt_task").text
+    text, title, about, category = asked[0]  # une discussion dans le clone, sans outil permis d'avance : chaque modification se demande
+    assert (title, about, category) == ("Créer le DAG · Client Démo · amt_task", "client-demo", "création DAG")
+    assert "sur la branche ma-branche (commit abc1234)" in text and "ne committe pas" in text and "dags/config_deployment.py" in text
+    assert "dans l'orchestrator : demo" in text and "Ne lance aucun DAG" in text and "logs des DAGs Airflow" in text
+    assert "Un DAG traite déjà firm" in c.post(f"{FICHE}/creer-dag/firm").text and "pas une ressource" in c.post(f"{FICHE}/creer-dag/inconnue").text
+    assert len(asked) == 1
+    asking = AgentRun(id=4, slug="_libre", client="Libre", subject="Crée le DAG", branch="", prompt="", started_at=datetime(2026, 11, 12, 9, 0),
+                      status="en cours", about="client-demo", category="création DAG", title="Créer le DAG · Client Démo · amt_task")
+    monkeypatch.setattr(main.claude, "runs", [asking])  # déjà demandée : la carte y renvoie
+    assert f'href="{FICHE}/carte/agent/4">Création déjà demandée' in card(c, "ressource", "amt_task").text
+    monkeypatch.setattr(main.dag_source, "status", lambda versioned: {**source, "local": False})  # catalogue figé : pas de branche où créer
+    frozen = card(c, "ressource", "amt_task").text
+    assert "catalogue figé" in frozen and "creer-dag" not in frozen and "ck-create" not in column(c.get(FICHE).text, "injections")
+    monkeypatch.setattr(main.dag_source, "status", lambda versioned: source)
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: demo)  # client inconnu de l'orchestrator : sa clé d'abord
+    unknown = card(c, "ressource", "amt_task").text
+    assert "pas de client orchestrator" in unknown and "creer-dag" not in unknown and "ck-create" not in column(c.get(FICHE).text, "injections")
 
 
 ME = "Alex Martin"  # u-alex dans demo/notion/utilisateurs.json : responsable d'un ticket et d'un retour de Client Démo
