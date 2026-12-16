@@ -1,0 +1,247 @@
+{% extends "base.html" %}
+{% import "_icons.html" as ic %}
+{% import "_charts.html" as charts %}
+{# Cockpit d'un client (interface « cockpit », main.deployment_root) : un seul écran, sans onglets. En haut, le client, ses
+   jalons et son compte à rebours ; dessous, trois colonnes choisies par l'étape du projet (cockpit.STAGES). Tout se clique :
+   une ligne, un jalon ou l'étape ouvrent leur carte dans la fenêtre de drawer.js (lien [data-ticket] : le ticket d'un retour
+   ou d'une action, sinon une carte de main.cockpit_card) ; « Tout voir » ouvre la vue en grand (les onglets de la fiche
+   d'avant), où se lancent les DAGs.
+   Attend : d, stages, shown (étape affichée), real (étape du projet), marks (report.milestones), setup,
+   open_first, agents, agent_prs, watches. #}
+{% block title %}{{ d.client }} · Jarvis{% endblock %}
+{% block content %}
+{% set fiche = "/deploiements/" ~ d.slug %}
+{% set stage = stages[shown] %}
+{% set shown_rows = 7 %}
+{% set groups = ["ko", "in_progress", "todo", "done"] %}{# dans l'ordre d'attention (models.GROUP_RANK) #}
+{% set group_words = {"ko": "KO", "in_progress": "en cours", "todo": "à faire", "done": "terminé"} %}
+
+{# « 3 actions », « 1 retour ouvert » : le nombre, le mot et son adjectif accordés. #}
+{% macro n(count, word, adjective="") -%}
+{{ count }} {{ word }}{{ "s" if count > 1 }}{% if adjective %} {{ adjective }}{{ "s" if count > 1 }}{% endif %}
+{%- endmacro %}
+
+{# Une colonne : son titre, une note à droite, ses lignes (le contenu de l'appel), le texte d'une colonne vide et le lien
+   vers la vue en grand. #}
+{% macro column(key, title, note="", empty="", more="", more_label="", new_tab=false) %}
+<section class="ck-col" aria-labelledby="ck-{{ key }}">
+  <header><h2 id="ck-{{ key }}">{{ title }}</h2>{% if note %}<span class="muted">{{ note }}</span>{% endif %}</header>
+  {{ caller() }}
+  {% if empty %}<p class="ck-empty muted">{{ empty }}</p>{% endif %}
+  {% if more %}<a class="ck-all" href="{{ more }}"{% if new_tab %} target="_blank" rel="noopener"{% endif %}>{{ more_label }}</a>{% endif %}
+</section>
+{% endmacro %}
+
+{% macro row(group, title, sub="", side="", href="", ticket=false, new_tab=false, late=false) %}
+<li class="ck-row"{% if ticket %} data-ticket-card{% endif %}>
+  <span class="ck-dot key g-{{ group }}" aria-hidden="true"></span>
+  <span class="ck-row-text">
+    {% if href %}<a {% if ticket %}data-ticket {% endif %}href="{{ href }}"{% if new_tab %} target="_blank" rel="noopener"{% endif %}>{{ title }}</a>{% else %}<span>{{ title }}</span>{% endif %}
+    {% if sub %}<small>{{ sub }}</small>{% endif %}
+  </span>
+  {% if side %}<span class="ck-row-side{{ ' is-late' if late }}">{{ side }}</span>{% endif %}
+</li>
+{% endmacro %}
+
+{% macro action_rows(actions) %}
+{% for a in actions %}
+{{ row(a.group, a.title, [a.status, a.owner] | select | join(" · "), a.due.strftime("%d/%m") if a.due else "",
+       ticket_url(d.slug, "action", a.ref) if a.ref else "", ticket=a.ref | length > 0, late=a.due is not none and a.due < today) }}
+{% endfor %}
+{% endmacro %}
+
+{% macro retour_rows(retours) %}
+{% for r in retours %}
+{{ row(r.group, r.ligne or r.data_type or "Type de données non précisé", [r.id, r.resource, r.status] | select | join(" · "),
+       r.due.strftime("%d/%m") if r.due else "", ticket_url(d.slug, "retour", r.id), ticket=true, late=r.due is not none and r.due < today) }}
+{% endfor %}
+{% endmacro %}
+
+<div class="ck-page">
+<section class="ck-hero" aria-label="{{ d.client }}">
+  <div class="ck-id">
+    <h1>{{ ic.client_emoji(d) }}{{ d.client }}</h1>
+    <p class="muted">{{ d.software }}{% if d.archived %} · archivé{% elif d.last_sync %} · Notion lu {{ d.last_sync | quand }}{% else %} · jamais synchronisé{% endif %}</p>
+    {% set envs = env_links(d) %}
+    <p class="ck-pills"><span class="ck-pills-label">Stacks</span>
+      {%- for name, url in envs %}<a class="ck-pill{{ ' is-stage' if name == stages[real].stack }}" href="{{ url }}" target="_blank" rel="noopener"{% if name == stages[real].stack %} title="Environnement de l'étape en cours"{% endif %}>{{ name }} ↗</a>{% endfor %}
+      {%- for st in d.stacks %}<a class="ck-pill" href="{{ st.url }}" target="_blank" rel="noopener" title="{{ st.label }}">{{ st.env or st.label }} ↗</a>{% endfor %}
+      {%- if not envs and not d.stacks %}<a class="ck-pill is-empty" href="/reglages">adresse à renseigner</a>{% endif %}</p>
+    {% if d.configured and not d.archived %}
+    <div class="ck-pills"><span class="ck-pills-label">Base</span><div hx-get="/clients/{{ d.slug }}/base" hx-trigger="load" hx-swap="outerHTML"></div></div>
+    {% endif %}
+  </div>
+
+  {% if marks %}
+  <ol class="ck-timeline" aria-label="Jalons">
+    {% for m in marks %}
+    <li class="is-{{ m.state }}"{% if m.state == "next" %} aria-current="step"{% endif %}>
+      <a data-ticket href="{{ card_url(d.slug, 'jalon', m.key) }}" title="Ce qui reste à finir avant ce jalon">
+      <span class="ck-mark" aria-hidden="true"></span>
+      <strong>{{ m.label }}</strong>
+      <small>{{ m.day.strftime("%d/%m") }}{% if m.state == "next" %}, {{ "aujourd'hui" if m.delta == 0 else "dans %d j" % m.delta }}{% endif %}</small>
+      </a>
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="ck-timeline-empty muted">Aucun jalon lu dans Notion : sans dates, le projet reste au cadrage.</p>
+  {% endif %}
+
+  <div class="ck-count">
+    {% if d.go_live %}
+    <a data-ticket class="ck-days" href="{{ card_url(d.slug, 'jalon', 'deploiement') }}"><strong>J{{ "%+d" % (-d.days_left) }}</strong> <span class="muted">{{ "avant le déploiement" if d.days_left > 0 else "jour du déploiement" if d.days_left == 0 else "après le déploiement" }}</span></a>
+    {% else %}
+    <p class="ck-days"><span class="muted">Date de déploiement inconnue</span></p>
+    {% endif %}
+    {{ charts.progress(d.progress, d.expected_progress) }}
+  </div>
+</section>
+
+{% if d.archived %}{% import "_archive.html" as archive %}
+<section class="panel archived-note ck-note">
+  <p><strong>{{ archive.since(d.archived_at) }}.</strong> <span class="muted">Ce client est {{ archive.effects() }} : son écran montre les données du jour de l'archivage.</span></p>
+  {{ archive.unarchive_form(d.slug) }}
+</section>
+{% endif %}
+{% if d.pending and not d.archived %}<p class="result ok pending-note ck-note">Pas encore synchronisé : les données Notion de {{ d.client }} arriveront à la première synchro.</p>{% endif %}
+
+<section class="ck-stage" aria-label="Étape du projet">
+  <a data-ticket class="ck-stage-badge" href="{{ card_url(d.slug, 'etape', stage.key) }}" title="Résumé et historique de l'étape">Étape {{ shown + 1 }} sur {{ stages | length }}</a>
+  <strong>{{ stage.label }}</strong>
+  <span class="ck-stage-purpose muted">{% if shown != real %}Aperçu : le projet est à l'étape {{ real + 1 }}, {{ stages[real].label | lower }}. <a href="{{ fiche }}">Y revenir</a>{% else %}{{ stage.purpose }}{% endif %}</span>
+  {% for label, path in stage.links %}
+  <a class="ck-stage-link" href="{{ path.format(slug=d.slug) }}"{% if "/rapport/" in path %} target="_blank" rel="noopener"{% endif %}>{{ label }}</a>
+  {% endfor %}
+  <a data-ticket class="ck-stage-link" href="{{ card_url(d.slug, 'etape', stage.key) }}">Résumé et historique</a>
+  <details class="ck-stage-pick" data-ck-menu>
+    <summary>Autre étape</summary>
+    <div class="ck-menu">
+      {% for s in stages %}
+      <a href="{{ fiche }}{{ '' if loop.index0 == real else '?etape=' ~ s.key }}"{% if loop.index0 == shown %} aria-current="true"{% endif %}>{{ loop.index }} · {{ s.label }}{% if loop.index0 == real %} <small>(étape du projet)</small>{% endif %}</a>
+      {% endfor %}
+    </div>
+  </details>
+</section>
+
+<div class="ck-cols">
+{% for key in stage.columns %}
+
+{% if key == "a_traiter" %}
+{% set actions = open_first(d.active_actions | rejectattr("injection") | list) %}
+{% call column(key, "À traiter", n(actions | length, "action") ~ " à suivre", "" if actions else "Aucune action à suivre pour l'instant.",
+               fiche ~ "/actions", "Tout voir : " ~ n(d.open_actions, "action", "ouverte")) %}
+  <ul>{{ action_rows(actions[:shown_rows]) }}</ul>
+{% endcall %}
+
+{% elif key == "retours" %}
+{% set retours = open_first(d.open_retours) %}
+{% call column(key, "Retours de recette", n(retours | length, "ouvert") ~ (", " ~ d.retour_groups.ko ~ " KO" if d.retour_groups.ko else ""),
+               "" if retours else "Aucun retour ouvert.", fiche ~ "/recette", "Tout voir : " ~ n(d.retours | length, "retour") ~ ", liste ou kanban") %}
+  <ul>{{ retour_rows(retours[:shown_rows]) }}</ul>
+{% endcall %}
+
+{% elif key == "injections" %}
+{% set lines = d.injection_lines %}
+{% set counts = d.injection_groups %}
+{% set total = counts.values() | sum %}
+{% call column(key, "Injections", n(counts.done, "terminée") ~ " sur " ~ total, "" if lines or d.resources else "Aucune carte d'injection lue dans Notion.",
+               fiche ~ "/injections", "Tout voir et lancer un DAG") %}
+  {% if total %}
+  <div class="ck-segments" role="img" aria-label="{% for g in groups if counts[g] %}{{ counts[g] }} {{ group_words[g] }}{{ ', ' if not loop.last }}{% endfor %}">
+    {% for g in ("done", "in_progress", "ko", "todo") if counts[g] %}<span class="seg g-{{ g }}" style="flex-grow: {{ counts[g] }}"></span>{% endfor %}
+  </div>
+  {% endif %}
+  <ul>
+    {% for b in lines[:shown_rows] %}
+    {% set summary %}{% for g in groups if b.counts[g] %}{{ b.counts[g] }} {{ group_words[g] }}{{ " · " if not loop.last }}{% endfor %}{% endset %}
+    {{ row(b.cards[0].injection_group, b.label, summary | trim, "", card_url(d.slug, "ressource", (b.resources or [b.id])[0]), ticket=true) }}
+    {% else %}
+    {% for r in d.resources[:shown_rows] %}{{ row(r.group, r.name, r.status, "", card_url(d.slug, "ressource", r.name), ticket=true) }}{% endfor %}
+    {% endfor %}
+  </ul>
+{% endcall %}
+
+{% elif key == "en_cours" %}
+{% call column(key, "En cours", n(agents | length, "agent") ~ ", " ~ watches | length ~ " DAG",
+               "" if agents or watches or agent_prs else "Ni agent ni DAG en cours pour " ~ d.client ~ ".", "/agents", "Tous les agents et les suivis de DAG") %}
+  <ul>
+    {% for r in agents %}{% set waiting = not r.running %}
+    {{ row("todo" if waiting else "in_progress", "Agent #" ~ r.id ~ " · " ~ r.name, "Attend ta réponse" if waiting else "Travaille depuis " ~ (r.duration | duree),
+           "Répondre" if waiting else "", card_url(d.slug, "agent", r.id), ticket=true) }}
+    {% endfor %}
+    {% for w in watches %}
+    {{ row("in_progress", "DAG " ~ w.dag_id, w.padoa_env ~ " · lancé " ~ (w.started_at | quand) ~ (" · " ~ w.clears ~ " relance(s) automatique(s)" if w.clears else ""), "", card_url(d.slug, "suivi", w.id), ticket=true) }}
+    {% endfor %}
+    {% for r in agent_prs %}
+    {{ row("done", "PR ouverte · " ~ r.name, "Agent #" ~ r.id ~ ", à relire sur GitHub", "↗", r.pr_url, new_tab=true) }}
+    {% endfor %}
+  </ul>
+{% endcall %}
+
+{% elif key == "mise_en_place" %}
+{% call column(key, "Mise en place", setup | selectattr("done") | list | length ~ " sur " ~ setup | length, "", "/clients/" ~ d.slug ~ "/configuration", "Configuration du client") %}
+  <ul>
+    {% for s in setup %}
+    <li class="ck-row ck-check{{ ' is-done' if s.done }}">
+      <span class="ck-box" aria-hidden="true">{% if s.done %}{{ ic.icon("check") }}{% endif %}</span>
+      <span class="ck-row-text"><a href="{{ s.href }}"{% if s.href.startswith("http") %} target="_blank" rel="noopener"{% endif %}>{{ s.label }}</a>{% if not s.done %}<small>À faire</small>{% endif %}</span>
+    </li>
+    {% endfor %}
+  </ul>
+{% endcall %}
+
+{% elif key == "regles" %}
+{% call column(key, "Règles de reprise", d.regles | length, "" if d.regles else "Aucune règle de reprise lue dans Notion.", fiche ~ "/regles", "Toutes les règles") %}
+  <ul>{% for g in d.regles[:shown_rows] %}{{ row("other", g.title, [g.type, g.status] | select | join(" · "), "", card_url(d.slug, "regle", card_key(g)), ticket=true) }}{% endfor %}</ul>
+{% endcall %}
+
+{% elif key == "bloquants" %}
+{% set points = d.blocking_points %}
+{% set vigilance = d.vigilance %}
+{% call column(key, "Ce qui bloque la prod", n(points | length, "point") ~ " KO, " ~ n(vigilance | length, "vigilance"),
+               "" if points or vigilance else "Rien ne bloque : aucun KO, aucun point de vigilance.", fiche ~ "/synthese", "Synthèse du projet") %}
+  <ul>
+    {% for p in points[:5] %}
+    {{ row("ko", p.label, p.counts.ko ~ " KO · " ~ n(p.open, "ouvert") ~ " · " ~ ("injection" if p.kind == "injection" else "recette"), "",
+           card_url(d.slug, "ressource", p.resources[0]) if p.resources else p.href, ticket=p.resources | length > 0) }}
+    {% endfor %}
+    {{ action_rows(vigilance[:shown_rows - (points[:5] | length)]) }}
+  </ul>
+{% endcall %}
+
+{% elif key == "remontees" %}
+{% call column(key, "Remontées depuis la prod", d.remontees | length, "" if d.remontees else "Aucune remontée lue dans Notion.", fiche ~ "/accompagnement", "Accompagnement") %}
+  <ul>
+    {% for m in d.remontees[:shown_rows] %}
+    {{ row("other", m.title, [m.contexte, m.status] | select | join(" · "), m.posted.strftime("%d/%m") if m.posted else "", card_url(d.slug, "remontee", card_key(m)), ticket=true) }}
+    {% endfor %}
+  </ul>
+{% endcall %}
+
+{% elif key == "reste_ouvert" %}
+{% set retours = open_first(d.open_retours) %}
+{% set actions = open_first(d.actions | rejectattr("injection") | rejectattr("group", "equalto", "done") | list) %}
+{% call column(key, "Reste ouvert", n(retours | length, "retour") ~ ", " ~ n(actions | length, "action"), "" if retours or actions else "Tout est fermé.", fiche ~ "/recette", "Recette") %}
+  <ul>{{ retour_rows(retours[:4]) }}{{ action_rows(actions[:shown_rows - (retours[:4] | length)]) }}</ul>
+{% endcall %}
+
+{% elif key == "bilan" %}
+{% set ended = d.ended_on() %}
+{% set counts = d.injection_groups %}
+{% call column(key, "Bilan du projet", "terminé le " ~ ended.strftime("%d/%m/%Y") if ended else "", "" if ended else "Le bilan final s'ouvre une fois le déploiement passé.",
+               fiche ~ "/rapport/bilan" if ended else "", "Ouvrir le bilan final", new_tab=true) %}
+  <div class="ck-figures">
+    {% for label, value, tab in (("Intégré", d.progress ~ " %", "synthese"), ("Injections terminées", counts.done ~ " sur " ~ counts.values() | sum, "injections"),
+                                 ("Retours fermés", d.retour_groups.done ~ " sur " ~ d.retours | length, "recette"), ("Actions ouvertes", d.open_actions, "actions")) %}
+    <a href="{{ fiche }}/{{ tab }}"><small>{{ label }}</small><strong>{{ value }}</strong></a>
+    {% endfor %}
+  </div>
+{% endcall %}
+{% endif %}
+
+{% endfor %}
+</div>
+<div class="ck-sync" id="synchro">{% include "_refresh.html" %}</div>
+</div>
+{% endblock %}

@@ -1,0 +1,173 @@
+{# Carte de détail d'une ligne du cockpit (main.cockpit_card), dans la fenêtre de drawer.js ou en page (cockpit_card.html).
+   Même habillage que la fenêtre d'un ticket (_ticket.html : .ticket, .ticket-section, .meta-list, .ticket-history).
+   Attend : d, kind, ref, stages, et selon kind : report (etape), mark et due (jalon), block, resource, choices et retours
+   (ressource), item (regle, remontee, agent, suivi) et can_reply (agent : il attend encore une réponse). Un lien
+   [data-ticket] ouvre une autre carte, ou un ticket, à la place. #}
+{% set fiche = "/deploiements/" ~ d.slug %}
+{# Une ligne d'une carte : un statut, un intitulé qui ouvre sa carte ou son ticket (href), une note. #}
+{% macro line(group, status, title, href="", note="") %}
+<p class="ticket-run"{% if href %} data-ticket-card{% endif %}><span class="badge g-{{ group }}">{{ status }}</span>
+  {% if href %}<a data-ticket href="{{ href }}">{{ title }}</a>{% else %}{{ title }}{% endif %}{% if note %} <span class="muted">· {{ note }}</span>{% endif %}</p>
+{% endmacro %}
+{% macro head(kicker, title) %}
+<header class="ticket-head">
+  <p class="ticket-kicker muted"><span>{{ kicker }}</span> · <a href="{{ fiche }}">{{ d.client }}</a></p>
+  <h2 class="ticket-title">{{ title }}</h2>
+  {{ caller() }}
+</header>
+{% endmacro %}
+<article class="ticket ck-card">
+
+{% if kind == "etape" %}
+{% set states = {"past": ("Terminée", "done"), "current": ("En cours", "in_progress"), "future": ("À venir", "other")} %}
+{% call head("Étape " ~ (report.index + 1) ~ " sur " ~ stages | length, report.stage.label) %}
+  <div class="ticket-badges"><span class="badge g-{{ states[report.state][1] }}">{{ states[report.state][0] }}</span></div>
+  <p class="muted">{{ report.stage.purpose }}</p>
+  <nav class="ck-card-nav" aria-label="Les étapes du projet">
+    {% for s in stages %}<a data-ticket href="{{ card_url(d.slug, 'etape', s.key) }}"{% if loop.index0 == report.index %} aria-current="true"{% endif %}>{{ loop.index }} · {{ s.label }}</a>{% endfor %}
+  </nav>
+{% endcall %}
+<section class="ticket-section">
+  <h3>Résumé</h3>
+  {% if report.figures %}
+  <dl class="meta-list">{% for label, value in report.figures %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
+  {% elif report.start is none %}<p class="muted">La date qui ouvre cette étape n'est pas dans Notion : Jarvis ne peut rien lui rattacher.</p>
+  {% else %}<p class="muted">Rien de noté par Jarvis sur cette étape.</p>{% endif %}
+  {% if report.ahead %}<p class="muted">À venir : {% for label, day in report.ahead %}{{ label }} le {{ day.strftime("%d/%m") }}{{ ", " if not loop.last }}{% endfor %}.</p>{% endif %}
+</section>
+<section class="ticket-section">
+  <h3>Historique{% if report.hidden %} <span class="muted">· les {{ report.events | length }} plus récents sur {{ report.events | length + report.hidden }}</span>{% endif %}</h3>
+  {% if report.events %}
+  <ol class="ticket-history">
+    {% for e in report.events %}
+    <li><span class="muted ticket-when">{{ e.when.strftime("%d/%m") }}{% if e.kind != "jalon" %} {{ e.when.strftime("%H:%M") }}{% endif %}</span>
+      <span><span class="key ck-dot g-{{ e.group }}" aria-hidden="true"></span>{% if e.href %}<a data-ticket href="{{ e.href }}">{{ e.title }}</a>{% else %}{{ e.title }}{% endif %}{% if e.detail %} <span class="muted">· {{ e.detail }}</span>{% endif %}</span></li>
+    {% endfor %}
+  </ol>
+  {% elif report.state == "future" %}<p class="muted">L'étape n'a pas commencé.</p>
+  {% else %}<p class="muted">Aucun DAG suivi, agent ni changement Notion noté par Jarvis entre ces dates.</p>{% endif %}
+  <p class="muted">D'après ce que Jarvis a noté lui-même : jalons, runs de DAG suivis, agents lancés et changements vus par la synchro Notion.
+    {% if report.notion_since %}Les changements Notion ne sont gardés que depuis le {{ report.notion_since.strftime("%d/%m/%Y") }} : ceux d'avant manquent à cette étape.{% endif %}</p>
+</section>
+
+{% elif kind == "jalon" %}
+{% set states = {"past": ("Passé", "done"), "next": ("Prochain jalon", "in_progress"), "future": ("À venir", "other")} %}
+{% call head("Jalon", mark.label) %}
+  <div class="ticket-badges"><span class="badge g-{{ states[mark.state][1] }}">{{ states[mark.state][0] }}</span></div>
+{% endcall %}
+<section class="ticket-section">
+  <h3>Informations</h3>
+  <dl class="meta-list">
+    <dt>Date</dt><dd>{{ mark.day.strftime("%d/%m/%Y") }}</dd>
+    <dt>Écart</dt><dd>{{ "aujourd'hui" if mark.delta == 0 else "dans %d j" % mark.delta if mark.delta > 0 else "il y a %d j" % -mark.delta }}</dd>
+    {% if mark.gap is not none %}<dt>Depuis le jalon précédent</dt><dd>{{ mark.gap }} j</dd>{% endif %}
+  </dl>
+</section>
+<section class="ticket-section">
+  <h3>À finir avant ce jalon <span class="muted">· {{ due | length }}</span></h3>
+  {% for a in due %}{{ line(a.group, a.status, a.title, ticket_url(d.slug, "action", a.ref) if a.ref else "", "échéance le " ~ a.due.strftime("%d/%m")) }}
+  {% else %}<p class="muted">Aucune action ouverte avec une échéance avant cette date.</p>{% endfor %}
+</section>
+
+{% elif kind == "ressource" %}
+{% call head("Injection", block.label if block else resource.name) %}
+  <div class="ticket-badges">
+    {% if block %}{% for g, count in block.counts.items() if count %}<span class="badge g-{{ g }}">{{ count }} {{ {"todo": "à faire", "in_progress": "en cours", "ko": "KO", "done": "terminé"}.get(g, g) }}</span>{% endfor %}
+    {% else %}<span class="badge g-{{ resource.group }}">{{ resource.status }}</span>{% endif %}
+  </div>
+  <div class="ticket-actions"><a class="btn-primary" href="{{ fiche }}/injections?vue=ressources#{{ d.slug }}-{{ ref }}">Ouvrir dans Injections et lancer un DAG</a></div>
+{% endcall %}
+{% if block %}
+<section class="ticket-section">
+  <h3>Cartes d'injection <span class="muted">· {{ block.cards | length }}</span></h3>
+  {% for a in block.cards %}
+  {{ line(a.injection_group, a.injection_status or a.status, a.title, ticket_url(d.slug, "action", a.ref) if a.ref else "", "échéance le " ~ a.due.strftime("%d/%m") if a.due else "") }}
+  {% endfor %}
+</section>
+{% endif %}
+<section class="ticket-section">
+  <h3>DAG <span class="muted">· {{ choices | length }}</span></h3>
+  {% for c in choices %}<p class="ticket-run"><code>{{ c.dag_id }}</code> <span class="muted">· {{ c.type }}</span></p>
+  {% else %}<p class="muted">Aucun DAG du catalogue pour cette ressource.</p>{% endfor %}
+  {% set runs = runs_of(choices) %}
+  {% if runs %}
+  <h3>Derniers runs suivis</h3>
+  {% for w, c in runs %}{{ line(w.group, w.status, w.dag_id, card_url(d.slug, "suivi", w.id), w.padoa_env ~ " · " ~ (w.started_at | quand)) }}{% endfor %}
+  {% endif %}
+</section>
+{% if retours %}
+<section class="ticket-section">
+  <h3>Retours ouverts sur cette ressource <span class="muted">· {{ retours | length }}</span></h3>
+  {% for r in retours %}{{ line(r.group, r.status, r.id ~ " · " ~ (r.ligne or r.data_type or "Type de données non précisé"), ticket_url(d.slug, "retour", r.id)) }}{% endfor %}
+</section>
+{% endif %}
+
+{% elif kind == "regle" %}
+{% call head("Règle de reprise", item.title) %}
+  <div class="ticket-badges">{% if item.status %}<span class="badge">{{ item.status }}</span>{% endif %}</div>
+{% endcall %}
+<section class="ticket-section">
+  <h3>Informations</h3>
+  <dl class="meta-list">
+    <dt>Type</dt><dd>{{ item.type or "—" }}</dd>
+    <dt>Application</dt><dd>{{ item.application or "—" }}</dd>
+    <dt>Table ou ressource</dt><dd>{% if item.resource_table %}<code>{{ item.resource_table }}</code>{% else %}—{% endif %}</dd>
+  </dl>
+  <p><a href="{{ fiche }}/regles">Toutes les règles de reprise</a></p>
+</section>
+
+{% elif kind == "remontee" %}
+{% call head("Remontée", item.title) %}
+  <div class="ticket-badges"><span class="badge">{{ item.status }}</span></div>
+  {% if item.slack_url %}<div class="ticket-actions"><a class="btn-link" href="{{ item.slack_url }}" target="_blank" rel="noopener">Ouvrir le message Slack ↗</a></div>{% endif %}
+{% endcall %}
+<section class="ticket-section">
+  <h3>Informations</h3>
+  <dl class="meta-list">
+    <dt>Contexte</dt><dd>{{ item.contexte or "—" }}</dd>
+    <dt>Postée le</dt><dd>{{ item.posted.strftime("%d/%m/%Y") if item.posted else "—" }}</dd>
+  </dl>
+  <p><a href="{{ fiche }}/accompagnement">Toutes les remontées</a></p>
+</section>
+
+{% elif kind == "agent" %}
+{% call head("Agent #" ~ item.id, item.name) %}
+  <div class="ticket-badges"><span class="badge g-{{ item.group }}">{{ item.status }}</span>{% if item.simulated %}<span class="badge">simulé</span>{% endif %}</div>
+  <div class="ticket-actions">
+    <a class="btn-primary" href="/agents/{{ item.id }}{{ '#repondre' if can_reply }}">{{ "Répondre à l'agent" if can_reply else "Ouvrir l'agent : journal, relance, archive" }}</a>
+    {% if item.pr_url %}<a class="btn-link" href="{{ item.pr_url }}" target="_blank" rel="noopener">PR sur GitHub ↗</a>{% endif %}
+  </div>
+{% endcall %}
+<section class="ticket-section">
+  <h3>Informations</h3>
+  <dl class="meta-list">
+    <dt>Lancé</dt><dd>{{ item.started_at | quand }}</dd>
+    <dt>Temps de travail</dt><dd>{{ item.duration | duree }}</dd>
+    {% if item.tokens is not none %}<dt>Tokens</dt><dd>{{ item.tokens | tokens }}{% if item.context_pct is not none %} · contexte {{ item.context_pct }} %{% endif %}</dd>{% endif %}
+    {% if item.branch %}<dt>Branche</dt><dd><code>{{ item.branch }}</code></dd>{% endif %}
+  </dl>
+</section>
+{% if item.report %}
+<section class="ticket-section">
+  <h3>Compte rendu</h3>
+  <div class="ticket-text">{{ item.report }}</div>
+</section>
+{% endif %}
+
+{% elif kind == "suivi" %}
+{% call head("Suivi de DAG #" ~ item.id, item.dag_id) %}
+  <div class="ticket-badges"><span class="badge {{ 'g-ko' if item.padoa_env == 'prod' }}">{{ item.padoa_env }}</span><span class="badge g-{{ item.group }}">{{ item.status }}</span></div>
+  <div class="ticket-actions"><a class="btn-primary" href="/agents/suivis/{{ item.id }}">Ouvrir le suivi : journal et rapport de fin</a></div>
+{% endcall %}
+<section class="ticket-section">
+  <h3>Informations</h3>
+  <dl class="meta-list">
+    <dt>Lancé</dt><dd>{{ item.started_at | quand }}</dd>
+    {% if item.ended_at %}<dt>Terminé</dt><dd>{{ item.ended_at | quand }}</dd>{% endif %}
+    {% if item.card %}<dt>Carte</dt><dd>{{ item.card }}</dd>{% endif %}
+    <dt>Relances automatiques</dt><dd>{{ item.clears }}</dd>
+  </dl>
+  {% if item.summary %}<p class="ticket-text">{{ item.summary }}</p>{% endif %}
+</section>
+{% endif %}
+</article>

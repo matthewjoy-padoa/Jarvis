@@ -43,6 +43,7 @@ class Milestone:
     state: str  # past | next | future
     gap: int | None  # jours depuis le jalon précédent
     delta: int  # jours entre aujourd'hui et le jalon (négatif : passé)
+    key: str = ""  # clé du jalon dans Deployment.milestones (lien vers sa carte, cockpit)
 
 
 @dataclass
@@ -224,12 +225,12 @@ class Report:
         return self.final and self.ended is None
 
 
-def _milestones(d: Deployment, today: date) -> list[Milestone]:
+def milestones(d: Deployment, today: date) -> list[Milestone]:
     out, previous, upcoming = [], None, True
     for key, day in sorted(d.milestones.items(), key=lambda kv: kv[1]):
         state = "past" if day < today else "next" if upcoming else "future"
         upcoming = upcoming and state == "past"
-        out.append(Milestone(MILESTONE_LABELS.get(key, key), day, state, (day - previous).days if previous else None, (day - today).days))
+        out.append(Milestone(MILESTONE_LABELS.get(key, key), day, state, (day - previous).days if previous else None, (day - today).days, key))
         previous = day
     return out
 
@@ -420,7 +421,7 @@ def build(d: Deployment, watches, kind: str, today: date | None = None, now: dat
     return Report(
         kind=kind, d=d, today=today, ended=ended, lede=_lede(d, kind, ended, start, left),
         figures=_figures(d, kind, today, ended, start, left, injections, retours, runs),
-        milestones=_milestones(d, today), injections=injections, injection_rows=_injection_rows(d),
+        milestones=milestones(d, today), injections=injections, injection_rows=_injection_rows(d),
         retours=retours, retour_rows=_by(d.retours, lambda r: r.data_type, "Type non précisé"),
         softwares=softwares if len(softwares) > 1 else [], holders=_holders(d, today), runs=runs,
         upcoming=upcoming, left=_left(d), regles=_tally((r.type for r in d.regles), "Type non précisé"),

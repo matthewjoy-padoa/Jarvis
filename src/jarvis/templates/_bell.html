@@ -1,0 +1,7 @@
+{# Cloche des notifications, dans la barre du haut des deux interfaces (base.html, _cockpit_bar.html). #}
+{% import "_icons.html" as ic %}
+<div class="bell-wrap">
+  <button type="button" class="bell {{ bell_class | default('secondary bar-icon') }}" aria-label="Notifications" aria-haspopup="true" aria-expanded="false"
+          hx-get="/notifications/panneau" hx-target="#notif-panel" hx-trigger="click">{{ ic.icon("bell") }}<span id="bell-count" hx-target="this" hx-get="/notifications/compte" hx-trigger="load, every 60s, notifs-changed from:body" hx-swap="innerHTML"></span></button>
+  <div id="notif-panel" class="notif-panel" hidden></div>
+</div>

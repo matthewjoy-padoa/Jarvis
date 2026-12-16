@@ -83,6 +83,7 @@ RETOUR_STATUSES = {
 
 
 GROUP_LABELS = {TODO: "À faire", IN_PROGRESS: "En cours", KO: "KO", OTHER: "À classer", DONE: "Terminé"}
+GROUP_RANK = {KO: 0, IN_PROGRESS: 1, TODO: 2, DONE: 3}  # ordre d'attention : ce qui coince d'abord, le terminé en dernier
 
 
 def kanban_columns(cards: list[tuple], statuses: dict[str, str]) -> list[dict]:
@@ -345,13 +346,17 @@ class Deployment:
     def go_live(self) -> date | None:
         return self.milestones.get("deploiement")
 
+    @property
+    def last_live(self) -> date | None:
+        """Dernière mise en service prévue ou faite (« deploiement », « deploiement_lot2 ») ; None : aucune date."""
+        return max((day for key, day in self.milestones.items() if key.startswith("deploiement")), default=None)
+
     def ended_on(self, today: date | None = None) -> date | None:
-        """Jour où le déploiement s'est terminé : sa dernière mise en service (« deploiement », « deploiement_lot2 »), une fois
-        passée ; sinon le jour de l'archivage. Un lot encore à venir, et le projet n'est pas fini."""
+        """Jour où le déploiement s'est terminé : sa dernière mise en service, une fois passée ; sinon le jour de
+        l'archivage. Un lot encore à venir, et le projet n'est pas fini."""
         today = today or date.today()
-        lives = [day for key, day in self.milestones.items() if key.startswith("deploiement")]
-        if lives and max(lives) < today:
-            return max(lives)
+        if self.last_live and self.last_live < today:
+            return self.last_live
         return (self.archived_at or today) if self.archived else None
 
     @property
@@ -385,7 +390,7 @@ class Deployment:
         for a in self.injection_cards:
             for key in keys_of(a):
                 blocks.setdefault(key, []).append(a)
-        rank = {KO: 0, IN_PROGRESS: 1, TODO: 2, DONE: 3}
+        rank = GROUP_RANK
         out = []
         for key, cards in blocks.items():
             counts = group_counts([a.injection_group for a in cards])

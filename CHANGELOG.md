@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.13.0] · 2026-12-15
+
+- Nouvelle interface à essayer, le **cockpit** : « Essayer le cockpit » en pied de page, pour ton navigateur seulement ; l'icône à deux flèches de sa barre ramène à l'ancienne version, qui reste celle par défaut. La barre du haut se réduit au client, à la recherche et à cinq icônes (notes, console, ancienne version, notifications, « ⋯ » : le menu de tout Jarvis) ; plus de dock ni de boutons flottants. L'écran d'un client tient sur toute la largeur : son nom, ses environnements Padoa et sa base, ses jalons, le compte à rebours, puis trois colonnes choisies par l'**étape du projet**, déduite des jalons de Notion (cadrage, construction, recette, mise en production, après le déploiement). Tout se clique : une ligne, un jalon ou l'étape ouvrent leur carte par-dessus l'écran (retour, action, ressource d'injection, règle, remontée, agent, suivi de DAG), « Tout voir » ouvre l'onglet de la fiche. La carte d'une **étape** en donne le résumé et l'historique : durée, DAG et agents lancés, changements de statut vus dans Notion, évolution des injections et des retours, puis la suite des événements ; les changements Notion ne remontent qu'à 60 jours, la carte le dit. Les autres pages gardent leur contenu sous la nouvelle barre. Lancer un DAG se fait encore dans la vue Injections.
+
 ## [0.12.0] · 2026-12-14
 
 - Au premier « Ouvrir la base », la fenêtre propose aussi le nom de la base, d'après le nom du client (`integration-db-<client>-cnpg`) : il reste à vérifier et se corrige sur place. Un ajout dans une fonctionnalité de la 0.12.0, pas encore déployée : pas de nouveau numéro.
