@@ -10,6 +10,7 @@ et l'API ne renvoie que ces propriétés (paramètre filter_properties). Pour «
 
 import json
 import os
+import re
 import sys
 import time
 from datetime import date
@@ -33,6 +34,7 @@ ACTIONS_DS = "5055cf48-4d55-4606-8c83-92ae3dfaa8a2"
 RECETTE_DS = "9e3440bc-941b-4c76-8b65-6fc15bbb02a7"
 REGLES_DS = "3194976c-dfac-80e7-a241-000bf833be2c"
 RESOURCES_DS = "3274976c-dfac-808c-bb6c-000bc601f8c4"  # « Resources » : nom orchestrator de chaque ressource
+JALONS_DS = "3424976c-dfac-8182-8152-000bc6a48577"  # base des jalons inté : le nom de chacun
 
 # alias → nom de la propriété Notion (identiques aux colonnes des requêtes SQL)
 CLIENT_PROPERTIES = {
@@ -61,6 +63,7 @@ ACTIONS_PROPERTIES = {
     "actions_bible": "Actions à mener - Bible",
     "ressources_manuel": "Ressources liées - Manuel",
     "ressources_bible": "Ressources liées - Bible",
+    "jalons_bible": "Jalon bible lié",  # jalon inté de la carte Bible (colonne « Jalon » du dashboard)
 }
 INJECTION_ACTION = "INTE Injection"  # type d'action qui fait d'une carte une injection
 RECETTE_PROPERTIES = {
@@ -321,13 +324,24 @@ def recette_row(row: dict) -> dict:
     return out
 
 
+def _milestone_names(notion: NotionClient) -> dict[str, str]:
+    """Nom de chaque jalon inté, par id de page. Base non partagée avec l'intégration : aucun jalon, le reste de la fiche se
+    lit quand même (les cartes restent « sans jalon »)."""
+    try:
+        return {r["url"].rsplit("/", 1)[-1]: r["nom"] for r in notion.query(JALONS_DS, {"nom": "Nom du sprint"}, None) if r.get("nom")}
+    except SyncError:
+        return {}
+
+
 def fetch(config: dict, notion: NotionClient) -> dict:
     """Lit dans Notion tout ce dont la fiche du client a besoin."""
     page_id = config["page_id"]
     client = notion.page(page_id, CLIENTS_DS, CLIENT_PROPERTIES)
     actions = notion.query(ACTIONS_DS, ACTIONS_PROPERTIES, notion.filter_on(ACTIONS_DS, "Client", page_id))
     names = {r["url"].rsplit("/", 1)[-1]: r["nom"] for r in notion.query(RESOURCES_DS, {"nom": "Integration name"}, None) if r.get("nom")}
-    for a in actions:  # mêmes règles que les colonnes « injection » et « ressources » de actions-*.sql
+    jalons = _milestone_names(notion)
+    for a in actions:  # mêmes règles que les colonnes « injection », « ressources » et « jalon » de actions-*.sql
+        a["jalon"] = "|".join(jalons[i] for i in re.split(r"[,\s]+", a.pop("jalons_bible", None) or "") if i in jalons) or None
         a["types_action"] = f"{a.pop('actions_manuel', None) or ''} {a.pop('actions_bible', None) or ''}".strip()
         a["injection"] = int(INJECTION_ACTION in a["types_action"])
         linked = a.pop("ressources_manuel", None) or a.pop("ressources_bible", None) or ""

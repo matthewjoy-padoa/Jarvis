@@ -1452,17 +1452,19 @@ def sources(request: Request):
 
 
 @app.get("/deploiements/{slug}")
-def deployment_root(request: Request, slug: str, etape: str = "", qui: str = ""):
+def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "", injections: str = ""):
     """Fiche d'un client : dans le cockpit, son écran par étape ; sinon l'onglet sur lequel s'ouvrent les fiches.
     qui=moi : seulement ce qui m'attend (mes retours et actions, les retours inté ↔ delivery que personne n'a pris) ; le
-    choix est gardé comme les autres choix de vue (_views, pastille « cockpit.qui »)."""
+    choix est gardé comme les autres choix de vue (_views, pastille « cockpit.qui »). injections=jalon : la colonne
+    « Injections » rangée par jalon inté (pastille « cockpit.injections »)."""
     if not _in_cockpit(request):
         return RedirectResponse(_fiche_url(request, slug))
     d = _get(slug)
     request.state.current = d  # la fiche ouverte devient le client en cours
     shown, real = cockpit.pick_stage(d, etape)
     me = _me()
-    mine_only = _views(request, "cockpit", "qui")["qui"] == "moi" and bool(me)
+    views = _views(request, "cockpit", "qui", "injections")
+    mine_only = views["qui"] == "moi" and bool(me)
     who = me if mine_only else ""  # filtre « Moi » : mon nom ; « Tous » : personne en particulier
     by_ticket = cockpit.exchanges_by_ticket(d, who)
     tickets = cockpit.tickets(d, by_ticket, who)
@@ -1477,6 +1479,7 @@ def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "")
         me=me, me_unknown=_me_unknown(), mine_only=mine_only, is_mine=cockpit.is_mine, keep=lambda items: cockpit.mine(items, who),
         tickets=tickets, exchanges_of=by_ticket, exchange_count=sum(len(by_ticket.get(a.ref, ())) for a in tickets),
         lines=cockpit.injection_lines(d, by_ticket, who),
+        by_milestone=views["injections"] == "jalon", milestones=cockpit.injection_milestones(d, by_ticket, who),
         asked_elsewhere=cockpit.asked_elsewhere(cockpit.STAGES[shown], tickets, by_ticket),
     )
     return page if d.archived else _remember(page, slug)  # une fiche archivée se consulte sans devenir le client en cours
@@ -1525,7 +1528,13 @@ def _resource_card(d: Deployment, ref: str) -> dict | None:
     # de l'étape du projet proposée d'abord quand Airflow la connaît sous le même nom.
     return {"block": block, "resource": resource, "choices": dag_catalogue.dags_for(d.orchestrator, [ref]),
             "retours": [r for r in d.open_retours if r.resource == ref],
-            "padoa_envs": [e for e in PADOA_ENVS if e != "prod"], "stack": cockpit.STAGES[cockpit.stage_index(d)].stack}
+            "padoa_envs": [e for e in PADOA_ENVS if e != "prod"], "stack": cockpit.STAGES[cockpit.stage_index(d)].stack,
+            "card_groups": cockpit.by_milestone(block["cards"]) if block else []}
+
+
+def _injection_milestone_card(d: Deployment, ref: str) -> dict | None:
+    group = cockpit.milestone_group(d, ref)
+    return group and {"group": group}
 
 
 def _listed_card(items):
@@ -1550,7 +1559,8 @@ def _watch_card(d: Deployment, ref: str) -> dict | None:
 
 # Sortes de carte du cockpit, chacune avec ce qu'elle montre (None : la référence ne désigne rien chez ce client). Un retour
 # ou une action ont déjà leur fenêtre : le ticket.
-CARDS = {"etape": _stage_card, "jalon": _milestone_card, "ressource": _resource_card, "regle": _listed_card(lambda d: d.regles),
+CARDS = {"etape": _stage_card, "jalon": _milestone_card, "jalon-inte": _injection_milestone_card, "ressource": _resource_card,
+         "regle": _listed_card(lambda d: d.regles),
          "remontee": _listed_card(lambda d: d.remontees), "agent": _agent_card, "suivi": _watch_card}
 
 

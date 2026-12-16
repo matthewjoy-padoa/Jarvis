@@ -17,7 +17,12 @@
 {% block content %}
 {% set fiche = "/deploiements/" ~ d.slug %}
 {% set stage = stages[shown] %}
+{# Une pastille de vue dit tout ce qu'elle veut (main._views) : chacune reprend l'étape en aperçu et l'autre choix en cours. #}
+{% set stage_query = ("etape=" ~ stage.key ~ "&") if shown != real else "" %}
+{% set who_query = "qui=moi&" if mine_only else "" %}
 {% set shown_rows = 7 %}
+{% set opened_milestones = 2 %}{# colonne Injections rangée par jalon : jalons dépliés, et lignes montrées sous chacun #}
+{% set milestone_rows = 3 %}
 {% set groups = ["ko", "in_progress", "todo", "done"] %}{# dans l'ordre d'attention (models.GROUP_RANK) #}
 {% set group_words = {"ko": "KO", "in_progress": "en cours", "todo": "à faire", "done": "terminé"} %}
 
@@ -44,6 +49,20 @@
 
 {# « Lancer » au bout d'une ligne d'injection : ouvre la carte de la ressource, où se choisissent le DAG et la stack. #}
 {% macro launch(card) %}<a data-ticket class="ck-go" href="{{ card }}" title="Choisir le DAG et la stack, puis lancer">Lancer</a>{% endmacro %}
+
+{# « 2 KO · 3 en cours » : les cartes d'une ligne ou d'un jalon, par état, ce qui coince d'abord. #}
+{% macro tally(counts) -%}
+{% for g in groups if counts[g] %}{{ counts[g] }} {{ group_words[g] }}{{ " · " if not loop.last }}{% endfor %}
+{%- endmacro %}
+
+{# Lignes d'injection (une par ressource) : (ligne, retours inté ↔ delivery ouverts sur ses cartes). #}
+{% macro line_rows(pairs) %}
+{% for b, exchanges in pairs %}
+{% set card = card_url(d.slug, "ressource", (b.resources or [b.id])[0]) %}
+{{ bits.row(b.cards[0].injection_group, b.label, tally(b.counts), launch(card) if dags_for(d.orchestrator, b.resources) else "", card, ticket=true) }}
+{{ exchange_rows(exchanges) }}
+{% endfor %}
+{% endmacro %}
 
 {% macro action_rows(actions) %}
 {% for a in actions %}
@@ -118,11 +137,11 @@
   {% for label, path in stage.links %}
   <a class="ck-stage-link" href="{{ path.format(slug=d.slug) }}"{% if "/rapport/" in path %} target="_blank" rel="noopener"{% endif %}>{{ label }}</a>
   {% endfor %}
-  {% set stage_query = ("etape=" ~ stage.key ~ "&") if shown != real else "" %}
+  {% set injections_query = "&injections=jalon" if by_milestone else "" %}
   <span class="segmented ck-seg" role="group" aria-label="Ce que montre l'écran">
-    {% if me %}<a href="{{ fiche }}?{{ stage_query }}qui=moi" class="{{ 'active' if mine_only }}" data-view="cockpit.qui:moi" title="{{ "Aucune personne lue dans Notion ne s'appelle « " ~ me ~ " » : vérifie ton nom dans Réglages" if me_unknown else "Ce qui m'est attribué, et les retours inté ↔ delivery que personne n'a pris" }}">Moi</a>
+    {% if me %}<a href="{{ fiche }}?{{ stage_query }}qui=moi{{ injections_query }}" class="{{ 'active' if mine_only }}" data-view="cockpit.qui:moi" title="{{ "Aucune personne lue dans Notion ne s'appelle « " ~ me ~ " » : vérifie ton nom dans Réglages" if me_unknown else "Ce qui m'est attribué, et les retours inté ↔ delivery que personne n'a pris" }}">Moi</a>
     {% else %}<a href="/reglages#JARVIS_NOTION_ME" title="Dis d'abord à Jarvis ton nom dans Notion (Réglages)">Moi</a>{% endif %}
-    <a href="{{ fiche }}?{{ stage_query }}qui=tous" class="{{ 'active' if not mine_only }}" data-view="cockpit.qui:tous">Tous</a>
+    <a href="{{ fiche }}?{{ stage_query }}qui=tous{{ injections_query }}" class="{{ 'active' if not mine_only }}" data-view="cockpit.qui:tous">Tous</a>
   </span>
   <a data-ticket class="ck-stage-link" href="{{ card_url(d.slug, 'etape', stage.key) }}">Résumé et historique</a>
   <details class="ck-stage-pick" data-ck-menu>
@@ -156,26 +175,50 @@
 {% set counts = d.injection_groups %}
 {% set total = counts.values() | sum %}
 {% set cards_read = d.injection_cards | length > 0 %}{# sans carte d'injection lue : l'état des ressources de la fiche #}
-{% call column(key, "Injections", n(counts.done, "terminée") ~ " sur " ~ total,
-               "" if lines or (d.resources and not cards_read) else ("Aucune injection ne t'attend." if cards_read else "Aucune carte d'injection lue dans Notion."),
+{% set grouped = by_milestone and cards_read %}{# rangées par jalon inté (cockpit.injection_milestones) #}
+{% set open_milestones = milestones | rejectattr("done") | list %}
+{% set named = milestones | selectattr("name") | list %}{# les cartes sans jalon forment un groupe, pas un jalon #}
+{% call column(key, "Injections",
+               (n(named | selectattr("done") | list | length, "jalon", "terminé") ~ " sur " ~ named | length) if grouped else n(counts.done, "terminée") ~ " sur " ~ total,
+               "" if (open_milestones if grouped else lines) or (d.resources and not cards_read) else ("Aucune injection ne t'attend." if cards_read else "Aucune carte d'injection lue dans Notion."),
                fiche ~ "/injections", "Tout voir et lancer un DAG") %}
   {% if total %}
-  <div class="ck-segments" role="img" aria-label="{% for g in groups if counts[g] %}{{ counts[g] }} {{ group_words[g] }}{{ ', ' if not loop.last }}{% endfor %}">
+  <div class="ck-segments" role="img" aria-label="{{ tally(counts) }}">
     {% for g in ("done", "in_progress", "ko", "todo") if counts[g] %}<span class="seg g-{{ g }}" style="flex-grow: {{ counts[g] }}"></span>{% endfor %}
   </div>
   {% endif %}
+  {% if cards_read %}
+  <div class="ck-col-tools">
+    <span class="segmented ck-seg" role="group" aria-label="Ranger les injections">
+      <a href="{{ fiche }}?{{ stage_query }}{{ who_query }}injections=ressource" class="{{ 'active' if not grouped }}" data-view="cockpit.injections:ressource">Ressource</a>
+      <a href="{{ fiche }}?{{ stage_query }}{{ who_query }}injections=jalon" class="{{ 'active' if grouped }}" data-view="cockpit.injections:jalon" title="Les jalons inté des cartes, comme la colonne « Jalon » du dashboard Notion">Jalon</a>
+    </span>
+  </div>
+  {% endif %}
   <ul>
-    {% for b, exchanges in lines[:shown_rows] %}
-    {% set summary %}{% for g in groups if b.counts[g] %}{{ b.counts[g] }} {{ group_words[g] }}{{ " · " if not loop.last }}{% endfor %}{% endset %}
-    {% set card = card_url(d.slug, "ressource", (b.resources or [b.id])[0]) %}
-    {{ bits.row(b.cards[0].injection_group, b.label, summary | trim, launch(card) if dags_for(d.orchestrator, b.resources) else "", card, ticket=true) }}
-    {{ exchange_rows(exchanges) }}
+    {% if grouped %}
+    {% for g in open_milestones %}
+    {% set group_card = card_url(d.slug, "jalon-inte", g.ref) %}
+    <li class="ck-row ck-group" data-ticket-card>
+      <span class="ck-dot key g-{{ g.worst }}" aria-hidden="true"></span>
+      <span class="ck-row-text"><a data-ticket href="{{ group_card }}">{{ g.label }}</a><small>{{ tally(g.counts) }}</small></span>
+      <span class="ck-row-side" title="Cartes terminées sur le total du jalon">{{ g.counts.done }}/{{ g.cards | length }}</span>
+    </li>
+    {% if loop.index <= opened_milestones %}{# les premiers jalons encore ouverts montrent leurs lignes ; les suivants, leur carte #}
+    {{ line_rows(g.lines[:milestone_rows]) }}
+    {% set more = g.lines | length - milestone_rows %}
+    {% if more > 0 %}<li class="ck-more"><a data-ticket href="{{ group_card }}">+ {{ more }} autre{{ "s" if more > 1 }} ligne{{ "s" if more > 1 }}</a></li>{% endif %}
+    {% endif %}
     {% endfor %}
+    {% else %}
+    {{ line_rows(lines[:shown_rows]) }}
     {% if not cards_read %}{% for r in d.resources[:shown_rows] %}
     {% set card = card_url(d.slug, "ressource", r.name) %}
     {{ bits.row(r.group, r.name, r.status, launch(card) if r.dag_id else "", card, ticket=true) }}
     {% endfor %}{% endif %}
+    {% endif %}
   </ul>
+  {% if grouped and not named %}<p class="ck-empty muted">Aucun jalon lu dans Notion pour ces cartes : il arrive à la prochaine synchro. Avec un jeton Notion, la base des jalons doit être partagée avec l'intégration.</p>{% endif %}
 {% endcall %}
 
 {% elif key == "en_cours" %}
