@@ -38,7 +38,8 @@ Une autre interface, à essayer : **« Essayer le cockpit »** en pied de page. 
 - **Barre du haut** : le client, la recherche (⌘K), puis notes, console, retour à l'ancienne version, notifications et **« ⋯ »**, le menu de tout Jarvis.
 - **Écran d'un client** : son nom, ses environnements Padoa et sa base, ses jalons, le compte à rebours ; dessous, trois colonnes qui changent avec l'**étape du projet**.
 - **Étape** : déduite des jalons de Notion (cadrage, construction dès la réception des données, recette dès la recette 1, mise en production dès le freeze, après le déploiement). « Autre étape » montre l'écran d'une autre étape.
-- **Tout se clique** : une ligne, un jalon ou l'étape ouvrent leur carte par-dessus l'écran ; « Tout voir » ouvre la vue complète (les onglets de la fiche), où se lancent les DAGs.
+- **Tout se clique** : une ligne, un jalon ou l'étape ouvrent leur carte par-dessus l'écran ; « Tout voir » ouvre la vue complète (les onglets de la fiche).
+- **Lancer un DAG** : « Lancer », au bout d'une ligne d'injection, ouvre la carte de la ressource ; on y choisit le DAG et la stack de test, puis Jarvis montre l'aperçu et demande confirmation. La prod se lance de l'onglet Injections.
 - **Retours inté ↔ delivery** : les cartes créées dans Notion depuis un ticket du projet (« Créer un retour inté », « Créer un retour delivery ») s'affichent sous leur ticket, avec leur type et qui s'en occupe ; la fenêtre du ticket les liste tous. Jarvis les lit, il ne les crée pas.
 - **Moi / Tous** : « Moi » ne garde que ce qui t'attend (tes retours et actions, et les retours inté ↔ delivery que personne n'a pris). Il faut ton nom dans **Réglages → Mon nom dans Notion**.
 - **Ma todo** : l'icône à liste de la barre (touche `t`) ouvre un volet avec les trois blocs de la page Notion du même nom (retours inté ↔ delivery, actions client, actions BAU inté), pour ce client ou pour tous, et ta to-do perso.

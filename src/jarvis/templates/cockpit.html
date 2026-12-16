@@ -42,6 +42,9 @@
 {% for x in exchanges %}{{ bits.exchange_row(x, d.slug, is_mine(x, me), x.status | lower, nested=true) }}{% endfor %}
 {% endmacro %}
 
+{# « Lancer » au bout d'une ligne d'injection : ouvre la carte de la ressource, où se choisissent le DAG et la stack. #}
+{% macro launch(card) %}<a data-ticket class="ck-go" href="{{ card }}" title="Choisir le DAG et la stack, puis lancer">Lancer</a>{% endmacro %}
+
 {% macro action_rows(actions) %}
 {% for a in actions %}
 {{ bits.row(a.group, a.title, [a.status, a.owner] | select | join(" · "), a.due.strftime("%d/%m") if a.due else "",
@@ -164,10 +167,14 @@
   <ul>
     {% for b, exchanges in lines[:shown_rows] %}
     {% set summary %}{% for g in groups if b.counts[g] %}{{ b.counts[g] }} {{ group_words[g] }}{{ " · " if not loop.last }}{% endfor %}{% endset %}
-    {{ bits.row(b.cards[0].injection_group, b.label, summary | trim, "", card_url(d.slug, "ressource", (b.resources or [b.id])[0]), ticket=true) }}
+    {% set card = card_url(d.slug, "ressource", (b.resources or [b.id])[0]) %}
+    {{ bits.row(b.cards[0].injection_group, b.label, summary | trim, launch(card) if dags_for(d.orchestrator, b.resources) else "", card, ticket=true) }}
     {{ exchange_rows(exchanges) }}
     {% endfor %}
-    {% if not cards_read %}{% for r in d.resources[:shown_rows] %}{{ bits.row(r.group, r.name, r.status, "", card_url(d.slug, "ressource", r.name), ticket=true) }}{% endfor %}{% endif %}
+    {% if not cards_read %}{% for r in d.resources[:shown_rows] %}
+    {% set card = card_url(d.slug, "ressource", r.name) %}
+    {{ bits.row(r.group, r.name, r.status, launch(card) if r.dag_id else "", card, ticket=true) }}
+    {% endfor %}{% endif %}
   </ul>
 {% endcall %}
 

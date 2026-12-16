@@ -16,6 +16,12 @@
   {{ caller() }}
 </header>
 {% endmacro %}
+{# Fin du formulaire de lancement d'une ressource : la stack (de test), celle de l'étape proposée d'abord, et le bouton. #}
+{% macro stack_field() %}
+<label>Stack <select name="padoa_env" aria-label="Stack cible">{% for e in padoa_envs %}<option value="{{ e }}"{{ " selected" if e == stack }}>{{ e }}</option>{% endfor %}</select></label>
+{% if stack in padoa_envs %}<small class="muted">celle de l'étape en cours</small>{% endif %}
+<button type="submit">Lancer le DAG</button>
+{% endmacro %}
 <article class="ticket ck-card">
 
 {% if kind == "etape" %}
@@ -75,7 +81,25 @@
     {% if block %}{% for g, count in block.counts.items() if count %}<span class="badge g-{{ g }}">{{ count }} {{ {"todo": "à faire", "in_progress": "en cours", "ko": "KO", "done": "terminé"}.get(g, g) }}</span>{% endfor %}
     {% else %}<span class="badge g-{{ resource.group }}">{{ resource.status }}</span>{% endif %}
   </div>
-  <div class="ticket-actions"><a class="btn-primary" href="{{ fiche }}/injections?vue=ressources#{{ d.slug }}-{{ ref }}">Ouvrir dans Injections et lancer un DAG</a></div>
+  {# Lancer d'ici : le formulaire de l'onglet Injections (dag.js montre l'aperçu d'air.py et demande confirmation), sur une
+     stack de test. Sans carte d'injection lue, le DAG est celui que la fiche donne à la ressource. #}
+  {% if choices %}
+  <form class="dag-form ck-launch" hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" data-dag-form>
+    <input type="hidden" name="card" value="{{ block.label if block else resource.name }}">
+    <label>DAG <select name="dag_id" class="dag-pick" aria-label="DAG à lancer">{% for c in choices %}<option value="{{ c.dag_id }}" title="{{ c.dag_id }}">{{ c.label }}</option>{% endfor %}</select></label>
+    {{ stack_field() }}
+  </form>
+  {% elif resource and resource.dag_id %}
+  <form class="dag-form ck-launch" hx-post="/actions/dag/{{ resource.dag_id }}" hx-target="next .dag-out" data-dag-form>
+    <input type="hidden" name="dag_id" value="{{ resource.dag_id }}">
+    <span class="muted">DAG <code>{{ resource.dag_id }}</code></span>
+    {{ stack_field() }}
+  </form>
+  {% else %}
+  <p class="muted ck-launch">Aucun DAG du catalogue ne traite cette ressource : rien à lancer d'ici.</p>
+  {% endif %}
+  <div class="dag-out"></div>
+  <div class="ticket-actions"><a href="{{ fiche }}/injections?vue=ressources#{{ d.slug }}-{{ ref }}">Ouvrir dans Injections</a></div>
 {% endcall %}
 {% if block %}
 <section class="ticket-section">
@@ -86,9 +110,11 @@
 </section>
 {% endif %}
 <section class="ticket-section">
-  <h3>DAG <span class="muted">· {{ choices | length }}</span></h3>
+  {% set fiche_dag = resource.dag_id if resource and not choices else "" %}{# sans DAG au catalogue : celui que la fiche donne #}
+  <h3>DAG <span class="muted">· {{ choices | length or (1 if fiche_dag else 0) }}</span></h3>
   {% for c in choices %}<p class="ticket-run"><code>{{ c.dag_id }}</code> <span class="muted">· {{ c.type }}</span></p>
-  {% else %}<p class="muted">Aucun DAG du catalogue pour cette ressource.</p>{% endfor %}
+  {% else %}{% if fiche_dag %}<p class="ticket-run"><code>{{ fiche_dag }}</code> <span class="muted">· donné par la fiche</span></p>
+  {% else %}<p class="muted">Aucun DAG du catalogue pour cette ressource.</p>{% endif %}{% endfor %}
   {% set runs = runs_of(choices) %}
   {% if runs %}
   <h3>Derniers runs suivis</h3>
