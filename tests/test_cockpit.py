@@ -280,8 +280,9 @@ def test_injection_lines_open_a_card_that_launches_the_dag(demo_today, monkeypat
     firm = card(c, "ressource", "firm").text
     assert 'hx-post="/actions/dag/demo_client_firm"' in firm and "data-dag-form" in firm and 'name="dag_id" value="demo_client_firm"' in firm
     assert "donné par la fiche" in firm and "Aucun DAG du catalogue" not in firm
-    # stacks de test seulement, et pas de présélection : la stack de l'étape « recette » ne porte pas ce nom dans Airflow
-    assert re.findall(r'<option value="([a-z-]+)"( selected)?>', firm) == [("integration", ""), ("snap", ""), ("recette", "")]
+    # stacks de test seulement ; à l'étape « recette », la stack proposée est « recette » (snap-recette côté Padoa)
+    assert re.findall(r'<option value="([a-z-]+)"( selected)?>', firm) == [("integration", ""), ("snap", ""), ("recette", " selected")]
+    assert [cockpit.airflow_env(s) for s in cockpit.STAGES] == ["", "snap", "recette", "", ""]
     assert "rien à lancer d'ici" in card(c, "ressource", "amt_task").text and "data-dag-form" not in card(c, "ressource", "amt_task").text
     monkeypatch.setattr(cockpit, "stage_index", lambda d, today=None: 1)  # construction : sa stack, « snap », est proposée d'abord
     assert '<option value="snap" selected>' in card(c, "ressource", "firm").text and "celle de l'étape en cours" in card(c, "ressource", "firm").text

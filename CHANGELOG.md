@@ -13,6 +13,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 ## [0.13.3] · 2026-12-16
 
+- Cockpit : à l'étape « recette », la carte d'une ressource propose d'abord la stack « recette » pour lancer un DAG (l'environnement snap-recette). Un détail : pas de nouveau numéro.
 - Cockpit : sur la frise des jalons, le trait ne touche plus le prochain jalon d'avance. Il s'arrête là où en est le projet (la part des jours écoulés depuis le jalon précédent), avec un repère. Une correction : pas de nouveau numéro.
 - Cockpit : « À traiter » ne montre plus que les cartes de l'équipe inté (et les tickets qui portent un retour inté ↔ delivery ouvert) ; les cartes des OPS, de la formation et des autres équipes restent dans « Toutes les équipes ». Un réglage d'affichage : pas de nouveau numéro.
 - Cockpit : les injections se rangent par **jalon inté**. La synchro lit le jalon de chaque carte (celui de sa carte Bible, la colonne « Jalon » du dashboard Notion) ; dans la colonne « Injections », « Ressource / Jalon » range les lignes sous leur jalon, dans l'ordre des numéros, les jalons terminés en moins. Un jalon ouvre sa carte (ses ressources, ses cartes) et la carte d'une ressource range ses cartes par jalon. La première synchro après la mise à jour relit toutes les actions (une colonne de plus).
