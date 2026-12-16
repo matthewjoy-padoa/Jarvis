@@ -1735,6 +1735,13 @@ def jarvis_boot():
     return {"boot": _boot}
 
 
+@app.get("/jarvis/ports", response_class=PlainTextResponse)
+def jarvis_ports():
+    """Ports des bases des clients, un par ligne. Jarvis.app les relit toutes les 5 s et les ajoute à son tunnel
+    (deploy/mac/jarvis-tunnel.sh) : une base ouverte sur la machine de Jarvis répond alors aussi sur le poste."""
+    return "\n".join(map(str, client_config.db_ports()))
+
+
 @app.get("/outils/flow-digger")
 def flow_digger_reloaded():
     """Onglet rechargé : rien n'est lancé par un GET, retour à l'accueil."""
