@@ -136,13 +136,17 @@ a.ck-go { display: inline-flex; align-items: center; height: 24px; padding: 0 10
 a.ck-go:hover { border-color: var(--accent); color: var(--accent); }
 a.ck-create { border-style: dashed; color: var(--muted); }  /* « Créer le DAG » : il n'y en a pas encore */
 /* Colonne « Injections » rangée par jalon inté : le choix, la ligne d'un jalon, « + n autres lignes ». */
-.ck-col-tools { display: flex; align-items: center; gap: 8px; padding: 0 20px 10px; }
-.ck-report-open { margin-left: auto; }
-.ck-col-tools .segmented a { padding: 2px 12px; font-size: 12px; }
-.ck-row.ck-group { align-items: baseline; padding-block: 6px; background: var(--bg); }  /* une ligne basse : il peut y avoir 17 jalons */
-.ck-row.ck-group .ck-row-text { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
-.ck-row.ck-group .ck-row-text > a { font-weight: 700; }
-.ck-row.ck-group .ck-dot { align-self: center; margin-top: 0; }
+.ck-col-tools { display: flex; align-items: flex-start; gap: 8px; padding: 0 20px 10px; }
+.ck-report-open { flex: none; margin-left: auto; }
+/* Choisir son jalon : une pastille par jalon inté (« J4 »), sur une ou deux rangées ; celui qui est choisi en plein. */
+.ck-jalons { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.ck-jalons a { min-width: 28px; padding: 1px 7px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); color: var(--text); font-size: 12px; font-weight: 500; line-height: 18px; text-align: center; }
+.ck-jalons a:hover { border-color: var(--accent); }
+.ck-jalons a.is-done { color: var(--muted); border-style: dashed; }  /* jalon terminé : encore choisissable, en retrait */
+.ck-jalons a.active { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 700; }
+.ck-jalon-name { margin: 0; padding: 8px 20px; border-top: 1px solid var(--border); background: var(--bg); font-size: 13px; }
+.ck-jalon-name a { color: var(--text); font-weight: 700; }
+.ck-jalon-name .muted { margin-left: 6px; font-size: 12px; }
 .ck-more { padding: 6px 20px 8px 38px; border-top: 1px solid var(--border); font-size: 12px; }
 .ck-card-group { margin: 12px 0 4px; font-size: 12px; font-weight: 600; }
 .ck-card-group:first-of-type { margin-top: 0; }
