@@ -276,7 +276,7 @@ def test_history_is_capped_and_says_how_many_are_hidden():
 def test_injection_lines_open_a_card_that_launches_the_dag(demo_today, monkeypatch):
     c = in_cockpit()
     injections = column(c.get(FICHE).text, "injections")
-    assert re.findall(r'class="ck-go" href="[^"]+/carte/ressource/([a-z_]+)"', injections) == ["firm", "employer_user", "visit_histo", "vaccine_injection"]  # amt_task : aucun DAG
+    assert re.findall(r'class="ck-go ck-run" href="[^"]+/carte/ressource/([a-z_]+)"', injections) == ["firm", "employer_user", "visit_histo", "vaccine_injection"]  # amt_task : aucun DAG
     firm = card(c, "ressource", "firm").text
     assert 'hx-post="/actions/dag/demo_client_firm"' in firm and "data-dag-form" in firm and 'name="dag_id" value="demo_client_firm"' in firm
     assert "donné par la fiche" in firm and "Aucun DAG du catalogue" not in firm
@@ -433,7 +433,7 @@ def test_a_resource_without_dag_offers_to_create_it_on_the_branch_of_the_clone(d
     injections = column(c.get(FICHE).text, "injections")  # amt_task n'a pas de DAG : « Créer le DAG », la branche en info-bulle
     assert re.findall(r'class="ck-go ck-create" href="[^"]+/carte/ressource/([a-z_]+)" title="([^"]+)"', injections) == [
         ("amt_task", "Aucun DAG sur la branche ma-branche du clone orchestrator : ouvrir la carte pour le créer")]
-    assert len(re.findall(r'class="ck-go" href', injections)) == 4  # les autres se lancent
+    assert len(re.findall(r'class="ck-go ck-run" href', injections)) == 4  # les autres se lancent
     amt = card(c, "ressource", "amt_task").text
     assert "sur la branche <code>ma-branche</code> de ton clone orchestrator (<code>abc1234</code>)" in amt
     assert "Créer le DAG sur ma-branche" in amt and f'hx-post="{FICHE}/creer-dag/amt_task"' in amt and "data-dag-form" not in amt

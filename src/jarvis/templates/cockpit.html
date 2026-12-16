@@ -47,7 +47,7 @@
 {% endmacro %}
 
 {# « Lancer » au bout d'une ligne d'injection : ouvre la carte de la ressource, où se choisissent le DAG et la stack. #}
-{% macro launch(card) %}<a data-ticket class="ck-go" href="{{ card }}" title="Choisir le DAG et la stack, puis lancer">Lancer</a>{% endmacro %}
+{% macro launch(card) %}<a data-ticket class="ck-go ck-run" href="{{ card }}" title="Choisir le DAG et la stack, puis lancer : rien ne part sans confirmation">{{ ic.icon("play") }}Lancer</a>{% endmacro %}
 {# Ce qu'on peut faire d'une ressource, au bout de sa ligne : lancer son DAG ; sans DAG, le créer sur la branche du clone
    orchestrator (rappelée dans l'info-bulle et dans la carte) quand Jarvis lit ce clone et connaît le client dans l'orchestrator. #}
 {% macro line_action(card, has_dag, resources) -%}

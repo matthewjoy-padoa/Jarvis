@@ -3,6 +3,7 @@
    Attend : d, kind, ref, stages, et selon kind : report (etape), mark et due (jalon), block, resource, choices et retours
    (ressource), item (regle, remontee, agent, suivi) et can_reply (agent : il attend encore une réponse). Un lien
    [data-ticket] ouvre une autre carte, ou un ticket, à la place. #}
+{% import "_icons.html" as ic %}
 {% set fiche = "/deploiements/" ~ d.slug %}
 {% set group_words = {"todo": "à faire", "in_progress": "en cours", "ko": "KO", "done": "terminé"} %}
 {# Une ligne d'une carte : un statut, un intitulé qui ouvre sa carte ou son ticket (href), une note. #}
@@ -19,9 +20,10 @@
 {% endmacro %}
 {# Fin du formulaire de lancement d'une ressource : la stack (de test), celle de l'étape proposée d'abord, et le bouton. #}
 {% macro stack_field() %}
-<label>Stack <select name="padoa_env" aria-label="Stack cible">{% for e in padoa_envs %}<option value="{{ e }}"{{ " selected" if e == stack }}>{{ e }}</option>{% endfor %}</select></label>
-{% if stack in padoa_envs %}<small class="muted">celle de l'étape en cours</small>{% endif %}
-<button type="submit">Lancer le DAG</button>
+<label>Stack{% if stack in padoa_envs %} <small>celle de l'étape en cours</small>{% endif %}
+  <select name="padoa_env" aria-label="Stack cible">{% for e in padoa_envs %}<option value="{{ e }}"{{ " selected" if e == stack }}>{{ e }}</option>{% endfor %}</select></label>
+<button type="submit" class="ck-run">{{ ic.icon("play") }}Lancer le DAG</button>
+<p class="ck-launch-hint muted">Jarvis montre d'abord ce qui va partir (DAG, stack, ressources) : rien n'est lancé sans ta confirmation.</p>
 {% endmacro %}
 {# Ce que tu as déjà autorisé aux discussions de cette sorte (ClaudeRunner.kept) : permis d'avance aux suivantes, jusqu'à « Oublier ». #}
 {% macro kept_line() %}
@@ -136,13 +138,14 @@
   {% if choices %}
   <form class="dag-form ck-launch" hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" data-dag-form>
     <input type="hidden" name="card" value="{{ block.label if block else resource.name }}">
-    <label>DAG <select name="dag_id" class="dag-pick" aria-label="DAG à lancer">{% for c in choices %}<option value="{{ c.dag_id }}" title="{{ c.dag_id }}">{{ c.label }}</option>{% endfor %}</select></label>
+    <label>DAG
+      <select name="dag_id" class="dag-pick" aria-label="DAG à lancer">{% for c in choices %}<option value="{{ c.dag_id }}" title="{{ c.dag_id }}">{{ c.label }}</option>{% endfor %}</select></label>
     {{ stack_field() }}
   </form>
   {% elif resource and resource.dag_id %}
   <form class="dag-form ck-launch" hx-post="/actions/dag/{{ resource.dag_id }}" hx-target="next .dag-out" data-dag-form>
     <input type="hidden" name="dag_id" value="{{ resource.dag_id }}">
-    <span class="muted">DAG <code>{{ resource.dag_id }}</code></span>
+    <span class="ck-launch-fixed">DAG <code>{{ resource.dag_id }}</code></span>
     {{ stack_field() }}
   </form>
   {% else %}
