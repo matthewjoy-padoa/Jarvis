@@ -292,6 +292,18 @@ def test_injection_lines_open_a_card_that_launches_the_dag(demo_today, monkeypat
     assert re.findall(r'<option value="(demo_[a-z]+_firm)"', listed) == ["demo_etl_firm", "demo_tl_firm"]
 
 
+def test_timeline_stops_where_the_project_is_on_the_way_to_the_next_milestone(demo_today):
+    from jarvis import report
+    d = project(kickoff=date(2026, 9, 1), recette_1=date(2026, 10, 20), recette_2=date(2026, 11, 17), freeze=date(2026, 11, 27))
+    reached = lambda today: {m.key: m.reached for m in report.milestones(d, today)}
+    assert reached(date(2026, 11, 12)) == {"kickoff": 100, "recette_1": 100, "recette_2": 82, "freeze": 0}  # 23 jours sur 28
+    assert reached(date(2026, 10, 21))["recette_2"] == 4 and reached(date(2026, 11, 17))["recette_2"] == 100  # le lendemain, le jour même
+    assert reached(date(2026, 8, 1)) == {"kickoff": 0, "recette_1": 0, "recette_2": 0, "freeze": 0}  # avant le premier jalon : rien à mesurer
+    page = in_cockpit().get(FICHE).text  # la démo, le 12/11 : en chemin vers la recette 2 du 17/11
+    assert re.findall(r'<li class="is-next" aria-current="step" style="--ck-reached: (\d+)%">', page) == ["82"]
+    assert page.count("--ck-reached") == 1  # les jalons passés et à venir gardent leur trait plein ou vide
+
+
 J1, J4, J12 = "Jalon 1 : Adhérents", "Jalon 4 : Dossiers", "Jalon 12 : Prépa recette"
 
 

@@ -45,6 +45,16 @@ class Milestone:
     delta: int  # jours entre aujourd'hui et le jalon (négatif : passé)
     key: str = ""  # clé du jalon dans Deployment.milestones (lien vers sa carte, cockpit)
 
+    @property
+    def reached(self) -> int:
+        """Part du chemin déjà faite depuis le jalon précédent, en % : 100 pour un jalon passé, 0 pour un jalon à venir, et
+        pour le prochain la part des jours écoulés (le trait de la frise du cockpit s'arrête là où on en est)."""
+        if self.state != "next":
+            return 100 if self.state == "past" else 0
+        if not self.gap:  # premier jalon, ou même jour que le précédent : pas de chemin à mesurer
+            return 0
+        return max(0, min(100, round(100 * (self.gap - self.delta) / self.gap)))
+
 
 @dataclass
 class Split:
