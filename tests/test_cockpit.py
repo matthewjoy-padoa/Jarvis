@@ -414,9 +414,9 @@ def test_me_filter_keeps_only_what_waits_for_me_and_is_remembered(demo_today, mo
     c.cookies.set("jarvis_vues", "cockpit.qui:moi")  # le choix gardé par le navigateur vaut pour les fiches suivantes
     assert f'href="{FICHE}?qui=moi" class="active"' in c.get(FICHE).text and "R-03" not in column(c.get(FICHE).text, "retours")
     todo = column(c.get(f"{FICHE}?etape=construction").text, "a_traiter")
-    assert "Préparer la recette 2" in todo and "Mapping des codes AMT" not in todo  # mon ticket et ses retours, pas celui du CDP
+    assert "Préparer la recette 2" in todo and "Volume de documents CED" not in todo  # mon ticket et ses retours, pas celui d'un collègue
     everyone = column(c.get(f"{FICHE}?etape=construction&qui=tous").text, "a_traiter")
-    assert "Mapping des codes AMT" in everyone
+    assert "Volume de documents CED" in everyone and "Mapping des codes AMT" not in everyone  # les cartes inté seulement, pas celle des OPS
     left = lambda who: column(c.get(f"{FICHE}?etape=apres&qui={who}").text, "reste_ouvert")
     assert "R-03" in left("tous") and "R-03" not in left("moi") and "R-02" in left("moi")  # « Moi » vaut aussi pour « Reste ouvert »
     blocked = lambda who: column(c.get(f"{FICHE}?etape=mise-en-production&qui={who}").text, "bloquants")
@@ -441,6 +441,11 @@ def test_tickets_and_injection_lines_follow_the_open_exchanges_and_the_me_filter
     assert set(mine) == {"000002", "000004"}  # à moi ou à personne : pas le retour que Sam a pris
     assert titles(cockpit.tickets(d, everyone)) == ["Cadrer", "Clos"]  # un ticket clos reste tant qu'un retour l'attend ; ni injection ni retour
     assert titles(cockpit.tickets(d, mine, ME)) == ["Clos"]
+    teams = Deployment(slug="x", client="X", software="Logiciel", actions=[  # « À traiter » : les cartes de l'équipe inté seulement
+        card("Requête inté", 11, status="En cours", teams=["INTE"]), card("Paramétrage OPS", 12, status="En cours", teams=["OPS"]),
+        card("Sans équipe", 13, status="En cours"), card("Inté et OPS", 14, status="En cours", teams=["INTE", "OPS"]),
+        card("Ticket OPS avec retour", 15, status="En cours", teams=["OPS"]), card("Question", 16, retour_type="Demande inté", parent_ref="00000F")])
+    assert sorted(titles(cockpit.tickets(teams, cockpit.exchanges_by_ticket(teams)))) == ["Inté et OPS", "Requête inté", "Ticket OPS avec retour"]
     lines = lambda found, me="": [(b["label"], titles(waiting)) for b, waiting in cockpit.injection_lines(d, found, me)]
     assert lines(everyone) == [("firm", ["Retour sur l'injection"]), ("visit_histo", [])]
     assert lines(mine, ME) == [("firm", ["Retour sur l'injection"]), ("visit_histo", [])]  # un retour à prendre, puis ma carte

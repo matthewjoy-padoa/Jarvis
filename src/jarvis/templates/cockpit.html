@@ -159,8 +159,8 @@
 
 {% if key == "a_traiter" %}
 {% call column(key, "À traiter", n(tickets | length, "ticket") ~ (", " ~ n(exchange_count, "retour") if exchange_count else ""),
-               "" if tickets else ("Rien ne t'attend sur ce client." if mine_only else "Aucune action à suivre pour l'instant."),
-               fiche ~ "/actions", "Tout voir : " ~ n(d.open_actions, "action", "ouverte")) %}
+               "" if tickets else ("Rien ne t'attend sur ce client." if mine_only else "Aucune carte inté à suivre pour l'instant."),
+               fiche ~ "/actions", "Toutes les équipes : " ~ n(d.open_actions, "action", "ouverte")) %}
   <ul>{{ action_rows(tickets[:shown_rows]) }}</ul>
 {% endcall %}
 
