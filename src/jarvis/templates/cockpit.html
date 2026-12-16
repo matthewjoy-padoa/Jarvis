@@ -187,7 +187,7 @@
 {% call column(key, "Injections",
                (n(picked.todo | length, "ligne") ~ " à faire · " ~ picked.counts.done ~ "/" ~ picked.cards | length ~ " cartes terminées") if picked else n(counts.done, "terminée") ~ " sur " ~ total,
                "" if shown_lines or (d.resources and not cards_read) else ("Plus rien à faire dans ce jalon." if picked else "Aucune injection ne t'attend." if cards_read else "Aucune carte d'injection lue dans Notion."),
-               fiche ~ "/injections", "Tout voir et lancer un DAG") %}
+               fiche ~ "/dags", "Tous les DAGs : voir, lancer, enchaîner") %}
   {% if total %}
   <div class="ck-segments" role="img" aria-label="{{ tally(counts) }}">
     {% for g in ("done", "in_progress", "ko", "todo") if counts[g] %}<span class="seg g-{{ g }}" style="flex-grow: {{ counts[g] }}"></span>{% endfor %}

@@ -1,0 +1,19 @@
+{% import "_icons.html" as ic %}
+{# Panneau d'un DAG de la page « Tous les DAGs » (main.dag_detail) : ce qu'il traite, ses derniers runs suivis, et son lancement
+   seul sur la stack de la page. Attend : d, e (dag_page.DagEntry), stack, runs_shown. #}
+{% set states = {"ok": ("OK", "done"), "ko": ("En échec", "ko"), "run": ("En cours", "in_progress"), "none": ("Jamais lancé", "other")} %}
+<p class="dg-detail-kicker muted">DAG sélectionné</p>
+<h2><code>{{ e.name }}</code><small>{{ e.kind_label }}</small><span class="badge g-{{ states[e.state][1] }}">{{ states[e.state][0] }}</span></h2>
+<p class="muted dg-detail-meta"><code>{{ e.dag_id }}</code>{% if e.milestone %} · {{ e.milestone }}{% endif %}{% if e.resources | length > 1 %} · {{ e.resources | length }} ressources{% endif %}</p>
+<h3>Derniers runs</h3>
+{% if e.runs %}
+<ul class="dg-runs">
+  {% for w in e.runs[:runs_shown] %}
+  <li><a href="/agents/suivis/{{ w.id }}" title="Ouvrir le suivi : journal et rapport de fin"><span class="badge g-{{ w.group }}">{{ w.status }}</span><span>{{ w.started_at | quand }} · {{ w.padoa_env }}</span>{% if w.ended_at %}<span class="muted">{{ (w.ended_at - w.started_at) | duree }}</span>{% endif %}</a></li>
+  {% endfor %}
+</ul>
+{% else %}<p class="muted">Jamais lancé depuis Jarvis.</p>{% endif %}
+<form class="dag-form dg-alone" hx-post="/actions/injection/{{ d.slug }}" hx-target="#dg-out" data-dag-form>
+  <input type="hidden" name="dag_id" value="{{ e.dag_id }}"><input type="hidden" name="padoa_env" value="{{ stack }}"><input type="hidden" name="card" value="{{ e.card }}">
+  <button type="submit" class="ck-run">{{ ic.icon("play") }}Lancer seul sur {{ stack }}</button>
+</form>

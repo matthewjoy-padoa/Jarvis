@@ -43,6 +43,7 @@
         </section>
         <section aria-label="Vues en grand">
           <h2>Vues en grand</h2>
+          <a href="/deploiements/{{ current.slug }}/dags">Tous les DAGs</a>
           {% for key, label in deployment_tabs %}<a href="/deploiements/{{ current.slug }}/{{ key }}">{{ label }}</a>
           {% endfor %}
         </section>

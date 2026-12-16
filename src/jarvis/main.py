@@ -25,7 +25,7 @@ from jarvis import client_config
 from jarvis.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
 from jarvis.models import (ACTION_STATUSES, DONE, INJECTION_STATUSES, KO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
                                actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
-from jarvis import bau, brief, cockpit, console, dag_creation, dag_report, duplicates, env_file, first_launch, history, report, shell, sync_notion
+from jarvis import bau, brief, cockpit, console, dag_creation, dag_page, dag_report, duplicates, env_file, first_launch, history, report, shell, sync_notion
 from jarvis.search import Index, christmas
 from jarvis.sources import ActionResult
 from jarvis.sources import brochures
@@ -1535,7 +1535,7 @@ def _resource_card(d: Deployment, ref: str) -> dict | None:
             "kept": claude.kept_labels(dag_creation.CATEGORY), "kept_for": dag_creation.CATEGORY,
             "creation": next((r for r in claude.runs if r.about == d.slug and r.category == dag_creation.CATEGORY and r.title and dag_creation.title(d, ref).startswith(r.title)), None),
             "retours": [r for r in d.open_retours if r.resource == ref],
-            "padoa_envs": [e for e in PADOA_ENVS if e != "prod"], "stack": cockpit.airflow_env(cockpit.STAGES[cockpit.stage_index(d)]),
+            "padoa_envs": _test_stacks(), "stack": cockpit.airflow_env(cockpit.STAGES[cockpit.stage_index(d)]),
             "card_groups": cockpit.by_milestone(block["cards"]) if block else []}
 
 
@@ -1570,6 +1570,40 @@ def _dag_report_card(d: Deployment, ref: str) -> dict | None:
             "problem": dag_report.problem(d), "reports": _dag_reports(d)[:5], "days": dag_report.DAYS,
             "kept": claude.kept_labels(dag_report.CATEGORY), "kept_for": dag_report.CATEGORY,
             "resources": dag_report.resources(d)}
+
+
+def _test_stacks() -> list[str]:
+    """Stacks proposées par le cockpit pour lancer un DAG : jamais la prod (elle se lance de l'onglet Injections, en tapant PROD)."""
+    return [e for e in PADOA_ENVS if e != "prod"]
+
+
+@app.get("/deploiements/{slug}/dags", response_class=HTMLResponse)
+def all_dags(request: Request, slug: str):
+    """Page « Tous les DAGs » du cockpit : tous les DAGs du client au catalogue, à filtrer, à lancer seuls ou à la suite.
+    stack=<stack> : celle de tous les lancements de la page, gardée (pastille « dags.stack ») ; sans choix, celle de l'étape
+    du projet. L'interface d'avant garde son onglet Injections."""
+    if not _in_cockpit(request):
+        return RedirectResponse(f"/deploiements/{slug}/injections")
+    d = _get(slug)
+    request.state.current = d
+    stacks = _test_stacks()
+    wanted, staged = _views(request, "dags", "stack")["stack"], cockpit.airflow_env(cockpit.STAGES[cockpit.stage_index(d)])
+    found = dag_page.entries(d, dag_watch.watches)
+    page = _render(request, "dags.html", f"/deploiements/{slug}", d=d, entries=found, facets=dag_page.facets(found), stacks=stacks,
+                   stack=next((s for s in (wanted, staged) if s in stacks), stacks[0]), source=dag_source.status(dag_catalogue.CATALOGUE),
+                   max_steps=MAX_STEPS)
+    return page if d.archived else _remember(page, slug)
+
+
+@app.get("/deploiements/{slug}/dags/detail", response_class=HTMLResponse)
+def dag_detail(request: Request, slug: str, dag_id: str, stack: str = ""):
+    """Panneau d'un DAG de la page « Tous les DAGs » : ses derniers runs suivis et son lancement seul."""
+    d, stacks = _get(slug), _test_stacks()
+    entry = next((e for e in dag_page.entries(d, dag_watch.watches) if e.dag_id == dag_id), None)
+    if entry is None:
+        raise HTTPException(404, f"{dag_id} n'est pas un DAG de {d.client} dans le catalogue.")
+    return templates.TemplateResponse(request, "_dag_detail.html", {
+        "d": d, "e": entry, "stack": stack if stack in stacks else stacks[0], "runs_shown": dag_page.RUNS_SHOWN})
 
 
 @app.post("/deploiements/{slug}/autorisations/oublier", response_class=HTMLResponse)
