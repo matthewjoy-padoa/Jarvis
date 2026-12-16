@@ -193,18 +193,38 @@ def _action(a: dict) -> dict:
         "due": _date(a.get("deadline")),
         "vigilance": _yes(a.get("vigilance")),
         "event": _yes(a.get("evenement")),
+        "retour_type": a.get("type_retour_inte") or "",
+        "parent_ref": _parent_ref(a.get("parent")),
+        "owners": user_ids(a.get("responsables")),
         "notion_url": a.get("url", ""),
     }
 
 
-def user_ids(value) -> list[str]:
-    """Personnes d'une colonne Notion (« ["user://<uuid>", …] » en SQL, liste avec l'API) → uuids, dans l'ordre."""
+def _listed(value) -> list[str]:
+    """Valeurs d'une colonne Notion à plusieurs éléments (personnes, pages liées) : un tableau JSON en SQL, une liste ou des
+    valeurs séparées par des virgules avec l'API."""
     if isinstance(value, str):
         try:
             value = json.loads(value)
         except ValueError:
             value = value.split(",")
-    return [str(v).removeprefix("user://").strip() for v in value or [] if str(v).strip()]
+    return [str(v).strip() for v in value or [] if str(v).strip()]
+
+
+def _ref(url: str) -> str:
+    """Référence courte d'une page (6 derniers caractères de son id, en majuscules), comme Action.ref : celle des adresses
+    de tickets. Vide : pas une page."""
+    return _page_id(url)[-6:].upper()
+
+
+def _parent_ref(value) -> str:
+    """Référence du ticket auquel une carte est rattachée (« Parent item », sa première page). Vide : pas de ticket parent."""
+    return _ref(next(iter(_listed(value)), ""))
+
+
+def user_ids(value) -> list[str]:
+    """Personnes d'une colonne Notion (« ["user://<uuid>", …] » en SQL, liste avec l'API) → uuids, dans l'ordre."""
+    return [v.removeprefix("user://").strip() for v in _listed(value)]
 
 
 def users_path(root: Path = PROJECT_ROOT) -> Path:
@@ -224,11 +244,11 @@ def _unfound_users(root: Path) -> dict[str, str]:
 
 
 def unknown_users(root: Path = PROJECT_ROOT) -> list[str]:
-    """Responsables présents dans les caches de recette (et responsables et référents des demandes BAU) mais absents de
+    """Responsables présents dans les caches de recette et d'actions (et responsables et référents des demandes BAU) mais absents de
     l'annuaire : à faire traduire par la synchro. Sauf ceux que Notion vient de ne pas reconnaître (_unfound_users)."""
     from jarvis import bau
     known = _load_json(users_path(root), {})
-    seen = {u for cache in (data_dir(root) / "notion").glob("*/cache-recette.json")
+    seen = {u for base in BASES for cache in (data_dir(root) / "notion").glob(f"*/cache-{base}.json")  # responsables d'une carte, d'un retour
             for row in _load_json(cache, {}).values() for u in user_ids(row.get("responsables"))}
     return sorted((seen | bau.cached_user_ids(root)) - set(known) - set(_unfound_users(root)))
 
@@ -247,7 +267,7 @@ def add_users(names: dict[str, str], root: Path = PROJECT_ROOT) -> None:
 
 def _retour(r: dict) -> dict:
     return {
-        "id": _page_id(r["url"])[-6:].upper(),
+        "id": _ref(r["url"]),
         "status": r.get("statut") or "À faire",
         "data_type": r.get("type_donnees") or "",
         "software": r.get("logiciel") or "",
@@ -1006,8 +1026,8 @@ def sync_notes(slug: str, client: str, events: list[dict], caches: dict[str, dic
     for e in events:
         row = caches.get(e["base"], {}).get(e["url"], {})
         if e["base"] == "recette":
-            label = f"Retour {_page_id(e['url'])[-6:].upper()}" + (f" · {row.get('type_donnees')}" if row.get("type_donnees") else "")
-            link = f"/deploiements/{slug}/recette?tous=true#{_page_id(e['url'])[-6:].upper()}"
+            label = f"Retour {_ref(e['url'])}" + (f" · {row.get('type_donnees')}" if row.get("type_donnees") else "")
+            link = f"/deploiements/{slug}/recette?tous=true#{_ref(e['url'])}"
             is_open = status_group(row.get("statut") or "À faire", RETOUR_STATUSES) != DONE
         else:
             label = row.get("intitule") or "Carte"

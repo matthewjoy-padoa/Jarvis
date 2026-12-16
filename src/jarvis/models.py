@@ -168,6 +168,9 @@ class Action:
     vigilance: bool = False
     event: bool = False  # « Événement » : dates clés
     notion_url: str = ""
+    owners: list[str] = field(default_factory=list)  # « Responsable » : noms (uuids Notion dans la fiche, traduits à la lecture)
+    retour_type: str = ""  # « Type de retour - inté » : « Demande inté » ou « Retour CDP » ; vide : pas un retour inté ↔ delivery
+    parent_ref: str = ""  # référence (ref) du ticket auquel la carte est rattachée (« Parent item ») ; vide : aucun
 
     @property
     def group(self) -> str:
@@ -187,6 +190,11 @@ class Action:
                     or (self.due and (self.due - date.today()).days <= 30)
                     or self.group == IN_PROGRESS
                     or self.injection_group in (IN_PROGRESS, KO))
+
+    @property
+    def is_exchange(self) -> bool:
+        """Retour inté ↔ delivery : une carte créée depuis un ticket du projet, pas une action du projet elle-même."""
+        return bool(self.retour_type)
 
     @property
     def ref(self) -> str:
@@ -441,11 +449,6 @@ class Deployment:
         return [a for a in self.actions if a.injection]
 
     @property
-    def active_actions(self) -> list[Action]:
-        """Actions à suivre : vigilance, date clé, échéance proche, ou travail en cours (action ou injection)."""
-        return [a for a in self.actions if a.is_active]
-
-    @property
     def expected_progress(self) -> int | None:
         """Avancement attendu : linéaire de 0 % à la réception des données à 100 % au freeze."""
         start, end = self.milestones.get("reception_donnees"), self.milestones.get("freeze")
@@ -525,3 +528,16 @@ class Deployment:
     @property
     def open_retours(self) -> list[RetourRecette]:
         return [r for r in self.retours if r.is_open]
+
+    @property
+    def exchanges(self) -> list[Action]:
+        """Retours inté ↔ delivery : les cartes créées depuis un ticket du projet (« Type de retour - inté » renseigné)."""
+        return [a for a in self.actions if a.is_exchange]
+
+    def exchanges_on(self, ref: str) -> list[Action]:
+        """Retours inté ↔ delivery rattachés à ce ticket, les ouverts d'abord."""
+        return sorted((a for a in self.exchanges if ref and a.parent_ref == ref), key=lambda a: a.group == DONE)
+
+    def ticket(self, ref: str) -> Action | None:
+        """La carte de cette référence (le ticket d'un retour inté ↔ delivery)."""
+        return next((a for a in self.actions if ref and a.ref == ref), None)

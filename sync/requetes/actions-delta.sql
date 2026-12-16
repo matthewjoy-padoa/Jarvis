@@ -6,6 +6,10 @@ SELECT
   "date:Deadline:start" AS deadline,
   "Point de vigilance" AS vigilance,
   "Événement" AS evenement,
+  -- retour inté ↔ delivery : une carte créée depuis un ticket (boutons « Créer un retour inté / delivery »), rattachée à lui
+  "Type de retour - inté" AS type_retour_inte,
+  "Parent item" AS parent,
+  "Responsable" AS responsables,
   "Dernière modification le" AS modifie,
   -- carte d'injection : « INTE Injection » dans Actions à mener (manuel) ou dans la carte Bible liée
   CASE WHEN COALESCE(a."Actions à mener (manuel)", '') LIKE '%INTE Injection%'

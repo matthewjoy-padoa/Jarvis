@@ -2,7 +2,8 @@
    l'interface d'avant, notifications et « ⋯ », le menu de tout ce que Jarvis fait. Pas de navigation : on passe d'un écran à
    l'autre par le client, la recherche (⌘K) et ce menu. Les icônes portent les mêmes attributs que les boutons flottants de
    l'interface d'avant (data-notes-open, data-console-open), que notes.js et console.js écoutent ; les menus se ferment par
-   le script des menus déroulants de base.html (data-ck-menu). Attend : page_url (base.html). #}
+   le script des menus déroulants de base.html (data-ck-menu). « Ma todo » (data-todo-open, todo.js) ouvre le volet de ce
+   qui m'attend, avec leur nombre. Attend : page_url (base.html), todo_count (main._render). #}
 {% import "_icons.html" as ic %}
 <header class="topbar ck-bar">
   <div class="ck-bar-side">
@@ -11,6 +12,8 @@
   </div>
   <button type="button" class="ck-search" data-palette-open aria-label="Rechercher dans Jarvis" title="Demander à Jarvis">{{ ic.icon("search") }}<span class="ck-search-label">Rechercher, lancer un DAG, ouvrir une page…</span><kbd data-palette-key>⌘K</kbd></button>
   <div class="ck-bar-side ck-bar-end">
+    <button type="button" class="ck-icon ck-todo-open" data-todo-open aria-label="Ma todo : {{ todo_count }} à faire" aria-expanded="false" aria-controls="todo" title="Ma todo : ce qui m'attend, tous clients (touche t)">
+      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h3M4 12h3M4 17.5h3M11 6.5h9M11 12h9M11 17.5h6"/></svg>{% if todo_count %}<span class="ck-count-badge">{{ todo_count }}</span>{% endif %}</button>
     <button type="button" class="ck-icon" data-notes-open aria-label="Notes et to-do" aria-expanded="false" aria-controls="notes" title="Notes et to-do (touche n)">{{ ic.icon("note") }}</button>
     <button type="button" class="ck-icon" data-console-open aria-label="Console" title="Console : commandes Jarvis et shell de la VM (touche >)">{{ ic.icon("terminal") }}</button>
     <form method="post" action="/interface" class="ck-switch">

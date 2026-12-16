@@ -1,0 +1,44 @@
+{# Contenu du volet « Ma todo » du cockpit (main.my_todo, chargé à l'ouverture par todo.js) : les trois blocs de la page Notion
+   « Ma to-do » (retours inté ↔ delivery, actions client, actions BAU inté), puis la to-do perso des notes. Le volet se
+   recharge lui-même quand on change de périmètre. Un clic sur une ligne ouvre son ticket dans la fenêtre de drawer.js.
+   Attend : todo (cockpit.Todo), only (le client du périmètre, ou None : tous), current, me, me_unknown (personne ne porte
+   ce nom dans ce qui est lu de Notion), is_mine, today, all_count et current_count (pastilles des deux périmètres). #}
+{% import "_cockpit_bits.html" as bits %}
+{% set day = "%d/%m" %}
+<div class="segmented ck-todo-scope" role="group" aria-label="Périmètre">
+  {% if current %}<a href="/ma-todo?client={{ current.slug }}" hx-get="/ma-todo?client={{ current.slug }}" hx-target="#todo-body" class="{{ 'active' if only }}">{{ current.client }} {{ current_count }}</a>{% endif %}
+  <a href="/ma-todo" hx-get="/ma-todo" hx-target="#todo-body" class="{{ 'active' if not only }}">Tous les clients {{ all_count }}</a>
+</div>
+{% if not me %}
+<p class="ck-todo-hint">Jarvis ne sait pas qui tu es dans Notion : seuls les retours que personne n'a pris sont listés. <a href="/reglages#JARVIS_NOTION_ME">Renseigner mon nom</a></p>
+{% elif me_unknown %}
+<p class="ck-todo-hint">Aucune personne lue dans Notion ne s'appelle « {{ me }} » : rien ne peut t'être attribué. <a href="/reglages#JARVIS_NOTION_ME">Vérifier mon nom</a></p>
+{% endif %}
+
+<h3>Retours inté ↔ delivery <span class="muted">{{ todo.exchanges | length }}</span></h3>
+<ul>
+  {% for d, x, parent in todo.exchanges %}
+  {{ bits.exchange_row(x, d.slug, is_mine(x, me), [d.client if not only, "sur « " ~ parent.title ~ " »" if parent, x.status | lower] | select | join(" · ")) }}
+  {% else %}<li class="ck-empty muted">Aucun retour ne t'attend.</li>{% endfor %}
+</ul>
+
+<h3>Actions client <span class="muted">{{ todo.actions | length }}</span></h3>
+<ul>
+  {% for d, a in todo.actions %}
+  {{ bits.row(a.group, a.title, [d.client if not only, a.status] | select | join(" · "), a.due.strftime(day) if a.due else "",
+              ticket_url(d.slug, "action", a.ref) if a.ref else "", ticket=a.ref | length > 0, late=a.due is not none and a.due < today) }}
+  {% else %}<li class="ck-empty muted">{{ "Aucune action ouverte à ton nom." if me else "Renseigne ton nom pour voir tes actions." }}</li>{% endfor %}
+</ul>
+
+<h3>Actions BAU inté <span class="muted">{{ todo.demandes | length }}</span></h3>
+<ul>
+  {% for q in todo.demandes %}
+  {{ bits.row(q.group, q.title, q.status, q.due.strftime(day) if q.due else "", "/bau/demande/" ~ q.ref, ticket=true, late=q.due is not none and q.due < today) }}
+  {% else %}<li class="ck-empty muted">{{ "Aucune demande BAU ouverte à ton nom." if me else "Renseigne ton nom pour voir tes demandes BAU." }}</li>{% endfor %}
+</ul>
+
+<h3>Perso <span class="muted">dans Jarvis seulement</span></h3>
+<div class="ck-todo-perso" data-save-scope>
+  {% if current %}<p class="ck-todo-label muted">{{ current.client }}</p>{% with todo_slug = current.slug %}{% include "_todo.html" %}{% endwith %}{% endif %}
+  <p class="ck-todo-label muted">Général</p>{% with todo_slug = "" %}{% include "_todo.html" %}{% endwith %}
+</div>

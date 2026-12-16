@@ -1,15 +1,19 @@
 {# Détail d'un retour de recette ou d'une carte d'action. Attend : d, kind (retour | action), item, history, runs. #}
 {% import "_icons.html" as ic %}
+{# Type d'un retour inté ↔ delivery (« Demande inté », « Retour CDP ») : une pastille de style.css, cette fenêtre servant
+   aux deux interfaces (cockpit.css n'est chargée que dans le cockpit). #}
+{% macro exchange_kind(retour_type) %}<span class="badge g-{{ 'ko' if retour_type == 'Demande inté' else 'done' }}">{{ retour_type }}</span>{% endmacro %}
 {% set is_retour = kind == "retour" %}
 {% set ref = item.id if is_retour else item.ref %}
 {% set due_late = item.due and item.due < today and item.group != "done" %}
 <article class="ticket" data-group="{{ item.group }}">
   <header class="ticket-head">
-    <p class="ticket-kicker muted"><span>{{ "Retour de recette" if is_retour else ("Carte d'injection" if item.injection else "Action") }}</span>
+    <p class="ticket-kicker muted"><span>{{ "Retour de recette" if is_retour else ("Retour inté ↔ delivery" if item.retour_type else "Carte d'injection" if item.injection else "Action") }}</span>
       · <code>{{ ref }}</code> · <a href="/deploiements/{{ d.slug }}/{{ 'recette' if is_retour else 'actions' }}">{{ d.client }}</a></p>
     <h2 class="ticket-title">{% if not is_retour and item.vigilance %}{{ ic.icon("alert", "Point de vigilance", "ic-alert") }} {% endif %}{{ (item.ligne or item.data_type or "Type de données non précisé") if is_retour else item.title }}</h2>
     <div class="ticket-badges">
       <span class="badge g-{{ item.group }}">{{ item.status }}</span>
+      {% if not is_retour and item.retour_type %}{{ exchange_kind(item.retour_type) }}{% endif %}
       {% if not is_retour and item.injection_status %}<span class="badge g-{{ item.injection_group }}" title="Statut intégration - Injections">Injection : {{ item.injection_status }}</span>{% endif %}
       {% if not is_retour %}{% for t in item.teams %}<span class="team team-{{ t | lower }}">{{ t }}</span>{% endfor %}{% endif %}
     </div>
@@ -38,7 +42,9 @@
       <dt>Équipe(s)</dt><dd>{{ item.teams | join(", ") or "—" }}</dd>
       <dt>Ressources</dt><dd>{% for res in item.resources %}<code>{{ res }}</code> {% else %}<span class="muted">aucune</span>{% endfor %}
         {% if item.resources %}<a class="muted" href="/deploiements/{{ d.slug }}/injections">· voir les injections</a>{% endif %}</dd>
-      {% if item.owner %}<dt>Responsable</dt><dd>{{ item.owner }}</dd>{% endif %}
+      {% if item.owner or item.owners %}<dt>Responsable</dt><dd>{{ ([item.owner] + item.owners) | select | join(", ") }}</dd>{% endif %}
+      {% set parent = d.ticket(item.parent_ref) %}
+      {% if parent %}<dt>Sur le ticket</dt><dd><a data-ticket href="{{ ticket_url(d.slug, 'action', parent.ref) }}">{{ parent.title }}</a></dd>{% endif %}
       <dt>Point de vigilance</dt><dd>{{ "oui" if item.vigilance else "non" }}</dd>
       <dt>Date clé</dt><dd>{{ "oui" if item.event else "non" }}</dd>
       {% endif %}
@@ -47,6 +53,18 @@
       {% if d.go_live %}<dt>Déploiement</dt><dd>{{ d.go_live.strftime("%d/%m/%Y") }} <span class="muted">· J{{ '%+d' % (-d.days_left) }}</span></dd>{% endif %}
     </dl>
   </section>
+  {% set exchanges = d.exchanges_on(item.ref) if not is_retour else [] %}
+  {% if exchanges %}
+  {# Retours inté ↔ delivery créés depuis ce ticket (boutons « Créer un retour inté / delivery » de Notion) : Jarvis les lit. #}
+  <section class="ticket-section">
+    <h3>Retours inté ↔ delivery sur ce ticket <span class="muted">· {{ exchanges | rejectattr("group", "equalto", "done") | list | length }} ouvert(s) sur {{ exchanges | length }}</span></h3>
+    {% for x in exchanges %}
+    <p class="ticket-run"{% if x.ref %} data-ticket-card{% endif %}>{{ exchange_kind(x.retour_type) }} <span class="badge g-{{ x.group }}">{{ x.status }}</span>
+      {% if x.ref %}<a data-ticket href="{{ ticket_url(d.slug, 'action', x.ref) }}">{{ x.title }}</a>{% else %}{{ x.title }}{% endif %}
+      <span class="muted">· {{ x.owners | join(", ") or "à prendre" }}</span></p>
+    {% endfor %}
+  </section>
+  {% endif %}
 
   {% if is_retour %}
   <section class="ticket-section">

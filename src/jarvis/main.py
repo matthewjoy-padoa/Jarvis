@@ -496,6 +496,22 @@ def _in_cockpit(request: Request) -> bool:
     return request.cookies.get(INTERFACE_COOKIE) == "cockpit"
 
 
+def _me() -> str:
+    """Mon nom dans Notion (réglage JARVIS_NOTION_ME) : ce qui m'est attribué. Vide : non réglé."""
+    return os.environ.get("JARVIS_NOTION_ME", "").strip()
+
+
+def _me_unknown() -> bool:
+    """Mon nom est réglé mais l'annuaire lu par la synchro (uuid → nom) ne le connaît pas : rien ne me sera attribué. Il
+    faut le nom tel que la synchro l'a noté, ou attendre qu'elle rencontre une carte à mon nom."""
+    me = _me().casefold()
+    return bool(me) and me not in (name.casefold() for name in fiches.users().values())
+
+
+def _todo(deployments: list[Deployment]) -> cockpit.Todo:
+    return cockpit.todo(deployments, bau.load().demandes if bau.enabled() else [], _me())
+
+
 templates.env.globals["style_names"] = {"jarvis": "Originale", "sobre": "Classique"}  # pied de page, Réglages
 templates.env.globals["christmas"] = lambda: christmas(date.today())  # le thème Noël existe encore (Réglages)
 # Vues tous clients, proposées sur la page Clients (et toujours joignables par leur URL).
@@ -640,6 +656,7 @@ def _render(request: Request, template: str, active: str, **context) -> HTMLResp
             "notion_ready": notion_api.load_token() is not None or sync_routine.problem() is None,  # jeton, ou routine via Claude
             "sync_running": sync_routine.running,  # synchro lancée avant ce chargement : le bouton reprend son avancement
             "today": date.today(),
+            "todo_count": _todo(_deployments(request)).count if _in_cockpit(request) else 0,  # pastille de « Ma todo » (barre du cockpit)
             **context,
         },
     )
@@ -1435,13 +1452,20 @@ def sources(request: Request):
 
 
 @app.get("/deploiements/{slug}")
-def deployment_root(request: Request, slug: str, etape: str = ""):
-    """Fiche d'un client : dans le cockpit, son écran par étape ; sinon l'onglet sur lequel s'ouvrent les fiches."""
+def deployment_root(request: Request, slug: str, etape: str = "", qui: str = ""):
+    """Fiche d'un client : dans le cockpit, son écran par étape ; sinon l'onglet sur lequel s'ouvrent les fiches.
+    qui=moi : seulement ce qui m'attend (mes retours et actions, les retours inté ↔ delivery que personne n'a pris) ; le
+    choix est gardé comme les autres choix de vue (_views, pastille « cockpit.qui »)."""
     if not _in_cockpit(request):
         return RedirectResponse(_fiche_url(request, slug))
     d = _get(slug)
     request.state.current = d  # la fiche ouverte devient le client en cours
     shown, real = cockpit.pick_stage(d, etape)
+    me = _me()
+    mine_only = _views(request, "cockpit", "qui")["qui"] == "moi" and bool(me)
+    who = me if mine_only else ""  # filtre « Moi » : mon nom ; « Tous » : personne en particulier
+    by_ticket = cockpit.exchanges_by_ticket(d, who)
+    tickets = cockpit.tickets(d, by_ticket, who)
     mine = [r for r in claude.runs if r.slug == d.slug]
     # En cours : les agents qui travaillent et ceux qui attendent encore une réponse (pas ceux dont la suite la traite déjà).
     busy = [r for r in mine if r.running or (r.status == WAITING and claude.can_reply(r, claude.follow_up(r.id)))]
@@ -1450,8 +1474,25 @@ def deployment_root(request: Request, slug: str, etape: str = ""):
         marks=report.milestones(d, date.today()), setup=cockpit.setup_steps(d), open_first=cockpit.open_first,
         agents=busy, agent_prs=[r for r in mine if r.pr_url and r not in busy][:3],
         watches=[w for w in dag_watch.watches if w.slug == d.slug and w.running],
+        me=me, me_unknown=_me_unknown(), mine_only=mine_only, is_mine=cockpit.is_mine, keep=lambda items: cockpit.mine(items, who),
+        tickets=tickets, exchanges_of=by_ticket, exchange_count=sum(len(by_ticket.get(a.ref, ())) for a in tickets),
+        lines=cockpit.injection_lines(d, by_ticket, who),
+        asked_elsewhere=cockpit.asked_elsewhere(cockpit.STAGES[shown], tickets, by_ticket),
     )
     return page if d.archived else _remember(page, slug)  # une fiche archivée se consulte sans devenir le client en cours
+
+
+@app.get("/ma-todo", response_class=HTMLResponse)
+def my_todo(request: Request, client: str = ""):
+    """Volet « Ma todo » du cockpit : les trois blocs de la page Notion du même nom (retours inté ↔ delivery, actions client,
+    actions BAU inté), plus la to-do perso des notes. client : seulement ce client ; vide : tous les clients suivis."""
+    deployments, current = _deployments(request), _current(request)
+    only = next((d for d in deployments if d.slug == client), None)
+    everything = _todo(deployments)
+    return templates.TemplateResponse(request, "_todo_panel.html", {
+        "todo": everything.only(only) if only else everything, "only": only, "current": current, "me": _me(), "me_unknown": _me_unknown(),
+        "is_mine": cockpit.is_mine, "today": date.today(), "all_count": everything.count,
+        "current_count": everything.only(current).count if current else 0})
 
 
 templates.env.globals["card_url"] = cockpit.card_url

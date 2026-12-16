@@ -32,7 +32,8 @@ SCHEMAS = {
                             "Deadline": ("dl", "date"), "Point de vigilance": ("pv", "checkbox"), "Événement": ("ev", "checkbox"),
                             "Client": ("cl", "relation"), "Actions à mener (manuel)": ("am", "multi_select"),
                             "Actions à mener - Bible": ("ab", "rollup"), "Ressources liées - Manuel": ("rm", "relation"),
-                            "Ressources liées - Bible": ("rb", "rollup")},
+                            "Ressources liées - Bible": ("rb", "rollup"), "Type de retour - inté": ("tr", "select"),
+                            "Parent item": ("pa", "relation"), "Responsable": ("re", "people")},
     notion_api.RESOURCES_DS: {"Integration name": ("rn", "title")},
     notion_api.RECETTE_DS: {"Statut": ("rs", "status"), "Type de données": ("rt", "rich_text"), "Logiciel": ("rl", "select"),
                             "Deadline": ("rd", "date"), "🏕️ Clients en déploiement": ("rc", "relation"), "Client": ("rcl", "select"),
@@ -54,6 +55,10 @@ def actions_pages(n):
                             "Statut intégration - Injections": prop("si", "select", {"name": "KO" if i == 0 else "A faire"}),
                             "Deadline": prop("dl", "date", {"start": "2026-11-20"}), "Point de vigilance": prop("pv", "checkbox", i == 1),
                             "Événement": prop("ev", "checkbox", False),
+                            # la carte 2 est un retour inté ↔ delivery créé depuis la carte 1, pris par une personne
+                            "Type de retour - inté": prop("tr", "select", {"name": "Retour CDP"} if i == 2 else None),
+                            "Parent item": prop("pa", "relation", [{"id": f"{1:032x}"}] if i == 2 else []),
+                            "Responsable": prop("re", "people", [{"id": "u-alex"}] if i == 2 else []),
                             # une carte sur trois est une injection par le champ manuel, une sur trois par la carte Bible
                             "Actions à mener (manuel)": prop("am", "multi_select", [{"name": "INTE Injection"}] if i % 3 == 0 else [{"name": "OPS Paramétrage"}]),
                             "Actions à mener - Bible": prop("ab", "rollup", {"type": "array", "array": [prop("x", "multi_select", [{"name": "INTE Injection" if i % 3 == 1 else "INTE Requête"}])]}),
@@ -133,6 +138,7 @@ def test_refresh_writes_the_fiche_from_notion(root):
     assert d.injection_counts == {"KO": 1, "A faire": 99}
     assert {a.title: a.resources for a in d.actions}["Carte 0"] == ["firm"] and {a.title: a.resources for a in d.actions}["Carte 1"] == ["visit_histo"]
     assert len(d.vigilance) == 1 and str(d.go_live) == "2026-11-17"
+    assert [(x.title, x.retour_type, x.parent_ref) for x in d.exchanges] == [("Carte 2", "Retour CDP", "000001")]  # son ticket : la page liée
 
 
 @pytest.mark.parametrize(("icon", "emoji"), [
@@ -251,6 +257,14 @@ def test_missing_property_or_access_stops_before_writing(root):
     with pytest.raises(SyncError, match="partagée avec l'intégration"):
         refresh("acme", client_for(no_access), root)
     assert not (root / "data" / "deploiements" / "acme.md").exists()
+
+
+def test_both_ways_of_reading_the_actions_give_the_same_columns():
+    aliases = lambda name: set(re.findall(r"\bAS ([a-z_]+),?$", (ROOT / "sync" / "requetes" / name).read_text(), re.M))
+    by_sql = aliases("actions.sql")
+    assert by_sql == aliases("actions-delta.sql")
+    direct = {key for key in notion_api.ACTIONS_PROPERTIES if not key.endswith(("_manuel", "_bible"))}  # ces quatre-là donnent ressources et types
+    assert direct <= by_sql and {"type_retour_inte", "parent", "responsables"} <= direct
 
 
 def test_recette_statuses_match_the_sql_allowlist():

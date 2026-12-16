@@ -109,7 +109,8 @@ def parse_deployment(path: Path, clients_dir: Path | None = None) -> Deployment:
         dashboards=_dashboards(cfg),
         orchestrator=cfg.orchestrator if cfg else data.get("orchestrator") or [],
         resources=[ResourceInjection(**r) for r in data.get("resources", [])],
-        actions=[Action(**{**a, "notion_url": notion_link(a.get("notion_url", ""))}) for a in data.get("actions", [])],
+        actions=[Action(**{**a, "notion_url": notion_link(a.get("notion_url", "")), "owners": _names(a.get("owners"), users)})
+                 for a in data.get("actions", [])],
         retours=[RetourRecette(**{**r, **content.get(r.get("notion_url", ""), {}), "notion_url": notion_link(r.get("notion_url", "")),
                                     "owners": _names(r.get("owners"), users)})
                  for r in data.get("retours", [])],
@@ -172,6 +173,10 @@ class FicheSource:
         have = {d.slug for d in synced}
         waiting = [d for slug in self._configured() if slug not in have and (d := self._pending(slug))]
         return sorted(synced + waiting, key=lambda d: d.slug)
+
+    def users(self) -> dict[str, str]:
+        """Annuaire uuid Notion → nom rempli par la synchro : les personnes rencontrées sur les cartes."""
+        return _users(self.deployments_dir / "annuaire")  # _users part du chemin d'une fiche
 
     def list_deployments(self) -> list[Deployment]:
         """Clients suivis : tout ce que l'app affiche et surveille. Les archivés sont à part (archived_deployments)."""

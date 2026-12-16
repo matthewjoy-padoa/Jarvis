@@ -120,7 +120,7 @@ def test_a_typo_is_corrected_only_when_nothing_matches():
 
 def test_large_groups_are_capped_and_counted():
     r = index().search("démo actions")
-    assert [(label, total) for label, total, _ in r.groups] == [("Pages", 1), ("Actions", 5)]  # l'onglet du client, puis ses actions
+    assert [(label, total) for label, total, _ in r.groups] == [("Pages", 1), ("Actions", 8)]  # l'onglet du client, puis ses actions (dont 3 retours inté ↔ delivery)
     assert titles(r, "Pages") == ["Client Démo · Actions"]
     solo = index().search("r-0")
     assert len(solo.groups) == 1 and len(solo.groups[0][2]) == solo.groups[0][1] == 4  # un seul type : tout est montré
