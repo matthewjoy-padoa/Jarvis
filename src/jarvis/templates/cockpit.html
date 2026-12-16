@@ -99,7 +99,7 @@
   {% if marks %}
   <ol class="ck-timeline" aria-label="Jalons">
     {% for m in marks %}
-    <li class="is-{{ m.state }}"{% if m.state == "next" %} aria-current="step"{% endif %}>
+    <li class="is-{{ m.state }}"{% if m.state == "next" %} aria-current="step" style="--ck-reached: {{ m.reached }}%"{% endif %}>
       <a data-ticket href="{{ card_url(d.slug, 'jalon', m.key) }}" title="Ce qui reste à finir avant ce jalon">
       <span class="ck-mark" aria-hidden="true"></span>
       <strong>{{ m.label }}</strong>
