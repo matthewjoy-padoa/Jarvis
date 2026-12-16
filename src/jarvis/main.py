@@ -1477,6 +1477,8 @@ def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "",
         marks=report.milestones(d, date.today()), setup=cockpit.setup_steps(d), open_first=cockpit.open_first,
         agents=busy, agent_prs=[r for r in mine if r.pr_url and r not in busy][:3],
         watches=[w for w in dag_watch.watches if w.slug == d.slug and w.running],
+        mappings=cockpit.missing_mappings([w for w in dag_watch.watches if w.slug == d.slug], dag_watch.report)
+        if "mappings" in cockpit.STAGES[shown].columns else [],  # les rapports ne sont lus que pour l'écran qui les montre
         me=me, me_unknown=_me_unknown(), mine_only=mine_only, is_mine=cockpit.is_mine, keep=lambda items: cockpit.mine(items, who),
         tickets=tickets, exchanges_of=by_ticket, exchange_count=sum(len(by_ticket.get(a.ref, ())) for a in tickets),
         lines=cockpit.injection_lines(d, by_ticket, who),

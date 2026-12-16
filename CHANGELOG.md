@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.14.2] · 2026-12-16
+
+- Cockpit, écran du client : la **construction commence dès que le client est mis en place** (configuré, relié à Notion et synchronisé, client de l'orchestrator renseigné), sans attendre la date de réception des données ; la case « Dates de réception des données et de freeze » disparaît de « Mise en place » et les liens deviennent facultatifs. Une colonne **Mappings** en construction et en recette : les mappings à compléter d'après le dernier run suivi de chaque DAG (valeurs manquantes, lignes concernées), chaque ligne menant au rapport du run. Au cadrage, « Règles de reprise » laisse la place aux **jalons de la reprise**. Les colonnes ont toutes la même hauteur, leurs lignes aussi, et leur lien du bas est aligné.
+
 ## [0.14.1] · 2026-12-16
 
 - Jarvis.app transfère aussi le **port de la base de chaque client** (celui saisi sur sa fiche) : une base ouverte par « Ouvrir la base » répond sur `localhost` du Mac, sans passer par VS Code. Jarvis annonce ces ports (`/jarvis/ports`), le tunnel les relit toutes les 5 secondes et les ajoute à la connexion ouverte, sans la couper ; un port déjà tenu par VS Code lui est laissé, puis pris quand il se libère. L'app est à reconstruire une fois (`deploy/mac/jarvis-app.sh`).

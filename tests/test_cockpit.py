@@ -1,6 +1,7 @@
 """Interface « cockpit » : bascule par navigateur (cookie), barre du haut réduite, écran d'un client rangé par étape."""
 
 import re
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 
@@ -53,7 +54,7 @@ def stage_key(d: Deployment) -> str:
 @pytest.mark.parametrize("milestones, stage", [
     ({}, "cadrage"),
     ({"kickoff": TODAY - timedelta(days=5), "reception_donnees": TODAY + timedelta(days=3)}, "cadrage"),
-    ({"reception_donnees": TODAY, "recette_1": TODAY + timedelta(days=20)}, "construction"),
+    ({"reception_donnees": TODAY, "recette_1": TODAY + timedelta(days=20)}, "cadrage"),  # les données reçues n'ouvrent rien : voir le test suivant
     ({"reception_donnees": TODAY - timedelta(days=40), "recette_1": TODAY - timedelta(days=1), "freeze": TODAY + timedelta(days=9)}, "recette"),
     ({"recette_1": TODAY - timedelta(days=30), "freeze": TODAY, "deploiement": TODAY + timedelta(days=10)}, "mise-en-production"),
     ({"freeze": TODAY - timedelta(days=10), "deploiement": TODAY}, "mise-en-production"),  # le jour du déploiement en fait encore partie
@@ -61,6 +62,41 @@ def stage_key(d: Deployment) -> str:
 ])
 def test_stage_follows_the_milestones(milestones, stage):
     assert stage_key(project(**milestones)) == stage
+
+
+def test_construction_starts_as_soon_as_the_client_is_set_up_without_waiting_for_any_date():
+    d = project()
+    assert not cockpit.set_up(d) and stage_key(d) == "cadrage"
+    d = Deployment(slug="x", client="X", software="Logiciel", configured=True, notion_url="https://notion.test/x", orchestrator=["x"],
+                   synced_at="01/11/2026 09:00")
+    assert cockpit.set_up(d) and stage_key(d) == "construction"  # ni date de réception des données, ni freeze
+    steps = cockpit.setup_steps(d)
+    assert [s["label"] for s in steps if not s["done"]] == ["Liens du client (Drive, stacks)"] and not steps[-1]["required"]
+    assert not any("réception" in s["label"] for s in steps)
+    d.milestones = {"recette_1": TODAY - timedelta(days=1)}  # les étapes suivantes gardent leur jalon
+    assert stage_key(d) == "recette"
+    assert stage_key(replace(d, orchestrator=[], milestones={})) == "cadrage"  # il manque le client de l'orchestrator
+    early = replace(d, milestones={"reception_donnees": TODAY + timedelta(days=3)})  # en construction avant d'avoir reçu les données
+    assert stage_key(early) == "construction" and not any(label == "En cours" for label, _ in cockpit.stage_report(early, cockpit.CONSTRUCTION, TODAY).figures)
+
+
+def test_missing_mappings_come_from_the_last_finished_run_of_each_dag(demo_today, monkeypatch):
+    reports = {4: "### Mappings manquants (3 valeurs)\n**visit_type** · 2 valeurs · volumétrie 1 204\n\n`mappings.py` :\n**exam_kind** · 1 valeurs · volumétrie 12\n",
+               3: "**visit_type** · 9 valeurs · volumétrie 5 000\n", 1: ""}
+    runs = [replace(watch(5, 0, "suivi en cours", slug="client-demo"), dag_id="dag_b"),  # en cours : pas encore de rapport
+            replace(watch(4, 1, slug="client-demo"), dag_id="dag_a"),
+            replace(watch(3, 2, slug="client-demo"), dag_id="dag_a"),  # run plus ancien du même DAG : remplacé par le dernier
+            watch(1, 3, slug="client-demo")]  # terminé sans rapport
+    found = cockpit.missing_mappings(runs, lambda w: reports.get(w.id, ""))
+    assert [(m.name, m.values, m.volume, m.watch.id) for m in found] == [("visit_type", 2, "1 204", 4), ("exam_kind", 1, "12", 4)]
+
+    monkeypatch.setattr(main.dag_watch, "watches", runs)
+    monkeypatch.setattr(main.dag_watch, "report", lambda w: reports.get(w.id, ""))
+    shown = column(in_cockpit().get(f"{FICHE}?etape=construction").text, "mappings")
+    assert "2 mappings à compléter" in shown and "visit_type" in shown and "2 valeurs manquantes · 1 204 lignes" in shown and ">snap<" in shown
+    assert "1 valeur manquante" in shown and f'{FICHE}/carte/suivi/4' in shown
+    monkeypatch.setattr(main.dag_watch, "watches", [])
+    assert "Aucune valeur manquante" in column(in_cockpit().get(f"{FICHE}?etape=recette").text, "mappings")
 
 
 def test_second_batch_still_to_deploy_keeps_the_project_in_production_stage():
@@ -102,13 +138,15 @@ def test_cockpit_bar_replaces_navigation_dock_and_floating_buttons(demo_today):
 def test_client_screen_shows_the_columns_of_its_stage(demo_today):
     c = in_cockpit()
     page = c.get(FICHE).text  # Client Démo : recette 1 passée, freeze à venir
-    assert "Étape 3 sur 5" in page and columns(page) == ["retours", "injections", "en_cours"]
+    assert "Étape 3 sur 5" in page and columns(page) == ["retours", "injections", "mappings", "en_cours"]
     assert "J-25" in page and 'class="is-next" aria-current="step"' in page and "Recette 2" in page and "dans 5 j" in page
     assert re.search(r'class="ck-pill is-stage" href="[^"]+"[^>]*>snap-recette ↗', page)  # l'environnement de l'étape ressort
     assert f'data-ticket href="{FICHE}/ticket/retour/' in page  # une ligne ouvre la fenêtre du ticket
     assert f'href="{FICHE}/recette"' in page and f'href="{FICHE}/injections"' in page  # les vues en grand
-    other = c.get("/deploiements/client-exemple").text  # Client Exemple : données reçues, recette 1 à venir
-    assert "Étape 2 sur 5" in other and columns(other) == ["a_traiter", "injections", "en_cours"]
+    other = c.get("/deploiements/client-exemple").text  # Client Exemple : recette 1 à venir, et pas encore configuré dans Jarvis
+    assert "Étape 1 sur 5" in other and columns(other) == ["a_traiter", "mise_en_place", "jalons"]
+    setup = column(other, "mise_en_place")
+    assert "Dates de réception" not in setup and "Facultatif" in setup and "Règles de reprise" not in other
 
 
 @pytest.mark.parametrize("stage", cockpit.STAGES, ids=lambda s: s.key)
@@ -329,7 +367,6 @@ def test_injection_cards_are_grouped_by_their_notion_milestone():
     assert [milestone_number(n) for n in (J12, "Jalon 0 : Setup", "Hors jalon", "")] == [12, 0, None, None]
     read = lambda jalon: _action({"intitule": "Carte", "url": "", "jalon": jalon})["milestone"]
     assert (read(f"{J12}|{J4}"), read(J1), read(None), read("")) == (J4, J1, "", "")  # de deux jalons, celui du plus petit numéro
-    from dataclasses import replace
     d = Deployment(slug="x", client="X", software="Logiciel",  # des copies : ce test en modifie une
                    actions=[replace(a) for a in INJECTIONS] + [Action(title="Action hors injection", milestone=J1)])
     groups = cockpit.injection_milestones(d, {})
@@ -348,7 +385,6 @@ def test_injection_cards_are_grouped_by_their_notion_milestone():
 
 
 def test_injections_column_shows_what_is_left_to_do_in_the_chosen_milestone(demo_today, monkeypatch):
-    from dataclasses import replace
     demo = main.fiches.get_deployment("client-demo")
     monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: replace(demo, actions=demo.actions + INJECTIONS))
     monkeypatch.setenv("JARVIS_NOTION_ME", ME)
@@ -386,7 +422,6 @@ def test_injections_column_shows_what_is_left_to_do_in_the_chosen_milestone(demo
 
 
 def test_dag_report_opens_a_claude_discussion_on_the_slack_channel_of_the_stack(demo_today, monkeypatch):
-    from dataclasses import replace
     from jarvis import dag_report
     from jarvis.sources import ActionResult
     demo = main.fiches.get_deployment("client-demo")
@@ -424,7 +459,6 @@ def test_dag_report_opens_a_claude_discussion_on_the_slack_channel_of_the_stack(
 
 
 def test_a_resource_without_dag_offers_to_create_it_on_the_branch_of_the_clone(demo_today, monkeypatch):
-    from dataclasses import replace
     from jarvis.sources import ActionResult
     demo = main.fiches.get_deployment("client-demo")
     monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: replace(demo, orchestrator=["demo"]))
@@ -470,7 +504,6 @@ def test_a_resource_without_dag_offers_to_create_it_on_the_branch_of_the_clone(d
 
 
 def test_all_dags_page_lists_every_dag_to_filter_launch_and_chain(demo_today, monkeypatch):
-    from dataclasses import replace
     from jarvis import dag_page
     from jarvis.sources.dags import DagChoice
     demo = main.fiches.get_deployment("client-demo")
