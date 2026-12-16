@@ -88,7 +88,7 @@ class AgentRun:
     folder: str = ""  # dossier où tu as rangé la session dans le volet de la page Claude ; vide : rangée par date
     permission_mode: str = ""  # mode de Claude Code (« acceptEdits » : il modifie les fichiers sans redemander) ; vide : il demande
     grants: list[str] = field(default_factory=list)  # règles autorisées en plus, ex. « Bash(git commit *) »
-    about: str = ""  # discussion ouverte par Jarvis au sujet d'un client (son slug) : rapport des DAGs ; vide : aucune
+    about: str = ""  # discussion ouverte par Jarvis au sujet d'un client (son slug) : rapport des DAGs, création d'un DAG ; vide : aucune
 
     @property
     def granted(self) -> list[str]:
@@ -1248,10 +1248,11 @@ class ClaudeRunner:
         return self._launch(FREE_KEY, FREE_LABEL, free_subject(text), "", text, "discussion", title=title,
                             workdir="" if place == self.orchestrator_dir else str(place))
 
-    def launch_reading(self, text: str, title: str, about: str, tools: tuple[str, ...], category: str) -> ActionResult:
-        """Discussion ouverte par Jarvis au sujet d'un client (about : son slug), pour une lecture : comme launch_free, dans le
-        clone de l'orchestrator tel qu'il est, avec quelques outils de lecture permis d'avance (tools : ceux d'un connecteur) ;
-        tout le reste se demande dans la discussion. Son compte rendu se lit sur la fiche du client et sur la page Claude."""
+    def launch_about(self, text: str, title: str, about: str, category: str, tools: tuple[str, ...] = ()) -> ActionResult:
+        """Discussion ouverte par Jarvis au sujet d'un client (about : son slug) : comme launch_free, dans le clone de
+        l'orchestrator tel qu'il est, sur sa branche. tools : outils permis d'avance (ceux, en lecture, d'un connecteur) ; tout
+        le reste, modifier un fichier compris, se demande dans la discussion. Son compte rendu se lit sur la fiche du client et
+        sur la page Claude."""
         return self._launch(FREE_KEY, FREE_LABEL, free_subject(text), "", text, category, title=_clean_title(title),
                             about=about, grants=list(tools))
 

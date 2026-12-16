@@ -134,6 +134,7 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 /* « Lancer » d'une ligne d'injection, et le formulaire de lancement de la carte d'une ressource (.dag-form de style.css). */
 a.ck-go { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); font-size: 12px; font-weight: 500; }
 a.ck-go:hover { border-color: var(--accent); color: var(--accent); }
+a.ck-create { border-style: dashed; color: var(--muted); }  /* « Créer le DAG » : il n'y en a pas encore */
 /* Colonne « Injections » rangée par jalon inté : le choix, la ligne d'un jalon, « + n autres lignes ». */
 .ck-col-tools { display: flex; align-items: center; gap: 8px; padding: 0 20px 10px; }
 .ck-report-open { margin-left: auto; }

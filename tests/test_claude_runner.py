@@ -411,7 +411,7 @@ def test_a_reading_discussion_is_tied_to_its_client_and_allows_only_its_reading_
     """Rapport des DAGs : une discussion ouverte par Jarvis au sujet d'un client, avec les seuls outils de lecture donnés."""
     runner = _runner(repo, fake_claude, tmp_path)
     tools = ("mcp__claude_ai_Slack__slack_read_channel", "mcp__claude_ai_Slack__slack_search_channels")
-    assert runner.launch_reading("Rapport des DAGs d'Acme sur recette.\n\nLis le canal.", "Rapport des DAGs · Acme · recette", "acme", tools, "rapport DAG").ok
+    assert runner.launch_about("Rapport des DAGs d'Acme sur recette.\n\nLis le canal.", "Rapport des DAGs · Acme · recette", "acme", "rapport DAG", tools).ok
     _wait(runner, 1)
     run = runner.get(1)
     assert run.chat and (run.about, run.category, run.name, run.grants) == ("acme", "rapport DAG", "Rapport des DAGs · Acme · recette", list(tools))
@@ -419,6 +419,9 @@ def test_a_reading_discussion_is_tied_to_its_client_and_allows_only_its_reading_
     argv = json.loads((repo / "argv.json").read_text())["argv"]
     assert argv[argv.index("--allowedTools") + 1:] == list(tools) and argv[argv.index("--permission-mode") + 1] == "default"
     assert _runner(repo, fake_claude, tmp_path).get(1).about == "acme"  # gardé après un redémarrage
+    assert runner.launch_about("Crée le DAG de firm.", "Créer le DAG · Acme · firm", "acme", "création DAG").ok  # sans outil d'avance : tout se demande
+    _wait(runner, 2)
+    assert runner.get(2).grants == [] and "--allowedTools" not in json.loads((repo / "argv.json").read_text())["argv"]
 
 
 def test_a_discussion_runs_in_the_working_clone_without_worktree_or_branch(repo, fake_claude, tmp_path, monkeypatch):

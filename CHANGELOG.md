@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.13.5] · 2026-12-16
+
+- Cockpit : **Créer le DAG**. Quand aucun DAG ne traite une ressource, sa ligne d'injection propose de le créer à la place de « Lancer ». La carte rappelle la branche (et le commit) où se trouve le clone de l'orchestrator, puis ouvre une discussion Claude qui ajoute le DAG sur cette branche : chaque modification se demande, rien n'est commité, aucun DAG n'est lancé.
+
 ## [0.13.4] · 2026-12-16
 
 - Cockpit : **Rapport des DAGs**. Dans la colonne « Injections », un bouton ouvre une discussion Claude qui lit le canal Slack des reportings de la stack choisie et rend les erreurs et incohérences de toutes les ressources du client, en comptes seulement. Les noms des canaux se règlent (« Canaux Slack des reportings de DAG ») ; seuls les outils de lecture du connecteur Slack sont permis d'avance à la discussion. Le rapport se relit sur la fiche et dans la page Claude.

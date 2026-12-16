@@ -25,7 +25,7 @@ from jarvis import client_config
 from jarvis.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
 from jarvis.models import (ACTION_STATUSES, DONE, INJECTION_STATUSES, KO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
                                actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
-from jarvis import bau, brief, cockpit, console, dag_report, duplicates, env_file, first_launch, history, report, shell, sync_notion
+from jarvis import bau, brief, cockpit, console, dag_creation, dag_report, duplicates, env_file, first_launch, history, report, shell, sync_notion
 from jarvis.search import Index, christmas
 from jarvis.sources import ActionResult
 from jarvis.sources import brochures
@@ -1525,8 +1525,12 @@ def _resource_card(d: Deployment, ref: str) -> dict | None:
     if not block and not resource:
         return None
     # Lancement depuis la carte : les stacks de test seulement (la prod se lance de l'onglet Injections, en tapant PROD), celle
-    # de l'étape du projet proposée d'abord (cockpit.airflow_env).
-    return {"block": block, "resource": resource, "choices": dag_catalogue.dags_for(d.orchestrator, [ref]),
+    # de l'étape du projet proposée d'abord (cockpit.airflow_env). Sans DAG : la création, sur la branche du clone (dag_creation).
+    choices, source = dag_catalogue.dags_for(d.orchestrator, [ref]), dag_source.status(dag_catalogue.CATALOGUE)
+    has_dag = bool(choices or (resource and resource.dag_id))
+    return {"block": block, "resource": resource, "choices": choices, "source": source,
+            "creation_problem": dag_creation.problem(d, ref, dag_report.resources(d), source, has_dag),
+            "creation": next((r for r in claude.runs if r.about == d.slug and r.category == dag_creation.CATEGORY and r.title and dag_creation.title(d, ref).startswith(r.title)), None),
             "retours": [r for r in d.open_retours if r.resource == ref],
             "padoa_envs": [e for e in PADOA_ENVS if e != "prod"], "stack": cockpit.airflow_env(cockpit.STAGES[cockpit.stage_index(d)]),
             "card_groups": cockpit.by_milestone(block["cards"]) if block else []}
@@ -1564,6 +1568,21 @@ def _dag_report_card(d: Deployment, ref: str) -> dict | None:
             "resources": dag_report.resources(d)}
 
 
+@app.post("/deploiements/{slug}/creer-dag/{resource}", response_class=HTMLResponse)
+def dag_creation_start(request: Request, slug: str, resource: str):
+    """Ouvre une discussion Claude qui crée le DAG manquant d'une ressource, dans le clone de l'orchestrator, sur la branche où
+    il se trouve (celle d'où viennent les DAGs proposés). Claude n'y modifie rien sans qu'on l'accepte, et ne committe pas."""
+    d, source = _get(slug), dag_source.status(dag_catalogue.CATALOGUE)
+    exists = bool(dag_catalogue.dags_for(d.orchestrator, [resource]) or any(r.name == resource and r.dag_id for r in d.resources))
+    if (problem := dag_creation.problem(d, resource, dag_report.resources(d), source, exists)):
+        return _result(request, ActionResult(False, problem, simulated=False))
+    result = claude.launch_about(dag_creation.brief(d, resource, source["label"], source["commit"]), dag_creation.title(d, resource), d.slug, dag_creation.CATEGORY)
+    if result.ok:
+        result = ActionResult(True, f"Discussion ouverte : Claude prépare le DAG de {resource} sur la branche {source['label']}. "
+                                    "Il te demande d'accepter chaque modification dans la page Claude.", result.simulated, result.run_id)
+    return _result(request, result)
+
+
 @app.post("/deploiements/{slug}/rapport-dags", response_class=HTMLResponse)
 def dag_report_start(request: Request, slug: str, padoa_env: str = Form(...)):
     """Ouvre une discussion Claude qui lit le canal Slack des reportings de cette stack et rend le rapport des erreurs et
@@ -1572,7 +1591,7 @@ def dag_report_start(request: Request, slug: str, padoa_env: str = Form(...)):
     d = _get(slug)
     if (problem := dag_report.problem(d, padoa_env)):
         return _result(request, ActionResult(False, problem, simulated=False))
-    result = claude.launch_reading(dag_report.brief(d, padoa_env), dag_report.title(d, padoa_env), d.slug, dag_report.READ_TOOLS, dag_report.CATEGORY)
+    result = claude.launch_about(dag_report.brief(d, padoa_env), dag_report.title(d, padoa_env), d.slug, dag_report.CATEGORY, dag_report.READ_TOOLS)
     if result.ok:
         result = ActionResult(True, f"Rapport demandé sur {padoa_env} : Claude lit {', '.join('#' + c for c in dag_report.channels(d, padoa_env))}. "
                                     "Il apparaît dans « En cours », puis ici.", result.simulated, result.run_id)
