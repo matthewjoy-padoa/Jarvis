@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.14.0] · 2026-12-16
+
+- Cockpit : une page **Tous les DAGs** par client. Tous les DAGs du catalogue (ressources, groupes, CED) en liste dense sur deux colonnes, avec l'état de leur dernier run ; des filtres (type, dernier run, jalon) et une recherche ; une stack choisie une fois pour toute la page. Le triangle d'une ligne lance son DAG seul, un clic sur son nom montre ses derniers runs, et les cases cochées font un enchaînement, dans l'ordre des coches. On y arrive par le bas de la colonne « Injections » ou par « ⋯ ».
+
 ## [0.13.5] · 2026-12-16
 
 - Cockpit : le bouton « Lancer » d'une ligne d'injection est plein, avec son triangle, pour se voir d'un coup d'œil. Dans la carte d'une ressource, le lancement est dans un encadré : le DAG et la stack sous leur nom, « Lancer le DAG » au bout, et le rappel que rien ne part sans confirmation. Un style : pas de nouveau numéro.

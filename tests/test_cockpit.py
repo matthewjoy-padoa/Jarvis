@@ -469,6 +469,61 @@ def test_a_resource_without_dag_offers_to_create_it_on_the_branch_of_the_clone(d
     assert "pas de client orchestrator" in unknown and "creer-dag" not in unknown and "ck-create" not in column(c.get(FICHE).text, "injections")
 
 
+def test_all_dags_page_lists_every_dag_to_filter_launch_and_chain(demo_today, monkeypatch):
+    from dataclasses import replace
+    from jarvis import dag_page
+    from jarvis.sources.dags import DagChoice
+    demo = main.fiches.get_deployment("client-demo")
+    d = replace(demo, orchestrator=["demo"], actions=demo.actions + [replace(a) for a in INJECTIONS])
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
+    choices = [DagChoice("demo_etl_firm", "demo", "etl", "", ("firm",)), DagChoice("demo_tl_visit_histo", "demo", "transform_and_load", "", ("visit_histo",)),
+               DagChoice("demo_etl_visit_histo", "demo", "etl", "", ("visit_histo",)),
+               DagChoice("demo_etl_group_medical", "demo", "etl_group", "medical", ("visit_histo", "vaccine_injection")),
+               DagChoice("demo_etl_site", "demo", "etl", "", ("site",))]
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [c for c in choices if resources is None or set(c.resources) & set(resources)])
+    monkeypatch.setattr(main.dag_catalogue, "ced_for", lambda customers, path=None: [{"customer": "demo", "dag_id": "demo_ced", "ressources": {"document": []}}])
+    runs = [replace(watch(31, -1, "en échec ou incomplet", slug="client-demo"), dag_id="demo_tl_visit_histo", padoa_env="recette"),
+            replace(watch(30, -3, "vert", slug="client-demo"), dag_id="demo_tl_visit_histo"),
+            replace(watch(29, -2, "vert", slug="client-demo"), dag_id="demo_etl_firm"),
+            replace(watch(28, -1, "suivi en cours", slug="client-demo"), dag_id="demo_etl_group_medical"),
+            replace(watch(27, -1, "en échec ou incomplet", slug="autre-client"), dag_id="demo_etl_site")]  # le run d'un autre client ne compte pas
+    monkeypatch.setattr(main.dag_watch, "watches", runs)
+    found = dag_page.entries(d, runs)  # rangés par jalon (1, 4, puis sans jalon), puis par nom
+    assert [(e.name, e.kind_label, e.state, e.milestone) for e in found] == [
+        ("firm", "ETL", "ok", J1), ("groupe medical", "ETL de groupe", "run", J4), ("visit_histo", "ETL", "none", J4),
+        ("visit_histo", "Transform & load", "ko", J4), ("documents", "CED", "none", ""), ("site", "ETL", "none", "")]
+    assert dag_page.facets(found) == {
+        "kind": [("etl", "ETL", 3), ("transform_and_load", "Transform & load", 1), ("etl_group", "ETL de groupe", 1), ("ced", "CED", 1)],
+        "state": [("ko", "En échec", 1), ("run", "En cours", 1), ("ok", "OK", 1), ("none", "Jamais lancé", 3)],
+        "milestone": [(J1, J1, 1), (J4, J4, 3), ("", "Sans jalon", 2)]}
+    c = in_cockpit()
+    assert f'href="{FICHE}/dags">Tous les DAGs : voir, lancer, enchaîner' in column(c.get(FICHE).text, "injections")
+    page = c.get(f"{FICHE}/dags").text  # sans choix : la stack de l'étape (recette), pour tous les lancements de la page
+    assert f'href="{FICHE}/dags?stack=recette" class="active" data-view="dags.stack:recette"' in page and "prod" not in re.findall(r'dags\?stack=([a-z]+)"', page)
+    rows = re.findall(r'<li class="dg-row" data-dg-row data-dag="([a-z_]+)" data-kind="([a-z_&-]+)" data-state="([a-z]+)" data-milestone="([^"]*)"', page)
+    assert [r[0] for r in rows] == [e.dag_id for e in found] and rows[3] == ("demo_tl_visit_histo", "transform_and_load", "ko", J4)
+    assert page.count('name="dag_id" value="demo_tl_visit_histo" form="dg-chain"') == 1  # sa case : enchaînement, dans l'ordre des coches
+    assert page.count(f'hx-post="/actions/injection/client-demo" hx-target="#dg-out" data-dag-form') == 6 and page.count('name="padoa_env" value="recette"') == 7
+    assert f'id="dg-chain" class="dg-chain" hx-post="/actions/chaine/client-demo"' in page and '/static/dags.js' in page
+    assert 'data-dg-facet="state" data-value="ko"' in page and 'data-dg-facet="milestone" data-value=""' in page
+    assert f'data-view="dags.stack:snap"' in page and "branche" not in page.split("dg-source", 1)[1].split("</span>", 1)[0]  # catalogue du dépôt : pas de branche
+    c.cookies.set("jarvis_vues", "dags.stack:snap")  # la stack choisie est gardée
+    assert f'href="{FICHE}/dags?stack=snap" class="active"' in c.get(f"{FICHE}/dags").text
+    assert 'class="active" data-view="dags.stack:integration"' in c.get(f"{FICHE}/dags?stack=integration").text
+    assert 'class="active" data-view="dags.stack:recette"' in c.get(f"{FICHE}/dags?stack=prod").text  # jamais la prod d'ici
+    detail = c.get(f"{FICHE}/dags/detail", params={"dag_id": "demo_tl_visit_histo", "stack": "snap"}).text
+    assert "En échec" in detail and detail.count('href="/agents/suivis/') == 2 and detail.index("suivis/31") < detail.index("suivis/30")
+    assert "Lancer seul sur snap" in detail and 'name="padoa_env" value="snap"' in detail and J4 in detail
+    never = c.get(f"{FICHE}/dags/detail", params={"dag_id": "demo_ced"}).text
+    assert "Jamais lancé depuis Jarvis." in never and "Lancer seul sur integration" in never
+    assert c.get(f"{FICHE}/dags/detail", params={"dag_id": "inconnu"}).status_code == 404
+    old = TestClient(app).get(f"{FICHE}/dags", follow_redirects=False)  # l'interface d'avant garde son onglet Injections
+    assert old.status_code == 307 and old.headers["location"] == f"{FICHE}/injections"
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [])
+    monkeypatch.setattr(main.dag_catalogue, "ced_for", lambda customers, path=None: [])
+    assert "Aucun DAG au catalogue pour Client Démo" in c.get(f"{FICHE}/dags").text
+
+
 ME = "Alex Martin"  # u-alex dans demo/notion/utilisateurs.json : responsable d'un ticket et d'un retour de Client Démo
 
 

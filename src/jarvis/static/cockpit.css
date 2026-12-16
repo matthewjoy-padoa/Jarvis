@@ -218,3 +218,78 @@ button.ck-todo-open[aria-expanded="true"] { color: var(--accent); }
 .ck-todo-body li.ck-empty { font-size: 12.5px; }
 .ck-todo-perso { padding: 0 20px; }
 .ck-todo-label { margin: 8px 0 0; font-size: 12px; font-weight: 600; }
+
+/* ── Page « Tous les DAGs » (dags.html) : filtres, liste dense sur deux colonnes, panneau de lancement ── */
+.dg { padding: 0 var(--ck-gutter) 24px; }
+.dg-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 14px 0 12px; }
+.dg-head h1 { margin: 0; font-size: 22px; line-height: 28px; font-weight: 700; }
+.dg-back { color: var(--muted); font-size: 13px; }
+.dg-source { font-size: 12px; }
+.dg-stack { display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: 12px; }
+.dg-empty { margin: 24px 0; }
+.dg-body { display: grid; grid-template-columns: 220px minmax(0, 1fr) 360px; align-items: start; gap: 16px; }
+.dg-facets h2 { margin: 14px 10px 4px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.dg-facets h2:first-child { margin-top: 0; }
+.dg-facets ul, .dg-rows, .dg-steps, .dg-runs { margin: 0; padding: 0; list-style: none; }
+.dg-facets button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text);
+  font-size: 13px; font-weight: 400; text-align: left; box-shadow: none; }
+.dg-facets button:hover:not(:disabled) { background: var(--surface); box-shadow: none; transform: none; }
+.dg-facets button.active { background: var(--surface); font-weight: 600; }
+.dg-facets button > span:last-child { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 400; }
+.dg-facet-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dg-list { min-width: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.dg-search { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--border); font-size: 12px; }
+.dg-search input { flex: 1; min-width: 0; height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font-size: 13px; }
+.dg-search span { white-space: nowrap; }
+.dg-rows { columns: 2; column-gap: 8px; padding: 8px; }
+.dg-row { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 6px 0 8px; border-radius: 8px; break-inside: avoid; }
+.dg-row[hidden] { display: none; }
+.dg-row:hover, .dg-row.is-picked { background: var(--accent-soft); }
+.dg-check { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; }
+.dg-check input { position: absolute; inset: 0; width: 18px; height: 18px; margin: 0; opacity: 0; cursor: pointer; }
+.dg-rank { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border: 1.5px solid var(--muted); border-radius: 5px; color: var(--on-accent); font-size: 11px; font-weight: 700; }
+.dg-check input:checked + .dg-rank { border-color: var(--accent); background: var(--accent); }
+.dg-check input:focus-visible + .dg-rank { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dg-row .ck-dot { flex: none; margin: 0; }
+.dg-name { flex: 1; min-width: 0; display: flex; justify-content: flex-start; align-items: baseline; gap: 8px; min-height: 0; padding: 4px 0; border: 0; background: transparent; color: var(--text); text-align: left; box-shadow: none; }
+.dg-name:hover:not(:disabled) { background: transparent; box-shadow: none; transform: none; color: var(--accent); }
+.dg-name code { flex: 0 1 auto; min-width: 6ch; overflow: hidden; font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.dg-name small { flex: 0 10 auto; min-width: 0; overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }  /* le type cède la place au nom */
+.dg-run { flex: none; margin: 0; }
+.dg-play { display: inline-flex; align-items: center; justify-content: center; width: 28px; min-height: 0; height: 22px; padding: 0; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text); box-shadow: none; }
+.dg-play:hover:not(:disabled) { border-color: var(--accent); background: var(--accent); color: var(--on-accent); box-shadow: none; transform: none; }
+.dg-play .ic { width: 10px; height: 10px; margin: 0; fill: currentColor; stroke: none; }
+.dg-none { margin: 0; padding: 16px 20px; }
+.dg-side { position: sticky; top: calc(var(--topbar-h, 52px) + 12px); display: flex; flex-direction: column; gap: 12px; }
+.dg-chain, .dg-detail { padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.dg-chain { border-color: var(--accent); }
+.dg-chain header { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+.dg-chain header .btn-link { margin-left: auto; font-size: 12px; }
+.dg-steps { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.dg-steps:empty { display: none; }
+.dg-steps li { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 0 6px 0 10px; border: 1px solid var(--border); border-radius: 9px; }
+.dg-steps b { color: var(--accent); }
+.dg-steps code { min-width: 0; overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.dg-steps small { margin-left: auto; color: var(--muted); font-size: 11px; white-space: nowrap; }
+.dg-steps button { flex: none; width: 22px; min-height: 0; height: 22px; padding: 0; border: 0; border-radius: 6px; background: var(--bg); color: var(--muted); box-shadow: none; }
+.dg-hint { margin: 10px 0; font-size: 12px; line-height: 18px; }
+.dg button.ck-run { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 36px; border: 1px solid var(--accent); border-radius: 9px; background: var(--accent);
+  color: var(--on-accent); font-size: 13px; font-weight: 700; }
+.dg button.ck-run:disabled { border-color: var(--border); background: var(--bg); color: var(--muted); }
+.dg-side .dag-out:empty { display: none; }
+.dg-detail h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin: 2px 0 6px; font-size: 15px; }
+.dg-detail h2 small { color: var(--muted); font-size: 13px; font-weight: 400; }
+.dg-detail h2 .badge { margin-left: auto; }
+.dg-detail h3 { margin: 12px 0 4px; font-size: 12px; font-weight: 600; }
+.dg-detail p { margin: 0; font-size: 12px; }
+.dg-detail-meta code { font-size: 12px; overflow-wrap: anywhere; }
+.dg-runs a { display: flex; align-items: center; gap: 8px; min-height: 28px; color: var(--text); font-size: 12px; }
+.dg-runs a > .muted { margin-left: auto; }
+.dg-alone { margin-top: 12px; }
+@media (max-width: 1100px) {
+  .dg-body { grid-template-columns: minmax(0, 1fr); }
+  .dg-side { position: static; }
+  .dg-facets ul { display: flex; flex-wrap: wrap; gap: 4px; }
+  .dg-facets button { width: auto; }
+}
+@media (max-width: 760px) { .dg-rows { columns: 1; } .dg-search span { display: none; } }
