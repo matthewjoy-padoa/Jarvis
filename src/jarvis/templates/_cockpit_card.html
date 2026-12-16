@@ -76,6 +76,26 @@
   {% else %}<p class="muted">Aucune action ouverte avec une échéance avant cette date.</p>{% endfor %}
 </section>
 
+{% elif kind == "rapport-dags" %}
+{% call head("Injections", "Rapport des DAGs") %}
+  <p class="muted">Claude lit le canal Slack où tombent les reportings des DAGs de {{ d.client }} sur une stack, les {{ days }} derniers jours, et
+    rend les erreurs et les incohérences de {{ "ses " ~ resources | length ~ " ressources" if resources else "toutes ses ressources" }}. Des comptes seulement, aucune donnée.</p>
+  {% if problem %}
+  <p class="result ko">{{ problem | reglages }}</p>
+  {% else %}
+  <form class="dag-form ck-launch" hx-post="{{ fiche }}/rapport-dags" hx-target="next .dag-out">
+    <label>Stack <select name="padoa_env" aria-label="Stack dont lire le canal">{% for e in stacks %}<option value="{{ e }}"{{ " selected" if e == stack }}>{{ e }}</option>{% endfor %}</select></label>
+    <button type="submit">Faire le rapport</button>
+  </form>
+  <div class="dag-out"></div>
+  {% endif %}
+{% endcall %}
+<section class="ticket-section">
+  <h3>Derniers rapports <span class="muted">· {{ reports | length }}</span></h3>
+  {% for r in reports %}{{ line(r.group, r.status, r.name, card_url(d.slug, "agent", r.id), r.started_at | quand) }}
+  {% else %}<p class="muted">Aucun rapport demandé pour {{ d.client }}.</p>{% endfor %}
+</section>
+
 {% elif kind == "jalon-inte" %}
 {% call head("Jalon inté", group.label) %}
   <div class="ticket-badges">{% for g, count in group.counts.items() if count %}<span class="badge g-{{ g }}">{{ count }} {{ group_words.get(g, g) }}</span>{% endfor %}</div>
@@ -183,7 +203,8 @@
 {% call head("Agent #" ~ item.id, item.name) %}
   <div class="ticket-badges"><span class="badge g-{{ item.group }}">{{ item.status }}</span>{% if item.simulated %}<span class="badge">simulé</span>{% endif %}</div>
   <div class="ticket-actions">
-    <a class="btn-primary" href="/agents/{{ item.id }}{{ '#repondre' if can_reply }}">{{ "Répondre à l'agent" if can_reply else "Ouvrir l'agent : journal, relance, archive" }}</a>
+    {% if item.chat %}<a class="btn-primary" href="/claude/{{ item.id }}">Ouvrir la discussion : lui répondre, lui demander un détail</a>
+    {% else %}<a class="btn-primary" href="/agents/{{ item.id }}{{ '#repondre' if can_reply }}">{{ "Répondre à l'agent" if can_reply else "Ouvrir l'agent : journal, relance, archive" }}</a>{% endif %}
     {% if item.pr_url %}<a class="btn-link" href="{{ item.pr_url }}" target="_blank" rel="noopener">PR sur GitHub ↗</a>{% endif %}
   </div>
 {% endcall %}
@@ -199,7 +220,7 @@
 {% if item.report %}
 <section class="ticket-section">
   <h3>Compte rendu</h3>
-  <div class="ticket-text">{{ item.report }}</div>
+  <div class="md">{{ item.report | md }}</div>
 </section>
 {% endif %}
 

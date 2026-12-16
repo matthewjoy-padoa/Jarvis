@@ -80,6 +80,10 @@ FIELDS = (
     Field("PADOA_ENV_URL", "Adresse des environnements Padoa", "text",
           "Bouton Environnements du dock. Modèle avec [stack] et [client] ; vide : https://[stack]-[client].aodap-staging.fr/support",
           section=FOLDERS),
+    Field("SLACK_DAG_CHANNELS", "Canaux Slack des reportings de DAG", "text",
+          "Pour le rapport des DAGs du cockpit : le canal de chaque stack, « stack=nom du canal », séparés par « ; », avec "
+          "[client] pour le nom du client dans l'orchestrator. Exemple : snap=dags-[client]-snap; recette=dags-[client]-recette. "
+          "Vide : pas de rapport", section=FOLDERS),
     Field("JARVIS_PLAQUETTES_PROD", "Plaquettes de prévention : injection en prod", "choice",
           "Vide : la fiche d'un client ne propose pas la prod pour injecter ses plaquettes. « oui » : elle la propose, et il faut "
           "alors retaper le nom du client pour lancer", choices=("", "oui"), section=FOLDERS),

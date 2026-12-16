@@ -374,6 +374,44 @@ def test_injections_column_can_be_sorted_by_milestone(demo_today, monkeypatch):
     assert "Aucun jalon lu dans Notion pour ces cartes" in column(c.get(f"{FICHE}?injections=jalon").text, "injections")
 
 
+def test_dag_report_opens_a_claude_discussion_on_the_slack_channel_of_the_stack(demo_today, monkeypatch):
+    from dataclasses import replace
+    from jarvis import dag_report
+    from jarvis.sources import ActionResult
+    demo = main.fiches.get_deployment("client-demo")
+    c = in_cockpit()
+    assert f'class="ck-go ck-report-open" href="{FICHE}/carte/rapport-dags/nouveau"' in column(c.get(FICHE).text, "injections")
+    monkeypatch.delenv("SLACK_DAG_CHANNELS", raising=False)  # sans réglage : la carte dit quoi renseigner, rien à lancer
+    unset = card(c, "rapport-dags", "nouveau").text
+    assert "Aucun canal réglé" in unset and "hx-post" not in unset
+    monkeypatch.setenv("SLACK_DAG_CHANNELS", "snap=dags-[client]-snap; recette = #dags-[client]-recette ;mal formé")
+    assert dag_report.channel_models() == {"snap": "dags-[client]-snap", "recette": "dags-[client]-recette"}
+    d = replace(demo, orchestrator=["demo", "demo_lot2"])
+    assert dag_report.channels(d, "recette") == ["dags-demo-recette", "dags-demo_lot2-recette"] and dag_report.channels(d, "prod") == []
+    assert "pas de client orchestrator" in dag_report.problem(replace(demo, orchestrator=[]), "snap") and dag_report.problem(d, "snap") == ""
+    brief = dag_report.brief(d, "recette")  # ce que Claude reçoit : les canaux, toutes les ressources, et ce qu'il ne recopie pas
+    assert "#dags-demo-recette, #dags-demo_lot2-recette" in brief and "7 derniers jours" in brief and "amt_task, employer_user, firm" in brief
+    assert "jamais le nom d'un salarié" in brief and "Ne lis aucun autre canal" in brief and "Lecture seule" in brief
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
+    form = card(c, "rapport-dags", "nouveau").text  # la stack de l'étape (recette) est proposée d'abord
+    assert f'hx-post="{FICHE}/rapport-dags"' in form and re.findall(r'<option value="([a-z]+)"( selected)?>', form) == [("snap", ""), ("recette", " selected")]
+    asked = []
+    monkeypatch.setattr(main.claude, "launch_reading", lambda *args: asked.append(args) or ActionResult(True, "Agent #9 ouvert en discussion.", False, "9"))
+    done = c.post(f"{FICHE}/rapport-dags", data={"padoa_env": "recette"}).text
+    assert "Claude lit #dags-demo-recette, #dags-demo_lot2-recette" in done
+    assert asked[0][1:] == ("Rapport des DAGs · Client Démo · recette", "client-demo", dag_report.READ_TOOLS, "rapport DAG") and asked[0][0] == brief
+    assert all(tool.startswith("mcp__claude_ai_Slack__slack_") and "send" not in tool for tool in dag_report.READ_TOOLS)  # lecture seule
+    assert "Aucun canal réglé pour la stack prod" in c.post(f"{FICHE}/rapport-dags", data={"padoa_env": "prod"}).text and len(asked) == 1
+    report = AgentRun(id=9, slug="_libre", client="Libre", subject="Rapport", branch="", prompt="", started_at=datetime(2026, 11, 12, 9, 0),
+                      status="terminé", about="client-demo", category="rapport DAG", title="Rapport des DAGs · Client Démo · recette",
+                      summary="2 ressources en erreur.\n\n| Ressource | État |\n|---|---|\n| firm | erreur |")
+    monkeypatch.setattr(main.claude, "runs", [report])  # le rapport fini : dans la carte, et lisible mis en forme
+    assert f'href="{FICHE}/carte/agent/9">Rapport des DAGs · Client Démo · recette' in card(c, "rapport-dags", "nouveau").text
+    shown = card(c, "agent", 9).text
+    assert "<table" in shown and 'href="/claude/9"' in shown and "2 ressources en erreur." in shown
+    assert main._agent_card(replace(d, slug="autre-client"), "9") is None  # la discussion n'est celle que de son client
+
+
 ME = "Alex Martin"  # u-alex dans demo/notion/utilisateurs.json : responsable d'un ticket et d'un retour de Client Démo
 
 

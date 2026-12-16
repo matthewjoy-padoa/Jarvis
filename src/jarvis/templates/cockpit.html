@@ -187,14 +187,15 @@
     {% for g in ("done", "in_progress", "ko", "todo") if counts[g] %}<span class="seg g-{{ g }}" style="flex-grow: {{ counts[g] }}"></span>{% endfor %}
   </div>
   {% endif %}
-  {% if cards_read %}
   <div class="ck-col-tools">
+    {% if cards_read %}
     <span class="segmented ck-seg" role="group" aria-label="Ranger les injections">
       <a href="{{ fiche }}?{{ stage_query }}{{ who_query }}injections=ressource" class="{{ 'active' if not grouped }}" data-view="cockpit.injections:ressource">Ressource</a>
       <a href="{{ fiche }}?{{ stage_query }}{{ who_query }}injections=jalon" class="{{ 'active' if grouped }}" data-view="cockpit.injections:jalon" title="Les jalons inté des cartes, comme la colonne « Jalon » du dashboard Notion">Jalon</a>
     </span>
+    {% endif %}
+    <a data-ticket class="ck-go ck-report-open" href="{{ card_url(d.slug, 'rapport-dags', 'nouveau') }}" title="Erreurs et incohérences des DAGs, toutes ressources, d'après le canal Slack de leurs reportings">Rapport des DAGs</a>
   </div>
-  {% endif %}
   <ul>
     {% if grouped %}
     {% for g in open_milestones %}

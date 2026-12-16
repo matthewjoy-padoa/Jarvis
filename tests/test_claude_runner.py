@@ -407,6 +407,20 @@ def test_when_the_resumed_agent_fails_the_answer_can_be_sent_again_from_the_brie
     assert seen["brief"].startswith("Brief relu") and "<reponse>\nAu niveau client." in seen["brief"]  # la réponse repart avec le brief
 
 
+def test_a_reading_discussion_is_tied_to_its_client_and_allows_only_its_reading_tools(repo, fake_claude, tmp_path):
+    """Rapport des DAGs : une discussion ouverte par Jarvis au sujet d'un client, avec les seuls outils de lecture donnés."""
+    runner = _runner(repo, fake_claude, tmp_path)
+    tools = ("mcp__claude_ai_Slack__slack_read_channel", "mcp__claude_ai_Slack__slack_search_channels")
+    assert runner.launch_reading("Rapport des DAGs d'Acme sur recette.\n\nLis le canal.", "Rapport des DAGs · Acme · recette", "acme", tools, "rapport DAG").ok
+    _wait(runner, 1)
+    run = runner.get(1)
+    assert run.chat and (run.about, run.category, run.name, run.grants) == ("acme", "rapport DAG", "Rapport des DAGs · Acme · recette", list(tools))
+    assert not runner.worktrees_dir.exists() and Path(run.worktree) == repo  # ni worktree ni branche : il ne fait que lire
+    argv = json.loads((repo / "argv.json").read_text())["argv"]
+    assert argv[argv.index("--allowedTools") + 1:] == list(tools) and argv[argv.index("--permission-mode") + 1] == "default"
+    assert _runner(repo, fake_claude, tmp_path).get(1).about == "acme"  # gardé après un redémarrage
+
+
 def test_a_discussion_runs_in_the_working_clone_without_worktree_or_branch(repo, fake_claude, tmp_path, monkeypatch):
     """Page Claude : ce qui est écrit part tel quel à Claude Code, lancé dans le clone de travail comme dans un terminal.
     Ni worktree, ni branche, ni brief ; le message suivant reprend la session."""
