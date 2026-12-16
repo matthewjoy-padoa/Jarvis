@@ -13,7 +13,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 ## [0.13.5] · 2026-12-16
 
-- Cockpit, colonne « Injections » : on **choisit son jalon** au lieu de voir tous les jalons empilés. Une pastille par jalon inté (« J4 ») ; un clic ne garde que les injections à faire de ce jalon, « Tous » revient à la liste par ressource. Le choix est gardé d'un client à l'autre. Un ajustement de la 0.13.3 : pas de nouveau numéro.
+- Cockpit, colonne « Injections » : on **choisit son jalon** au lieu de voir tous les jalons empilés. Un bouton « Jalon » ouvre la liste des jalons inté, avec ce qu'il reste à faire dans chacun ; en choisir un ne garde que ses injections à faire, « Tous les jalons » revient à la liste par ressource. Le choix est gardé d'un client à l'autre. Un ajustement de la 0.13.3 : pas de nouveau numéro.
 - Discussions ouvertes par Jarvis (rapport des DAGs, création d'un DAG) : ce que tu autorises une fois vaut pour toute la suite de la discussion et pour les discussions suivantes de la même sorte ; la même autorisation ne se redemande plus. Un seul bouton « Autoriser pour la suite ». La carte qui ouvre ces discussions rappelle ce qui est retenu, avec « Oublier ». Un détail : pas de nouveau numéro.
 - Cockpit : **Créer le DAG**. Quand aucun DAG ne traite une ressource, sa ligne d'injection propose de le créer à la place de « Lancer ». La carte rappelle la branche (et le commit) où se trouve le clone de l'orchestrator, puis ouvre une discussion Claude qui ajoute le DAG sur cette branche : chaque modification se demande, rien n'est commité, aucun DAG n'est lancé.
 
