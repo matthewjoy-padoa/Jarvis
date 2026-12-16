@@ -60,16 +60,18 @@
 <div class="ck-page">
 <section class="ck-hero" aria-label="{{ d.client }}">
   <div class="ck-id">
-    <h1>{{ ic.client_emoji(d) }}{{ d.client }}</h1>
-    <p class="muted">{{ d.software }}{% if d.archived %} · archivé{% elif d.last_sync %} · Notion lu {{ d.last_sync | quand }}{% else %} · jamais synchronisé{% endif %}</p>
+    <div class="ck-id-head">{# le nom, le logiciel et la base sur une ligne ; les stacks dessous #}
+      <h1>{{ ic.client_emoji(d) }}{{ d.client }}</h1>
+      <p class="muted">{{ d.software }}{% if d.archived %} · archivé{% elif d.last_sync %} · Notion lu {{ d.last_sync | quand }}{% else %} · jamais synchronisé{% endif %}</p>
+      {% if d.configured and not d.archived %}
+      <div class="ck-pills"><span>Base</span><div hx-get="/clients/{{ d.slug }}/base" hx-trigger="load" hx-swap="outerHTML"></div></div>
+      {% endif %}
+    </div>
     {% set envs = env_links(d) %}
-    <p class="ck-pills"><span class="ck-pills-label">Stacks</span>
+    <p class="ck-pills"><span>Stacks</span>
       {%- for name, url in envs %}<a class="ck-pill{{ ' is-stage' if name == stages[real].stack }}" href="{{ url }}" target="_blank" rel="noopener"{% if name == stages[real].stack %} title="Environnement de l'étape en cours"{% endif %}>{{ name }} ↗</a>{% endfor %}
       {%- for st in d.stacks %}<a class="ck-pill" href="{{ st.url }}" target="_blank" rel="noopener" title="{{ st.label }}">{{ st.env or st.label }} ↗</a>{% endfor %}
       {%- if not envs and not d.stacks %}<a class="ck-pill is-empty" href="/reglages">adresse à renseigner</a>{% endif %}</p>
-    {% if d.configured and not d.archived %}
-    <div class="ck-pills"><span class="ck-pills-label">Base</span><div hx-get="/clients/{{ d.slug }}/base" hx-trigger="load" hx-swap="outerHTML"></div></div>
-    {% endif %}
   </div>
 
   {% if marks %}

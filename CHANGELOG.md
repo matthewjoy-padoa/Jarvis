@@ -13,6 +13,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 ## [0.13.1] · 2026-12-16
 
+- Cockpit : le bandeau du client est plus bas (90 px au lieu de 163 sur un écran de 1 440 px de large). Le nom, le logiciel et la base tiennent sur une ligne, les stacks dessous ; les jalons et le compte à rebours restent à côté. La barre du haut et la ligne de l'étape sont un peu resserrées aussi. Un style : pas de nouveau numéro.
 - Cockpit : prise en compte du nouveau dashboard Notion. Les **retours inté ↔ delivery** (cartes créées depuis un ticket du projet, de type « Demande inté » ou « Retour CDP ») sont lus par la synchro avec leur ticket et leur responsable ; ils s'affichent sous leur ticket, et la fenêtre du ticket les liste. **Moi / Tous** ne garde que ce qui t'attend. **Ma todo** (icône de la barre, touche `t`) ouvre un volet avec les trois blocs de la page Notion du même nom, pour ce client ou pour tous, et ta to-do perso. Nouveau réglage « Mon nom dans Notion » (`JARVIS_NOTION_ME`). La première synchro après la mise à jour relit toutes les actions (trois colonnes de plus). Les retours de recette ne changent pas.
 
 ## [0.13.0] · 2026-12-15

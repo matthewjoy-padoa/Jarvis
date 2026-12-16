@@ -6,7 +6,7 @@
 [data-interface="cockpit"] { --ck-gutter: 32px; }
 
 /* ── Barre du haut ── */
-.ck-bar { display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; min-height: 56px; padding: 8px var(--ck-gutter); border-bottom-width: 1px; }
+.ck-bar { display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; min-height: 48px; padding: 5px var(--ck-gutter); border-bottom-width: 1px; }
 .ck-bar-side { flex: 1 0 auto; display: flex; align-items: center; gap: 12px; }  /* les côtés gardent leur largeur : c'est la recherche qui cède la place */
 .ck-bar-end { justify-content: flex-end; gap: 4px; }
 .ck-bar .brand { flex: none; }
@@ -44,13 +44,14 @@ summary.ck-icon .ic { fill: currentColor; }
 /* ── Écran d'un client : toute la largeur, sans marge autour ── */
 [data-interface="cockpit"] main:has(> .ck-page) { max-width: none; padding: 0 0 104px; }
 [data-interface="cockpit"] main:has(> .ck-page) > .restart-note, .ck-note { margin: 16px var(--ck-gutter) 0; }  /* bandeaux : pas collés aux bords */
-.ck-hero { display: flex; flex-wrap: wrap; align-items: center; gap: 24px 48px; padding: 24px var(--ck-gutter) 26px; border-bottom: 1px solid var(--border); background: var(--surface); }
-.ck-id { flex: 0 1 300px; min-width: 0; }
-.ck-id h1 { margin: 0; font-size: 26px; line-height: 32px; font-weight: 700; }
-.ck-id p { margin: 4px 0 0; }
-.ck-id .ck-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 8px 0 0; color: var(--muted); font-size: 12px; line-height: 18px; }
-.ck-pills + .ck-pills { margin-top: 6px; }
-.ck-pills-label { flex: 0 0 40px; }
+/* Bandeau du client : une rangée basse (le nom et ses liens, les jalons, le compte à rebours), pour laisser l'écran aux colonnes. */
+.ck-hero { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 12px var(--ck-gutter) 14px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.ck-id { flex: 1 1 460px; min-width: 0; }  /* de quoi tenir le nom, le logiciel et la base sur une ligne, cinq stacks sur l'autre */
+.ck-id-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; }
+.ck-id h1 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 700; }
+.ck-id p { margin: 0; }
+.ck-id .ck-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; color: var(--muted); font-size: 12px; line-height: 18px; }
+.ck-id > .ck-pills { margin-top: 4px; }  /* les stacks, sous la ligne du nom */
 .ck-pill, .ck-pills .client-db > button, .ck-pills .client-db > .btn-link { display: inline-flex; align-items: center; gap: 5px; min-height: 0; padding: 1px 8px; border: 1px solid var(--border);
             border-radius: 11px; background: var(--surface); color: var(--text); font-size: 12px; font-weight: 500; line-height: 18px; white-space: nowrap; box-shadow: none; }
 .ck-pill:hover, .ck-pills .client-db > button:hover:not(:disabled), .ck-pills .client-db > .btn-link:hover { border-color: var(--accent); box-shadow: none; transform: none; }
@@ -60,28 +61,32 @@ summary.ck-icon .ic { fill: currentColor; }
 .ck-pills .client-db-dialog { color: var(--text); font-size: 14px; line-height: 1.55; }  /* la fenêtre de la base garde son texte et ses boutons */
 
 /* Jalons (report.milestones) : passés, le prochain, à venir. */
-.ck-timeline { flex: 999 1 560px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); min-width: 0; margin: 0; padding: 0; list-style: none; }
+.ck-timeline { flex: 2 1 420px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); min-width: 0; margin: 0; padding: 0; list-style: none; }
 .ck-timeline li { position: relative; text-align: center; font-size: 12px; line-height: 18px; }
 .ck-timeline li > a { display: flex; flex-direction: column; align-items: center; color: inherit; }  /* un jalon ouvre sa carte */
 .ck-timeline li > a:hover strong { color: var(--accent); }
 .ck-timeline li::before { content: ""; position: absolute; top: 5px; right: 50%; width: 100%; height: 2px; background: var(--border); }
 .ck-timeline li:first-child::before { display: none; }
 .ck-timeline li.is-past::before, .ck-timeline li.is-next::before { background: var(--accent); }
-.ck-mark { position: relative; z-index: 1; width: 12px; height: 12px; margin-bottom: 8px; border: 2px solid var(--border); border-radius: 50%; background: var(--surface); }
+.ck-mark { position: relative; z-index: 1; width: 12px; height: 12px; margin-bottom: 6px; border: 2px solid var(--border); border-radius: 50%; background: var(--surface); }
 .ck-timeline .is-past .ck-mark { border-color: var(--accent); background: var(--accent); }
 .ck-timeline .is-next .ck-mark { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .ck-timeline strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .ck-timeline .is-next strong { font-weight: 700; }
-.ck-timeline small { color: var(--muted); font-size: 12px; }
-.ck-timeline .is-next small { color: var(--text); font-weight: 600; }
-.ck-timeline-empty { flex: 999 1 560px; margin: 0; }
+.ck-timeline small { color: var(--muted); font-size: 12px; white-space: nowrap; }  /* « 17/11, dans 5 j » déborde un peu plutôt que de passer sur deux lignes */
+.ck-timeline .is-next small { position: relative; z-index: 1; padding: 0 3px; background: var(--surface); color: var(--text); font-weight: 600; }  /* reste lisible s'il touche ses voisines */
+.ck-timeline-empty { flex: 2 1 420px; margin: 0; }
 
-.ck-count { flex: 0 1 300px; min-width: 0; }
-.ck-days { display: flex; align-items: baseline; gap: 10px; margin: 0 0 8px; color: var(--text); }
+.ck-count { flex: 0 1 230px; min-width: 0; }
+.ck-count .gauge { gap: 4px; }  /* la jauge de style.css, en plus bas : l'attendu reste lisible sur son repère */
+.ck-count .gauge-head strong { font-size: 15px; }
+.ck-count .gauge-gap .muted { display: none; }
+.ck-count .gauge-track { height: 6px; }
+.ck-days { display: flex; align-items: baseline; gap: 8px; margin: 0 0 2px; color: var(--text); }
 a.ck-days:hover strong { color: var(--accent); }
-.ck-days strong { font-size: 32px; line-height: 36px; font-weight: 700; white-space: nowrap; }
+.ck-days strong { font-size: 24px; line-height: 28px; font-weight: 700; white-space: nowrap; }
 
-.ck-stage { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 16px var(--ck-gutter) 0; }
+.ck-stage { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px var(--ck-gutter) 0; }
 a.ck-stage-badge { padding: 2px 10px; border-radius: 999px; background: var(--text); color: var(--surface); font-size: 12px; font-weight: 700; white-space: nowrap; }  /* « a. » : passe devant a[data-ticket] de style.css */
 .ck-stage-purpose { flex: 1 1 320px; min-width: 0; }
 .ck-stage-link { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
@@ -93,7 +98,7 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 .ck-stage-pick > summary::after { content: " ▾"; }
 
 /* Trois colonnes, choisies par l'étape ; elles passent l'une sous l'autre sur un écran étroit. */
-.ck-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); align-items: start; gap: 16px; padding: 16px var(--ck-gutter) 0; }
+.ck-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); align-items: start; gap: 16px; padding: 12px var(--ck-gutter) 0; }
 .ck-col { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow: hidden; }
 .ck-col > header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 14px 20px 12px; }
 .ck-col h2 { margin: 0; font-size: 15px; font-weight: 700; }
@@ -138,6 +143,7 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
   .ck-search-label, .ck-search kbd { display: none; }
   button.ck-search { flex: none; width: 36px; justify-content: center; padding: 0; }
   .ck-timeline strong { font-size: 11px; }
+  .ck-timeline small { white-space: normal; }  /* jalons serrés : la date du prochain passe à la ligne plutôt que sur ses voisines */
 }
 
 /* ── Retours inté ↔ delivery, « Moi / Tous » et volet « Ma todo » ── */
