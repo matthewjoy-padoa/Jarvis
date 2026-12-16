@@ -24,6 +24,16 @@ class Stage:
     stack: str = ""  # environnement Padoa (main.PADOA_STACKS) mis en avant à cette étape
 
 
+# Stack d'Airflow (padoa_env) qui correspond à l'environnement Padoa d'une étape, quand leurs noms diffèrent : la recette se
+# fait sur « snap-recette », qu'Airflow appelle « recette » (confirmé par Matthew le 2026-12-16).
+AIRFLOW_ENVS = {"snap-recette": "recette"}
+
+
+def airflow_env(stage: "Stage") -> str:
+    """Stack d'Airflow à proposer pour lancer un DAG à cette étape ; vide : l'étape n'en met aucune en avant."""
+    return AIRFLOW_ENVS.get(stage.stack, stage.stack)
+
+
 REPORT = ("État des lieux", "/deploiements/{slug}/rapport/etat-des-lieux")
 STAGES = (
     Stage("cadrage", "Cadrage", "Poser le projet : configuration, liens, règles de reprise.",
