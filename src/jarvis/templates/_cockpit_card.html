@@ -23,6 +23,16 @@
 {% if stack in padoa_envs %}<small class="muted">celle de l'étape en cours</small>{% endif %}
 <button type="submit">Lancer le DAG</button>
 {% endmacro %}
+{# Ce que tu as déjà autorisé aux discussions de cette sorte (ClaudeRunner.kept) : permis d'avance aux suivantes, jusqu'à « Oublier ». #}
+{% macro kept_line() %}
+{% if kept %}
+<form class="ck-kept" hx-post="{{ fiche }}/autorisations/oublier" hx-target="this" hx-swap="outerHTML">
+  <input type="hidden" name="sorte" value="{{ kept_for }}">
+  <small class="muted">Déjà autorisé pour ces discussions, sans redemander : {{ kept | join(", ") }}.</small>
+  <button type="submit" class="btn-link" title="La prochaine discussion redemandera">Oublier</button>
+</form>
+{% endif %}
+{% endmacro %}
 <article class="ticket ck-card">
 
 {% if kind == "etape" %}
@@ -88,6 +98,7 @@
     <button type="submit">Faire le rapport</button>
   </form>
   <div class="dag-out"></div>
+  {{ kept_line() }}
   {% endif %}
 {% endcall %}
 <section class="ticket-section">
@@ -140,11 +151,12 @@
   {% if creation_problem %}<p class="muted">{{ creation_problem | reglages }}</p>
   {% else %}
   <form class="dag-form ck-launch" hx-post="{{ fiche }}/creer-dag/{{ ref }}" hx-target="next .dag-out"
-        hx-confirm="Ouvrir une discussion Claude qui crée le DAG de {{ ref }} sur la branche {{ source.label }} ? Il te demandera d'autoriser ses modifications, une fois.">
+        hx-confirm="Ouvrir une discussion Claude qui crée le DAG de {{ ref }} sur la branche {{ source.label }} ? Ce que tu lui as déjà autorisé ne sera pas redemandé.">
     <button type="submit">Créer le DAG sur {{ source.label }}</button>
-    <small class="muted">Claude travaille dans ton clone, sur cette branche, sans committer. Il te demande une fois ce qu'il veut faire ; ce que tu autorises vaut pour la suite de la discussion.</small>
+    <small class="muted">Claude travaille dans ton clone, sur cette branche, sans committer. Ce que tu lui autorises une fois reste permis, pour cette discussion et pour les prochaines créations.</small>
   </form>
   {% endif %}
+  {{ kept_line() }}
   {% if creation %}<p class="ck-launch"><a data-ticket href="{{ card_url(d.slug, 'agent', creation.id) }}">Création déjà demandée {{ creation.started_at | quand }} : {{ creation.status }}</a></p>{% endif %}
   {% endif %}
   <div class="dag-out"></div>
