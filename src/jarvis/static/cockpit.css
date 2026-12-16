@@ -135,6 +135,10 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 a.ck-go { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); font-size: 12px; font-weight: 500; }
 a.ck-go:hover { border-color: var(--accent); color: var(--accent); }
 a.ck-create { border-style: dashed; color: var(--muted); }  /* « Créer le DAG » : il n'y en a pas encore */
+/* « Lancer » : le geste principal d'une ligne d'injection, plein et avec son triangle ; le même en grand dans la carte. */
+a.ck-run, .ck-launch button.ck-run { gap: 6px; border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
+a.ck-run:hover, .ck-launch button.ck-run:hover:not(:disabled) { border-color: var(--accent); color: var(--on-accent); filter: brightness(1.1); }
+.ck-run .ic { width: 11px; height: 11px; margin: 0; fill: currentColor; stroke: none; }
 /* Colonne « Injections » rangée par jalon inté : le choix, la ligne d'un jalon, « + n autres lignes ». */
 .ck-col-tools { display: flex; align-items: flex-start; gap: 8px; padding: 0 20px 10px; }
 .ck-report-open { flex: none; margin-left: auto; }
@@ -155,6 +159,15 @@ a.ck-create { border-style: dashed; color: var(--muted); }  /* « Créer le DAG 
 .ck-card-group { margin: 12px 0 4px; font-size: 12px; font-weight: 600; }
 .ck-card-group:first-of-type { margin-top: 0; }
 .ck-launch { gap: 8px 12px; margin-top: 12px; }
+/* Formulaire de lancement d'une carte : un encadré, chaque choix sous son nom, le bouton au bout. */
+form.ck-launch { align-items: flex-end; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+form.ck-launch label { flex-direction: column; align-items: flex-start; gap: 3px; font-size: 11px; font-weight: 600; }
+form.ck-launch label small { font-weight: 400; }
+form.ck-launch select { min-width: 150px; padding: 6px 8px; font-size: 13px; }
+form.ck-launch .ck-launch-fixed { display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 11px; font-weight: 600; }
+form.ck-launch .ck-launch-fixed code { padding: 6px 0; color: var(--text); font-size: 13px; font-weight: 400; }
+.ck-launch button.ck-run { display: inline-flex; align-items: center; min-height: 32px; padding: 0 16px; border-radius: 8px; font-size: 13px; }
+.ck-launch-hint { flex-basis: 100%; margin: 0; font-size: 12px; }
 .ck-kept { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 8px 0 0; }
 .ck-launch label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
 .ck-launch + .dag-out:not(:empty) { margin-top: 8px; }
