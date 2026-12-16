@@ -27,7 +27,10 @@ resources:
 actions:
   - {title: Recevoir l'extraction complète, status: Terminé, owner: Inté, due: 2026-09-15}
   - {title: Ajouter le client dans keycloak-rights, status: Terminé, owner: Inté}
-  - {title: Préparer la recette 2, status: En cours, owner: Inté, due: 2026-11-14}
+  - {title: Préparer la recette 2, status: En cours, owner: Inté, due: 2026-11-14, owners: [u-alex], notion_url: "https://www.notion.so/000000000000000000000000000a0001"}
+  - {title: "Les visites annulées gardent-elles leur type ?", status: À faire, retour_type: Retour CDP, parent_ref: 0A0001, notion_url: "https://www.notion.so/000000000000000000000000000b0001"}
+  - {title: Liste des centres fermés à confirmer, status: En cours, retour_type: Demande inté, parent_ref: 0A0001, owners: [u-alex], notion_url: "https://www.notion.so/000000000000000000000000000b0002"}
+  - {title: Format des dates antérieures à 2019, status: Terminé, retour_type: Retour CDP, parent_ref: 0A0001, owners: [u-sam], notion_url: "https://www.notion.so/000000000000000000000000000b0003"}
   - {title: Mapping des codes AMT à valider par le client, status: À valider, owner: CDP, due: 2026-11-10, vigilance: true, comment: "Bloque l'injection amt_task"}
   - {title: Volume de documents CED à confirmer, status: À faire, owner: Inté, due: 2026-11-20, vigilance: true}
 retours:

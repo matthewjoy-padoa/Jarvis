@@ -82,6 +82,83 @@ def open_first(items):
     return sorted(items, key=lambda x: (GROUP_RANK.get(x.group, GROUP_RANK[TODO]), x.due or date.max))
 
 
+# --- « À moi » : filtre du cockpit et volet « Ma todo » ----------------------------------------------------------------------
+
+def _named(me: str, names) -> bool:
+    """Mon nom est parmi ces noms de Notion (sans tenir compte de la casse). Sans nom réglé, je ne suis personne."""
+    return bool(me) and me.casefold() in (name.casefold() for name in names)
+
+
+def is_mine(item, me: str) -> bool:
+    """Je suis parmi ses responsables."""
+    return _named(me, item.owners)
+
+
+def to_take(item, me: str) -> bool:
+    """Un retour inté ↔ delivery m'attend : il est à moi, ou personne ne l'a pris (comme la vue « Ma to-do » de Notion)."""
+    return not item.owners or is_mine(item, me)
+
+
+def mine(items, me: str) -> list:
+    """La liste, réduite à ce qui m'est attribué quand le filtre « Moi » est actif (me : mon nom ; vide : tout)."""
+    return [i for i in items if not me or is_mine(i, me)]
+
+
+def exchanges_by_ticket(d: Deployment, me: str = "") -> dict[str, list]:
+    """Retours inté ↔ delivery ouverts, rangés sous la référence de leur ticket ; me : seulement ceux qui m'attendent."""
+    found: dict[str, list] = {}
+    for x in d.exchanges:
+        if x.parent_ref and x.group != DONE and (not me or to_take(x, me)):
+            found.setdefault(x.parent_ref, []).append(x)
+    return found
+
+
+def tickets(d: Deployment, by_ticket: dict[str, list], me: str = "") -> list:
+    """Tickets à traiter : les actions à suivre, et celles qui portent un retour inté ↔ delivery ouvert (il s'affiche
+    dessous). Ni cartes d'injection (leur colonne), ni les retours eux-mêmes. me : seulement ce qui m'attend."""
+    return open_first(a for a in d.actions if not a.injection and not a.is_exchange
+                      and (a.ref in by_ticket or (a.is_active and (not me or is_mine(a, me)))))
+
+
+def asked_elsewhere(stage: Stage, found: list, by_ticket: dict[str, list]) -> list:
+    """Tickets porteurs d'un retour ouvert que l'écran de cette étape ne montre nulle part ailleurs : il n'a pas de colonne
+    « À traiter », et la colonne des bloquants n'a que les points de vigilance. Ils vont dans « En cours »."""
+    if "a_traiter" in stage.columns:
+        return []
+    return [a for a in found if a.ref in by_ticket and not ("bloquants" in stage.columns and a.vigilance)]
+
+
+def injection_lines(d: Deployment, by_ticket: dict[str, list], me: str = "") -> list[tuple]:
+    """Colonne « Injections » : (ligne de Deployment.injection_lines, retours inté ↔ delivery ouverts sur ses cartes).
+    me : seulement les lignes dont une carte est à moi ou qui portent un retour qui m'attend."""
+    found = [(b, [x for a in b["cards"] for x in by_ticket.get(a.ref, ())]) for b in d.injection_lines]
+    return [(b, exchanges) for b, exchanges in found if not me or exchanges or any(is_mine(a, me) for a in b["cards"])]
+
+
+@dataclass
+class Todo:
+    """Ce que montre « Ma todo » : les trois blocs de la page Notion du même nom. Chaque ligne garde son client."""
+    exchanges: list  # (déploiement, retour inté ↔ delivery, son ticket ou None)
+    actions: list  # (déploiement, action)
+    demandes: list  # demandes BAU (bau.Demande)
+
+    @property
+    def count(self) -> int:
+        return len(self.exchanges) + len(self.actions) + len(self.demandes)
+
+    def only(self, d: Deployment) -> "Todo":
+        """La même todo pour un seul client ; les demandes BAU, qui ne sont à aucun, y restent."""
+        return Todo([row for row in self.exchanges if row[0] is d], [row for row in self.actions if row[0] is d], self.demandes)
+
+
+def todo(deployments, demandes, me: str) -> Todo:
+    """Ma todo : les retours inté ↔ delivery ouverts qui m'attendent (à moi ou à personne), les actions ouvertes dont je suis
+    responsable, et les demandes BAU ouvertes dont je suis responsable ou référent."""
+    exchanges = [(d, x, d.ticket(x.parent_ref)) for d in deployments for x in open_first(x for x in d.exchanges if x.group != DONE and to_take(x, me))]
+    actions = [(d, a) for d in deployments for a in open_first(a for a in d.actions if not a.is_exchange and a.group != DONE and is_mine(a, me))]
+    return Todo(exchanges, actions, [q for q in demandes if q.is_open and _named(me, q.owners + q.referents)])
+
+
 # --- Cartes de détail (main.cockpit_card, _cockpit_card.html) ----------------------------------------------------------------
 
 def card_url(slug: str, kind: str, ref) -> str:

@@ -1,13 +1,18 @@
 {% extends "base.html" %}
 {% import "_icons.html" as ic %}
 {% import "_charts.html" as charts %}
+{% import "_cockpit_bits.html" as bits %}
 {# Cockpit d'un client (interface « cockpit », main.deployment_root) : un seul écran, sans onglets. En haut, le client, ses
    jalons et son compte à rebours ; dessous, trois colonnes choisies par l'étape du projet (cockpit.STAGES). Tout se clique :
    une ligne, un jalon ou l'étape ouvrent leur carte dans la fenêtre de drawer.js (lien [data-ticket] : le ticket d'un retour
    ou d'une action, sinon une carte de main.cockpit_card) ; « Tout voir » ouvre la vue en grand (les onglets de la fiche
-   d'avant), où se lancent les DAGs.
-   Attend : d, stages, shown (étape affichée), real (étape du projet), marks (report.milestones), setup,
-   open_first, agents, agent_prs, watches. #}
+   d'avant), où se lancent les DAGs. Un retour inté ↔ delivery s'affiche sous son ticket (cockpit.tickets, injection_lines) ;
+   « Moi » ne garde que ce qui m'attend (mine_only, keep) : un choix de vue gardé comme les autres (data-view, filters.js).
+   Attend : d, stages, shown (étape affichée), real (étape du projet), marks (report.milestones), setup, open_first, agents,
+   agent_prs, watches, me (mon nom dans Notion), me_unknown (personne ne porte ce nom dans ce qui est lu de Notion),
+   mine_only, tickets (cockpit.tickets), exchanges_of (retours ouverts par référence de ticket), exchange_count (ceux des
+   tickets), lines ((ligne d'injection, ses retours ouverts)), asked_elsewhere (tickets avec retour à montrer dans « En
+   cours »), is_mine, keep (liste réduite à ce qui est à moi quand mine_only). #}
 {% block title %}{{ d.client }} · Jarvis{% endblock %}
 {% block content %}
 {% set fiche = "/deploiements/" ~ d.slug %}
@@ -32,27 +37,22 @@
 </section>
 {% endmacro %}
 
-{% macro row(group, title, sub="", side="", href="", ticket=false, new_tab=false, late=false) %}
-<li class="ck-row"{% if ticket %} data-ticket-card{% endif %}>
-  <span class="ck-dot key g-{{ group }}" aria-hidden="true"></span>
-  <span class="ck-row-text">
-    {% if href %}<a {% if ticket %}data-ticket {% endif %}href="{{ href }}"{% if new_tab %} target="_blank" rel="noopener"{% endif %}>{{ title }}</a>{% else %}<span>{{ title }}</span>{% endif %}
-    {% if sub %}<small>{{ sub }}</small>{% endif %}
-  </span>
-  {% if side %}<span class="ck-row-side{{ ' is-late' if late }}">{{ side }}</span>{% endif %}
-</li>
+{# Retours inté ↔ delivery d'un ticket, en retrait sous lui : le type, le statut, et qui s'en occupe. #}
+{% macro exchange_rows(exchanges) %}
+{% for x in exchanges %}{{ bits.exchange_row(x, d.slug, is_mine(x, me), x.status | lower, nested=true) }}{% endfor %}
 {% endmacro %}
 
 {% macro action_rows(actions) %}
 {% for a in actions %}
-{{ row(a.group, a.title, [a.status, a.owner] | select | join(" · "), a.due.strftime("%d/%m") if a.due else "",
+{{ bits.row(a.group, a.title, [a.status, a.owner] | select | join(" · "), a.due.strftime("%d/%m") if a.due else "",
        ticket_url(d.slug, "action", a.ref) if a.ref else "", ticket=a.ref | length > 0, late=a.due is not none and a.due < today) }}
+{{ exchange_rows(exchanges_of.get(a.ref, [])) }}
 {% endfor %}
 {% endmacro %}
 
 {% macro retour_rows(retours) %}
 {% for r in retours %}
-{{ row(r.group, r.ligne or r.data_type or "Type de données non précisé", [r.id, r.resource, r.status] | select | join(" · "),
+{{ bits.row(r.group, r.ligne or r.data_type or "Type de données non précisé", [r.id, r.resource, r.status] | select | join(" · "),
        r.due.strftime("%d/%m") if r.due else "", ticket_url(d.slug, "retour", r.id), ticket=true, late=r.due is not none and r.due < today) }}
 {% endfor %}
 {% endmacro %}
@@ -113,6 +113,12 @@
   {% for label, path in stage.links %}
   <a class="ck-stage-link" href="{{ path.format(slug=d.slug) }}"{% if "/rapport/" in path %} target="_blank" rel="noopener"{% endif %}>{{ label }}</a>
   {% endfor %}
+  {% set stage_query = ("etape=" ~ stage.key ~ "&") if shown != real else "" %}
+  <span class="segmented ck-seg" role="group" aria-label="Ce que montre l'écran">
+    {% if me %}<a href="{{ fiche }}?{{ stage_query }}qui=moi" class="{{ 'active' if mine_only }}" data-view="cockpit.qui:moi" title="{{ "Aucune personne lue dans Notion ne s'appelle « " ~ me ~ " » : vérifie ton nom dans Réglages" if me_unknown else "Ce qui m'est attribué, et les retours inté ↔ delivery que personne n'a pris" }}">Moi</a>
+    {% else %}<a href="/reglages#JARVIS_NOTION_ME" title="Dis d'abord à Jarvis ton nom dans Notion (Réglages)">Moi</a>{% endif %}
+    <a href="{{ fiche }}?{{ stage_query }}qui=tous" class="{{ 'active' if not mine_only }}" data-view="cockpit.qui:tous">Tous</a>
+  </span>
   <a data-ticket class="ck-stage-link" href="{{ card_url(d.slug, 'etape', stage.key) }}">Résumé et historique</a>
   <details class="ck-stage-pick" data-ck-menu>
     <summary>Autre étape</summary>
@@ -128,24 +134,25 @@
 {% for key in stage.columns %}
 
 {% if key == "a_traiter" %}
-{% set actions = open_first(d.active_actions | rejectattr("injection") | list) %}
-{% call column(key, "À traiter", n(actions | length, "action") ~ " à suivre", "" if actions else "Aucune action à suivre pour l'instant.",
+{% call column(key, "À traiter", n(tickets | length, "ticket") ~ (", " ~ n(exchange_count, "retour") if exchange_count else ""),
+               "" if tickets else ("Rien ne t'attend sur ce client." if mine_only else "Aucune action à suivre pour l'instant."),
                fiche ~ "/actions", "Tout voir : " ~ n(d.open_actions, "action", "ouverte")) %}
-  <ul>{{ action_rows(actions[:shown_rows]) }}</ul>
+  <ul>{{ action_rows(tickets[:shown_rows]) }}</ul>
 {% endcall %}
 
 {% elif key == "retours" %}
-{% set retours = open_first(d.open_retours) %}
-{% call column(key, "Retours de recette", n(retours | length, "ouvert") ~ (", " ~ d.retour_groups.ko ~ " KO" if d.retour_groups.ko else ""),
-               "" if retours else "Aucun retour ouvert.", fiche ~ "/recette", "Tout voir : " ~ n(d.retours | length, "retour") ~ ", liste ou kanban") %}
+{% set retours = keep(open_first(d.open_retours)) %}
+{% call column(key, "Retours de recette", n(retours | length, "ouvert") ~ (", " ~ d.retour_groups.ko ~ " KO" if d.retour_groups.ko and not mine_only else ""),
+               "" if retours else ("Aucun retour de recette ne t'est attribué." if mine_only else "Aucun retour ouvert."), fiche ~ "/recette", "Tout voir : " ~ n(d.retours | length, "retour") ~ ", liste ou kanban") %}
   <ul>{{ retour_rows(retours[:shown_rows]) }}</ul>
 {% endcall %}
 
 {% elif key == "injections" %}
-{% set lines = d.injection_lines %}
 {% set counts = d.injection_groups %}
 {% set total = counts.values() | sum %}
-{% call column(key, "Injections", n(counts.done, "terminée") ~ " sur " ~ total, "" if lines or d.resources else "Aucune carte d'injection lue dans Notion.",
+{% set cards_read = d.injection_cards | length > 0 %}{# sans carte d'injection lue : l'état des ressources de la fiche #}
+{% call column(key, "Injections", n(counts.done, "terminée") ~ " sur " ~ total,
+               "" if lines or (d.resources and not cards_read) else ("Aucune injection ne t'attend." if cards_read else "Aucune carte d'injection lue dans Notion."),
                fiche ~ "/injections", "Tout voir et lancer un DAG") %}
   {% if total %}
   <div class="ck-segments" role="img" aria-label="{% for g in groups if counts[g] %}{{ counts[g] }} {{ group_words[g] }}{{ ', ' if not loop.last }}{% endfor %}">
@@ -153,28 +160,31 @@
   </div>
   {% endif %}
   <ul>
-    {% for b in lines[:shown_rows] %}
+    {% for b, exchanges in lines[:shown_rows] %}
     {% set summary %}{% for g in groups if b.counts[g] %}{{ b.counts[g] }} {{ group_words[g] }}{{ " · " if not loop.last }}{% endfor %}{% endset %}
-    {{ row(b.cards[0].injection_group, b.label, summary | trim, "", card_url(d.slug, "ressource", (b.resources or [b.id])[0]), ticket=true) }}
-    {% else %}
-    {% for r in d.resources[:shown_rows] %}{{ row(r.group, r.name, r.status, "", card_url(d.slug, "ressource", r.name), ticket=true) }}{% endfor %}
+    {{ bits.row(b.cards[0].injection_group, b.label, summary | trim, "", card_url(d.slug, "ressource", (b.resources or [b.id])[0]), ticket=true) }}
+    {{ exchange_rows(exchanges) }}
     {% endfor %}
+    {% if not cards_read %}{% for r in d.resources[:shown_rows] %}{{ bits.row(r.group, r.name, r.status, "", card_url(d.slug, "ressource", r.name), ticket=true) }}{% endfor %}{% endif %}
   </ul>
 {% endcall %}
 
 {% elif key == "en_cours" %}
-{% call column(key, "En cours", n(agents | length, "agent") ~ ", " ~ watches | length ~ " DAG",
-               "" if agents or watches or agent_prs else "Ni agent ni DAG en cours pour " ~ d.client ~ ".", "/agents", "Tous les agents et les suivis de DAG") %}
+{# Sans colonne « À traiter » à cette étape, les tickets qui portent un retour inté ↔ delivery ouvert viennent ici
+   (cockpit.asked_elsewhere). #}
+{% call column(key, "En cours", n(agents | length, "agent") ~ ", " ~ watches | length ~ " DAG" ~ (", " ~ n(asked_elsewhere | length, "ticket") ~ " avec retour" if asked_elsewhere else ""),
+               "" if agents or watches or agent_prs or asked_elsewhere else "Ni agent ni DAG en cours pour " ~ d.client ~ ".", "/agents", "Tous les agents et les suivis de DAG") %}
   <ul>
+    {{ action_rows(asked_elsewhere) }}
     {% for r in agents %}{% set waiting = not r.running %}
-    {{ row("todo" if waiting else "in_progress", "Agent #" ~ r.id ~ " · " ~ r.name, "Attend ta réponse" if waiting else "Travaille depuis " ~ (r.duration | duree),
+    {{ bits.row("todo" if waiting else "in_progress", "Agent #" ~ r.id ~ " · " ~ r.name, "Attend ta réponse" if waiting else "Travaille depuis " ~ (r.duration | duree),
            "Répondre" if waiting else "", card_url(d.slug, "agent", r.id), ticket=true) }}
     {% endfor %}
     {% for w in watches %}
-    {{ row("in_progress", "DAG " ~ w.dag_id, w.padoa_env ~ " · lancé " ~ (w.started_at | quand) ~ (" · " ~ w.clears ~ " relance(s) automatique(s)" if w.clears else ""), "", card_url(d.slug, "suivi", w.id), ticket=true) }}
+    {{ bits.row("in_progress", "DAG " ~ w.dag_id, w.padoa_env ~ " · lancé " ~ (w.started_at | quand) ~ (" · " ~ w.clears ~ " relance(s) automatique(s)" if w.clears else ""), "", card_url(d.slug, "suivi", w.id), ticket=true) }}
     {% endfor %}
     {% for r in agent_prs %}
-    {{ row("done", "PR ouverte · " ~ r.name, "Agent #" ~ r.id ~ ", à relire sur GitHub", "↗", r.pr_url, new_tab=true) }}
+    {{ bits.row("done", "PR ouverte · " ~ r.name, "Agent #" ~ r.id ~ ", à relire sur GitHub", "↗", r.pr_url, new_tab=true) }}
     {% endfor %}
   </ul>
 {% endcall %}
@@ -193,17 +203,17 @@
 
 {% elif key == "regles" %}
 {% call column(key, "Règles de reprise", d.regles | length, "" if d.regles else "Aucune règle de reprise lue dans Notion.", fiche ~ "/regles", "Toutes les règles") %}
-  <ul>{% for g in d.regles[:shown_rows] %}{{ row("other", g.title, [g.type, g.status] | select | join(" · "), "", card_url(d.slug, "regle", card_key(g)), ticket=true) }}{% endfor %}</ul>
+  <ul>{% for g in d.regles[:shown_rows] %}{{ bits.row("other", g.title, [g.type, g.status] | select | join(" · "), "", card_url(d.slug, "regle", card_key(g)), ticket=true) }}{% endfor %}</ul>
 {% endcall %}
 
 {% elif key == "bloquants" %}
 {% set points = d.blocking_points %}
-{% set vigilance = d.vigilance %}
+{% set vigilance = keep(d.vigilance) %}
 {% call column(key, "Ce qui bloque la prod", n(points | length, "point") ~ " KO, " ~ n(vigilance | length, "vigilance"),
                "" if points or vigilance else "Rien ne bloque : aucun KO, aucun point de vigilance.", fiche ~ "/synthese", "Synthèse du projet") %}
   <ul>
     {% for p in points[:5] %}
-    {{ row("ko", p.label, p.counts.ko ~ " KO · " ~ n(p.open, "ouvert") ~ " · " ~ ("injection" if p.kind == "injection" else "recette"), "",
+    {{ bits.row("ko", p.label, p.counts.ko ~ " KO · " ~ n(p.open, "ouvert") ~ " · " ~ ("injection" if p.kind == "injection" else "recette"), "",
            card_url(d.slug, "ressource", p.resources[0]) if p.resources else p.href, ticket=p.resources | length > 0) }}
     {% endfor %}
     {{ action_rows(vigilance[:shown_rows - (points[:5] | length)]) }}
@@ -214,14 +224,14 @@
 {% call column(key, "Remontées depuis la prod", d.remontees | length, "" if d.remontees else "Aucune remontée lue dans Notion.", fiche ~ "/accompagnement", "Accompagnement") %}
   <ul>
     {% for m in d.remontees[:shown_rows] %}
-    {{ row("other", m.title, [m.contexte, m.status] | select | join(" · "), m.posted.strftime("%d/%m") if m.posted else "", card_url(d.slug, "remontee", card_key(m)), ticket=true) }}
+    {{ bits.row("other", m.title, [m.contexte, m.status] | select | join(" · "), m.posted.strftime("%d/%m") if m.posted else "", card_url(d.slug, "remontee", card_key(m)), ticket=true) }}
     {% endfor %}
   </ul>
 {% endcall %}
 
 {% elif key == "reste_ouvert" %}
-{% set retours = open_first(d.open_retours) %}
-{% set actions = open_first(d.actions | rejectattr("injection") | rejectattr("group", "equalto", "done") | list) %}
+{% set retours = keep(open_first(d.open_retours)) %}
+{% set actions = keep(open_first(d.actions | rejectattr("injection") | rejectattr("is_exchange") | rejectattr("group", "equalto", "done") | list)) %}
 {% call column(key, "Reste ouvert", n(retours | length, "retour") ~ ", " ~ n(actions | length, "action"), "" if retours or actions else "Tout est fermé.", fiche ~ "/recette", "Recette") %}
   <ul>{{ retour_rows(retours[:4]) }}{{ action_rows(actions[:shown_rows - (retours[:4] | length)]) }}</ul>
 {% endcall %}

@@ -1,0 +1,34 @@
+{# Pièces partagées par l'écran d'un client (cockpit.html) et le volet « Ma todo » (_todo_panel.html) : la ligne d'une liste,
+   et celle d'un retour inté ↔ delivery (carte de la base « Actions de déploiement » créée depuis un ticket du projet, de type
+   « Demande inté » ou « Retour CDP »). Aucune ne lit le contexte : tout passe par leurs paramètres. #}
+{# Une ligne : la pastille de son état, son titre (un lien, qui ouvre la fenêtre de drawer.js quand ticket), un sous-texte et,
+   à droite, une date ou un chiffre (late : en rouge). #}
+{% macro row(group, title, sub="", side="", href="", ticket=false, new_tab=false, late=false) %}
+<li class="ck-row"{% if ticket %} data-ticket-card{% endif %}>
+  <span class="ck-dot key g-{{ group }}" aria-hidden="true"></span>
+  <span class="ck-row-text">
+    {% if href %}<a {% if ticket %}data-ticket {% endif %}href="{{ href }}"{% if new_tab %} target="_blank" rel="noopener"{% endif %}>{{ title }}</a>{% else %}<span>{{ title }}</span>{% endif %}
+    {% if sub %}<small>{{ sub }}</small>{% endif %}
+  </span>
+  {% if side %}<span class="ck-row-side{{ ' is-late' if late }}">{{ side }}</span>{% endif %}
+</li>
+{% endmacro %}
+{# Type du retour, dans les couleurs de Notion : la demande de l'inté en rouge, le retour du chef de projet en vert. #}
+{% macro kind(retour_type) -%}
+<span class="ck-kind{{ ' is-ask' if retour_type == 'Demande inté' }}">{{ retour_type }}</span>
+{%- endmacro %}
+{# À qui est la ligne : « moi », « à prendre » quand personne ne l'a prise, sinon ses responsables. mine : je suis l'un d'eux. #}
+{% macro who(owners, mine) -%}
+{% if not owners %}<span class="ck-who is-free">à prendre</span>{% elif mine %}<span class="ck-who is-me">moi</span>{% else %}<span class="ck-who">{{ owners | join(", ") }}</span>{% endif %}
+{%- endmacro %}
+{# Un retour inté ↔ delivery : son type, un sous-texte, et qui s'en occupe. nested : en retrait sous son ticket. #}
+{% macro exchange_row(x, slug, mine, sub, nested=false) %}
+<li class="ck-row{{ ' ck-sub' if nested }}"{% if x.ref %} data-ticket-card{% endif %}>
+  {% if nested %}<span class="ck-sub-mark" aria-hidden="true">↳</span>{% endif %}
+  <span class="ck-row-text">
+    {% if x.ref %}<a data-ticket href="{{ ticket_url(slug, 'action', x.ref) }}">{{ x.title }}</a>{% else %}<span>{{ x.title }}</span>{% endif %}
+    <small>{{ kind(x.retour_type) }} {{ sub }}</small>
+  </span>
+  <span class="ck-row-side">{{ who(x.owners, mine) }}</span>
+</li>
+{% endmacro %}

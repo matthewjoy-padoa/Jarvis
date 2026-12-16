@@ -65,7 +65,7 @@ def test_full_sync_writes_a_fiche_with_every_card(root):
     assert d.injection_counts == {"Vérification KO recette": 1, "Ressource injectée en prod": 1}  # COPIL et extraction : pas des injections
     assert sorted(a.title for a in d.injection_cards) == ["Injection des vaccins", "Injection des visites"]
     assert d.progress == 50  # 1 injection en prod sur 2 cartes d'injection
-    assert "COPIL #9" not in [a.title for a in d.active_actions]  # ni vigilance, ni date, ni en cours
+    assert "COPIL #9" not in [a.title for a in d.actions if a.is_active]  # ni vigilance, ni date, ni en cours
     assert d.retours[0].id == "ABC123"
     assert not (raw(root) / "actions.json").exists()  # résultats bruts consommés, cache gardé
     assert (raw(root) / "cache-actions.json").exists()

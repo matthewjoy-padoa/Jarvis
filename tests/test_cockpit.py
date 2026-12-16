@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from jarvis import cockpit, main
 from jarvis.main import INTERFACE_COOKIE, app
-from jarvis.models import Deployment
+from jarvis.models import Action, Deployment
 from jarvis.sources.claude_runner import WAITING, AgentRun
 from jarvis.sources.dag_watch import DagWatch
 
@@ -26,6 +26,11 @@ def in_cockpit() -> TestClient:
 
 def columns(html: str) -> list[str]:
     return re.findall(r'<h2 id="ck-([a-z_]+)">', html)
+
+
+def column(html: str, key: str) -> str:
+    """Le contenu d'une colonne de l'écran d'un client."""
+    return html.split(f'id="ck-{key}"', 1)[1].split("</section>", 1)[0]
 
 
 def project(**milestones) -> Deployment:
@@ -222,9 +227,9 @@ def test_agents_and_dag_watches_have_their_row_their_card_and_their_place_in_the
                                               run(2, "terminé", pr_url="https://github.com/exemple/depot/pull/1"), run(3, WAITING), run(4, "en cours", reply_to=3)])
     monkeypatch.setattr(main.dag_watch, "watches", [watch(7, 0, "suivi en cours", slug="client-demo", clears=2)])
     c = in_cockpit()
-    column = c.get(FICHE).text.split('id="ck-en_cours"', 1)[1].split("</section>", 1)[0]
-    assert re.findall(r'/carte/(agent|suivi)/(\d+)"', column) == [("agent", "1"), ("agent", "4"), ("suivi", "7")]  # #3 : sa suite #4 traite déjà sa réponse
-    assert "PR ouverte · retour R-02" in column and "2 relance(s) automatique(s)" in column
+    running = column(c.get(FICHE).text, "en_cours")
+    assert re.findall(r'/carte/(agent|suivi)/(\d+)"', running) == [("agent", "1"), ("agent", "4"), ("suivi", "7")]  # #3 : sa suite #4 traite déjà sa réponse
+    assert "PR ouverte · retour R-02" in running and "2 relance(s) automatique(s)" in running
     waiting, answered, watched = card(c, "agent", 1).text, card(c, "agent", 3).text, card(c, "suivi", 7).text
     assert 'href="/agents/1#repondre">Répondre' in waiting and "Je garde les examens sans date" in waiting
     assert 'href="/agents/3">Ouvrir' in answered and "#repondre" not in answered
@@ -264,3 +269,128 @@ def test_history_is_capped_and_says_how_many_are_hidden():
     d = project(kickoff=TODAY - timedelta(days=100), reception_donnees=TODAY + timedelta(days=5))
     report = cockpit.stage_report(d, 0, TODAY, watches=[watch(i, i % 90 + 1) for i in range(cockpit.HISTORY_SHOWN + 12)])
     assert len(report.events) == cockpit.HISTORY_SHOWN and report.hidden == 13  # 12 runs et le kick-off, plus anciens
+
+
+# --- Retours inté ↔ delivery sous leur ticket, filtre « Moi », volet « Ma todo » -----------------------------------------------
+
+ME = "Alex Martin"  # u-alex dans demo/notion/utilisateurs.json : responsable d'un ticket et d'un retour de Client Démo
+
+
+def test_exchanges_are_read_from_the_fiche_with_their_ticket_and_owners(demo_today):
+    d = main.fiches.get_deployment("client-demo")
+    assert [(x.retour_type, x.parent_ref, x.owners, x.group) for x in d.exchanges] == [
+        ("Retour CDP", "0A0001", [], "todo"), ("Demande inté", "0A0001", ["Alex Martin"], "in_progress"), ("Retour CDP", "0A0001", ["Sam Durand"], "done")]
+    assert d.ticket("0A0001").title == "Préparer la recette 2" and [x.group for x in d.exchanges_on("0A0001")] == ["todo", "in_progress", "done"]
+    assert d.exchanges_on("") == [] and d.ticket("") is None
+
+
+def test_sync_keeps_the_exchange_type_its_ticket_and_its_owners():
+    from jarvis.sync_notion import _action
+    parent = "https://www.notion.so/Reprise-cafe-" + "0" * 26 + "0a0001"  # un titre qui finit en lettres hexadécimales
+    by_sql = _action({"intitule": "Retour", "url": "https://www.notion.so/x-" + "0" * 26 + "0b0001", "type_retour_inte": "Retour CDP",
+                      "parent": f'["{parent}"]', "responsables": '["user://u-alex"]'})
+    assert (by_sql["retour_type"], by_sql["parent_ref"], by_sql["owners"]) == ("Retour CDP", "0A0001", ["u-alex"])
+    by_api = _action({"intitule": "Retour", "url": "", "type_retour_inte": "Demande inté", "parent": "0" * 26 + "0a0001", "responsables": None})
+    assert (by_api["retour_type"], by_api["parent_ref"], by_api["owners"]) == ("Demande inté", "0A0001", [])
+    plain = _action({"intitule": "Action", "url": ""})
+    assert (plain["retour_type"], plain["parent_ref"], plain["owners"]) == ("", "", [])
+
+
+def test_exchanges_show_under_their_ticket_and_on_its_window(demo_today, monkeypatch):
+    monkeypatch.setenv("JARVIS_NOTION_ME", ME)
+    c = in_cockpit()
+    todo = column(c.get(f"{FICHE}?etape=construction&qui=tous").text, "a_traiter")
+    rows = re.findall(r'<li class="(ck-row(?: ck-sub)?)"[^>]*>.*?<a data-ticket href="[^"]+">([^<]+)</a>', todo, re.S)
+    at = rows.index(("ck-row", "Préparer la recette 2"))
+    assert rows[at + 1:at + 3] == [("ck-row ck-sub", "Les visites annulées gardent-elles leur type ?"), ("ck-row ck-sub", "Liste des centres fermés à confirmer")]
+    assert "Format des dates" not in todo  # un retour terminé ne s'affiche plus sous son ticket
+    assert todo.count("à prendre") == 1 and todo.count('class="ck-who is-me">moi') == 1
+    assert "1 ticket" not in todo and "2 retours" in todo
+    recette = column(c.get(f"{FICHE}?qui=tous").text, "en_cours")  # pas de colonne « À traiter » en recette
+    assert "1 ticket avec retour" in recette and "Préparer la recette 2" in recette and "Les visites annulées" in recette
+    ticket = c.get(f"{FICHE}/ticket/action/0A0001", headers={"HX-Request": "true"}).text
+    assert "Retours inté ↔ delivery sur ce ticket" in ticket and "2 ouvert(s) sur 3" in ticket and "Format des dates" in ticket
+    assert '<span class="badge g-done">Retour CDP</span>' in ticket and "ck-kind" not in ticket  # lisible sans cockpit.css (ancienne interface)
+    child = c.get(f"{FICHE}/ticket/action/0B0001", headers={"HX-Request": "true"}).text
+    assert "Retour inté ↔ delivery" in child and "Sur le ticket" in child and f'href="{FICHE}/ticket/action/0A0001">Préparer la recette 2' in child
+
+
+def test_me_filter_keeps_only_what_waits_for_me_and_is_remembered(demo_today, monkeypatch):
+    monkeypatch.setenv("JARVIS_NOTION_ME", ME)
+    c = in_cockpit()
+    page = c.get(f"{FICHE}?qui=moi")
+    recette = column(page.text, "retours")
+    assert "R-02" in recette and "R-03" not in recette  # R-02 est à Alex, R-03 à Sam
+    assert f'href="{FICHE}?qui=moi" class="active" data-view="cockpit.qui:moi"' in page.text  # filters.js note le choix au clic
+    assert f'href="{FICHE}?qui=moi" class="" data-view' in c.get(FICHE).text  # sans choix gardé : tout le monde
+    c.cookies.set("jarvis_vues", "cockpit.qui:moi")  # le choix gardé par le navigateur vaut pour les fiches suivantes
+    assert f'href="{FICHE}?qui=moi" class="active"' in c.get(FICHE).text and "R-03" not in column(c.get(FICHE).text, "retours")
+    todo = column(c.get(f"{FICHE}?etape=construction").text, "a_traiter")
+    assert "Préparer la recette 2" in todo and "Mapping des codes AMT" not in todo  # mon ticket et ses retours, pas celui du CDP
+    everyone = column(c.get(f"{FICHE}?etape=construction&qui=tous").text, "a_traiter")
+    assert "Mapping des codes AMT" in everyone
+    left = lambda who: column(c.get(f"{FICHE}?etape=apres&qui={who}").text, "reste_ouvert")
+    assert "R-03" in left("tous") and "R-03" not in left("moi") and "R-02" in left("moi")  # « Moi » vaut aussi pour « Reste ouvert »
+    blocked = lambda who: column(c.get(f"{FICHE}?etape=mise-en-production&qui={who}").text, "bloquants")
+    assert "Volume de documents CED" in blocked("tous") and "Volume de documents CED" not in blocked("moi")
+
+
+def test_tickets_and_injection_lines_follow_the_open_exchanges_and_the_me_filter():
+    page = lambda n: f"https://www.notion.so/x-{n:032x}"
+    card = lambda title, n, **more: Action(title=title, notion_url=page(n), **more)
+    d = Deployment(slug="x", client="X", software="Logiciel", actions=[
+        card("Cadrer", 1, status="En cours", owners=["Sam Durand"]), card("Clos", 2, status="Terminé"), card("Plus tard", 3),
+        card("Injection firm", 4, injection=True, resources=["firm"], owners=["Sam Durand"]),
+        card("Injection visites", 5, injection=True, resources=["visit_histo"], owners=[ME]),
+        card("Question sur le ticket clos", 6, retour_type="Demande inté", parent_ref="000002"),
+        card("Retour pris par Sam", 7, retour_type="Retour CDP", parent_ref="000001", owners=["Sam Durand"]),
+        card("Retour fermé", 8, retour_type="Retour CDP", parent_ref="000003", status="Terminé"),
+        card("Retour sur l'injection", 9, retour_type="Retour CDP", parent_ref="000004")])
+    titles = lambda rows: [a.title for a in rows]
+    everyone, mine = cockpit.exchanges_by_ticket(d), cockpit.exchanges_by_ticket(d, ME)
+    assert {ref: titles(found) for ref, found in everyone.items()} == {
+        "000002": ["Question sur le ticket clos"], "000001": ["Retour pris par Sam"], "000004": ["Retour sur l'injection"]}
+    assert set(mine) == {"000002", "000004"}  # à moi ou à personne : pas le retour que Sam a pris
+    assert titles(cockpit.tickets(d, everyone)) == ["Cadrer", "Clos"]  # un ticket clos reste tant qu'un retour l'attend ; ni injection ni retour
+    assert titles(cockpit.tickets(d, mine, ME)) == ["Clos"]
+    lines = lambda found, me="": [(b["label"], titles(waiting)) for b, waiting in cockpit.injection_lines(d, found, me)]
+    assert lines(everyone) == [("firm", ["Retour sur l'injection"]), ("visit_histo", [])]
+    assert lines(mine, ME) == [("firm", ["Retour sur l'injection"]), ("visit_histo", [])]  # un retour à prendre, puis ma carte
+    assert lines({}, "Quelqu'un d'autre") == []
+    stage = {s.key: s for s in cockpit.STAGES}
+    recette, prod, found = stage["recette"], stage["mise-en-production"], cockpit.tickets(d, everyone)
+    assert cockpit.asked_elsewhere(stage["construction"], found, everyone) == []  # la colonne « À traiter » les montre
+    assert titles(cockpit.asked_elsewhere(recette, found, everyone)) == titles(cockpit.asked_elsewhere(prod, found, everyone)) == ["Cadrer", "Clos"]
+    d.actions[0].vigilance = True  # en mise en production, un point de vigilance est déjà dans « Ce qui bloque la prod »
+    assert titles(cockpit.asked_elsewhere(prod, found, everyone)) == ["Clos"] and titles(cockpit.asked_elsewhere(recette, found, everyone)) == ["Cadrer", "Clos"]
+
+
+def test_me_filter_needs_my_notion_name(demo_today, monkeypatch):
+    monkeypatch.delenv("JARVIS_NOTION_ME", raising=False)
+    page = in_cockpit().get(f"{FICHE}?qui=moi").text
+    assert 'href="/reglages#JARVIS_NOTION_ME"' in page and "R-03" in page  # sans nom, « Moi » renvoie aux Réglages et rien n'est filtré
+
+
+def test_my_todo_panel_lists_what_waits_for_me(demo_today, monkeypatch):
+    monkeypatch.setenv("JARVIS_NOTION_ME", ME)
+    c = in_cockpit()
+    page = c.get(FICHE).text
+    assert 'data-todo-open' in page and '<span class="ck-count-badge">3</span>' in page and 'id="todo-body" hx-get="/ma-todo?client=client-demo"' in page
+    panel = c.get("/ma-todo", params={"client": "client-demo"}).text
+    exchanges, actions = panel.split("Retours inté ↔ delivery", 1)[1].split("Actions client", 1)
+    assert "Les visites annulées" in exchanges and "Liste des centres fermés" in exchanges and "Format des dates" not in exchanges
+    assert "sur « Préparer la recette 2 »" in exchanges and "à prendre" in exchanges and "Client Démo ·" not in exchanges  # un seul client : pas de nom
+    assert "Préparer la recette 2" in actions.split("Actions BAU inté", 1)[0] and "Mapping des codes AMT" not in actions
+    assert_cards_open(c, panel)
+    everywhere = c.get("/ma-todo").text
+    assert "Client Démo ·" in everywhere and 'class="active">Tous les clients 3' in everywhere and "Vérifier mon nom" not in everywhere
+    monkeypatch.setenv("JARVIS_NOTION_ME", "Alex Martni")  # une faute de frappe : personne ne porte ce nom, la todo le dit
+    assert "Aucune personne lue dans Notion ne s'appelle « Alex Martni »" in c.get("/ma-todo").text
+    monkeypatch.delenv("JARVIS_NOTION_ME")
+    nobody = c.get("/ma-todo").text
+    assert "Renseigner mon nom" in nobody and "Les visites annulées" in nobody and "Liste des centres fermés" not in nobody  # seul le retour sans responsable
+
+
+def test_old_interface_has_no_todo_panel():
+    page = TestClient(app).get(f"{FICHE}/synthese").text
+    assert "data-todo-open" not in page and 'id="todo"' not in page and "todo.js" not in page

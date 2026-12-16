@@ -54,6 +54,9 @@ ACTIONS_PROPERTIES = {
     "deadline": "Deadline",
     "vigilance": "Point de vigilance",
     "evenement": "Événement",
+    "type_retour_inte": "Type de retour - inté",  # retour inté ↔ delivery : carte créée depuis un ticket
+    "parent": "Parent item",  # ce ticket
+    "responsables": "Responsable",
     "actions_manuel": "Actions à mener (manuel)",
     "actions_bible": "Actions à mener - Bible",
     "ressources_manuel": "Ressources liées - Manuel",

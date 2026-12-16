@@ -139,3 +139,32 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
   button.ck-search { flex: none; width: 36px; justify-content: center; padding: 0; }
   .ck-timeline strong { font-size: 11px; }
 }
+
+/* ── Retours inté ↔ delivery, « Moi / Tous » et volet « Ma todo » ── */
+.ck-kind { padding: 0 8px; border-radius: 9px; background: var(--pa-done); color: var(--text); font-size: 11px; font-weight: 600; line-height: 18px; white-space: nowrap; }
+.ck-kind.is-ask { background: var(--pa-ko); }  /* « Demande inté » : la question part de nous */
+.ck-who { padding: 0 8px; border: 1px solid transparent; border-radius: 9px; color: var(--muted); font-size: 11px; font-weight: 500; line-height: 16px; white-space: nowrap; }
+.ck-who.is-me { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.ck-who.is-free { border: 1px dashed var(--muted); }
+.ck-sub { padding-left: 40px; background: color-mix(in srgb, var(--bg) 55%, var(--surface)); }  /* un retour, en retrait sous son ticket */
+.ck-sub-mark { flex: none; margin-top: 1px; color: var(--muted); }
+.ck-row-text small .ck-kind { margin-right: 4px; }
+.ck-seg { margin: 0; }  /* « Moi / Tous » : le contrôle segmenté de style.css, sans ses marges dans la barre de l'étape */
+button.ck-todo-open { width: auto; min-width: 36px; gap: 6px; padding: 0 8px; }
+button.ck-todo-open[aria-expanded="true"] { color: var(--accent); }
+.ck-count-badge { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--on-accent); font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
+.ck-todo { position: fixed; top: var(--topbar-h, 56px); right: 0; bottom: 0; z-index: 30; display: flex; flex-direction: column; width: min(440px, 100vw);
+           border-left: 1px solid var(--border); background: var(--surface); box-shadow: -12px 0 32px rgba(0, 18, 53, .14); }
+.ck-todo[hidden] { display: none; }
+.ck-todo-bar { display: flex; align-items: baseline; gap: 8px; padding: 14px 12px 10px 20px; }
+.ck-todo-bar strong { font-size: 17px; }
+.ck-todo-bar button.ck-icon { align-self: center; margin-left: auto; font-size: 20px; }
+.ck-todo-body { flex: 1; overflow: auto; padding-bottom: 20px; }
+.ck-todo-scope { margin: 0 20px 4px; }
+.ck-todo-hint { margin: 8px 20px 0; padding: 8px 12px; border-radius: 8px; background: var(--pa-todo); font-size: 12.5px; }
+.ck-todo-body h3 { display: flex; align-items: baseline; gap: 8px; margin: 0; padding: 16px 20px 8px; font-size: 13px; font-weight: 700; }
+.ck-todo-body h3 .muted { font-size: 12px; font-weight: 500; }
+.ck-todo-body ul { margin: 0; padding: 0; list-style: none; }
+.ck-todo-body li.ck-empty { font-size: 12.5px; }
+.ck-todo-perso { padding: 0 20px; }
+.ck-todo-label { margin: 8px 0 0; font-size: 12px; font-weight: 600; }
