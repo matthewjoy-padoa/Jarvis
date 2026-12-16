@@ -140,9 +140,9 @@
   {% if creation_problem %}<p class="muted">{{ creation_problem | reglages }}</p>
   {% else %}
   <form class="dag-form ck-launch" hx-post="{{ fiche }}/creer-dag/{{ ref }}" hx-target="next .dag-out"
-        hx-confirm="Ouvrir une discussion Claude qui crée le DAG de {{ ref }} sur la branche {{ source.label }} ? Il te demandera d'accepter chaque modification.">
+        hx-confirm="Ouvrir une discussion Claude qui crée le DAG de {{ ref }} sur la branche {{ source.label }} ? Il te demandera d'autoriser ses modifications, une fois.">
     <button type="submit">Créer le DAG sur {{ source.label }}</button>
-    <small class="muted">Claude travaille dans ton clone, sur cette branche, sans committer ; chaque modification t'est proposée.</small>
+    <small class="muted">Claude travaille dans ton clone, sur cette branche, sans committer. Il te demande une fois ce qu'il veut faire ; ce que tu autorises vaut pour la suite de la discussion.</small>
   </form>
   {% endif %}
   {% if creation %}<p class="ck-launch"><a data-ticket href="{{ card_url(d.slug, 'agent', creation.id) }}">Création déjà demandée {{ creation.started_at | quand }} : {{ creation.status }}</a></p>{% endif %}

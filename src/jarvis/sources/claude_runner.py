@@ -101,6 +101,13 @@ class AgentRun:
         return self.slug == FREE_KEY and not self.branch
 
     @property
+    def remembers(self) -> bool:
+        """Discussion ouverte par Jarvis pour une tâche précise (rapport des DAGs, création d'un DAG) : ce que tu y autorises
+        vaut pour toute la suite de la discussion, sans avoir à choisir « Toujours autoriser » ; la même chose ne se
+        redemande pas."""
+        return bool(self.about)
+
+    @property
     def name(self) -> str:
         return self.title or self.subject
 
@@ -1150,12 +1157,13 @@ class ClaudeRunner:
 
     def answer(self, run_id: int, ask_id: str, choice: str) -> ActionResult:
         """Ta réponse à une autorisation demandée : « oui », « toujours » (oui, et ne plus demander pour la suite de la
-        discussion : accordé au process en cours, et noté sur la fiche pour les tours suivants) ou refus."""
+        discussion : accordé au process en cours, et noté sur la fiche pour les tours suivants) ou refus. Dans une discussion
+        ouverte par Jarvis (AgentRun.remembers), « oui » vaut « toujours »."""
         run = self.get(run_id)
         ask = run and next((a for a in self.pending(run) if a.id == ask_id), None)  # l'identifiant vient donc d'une demande déposée
         if not ask:
             return ActionResult(False, GONE, False)
-        grants = ask.grants if choice == "toujours" else []
+        grants = ask.grants if choice == "toujours" or (choice == "oui" and run.remembers) else []
         if choice in ("oui", "toujours"):
             decision = {"behavior": "allow", **({"updatedPermissions": grants} if grants else {})}
         else:

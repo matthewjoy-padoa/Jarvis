@@ -1579,7 +1579,7 @@ def dag_creation_start(request: Request, slug: str, resource: str):
     result = claude.launch_about(dag_creation.brief(d, resource, source["label"], source["commit"]), dag_creation.title(d, resource), d.slug, dag_creation.CATEGORY)
     if result.ok:
         result = ActionResult(True, f"Discussion ouverte : Claude prépare le DAG de {resource} sur la branche {source['label']}. "
-                                    "Il te demande d'accepter chaque modification dans la page Claude.", result.simulated, result.run_id)
+                                    "Il te demande d'autoriser ses modifications dans la page Claude, une fois pour la discussion.", result.simulated, result.run_id)
     return _result(request, result)
 
 
