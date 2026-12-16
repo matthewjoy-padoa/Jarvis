@@ -135,7 +135,8 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 a.ck-go { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); font-size: 12px; font-weight: 500; }
 a.ck-go:hover { border-color: var(--accent); color: var(--accent); }
 /* Colonne « Injections » rangée par jalon inté : le choix, la ligne d'un jalon, « + n autres lignes ». */
-.ck-col-tools { display: flex; padding: 0 20px 10px; }
+.ck-col-tools { display: flex; align-items: center; gap: 8px; padding: 0 20px 10px; }
+.ck-report-open { margin-left: auto; }
 .ck-col-tools .segmented a { padding: 2px 12px; font-size: 12px; }
 .ck-row.ck-group { align-items: baseline; padding-block: 6px; background: var(--bg); }  /* une ligne basse : il peut y avoir 17 jalons */
 .ck-row.ck-group .ck-row-text { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }

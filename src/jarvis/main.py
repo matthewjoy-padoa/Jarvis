@@ -25,7 +25,7 @@ from jarvis import client_config
 from jarvis.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
 from jarvis.models import (ACTION_STATUSES, DONE, INJECTION_STATUSES, KO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
                                actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
-from jarvis import bau, brief, cockpit, console, duplicates, env_file, first_launch, history, report, shell, sync_notion
+from jarvis import bau, brief, cockpit, console, dag_report, duplicates, env_file, first_launch, history, report, shell, sync_notion
 from jarvis.search import Index, christmas
 from jarvis.sources import ActionResult
 from jarvis.sources import brochures
@@ -1468,7 +1468,7 @@ def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "",
     who = me if mine_only else ""  # filtre « Moi » : mon nom ; « Tous » : personne en particulier
     by_ticket = cockpit.exchanges_by_ticket(d, who)
     tickets = cockpit.tickets(d, by_ticket, who)
-    mine = [r for r in claude.runs if r.slug == d.slug]
+    mine = [r for r in claude.runs if d.slug in (r.slug, r.about)]  # ses agents, et les discussions ouvertes à son sujet (rapport des DAGs)
     # En cours : les agents qui travaillent et ceux qui attendent encore une réponse (pas ceux dont la suite la traite déjà).
     busy = [r for r in mine if r.running or (r.status == WAITING and claude.can_reply(r, claude.follow_up(r.id)))]
     page = _render(
@@ -1547,9 +1547,36 @@ def _listed_card(items):
 
 def _agent_card(d: Deployment, ref: str) -> dict | None:
     run = claude.find(int(ref)) if ref.isdecimal() else None
-    if not run or run.slug != d.slug:
+    if not run or d.slug not in (run.slug, run.about):
         return None
     return {"item": run, "can_reply": claude.can_reply(run, claude.follow_up(run.id))}
+
+
+def _dag_reports(d: Deployment) -> list:
+    """Rapports des DAGs déjà demandés pour ce client (discussions Claude), le plus récent d'abord."""
+    return [r for r in claude.runs if r.about == d.slug and r.category == dag_report.CATEGORY]
+
+
+def _dag_report_card(d: Deployment, ref: str) -> dict | None:
+    """Carte « Rapport des DAGs » : la stack à choisir (celle de l'étape d'abord), et les rapports déjà faits."""
+    return {"stacks": list(dag_report.channel_models()), "stack": cockpit.airflow_env(cockpit.STAGES[cockpit.stage_index(d)]),
+            "problem": dag_report.problem(d), "reports": _dag_reports(d)[:5], "days": dag_report.DAYS,
+            "resources": dag_report.resources(d)}
+
+
+@app.post("/deploiements/{slug}/rapport-dags", response_class=HTMLResponse)
+def dag_report_start(request: Request, slug: str, padoa_env: str = Form(...)):
+    """Ouvre une discussion Claude qui lit le canal Slack des reportings de cette stack et rend le rapport des erreurs et
+    incohérences, toutes ressources confondues. Jarvis ne lit pas Slack : seuls les outils de lecture du connecteur sont
+    permis d'avance à la discussion (dag_report.READ_TOOLS)."""
+    d = _get(slug)
+    if (problem := dag_report.problem(d, padoa_env)):
+        return _result(request, ActionResult(False, problem, simulated=False))
+    result = claude.launch_reading(dag_report.brief(d, padoa_env), dag_report.title(d, padoa_env), d.slug, dag_report.READ_TOOLS, dag_report.CATEGORY)
+    if result.ok:
+        result = ActionResult(True, f"Rapport demandé sur {padoa_env} : Claude lit {', '.join('#' + c for c in dag_report.channels(d, padoa_env))}. "
+                                    "Il apparaît dans « En cours », puis ici.", result.simulated, result.run_id)
+    return _result(request, result)
 
 
 def _watch_card(d: Deployment, ref: str) -> dict | None:
@@ -1560,6 +1587,7 @@ def _watch_card(d: Deployment, ref: str) -> dict | None:
 # Sortes de carte du cockpit, chacune avec ce qu'elle montre (None : la référence ne désigne rien chez ce client). Un retour
 # ou une action ont déjà leur fenêtre : le ticket.
 CARDS = {"etape": _stage_card, "jalon": _milestone_card, "jalon-inte": _injection_milestone_card, "ressource": _resource_card,
+         "rapport-dags": _dag_report_card,
          "regle": _listed_card(lambda d: d.regles),
          "remontee": _listed_card(lambda d: d.remontees), "agent": _agent_card, "suivi": _watch_card}
 
