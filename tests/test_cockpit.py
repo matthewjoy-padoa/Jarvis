@@ -329,9 +329,12 @@ def test_injection_cards_are_grouped_by_their_notion_milestone():
     assert [milestone_number(n) for n in (J12, "Jalon 0 : Setup", "Hors jalon", "")] == [12, 0, None, None]
     read = lambda jalon: _action({"intitule": "Carte", "url": "", "jalon": jalon})["milestone"]
     assert (read(f"{J12}|{J4}"), read(J1), read(None), read("")) == (J4, J1, "", "")  # de deux jalons, celui du plus petit numéro
-    d = Deployment(slug="x", client="X", software="Logiciel", actions=INJECTIONS + [Action(title="Action hors injection", milestone=J1)])
+    from dataclasses import replace
+    d = Deployment(slug="x", client="X", software="Logiciel",  # des copies : ce test en modifie une
+                   actions=[replace(a) for a in INJECTIONS] + [Action(title="Action hors injection", milestone=J1)])
     groups = cockpit.injection_milestones(d, {})
     assert [(g.label, g.ref, len(g.cards), g.done) for g in groups] == [(J1, "1", 1, True), (J4, "4", 5, False), (J12, "12", 1, False), ("Sans jalon", "sans", 1, False)]
+    assert [len(g.todo) for g in groups] == [0, 4, 1, 1]  # ce qui reste à faire : les lignes dont une carte n'est pas terminée
     j4 = groups[1]  # ses lignes : une par ressource, réduites aux cartes du jalon, ce qui coince d'abord
     assert [(b["label"], [a.title for a in b["cards"]]) for b, _ in j4.lines][0] == ("visit_histo", ["Visites anciennes", "Types de visite"])
     assert j4.worst == "ko" and j4.counts == {"todo": 2, "in_progress": 2, "ko": 1, "done": 0}
@@ -344,34 +347,42 @@ def test_injection_cards_are_grouped_by_their_notion_milestone():
     assert [g.label for g in cockpit.injection_milestones(d, {}, ME)] == [J4]
 
 
-def test_injections_column_can_be_sorted_by_milestone(demo_today, monkeypatch):
+def test_injections_column_shows_what_is_left_to_do_in_the_chosen_milestone(demo_today, monkeypatch):
     from dataclasses import replace
     demo = main.fiches.get_deployment("client-demo")
     monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: replace(demo, actions=demo.actions + INJECTIONS))
     monkeypatch.setenv("JARVIS_NOTION_ME", ME)
     c = in_cockpit()
-    by_resource = column(c.get(FICHE).text, "injections")  # par défaut : une ligne par ressource, comme avant
-    assert 'class="active" data-view="cockpit.injections:ressource"' in by_resource and "ck-group" not in by_resource
-    page = c.get(f"{FICHE}?injections=jalon")
-    sorted_ = column(page.text, "injections")
-    assert 'class="active" data-view="cockpit.injections:jalon"' in sorted_ and "1 jalon terminé sur 3" in sorted_
-    groups = re.findall(r'<li class="ck-row ck-group".*?href="[^"]+/carte/jalon-inte/([a-z0-9]+)">([^<]+)</a><small>([^<]*)</small>.*?>(\d+/\d+)</span>', sorted_, re.S)
-    assert groups == [("4", J4, "1 KO · 2 en cours · 2 à faire", "0/5"), ("12", J12, "1 à faire", "0/1"),
-                      ("sans", "Sans jalon", "1 à faire", "0/1")]  # le jalon 1, terminé, ne prend plus de place
-    lines = re.findall(r'/carte/ressource/([a-z_]+)">', sorted_)  # 3 lignes sous chacun des deux premiers jalons ouverts, le reste dans sa carte
-    assert lines == ["visit_histo", "vaccine_injection", "med_tag", "visit_histo"] and "+ 1 autre ligne" in sorted_
-    assert f'href="{FICHE}?qui=moi&amp;injections=jalon"' in page.text  # « Moi / Tous » garde le rangement, et inversement
-    assert f'href="{FICHE}?qui=moi&amp;injections=ressource"' in c.get(f"{FICHE}?qui=moi&injections=jalon").text
-    c.cookies.set("jarvis_vues", "cockpit.injections:jalon")  # choix gardé par le navigateur
-    assert "ck-group" in column(c.get(FICHE).text, "injections")
-    assert_cards_open(c, sorted_)
+    everything = column(c.get(FICHE).text, "injections")  # par défaut : toutes les lignes, par ressource, et le menu « Jalon : Tous »
+    choices = re.findall(r'href="[^"]*jalon=([a-z0-9]+)" class="([a-z]*)" data-view="cockpit[.]jalon:[a-z0-9]+">([^<]+) <small>([^<]+)</small></a>', everything)
+    assert choices == [("tous", "active", "Tous les jalons", "par ressource"), ("1", "", J1, "terminé"), ("4", "", J4, "4 à faire"), ("12", "", J12, "1 à faire"),
+                       ("sans", "", "Sans jalon", "1 à faire")]
+    assert "<span>Jalon</span><strong>Tous</strong>" in everything
+    page = c.get(f"{FICHE}?jalon=4")
+    chosen = column(page.text, "injections")  # le jalon 4 : ses lignes à faire seulement, ce qui coince d'abord
+    assert f'jalon=4" class="active" data-view="cockpit.jalon:4"' in chosen and "4 lignes à faire · 0/5 cartes terminées" in chosen
+    assert f"<strong>{J4}</strong></summary>" in chosen  # le bouton dit le jalon choisi
+    assert re.findall(r'/carte/ressource/([a-z_]+)">', chosen) == ["visit_histo", "vaccine_injection", "med_tag", "note_academic"]
+    assert f'<li class="ck-more"><a data-ticket href="{FICHE}/carte/jalon-inte/4">Tout le jalon : 5 cartes</a>' in chosen
+    done = column(c.get(f"{FICHE}?jalon=1").text, "injections")  # un jalon terminé : plus rien à faire, et on le dit
+    assert "Plus rien à faire dans ce jalon." in done and "/carte/ressource/" not in done
+    assert "/carte/ressource/manual_reminder" in column(c.get(f"{FICHE}?jalon=sans").text, "injections")
+    assert f'href="{FICHE}?qui=moi&amp;jalon=4"' in page.text  # « Moi / Tous » garde le jalon choisi, et inversement
+    mine = column(c.get(f"{FICHE}?qui=moi&jalon=4").text, "injections")  # « Moi » : aucune de ces cartes n'est à moi, plus de jalon à choisir
+    assert "ck-jalon-pick" not in mine and "/carte/ressource/" not in mine
+    c.cookies.set("jarvis_vues", "cockpit.jalon:12")  # choix gardé par le navigateur, d'un client à l'autre
+    kept = column(c.get(FICHE).text, "injections")
+    assert 'class="active" data-view="cockpit.jalon:12"' in kept and re.findall(r'/carte/ressource/([a-z_]+)">', kept) == ["visit_histo"]
+    assert "<strong>Tous</strong>" in column(c.get(f"{FICHE}?jalon=99").text, "injections")  # un jalon inconnu de ce client : tous
+    assert_cards_open(c, chosen)
     jalon = card(c, "jalon-inte", "4").text
     assert "Jalon inté" in jalon and J4 in jalon and "Ressources" in jalon and jalon.count("/carte/ressource/") == 4 and "Notes" in jalon
     resource = card(c, "ressource", "visit_histo").text
     assert [g.strip() for g in re.findall(r'<p class="ck-card-group">([^<]+)<', resource)] == [J4, J12]
     assert card(c, "jalon-inte", "99").status_code == 404
     monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: replace(demo, actions=[replace(a, milestone="") for a in INJECTIONS]))
-    assert "Aucun jalon lu dans Notion pour ces cartes" in column(c.get(f"{FICHE}?injections=jalon").text, "injections")
+    unread = column(c.get(FICHE).text, "injections")  # aucun jalon lu : pas de pastilles, et la raison
+    assert "Aucun jalon lu dans Notion pour ces cartes" in unread and "ck-jalon-pick" not in unread
 
 
 def test_dag_report_opens_a_claude_discussion_on_the_slack_channel_of_the_stack(demo_today, monkeypatch):

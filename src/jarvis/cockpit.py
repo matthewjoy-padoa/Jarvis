@@ -181,6 +181,11 @@ class MilestoneGroup:
         return self.name or "Sans jalon"
 
     @property
+    def todo(self) -> list[tuple]:
+        """Ses lignes d'injection qui restent à faire : celles dont une carte au moins n'est pas terminée."""
+        return [(b, exchanges) for b, exchanges in self.lines if any(a.injection_group != DONE for a in b["cards"])]
+
+    @property
     def counts(self) -> dict[str, int]:
         return group_counts([a.injection_group for a in self.cards])
 

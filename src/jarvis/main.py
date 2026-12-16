@@ -1452,18 +1452,19 @@ def sources(request: Request):
 
 
 @app.get("/deploiements/{slug}")
-def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "", injections: str = ""):
+def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "", jalon: str = ""):
     """Fiche d'un client : dans le cockpit, son écran par étape ; sinon l'onglet sur lequel s'ouvrent les fiches.
     qui=moi : seulement ce qui m'attend (mes retours et actions, les retours inté ↔ delivery que personne n'a pris) ; le
-    choix est gardé comme les autres choix de vue (_views, pastille « cockpit.qui »). injections=jalon : la colonne
-    « Injections » rangée par jalon inté (pastille « cockpit.injections »)."""
+    choix est gardé comme les autres choix de vue (_views, pastille « cockpit.qui »). jalon=<référence> : la colonne
+    « Injections » réduite aux injections à faire de ce jalon inté (pastille « cockpit.jalon », gardée d'un client à l'autre :
+    les jalons portent les mêmes numéros partout)."""
     if not _in_cockpit(request):
         return RedirectResponse(_fiche_url(request, slug))
     d = _get(slug)
     request.state.current = d  # la fiche ouverte devient le client en cours
     shown, real = cockpit.pick_stage(d, etape)
     me = _me()
-    views = _views(request, "cockpit", "qui", "injections")
+    views = _views(request, "cockpit", "qui", "jalon")
     mine_only = views["qui"] == "moi" and bool(me)
     who = me if mine_only else ""  # filtre « Moi » : mon nom ; « Tous » : personne en particulier
     by_ticket = cockpit.exchanges_by_ticket(d, who)
@@ -1479,7 +1480,8 @@ def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "",
         me=me, me_unknown=_me_unknown(), mine_only=mine_only, is_mine=cockpit.is_mine, keep=lambda items: cockpit.mine(items, who),
         tickets=tickets, exchanges_of=by_ticket, exchange_count=sum(len(by_ticket.get(a.ref, ())) for a in tickets),
         lines=cockpit.injection_lines(d, by_ticket, who),
-        by_milestone=views["injections"] == "jalon", milestones=cockpit.injection_milestones(d, by_ticket, who),
+        milestones=(milestones := cockpit.injection_milestones(d, by_ticket, who)),
+        milestone=next((g for g in milestones if g.ref == views["jalon"]), None),  # le jalon choisi ; None : tous
         asked_elsewhere=cockpit.asked_elsewhere(cockpit.STAGES[shown], tickets, by_ticket),
     )
     return page if d.archived else _remember(page, slug)  # une fiche archivée se consulte sans devenir le client en cours
