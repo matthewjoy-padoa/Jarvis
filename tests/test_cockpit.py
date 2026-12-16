@@ -273,6 +273,25 @@ def test_history_is_capped_and_says_how_many_are_hidden():
 
 # --- Retours inté ↔ delivery sous leur ticket, filtre « Moi », volet « Ma todo » -----------------------------------------------
 
+def test_injection_lines_open_a_card_that_launches_the_dag(demo_today, monkeypatch):
+    c = in_cockpit()
+    injections = column(c.get(FICHE).text, "injections")
+    assert re.findall(r'class="ck-go" href="[^"]+/carte/ressource/([a-z_]+)"', injections) == ["firm", "employer_user", "visit_histo", "vaccine_injection"]  # amt_task : aucun DAG
+    firm = card(c, "ressource", "firm").text
+    assert 'hx-post="/actions/dag/demo_client_firm"' in firm and "data-dag-form" in firm and 'name="dag_id" value="demo_client_firm"' in firm
+    assert "donné par la fiche" in firm and "Aucun DAG du catalogue" not in firm
+    # stacks de test seulement, et pas de présélection : la stack de l'étape « recette » ne porte pas ce nom dans Airflow
+    assert re.findall(r'<option value="([a-z-]+)"( selected)?>', firm) == [("integration", ""), ("snap", ""), ("recette", "")]
+    assert "rien à lancer d'ici" in card(c, "ressource", "amt_task").text and "data-dag-form" not in card(c, "ressource", "amt_task").text
+    monkeypatch.setattr(cockpit, "stage_index", lambda d, today=None: 1)  # construction : sa stack, « snap », est proposée d'abord
+    assert '<option value="snap" selected>' in card(c, "ressource", "firm").text and "celle de l'étape en cours" in card(c, "ressource", "firm").text
+    dag = lambda kind: SimpleNamespace(dag_id=f"demo_{kind}_firm", label=f"{kind} firm", short=kind, type=kind, customer="demo", groupe="")
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None: [dag("etl"), dag("tl")])
+    listed = card(c, "ressource", "firm").text  # DAGs du catalogue : on choisit, et le lancement passe par la carte d'injection
+    assert 'hx-post="/actions/injection/client-demo"' in listed and 'name="card" value="firm"' in listed
+    assert re.findall(r'<option value="(demo_[a-z]+_firm)"', listed) == ["demo_etl_firm", "demo_tl_firm"]
+
+
 ME = "Alex Martin"  # u-alex dans demo/notion/utilisateurs.json : responsable d'un ticket et d'un retour de Client Démo
 
 

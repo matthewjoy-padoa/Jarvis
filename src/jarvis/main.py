@@ -1521,8 +1521,11 @@ def _resource_card(d: Deployment, ref: str) -> dict | None:
     resource = next((r for r in d.resources if r.name == ref), None)
     if not block and not resource:
         return None
+    # Lancement depuis la carte : les stacks de test seulement (la prod se lance de l'onglet Injections, en tapant PROD), celle
+    # de l'étape du projet proposée d'abord quand Airflow la connaît sous le même nom.
     return {"block": block, "resource": resource, "choices": dag_catalogue.dags_for(d.orchestrator, [ref]),
-            "retours": [r for r in d.open_retours if r.resource == ref]}
+            "retours": [r for r in d.open_retours if r.resource == ref],
+            "padoa_envs": [e for e in PADOA_ENVS if e != "prod"], "stack": cockpit.STAGES[cockpit.stage_index(d)].stack}
 
 
 def _listed_card(items):

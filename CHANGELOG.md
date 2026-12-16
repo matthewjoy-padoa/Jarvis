@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.13.2] · 2026-12-16
+
+- Cockpit : un DAG se lance depuis la colonne « Injections ». « Lancer », au bout d'une ligne, ouvre la carte de la ressource, où se choisissent le DAG et la stack de test (celle de l'étape proposée d'abord quand Airflow la connaît sous ce nom) ; l'aperçu et la confirmation sont ceux de l'onglet Injections. La prod reste à lancer de cet onglet.
+
 ## [0.13.1] · 2026-12-16
 
 - Cockpit : le bandeau du client est plus bas (90 px au lieu de 163 sur un écran de 1 440 px de large). Le nom, le logiciel et la base tiennent sur une ligne, les stacks dessous ; les jalons et le compte à rebours restent à côté. La barre du haut et la ligne de l'étape sont un peu resserrées aussi. Un style : pas de nouveau numéro.
