@@ -1109,7 +1109,8 @@ img.client-icon { width: 1em; height: 1em; object-fit: contain; vertical-align: 
 .to-cockpit-home-text { flex: 1 1 320px; display: flex; flex-direction: column; gap: 2px; }
 .to-cockpit-home-text strong { font-size: 16px; }
 .to-cockpit-home-text span { color: var(--muted); font-size: 13.5px; }
-.to-cockpit-home button { flex: none; padding: 9px 18px; font-weight: 600; white-space: nowrap; }
+.to-cockpit-home form { display: inline-flex; margin: 0; }
+.to-cockpit-home button, .to-cockpit-home a.btn-primary { flex: none; padding: 9px 18px; font-weight: 600; white-space: nowrap; }
 .to-cockpit-fiche { display: inline-flex; margin: 0; }
 .to-cockpit-fiche button { padding: 6px 14px; font-weight: 600; white-space: nowrap; }
 @media (max-width: 1440px) { .tool-launch-label { display: none; } }

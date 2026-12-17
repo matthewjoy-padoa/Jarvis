@@ -117,8 +117,15 @@ def test_the_classic_interface_has_a_visible_button_to_the_cockpit_in_its_bar_an
     assert 'class="to-cockpit-fiche"' in page and f'name="vers" value="{FICHE}"' in page and "Vue cockpit de Client Démo" in page  # et sur la fiche
     assert 'class="tool-launch to-cockpit"' in c.get("/clients").text
     home = c.get("/").text  # la page qui s'ouvre au lancement de l'app : l'entrée du cockpit en tête
-    assert home.index('class="to-cockpit-home"') < home.index('class="page-head"') and "Ouvrir le cockpit" in home and 'name="vers" value="/"' in home
-    assert "to-cockpit-home" not in in_cockpit().get("/").text  # pas dans le cockpit lui-même
+    assert home.index('class="to-cockpit-home"') < home.index('class="page-head"') and "Ouvrir le cockpit" in home and 'action="/interface"' in home
+    # Dans le cockpit : un seul bouton, vers l'écran du client en cours (pas un par client, pas de bascule d'interface)
+    inside = in_cockpit()
+    inside.get(FICHE)  # Client Démo devient le client en cours
+    top = inside.get("/").text
+    top = top[top.index('class="to-cockpit-home"'):top.index('class="page-head"')]
+    assert re.findall(r'<a class="btn-primary" href="([^"]+)">([^<]+)</a>', top) == [(FICHE, "Ouvrir l&#39;écran de Client Démo")] or \
+        re.findall(r'<a class="btn-primary" href="([^"]+)">([^<]+)</a>', top) == [(FICHE, "Ouvrir l'écran de Client Démo")]
+    assert 'action="/interface"' not in top and "client-exemple" not in top
     went = c.post("/interface", data={"interface": "cockpit", "vers": FICHE}, follow_redirects=False)
     assert went.status_code == 303 and went.headers["location"] == FICHE and INTERFACE_COOKIE in went.headers["set-cookie"]
     assert "to-cockpit" not in in_cockpit().get(FICHE).text  # une fois dans le cockpit, le bouton n'a plus lieu d'être

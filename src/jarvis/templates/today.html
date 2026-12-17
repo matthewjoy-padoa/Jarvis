@@ -6,17 +6,19 @@
 {% set days = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"] %}
 {% set months = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"] %}
 {% set hour = now.hour %}
-{# Interface classique : l'entrée du cockpit, en tête de la page qui s'ouvre au lancement de l'app. Elle mène à l'écran du
-   client en cours s'il y en a un, sinon à l'accueil du cockpit. #}
-{% if not cockpit %}
-<form method="post" action="/interface" class="to-cockpit-home">
-  <input type="hidden" name="vers" value="{{ '/deploiements/' ~ current.slug if current else '/' }}">
+{# En tête de la page qui s'ouvre au lancement de l'app : un seul bouton, vers l'écran du client en cours, rangé par étape
+   du projet. Dans le cockpit, c'est un lien direct. Dans l'interface classique, le bouton y fait d'abord passer ce
+   navigateur (POST /interface) ; sans client en cours, il ouvre seulement le cockpit. #}
+{% if current or not cockpit %}
+<section class="to-cockpit-home" aria-label="Écran du client">
   <div class="to-cockpit-home-text">
-    <strong>Vue cockpit</strong>
-    <span>L'écran de chaque client, rangé par étape du projet : ce qu'il y a à traiter, les injections, les DAGs et ce qui tourne.</span>
+    <strong>{% if cockpit %}Écran de {{ current.client }}{% else %}Vue cockpit{% endif %}</strong>
+    <span>Ce qu'il y a à traiter, les injections, les DAGs et ce qui tourne, rangés par étape du projet.</span>
   </div>
-  <button type="submit" name="interface" value="cockpit">Ouvrir le cockpit{% if current %} · {{ current.client }}{% endif %}</button>
-</form>
+  {% if cockpit %}<a class="btn-primary" href="/deploiements/{{ current.slug }}">Ouvrir l'écran de {{ current.client }}</a>
+  {% else %}<form method="post" action="/interface"><input type="hidden" name="vers" value="{{ '/deploiements/' ~ current.slug if current else '/' }}">
+    <button type="submit" name="interface" value="cockpit">Ouvrir le cockpit{% if current %} · {{ current.client }}{% endif %}</button></form>{% endif %}
+</section>
 {% endif %}
 <div class="page-head">
   <div>
