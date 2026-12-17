@@ -9,12 +9,13 @@
 {% block title %}DAGs · {{ d.client }} · Jarvis{% endblock %}
 {% block content %}
 {% set fiche = "/deploiements/" ~ d.slug %}
-{% set dots = {"ok": "done", "ko": "ko", "run": "in_progress", "none": "other"} %}
-<div class="ck-page dg" data-dags data-slug="{{ d.slug }}" data-max="{{ max_steps }}" data-stack="{{ stack }}">
+{% set dots = {"ok": "done", "ko": "ko", "warn": "todo", "run": "in_progress", "none": "other"} %}
+<div class="ck-page dg" data-dags data-slug="{{ d.slug }}" data-max="{{ max_steps }}" data-stack="{{ stack }}" data-states="{{ fiche }}/dags/etats">
   <header class="dg-head">
     <a class="dg-back" href="{{ fiche }}" title="Revenir à l'écran du client">← {{ d.client }}</a>
     <h1>Tous les DAGs</h1>
     <span class="muted"><span data-dg-shown>{{ entries | length }}</span> sur {{ entries | length }}</span>
+    {% if not airflow_read %}<span class="dg-source muted" title="Airflow n'a pas répondu, ou n'est pas réglé : seuls les runs lancés et suivis depuis Jarvis donnent un état">États d'après Jarvis seulement ·</span>{% endif %}
     <span class="dg-source muted">{% if source.local and source.label %}Ceux de ton clone orchestrator, branche <code>{{ source.label }}</code>{% else %}Ceux du catalogue du dépôt Jarvis{% endif %}</span>
     <span class="dg-stack"><span class="muted">Lancer sur</span>
       <span class="segmented ck-seg" role="group" aria-label="Stack de tous les lancements de la page">
@@ -32,7 +33,7 @@
       <ul>
         <li><button type="button" class="active" data-dg-facet="{{ key }}" data-all>Tous <span>{{ entries | length }}</span></button></li>
         {% for value, label, count in facets[key] %}
-        <li><button type="button" data-dg-facet="{{ key }}" data-value="{{ value }}" title="{{ label }}">{% if key == "state" %}<span class="ck-dot key g-{{ dots[value] }}" aria-hidden="true"></span>{% endif %}<span class="dg-facet-label">{{ label }}</span> <span>{{ count }}</span></button></li>
+        <li{% if not count %} hidden{% endif %}><button type="button" data-dg-facet="{{ key }}" data-value="{{ value }}" title="{{ label }}">{% if key == "state" %}<span class="ck-dot key g-{{ dots[value] }}" aria-hidden="true"></span>{% endif %}<span class="dg-facet-label">{{ label }}</span> <span data-dg-count>{{ count }}</span></button></li>
         {% endfor %}
       </ul>
       {% endfor %}
@@ -47,7 +48,7 @@
         <li class="dg-row" data-dg-row data-dag="{{ e.dag_id }}" data-kind="{{ e.kind }}" data-state="{{ e.state }}" data-milestone="{{ e.milestone }}"
             data-text="{{ e.search }}" data-name="{{ e.name }}" data-kind-label="{{ e.kind_label }}">
           <label class="dg-check" title="Ajouter à l'enchaînement"><input type="checkbox" name="dag_id" value="{{ e.dag_id }}" form="dg-chain" aria-label="Enchaîner {{ e.kind_label }} {{ e.name }}"><span class="dg-rank" aria-hidden="true"></span></label>
-          <span class="ck-dot key g-{{ dots[e.state] }}" title="{{ {'ok': 'Dernier run OK', 'ko': 'Dernier run en échec', 'run': 'Run en cours', 'none': 'Jamais lancé depuis Jarvis'}[e.state] }}"></span>
+          <span class="ck-dot key g-{{ dots[e.state] }}" data-dg-dot title="{{ e.state_note }}"></span>
           <button type="button" class="dg-name" hx-get="{{ fiche }}/dags/detail?dag_id={{ e.dag_id | urlencode }}&stack={{ stack }}" hx-target="#dg-detail" title="{{ e.dag_id }}"><code>{{ e.name }}</code><small>{{ e.kind_label }}</small></button>
           <form class="dag-form dg-run" hx-post="/actions/injection/{{ d.slug }}" hx-target="#dg-out" data-dag-form>
             <input type="hidden" name="dag_id" value="{{ e.dag_id }}"><input type="hidden" name="padoa_env" value="{{ stack }}"><input type="hidden" name="card" value="{{ e.card }}">
@@ -73,5 +74,5 @@
   </div>
   {% endif %}
 </div>
-<script src="/static/dags.js?v=1" defer></script>
+<script src="/static/dags.js?v=2" defer></script>
 {% endblock %}

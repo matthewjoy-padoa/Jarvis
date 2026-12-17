@@ -32,6 +32,34 @@
   });
   search.addEventListener("input", apply);
 
+  // --- États en direct : le dernier run de chaque DAG, relu dans Airflow toutes les dix secondes (page visible seulement) :
+  // la pastille de la ligne, son info-bulle, et les compteurs du filtre « Dernier run ». -----------------------------------------
+  const DOTS = { ok: "done", ko: "ko", warn: "todo", run: "in_progress", none: "other" };
+  async function refreshStates() {
+    if (document.hidden || !root.dataset.states) return;
+    let states;
+    try { states = await (await fetch(root.dataset.states, { headers: { Accept: "application/json" } })).json(); } catch { return; }
+    rows.forEach((row) => {
+      const [state, note] = states[row.dataset.dag] || [];
+      if (!state || !(state in DOTS)) return;
+      const dot = row.querySelector("[data-dg-dot]");
+      if (row.dataset.state !== state) {
+        dot.classList.remove(...Object.values(DOTS).map((g) => `g-${g}`));
+        dot.classList.add(`g-${DOTS[state]}`);
+        row.dataset.state = state;
+      }
+      dot.title = note || "";
+    });
+    root.querySelectorAll('[data-dg-facet="state"][data-value]').forEach((button) => {
+      const count = rows.filter((row) => row.dataset.state === button.dataset.value).length;
+      button.querySelector("[data-dg-count]").textContent = count;
+      button.parentElement.hidden = !count && !button.classList.contains("active");
+    });
+    apply();
+  }
+  setInterval(refreshStates, 10000);
+  document.addEventListener("visibilitychange", refreshStates);
+
   // --- Enchaînement : l'ordre des coches est l'ordre de passage ; gardé le temps de la visite (changer de stack recharge). ---
   const form = root.querySelector("[data-dg-chain]"), steps = form.querySelector("[data-dg-steps]"), go = form.querySelector("[data-dg-go]");
   const label = form.querySelector("[data-dg-go-label]"), counter = form.querySelector("[data-dg-count]"), clear = form.querySelector("[data-dg-clear]");

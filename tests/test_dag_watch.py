@@ -119,9 +119,10 @@ def test_watch_runs_air_and_turns_its_notifications_into_jarvis_ones(tmp_path):
     assert calls(tmp_path) == [{"argv": ["watch", "acme-uegar-etl-firm", "manual__1", "--client", "acme-uegar"],
                                 "env": {**AIRFLOW_ENV, "AIR_NOTIFY": "print"}}]
     assert w.status == "vert" and w.summary.startswith("✅ etl-firm vert")
-    added = list(reversed(notes.all()))
-    assert [(n.level, n.link, n.kind) for n in added] == [("urgent", "/agents/suivis/1", "dag"), ("info", "/agents/suivis/1", "dag")]
-    assert added[0].detail.startswith("❌ etl-firm · firm_map")
+    # Une seule notification par DAG, à la fin : son issue, et le nombre d'alertes relevées en route (pas une par erreur).
+    added = notes.all()
+    assert [(n.level, n.link, n.kind) for n in added] == [("info", "/agents/suivis/1", "dag")] and w.alerts == 1
+    assert added[0].detail == "✅ etl-firm vert · 3 min 02 s · 10 créés, 2 maj · 1 autre alerte pendant le run"
     assert "Clear firm_load (1/3)" in watcher.log(w) and watcher.report(w) == "## rapport de test"
 
 
@@ -163,6 +164,21 @@ def test_a_restart_without_airflow_marks_watches_interrupted(tmp_path):
     first.shutdown()
     again = DagWatcher(tmp_path).get(w.id)
     assert again.status == "interrompu" and "sans Airflow configuré" in again.summary
+
+
+def test_a_failed_dag_gives_one_notification_however_many_errors_it_had(tmp_path):
+    notes = NotificationStore(tmp_path / "notifs.json")
+    lines = [notif("❌ etl-firm · firm_map : erreur de code/données"), notif("❌ etl-firm · firm_load : erreur de code/données"),
+             notif("⚠️ etl-firm vert mais incomplet : 2 tâche(s) en échec ou bloquée(s) · voir le rapport")]
+    watcher = DagWatcher(tmp_path, notes, AIRFLOW_ENV, command=fake_air(tmp_path, lines, code=1))
+    w = start(watcher)
+    wait_done(w)
+    only = notes.all()
+    assert len(only) == 1 and only[0].level == "warning" and w.alerts == 3
+    assert only[0].detail == "⚠️ etl-firm vert mais incomplet : 2 tâche(s) en échec ou bloquée(s) · voir le rapport · 2 autres alertes pendant le run"
+    silent = DagWatcher(tmp_path / "b", notes, AIRFLOW_ENV, command=fake_air(tmp_path, ["401: identifiants refusés ou absents."], code=2))
+    wait_done(start(silent))  # sorti sans rien dire : sa dernière ligne fait la notification
+    assert len(notes.all()) == 2 and notes.all()[0].level == "urgent" and "401" in notes.all()[0].detail
 
 
 def test_notification_keys_survive_a_lost_history(tmp_path):

@@ -11,6 +11,12 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.14.6] · 2026-12-17
+
+- « Tous les DAGs » : l'**état du dernier run est lu dans Airflow**, pour tous les DAGs du client, lancés depuis Jarvis ou non (un DAG réussi ailleurs n'est plus « jamais lancé »). Il est **relu toutes les dix secondes** sans recharger, avec un état **« En cours »** dont la pastille bat. Un run vert dont des tâches ont échoué est **« Vert, incomplet »**, plus « En échec ». Sans Airflow, la page le dit et garde les runs suivis par Jarvis.
+- Écran du client : une ligne d'injection dont un DAG tourne affiche **« En cours »** à la place de « Lancer », et la colonne « En cours » annonce aussi les DAGs lancés hors de Jarvis.
+- Suivi d'un DAG : **une seule notification par DAG**, à la fin du run, avec son issue et le nombre d'alertes relevées en route, au lieu d'une notification par erreur.
+
 ## [0.14.5] · 2026-12-17
 
 - Cockpit : un bouton **« Lancer Airflow »** sur l'écran d'un client, dans la barre de l'étape. Il démarre l'Airflow local de l'orchestrator avec la commande de l'équipe (`docker compose … up -d --build` dans le clone ; autre commande : réglage `AIRFLOW_START`), suit le démarrage, puis devient un lien vers son interface, avec son port. Rien n'est relancé s'il répond déjà, et Jarvis ne l'arrête jamais. Son port est annoncé à Jarvis.app avec ceux des bases : il est transféré sur le Mac même s'il n'est pas dans la liste fixe de l'app.

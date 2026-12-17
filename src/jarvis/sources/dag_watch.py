@@ -57,6 +57,7 @@ class DagWatch:
     ended_at: datetime | None = None
     summary: str = ""  # dernière notification du suivi, ou cause de sa fin
     clears: int = 0  # relances automatiques faites par le suivi (lignes « Clear <tâche> (n/max) » d'air.py)
+    alerts: int = 0  # messages d'alerte reçus du suivi pendant le run : comptés dans sa notification de fin, pas notifiés un à un
 
     @property
     def group(self) -> str:
@@ -163,7 +164,7 @@ class DagWatcher:
                         self._save()  # gardé tout de suite : un redémarrage de Jarvis ne remet pas le compte à zéro
                     if line.startswith(NOTIF):
                         notes += 1
-                        self._notify(w, json.loads(line[len(NOTIF):]).get("msg", ""))
+                        self._note(w, json.loads(line[len(NOTIF):]).get("msg", ""))
                 code = proc.wait()
         except Exception as e:  # noqa: BLE001 : tout échec doit finir en état visible, pas en thread mort
             w.summary, code = f"Suivi impossible : {e}", None
@@ -177,6 +178,8 @@ class DagWatcher:
             status = EXIT_STATUS.get(code, "en échec ou incomplet")
             if code and not notes:  # sorti sans rien notifier (401, run introuvable…) : sa dernière ligne dit pourquoi
                 w.summary = last[:300] or f"Code de sortie {code} : voir le journal du suivi."
+        if w.id not in self._stopped:  # arrêté par toi : rien à t'apprendre. Avant de dire le suivi fini : qui le voit fini a sa notification
+            self._notify_end(w, status)
         w.status, w.ended_at = status, datetime.now()
         self._save()
         if self.on_end:
@@ -186,14 +189,24 @@ class DagWatcher:
                 w.summary = f"{w.summary} · suite de l'enchaînement impossible : {e}".strip(" ·")
                 self._save()
 
-    def _notify(self, w: DagWatch, msg: str) -> None:
+    def _note(self, w: DagWatch, msg: str) -> None:
+        """Un message du suivi pendant le run (tâche en échec, relance, run fini) : gardé comme résumé du suivi, visible
+        sur sa page et dans « En cours ». Il ne fait pas une notification à lui seul : une seule par DAG, à la fin."""
         w.summary = msg
+        if not msg.startswith("✅"):
+            w.alerts += 1
+        self._save()
+
+    def _notify_end(self, w: DagWatch, status: str) -> None:
+        """La seule notification d'un DAG suivi : son issue, avec le nombre d'alertes relevées en route. Clé du suivi et
+        de son heure de départ : une reprise après un redémarrage de Jarvis ne la double pas."""
         if not self.notifications:
             return
-        level = "info" if msg.startswith("✅") else "urgent" if msg.startswith(("❌", "⛔", "🔌")) else "warning"
-        # Clé tirée du message : après une reprise, air.py ne renvoie pas ce qu'il a déjà notifié, et rien n'est doublé.
-        self.notifications.add(f"suivi:{w.id}:{w.started_at.isoformat()}:{msg}", "dag", level, f"{w.dag_id} · {w.padoa_env}",
-                               msg, f"/agents/suivis/{w.id}", w.client)
+        level = "info" if status == "vert" else "warning" if w.summary.startswith("⚠️") else "urgent"
+        others = w.alerts - (0 if status == "vert" else 1)  # la dernière alerte est l'issue elle-même
+        detail = (w.summary or f"Suivi terminé : {status}.") + (f" · {others} autre{'s' if others > 1 else ''} alerte{'s' if others > 1 else ''} pendant le run" if others > 0 else "")
+        self.notifications.add(f"suivi:{w.id}:{w.started_at.isoformat()}", "dag", level, f"{w.dag_id} · {w.padoa_env}",
+                               detail, f"/agents/suivis/{w.id}", w.client)
 
     @staticmethod
     def _end(proc: subprocess.Popen, timeout: float = 5) -> None:

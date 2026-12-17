@@ -52,7 +52,8 @@
    orchestrator (rappelée dans l'info-bulle et dans la carte) quand Jarvis lit ce clone et connaît le client dans l'orchestrator. #}
 {% macro line_action(card, has_dag, resources) -%}
 {% set source = dag_source_status() %}
-{% if has_dag %}{{ launch(card) }}
+{% if has_dag and resources and (resources | select("in", running_resources) | list) %}<a data-ticket class="ck-go ck-running" href="{{ card }}" title="Un DAG de cette ressource tourne en ce moment dans Airflow">En cours</a>
+{% elif has_dag %}{{ launch(card) }}
 {% elif resources and d.orchestrator and source.local and source.label %}<a data-ticket class="ck-go ck-create" href="{{ card }}" title="Aucun DAG sur la branche {{ source.label }} du clone orchestrator : ouvrir la carte pour le créer">Créer le DAG</a>
 {% endif %}
 {%- endmacro %}
@@ -236,12 +237,16 @@
 {# Sans colonne « À traiter » à cette étape, les tickets qui portent un retour inté ↔ delivery ouvert viennent ici
    (cockpit.asked_elsewhere). #}
 {% call column(key, "En cours", n(agents | length, "agent") ~ ", " ~ watches | length ~ " DAG" ~ (", " ~ n(asked_elsewhere | length, "ticket") ~ " avec retour" if asked_elsewhere else ""),
-               "" if agents or watches or agent_prs or asked_elsewhere else "Ni agent ni DAG en cours pour " ~ d.client ~ ".", "/agents", "Tous les agents et les suivis de DAG") %}
+               "" if agents or watches or agent_prs or asked_elsewhere or dags_running else "Ni agent ni DAG en cours pour " ~ d.client ~ ".", "/agents", "Tous les agents et les suivis de DAG") %}
   <ul>
     {{ action_rows(asked_elsewhere) }}
     {% for r in agents %}{% set waiting = not r.running %}
     {{ bits.row("todo" if waiting else "in_progress", "Agent #" ~ r.id ~ " · " ~ r.name, "Attend ta réponse" if waiting else "Travaille depuis " ~ (r.duration | duree),
            "Répondre" if waiting else "", card_url(d.slug, "agent", r.id), ticket=true) }}
+    {% endfor %}
+    {# DAGs en cours dans Airflow sans suivi de Jarvis (lancés ailleurs) : annoncés aussi. #}
+    {% for e in dags_running if e.dag_id not in (watches | map(attribute="dag_id") | list) %}
+    {{ bits.row("in_progress", "DAG " ~ e.dag_id, "en cours dans Airflow" ~ (" · " ~ e.airflow.env if e.airflow and e.airflow.env else "") ~ " · lancé hors de Jarvis", "", fiche ~ "/dags") }}
     {% endfor %}
     {% for w in watches %}
     {{ bits.row("in_progress", "DAG " ~ w.dag_id, w.padoa_env ~ " · lancé " ~ (w.started_at | quand) ~ (" · " ~ w.clears ~ " relance(s) automatique(s)" if w.clears else ""), "", card_url(d.slug, "suivi", w.id), ticket=true) }}
