@@ -74,3 +74,28 @@ def test_view_choice_never_redirects_outside_jarvis_and_ignores_a_bad_cookie():
     assert post(c, vue="simple", vers="//ailleurs.example").headers["location"] == "/"
     c.cookies.set(TABS_COOKIE, "simple:nimporte.quoi")
     assert tabs_of(c.get(f"{FICHE}/recette").text) == ["injections", "recette", "pr"]
+
+
+def test_cards_set_to_not_concerned_in_notion_are_never_shown_nor_counted(tmp_path):
+    """Une carte passée à « Non concerné » dans Notion ne concerne pas ce client : écartée à la lecture de la fiche, elle
+    n'apparaît nulle part (actions, lignes d'injection, ressources sans DAG) et ne compte plus dans l'avancement."""
+    from collections import Counter
+
+    from jarvis.config import PROJECT_ROOT
+    from jarvis.sources.fiches import parse_deployment
+
+    source = (PROJECT_ROOT / "demo" / "deploiements" / "client-demo.md").read_text(encoding="utf-8")
+    before = parse_deployment(PROJECT_ROOT / "demo" / "deploiements" / "client-demo.md")
+    extra = ('  - {title: "Carte hors périmètre", status: "Non concerné", owner: Inté, teams: [INTE], injection: true, '
+             'injection_status: "A faire", resources: [ressource_hors_perimetre]}\n'
+             '  - {title: "Carte gardée", status: "Terminé", owner: Inté, teams: [INTE], injection: true, '
+             'injection_status: "Validé", resources: [ressource_gardee]}\n')
+    fiche = tmp_path / "client-demo.md"
+    fiche.write_text(source.replace("actions:\n", "actions:\n" + extra, 1), encoding="utf-8")
+    assert extra in fiche.read_text(encoding="utf-8")
+    after = parse_deployment(fiche)
+    assert [a.title for a in after.actions] == ["Carte gardée", *(a.title for a in before.actions)]  # l'autre n'est pas chargée
+    resources = {r for line in after.injection_lines for r in line["resources"]}
+    assert "ressource_gardee" in resources and "ressource_hors_perimetre" not in resources
+    kept = Counter(a.injection_status for a in after.actions if a.injection)
+    assert after.injection_counts == dict(kept) and kept["Validé"] == 1 and "A faire" not in kept  # recompté sans elle

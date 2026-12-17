@@ -17,6 +17,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 - Lancer un DAG depuis une carte : la **stack choisie la dernière fois est reproposée** (« ton dernier choix »), au lieu de revenir à chaque fois à celle de l'étape du projet. Le choix est partagé avec la page « Tous les DAGs » et la carte du rapport des DAGs.
 - Bandeau des créations de DAG : il **se relit vraiment** (une condition mal écrite l'en empêchait : il restait figé), montre l'**avancement** de Claude (durée, nombre d'actions, la dernière), annonce la fin 45 secondes avec un lien vers le compte rendu, puis s'efface de lui-même.
 - La colonne « Mappings » est retirée des écrans de construction et de recette, pour l'instant.
+- Les cartes passées au statut **« Non concerné »** dans Notion ne sont plus montrées nulle part dans Jarvis (actions, colonne Injections, ressources sans DAG, « Ma todo ») et ne comptent plus dans l'avancement : elles sont écartées à la lecture de la fiche.
 
 ## [0.14.4] · 2026-12-17
 

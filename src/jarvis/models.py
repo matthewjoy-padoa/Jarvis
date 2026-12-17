@@ -31,6 +31,10 @@ INJECTION_STATUSES = {
     "Non applicable pour ce client": DONE,
 }
 
+# Une carte passée à ce « Statut » dans Notion ne concerne pas ce client : Jarvis ne la montre nulle part et ne la compte pas
+# (sources/fiches.py l'écarte à la lecture de la fiche). Demande de Matthew du 2026-12-17.
+NOT_CONCERNED = "Non concerné"
+
 # Notion « Actions de déploiement » → « Statut ».
 ACTION_STATUSES = {
     "À faire": TODO,
