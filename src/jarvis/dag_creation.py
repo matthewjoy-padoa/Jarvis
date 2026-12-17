@@ -1,8 +1,8 @@
 """Créer le DAG qui manque à une ressource d'un client, dans le clone de travail de l'orchestrator, sur la branche choisie.
 
 Quand aucun DAG du catalogue ne traite une ressource, le cockpit propose de le créer. La carte demande sur quelle branche :
-un nom proposé, à changer à volonté. Jarvis crée cette branche à partir de celle où se trouve le clone (ou s'y place si
-elle existe déjà ; la branche actuelle se garde en écrivant son nom), puis ouvre une discussion Claude dans le clone.
+par défaut celle où se trouve le clone, à remplacer par le nom d'une autre. Jarvis crée alors cette branche à partir de
+l'actuelle (ou s'y place si elle existe déjà), puis ouvre une discussion Claude dans le clone.
 Claude n'y modifie rien sans qu'on l'accepte dans la discussion, ne committe pas et ne lance aucun DAG. Une fois le
 fichier changé, Jarvis régénère le catalogue (sources/dag_source.py suit la branche du clone) et le bouton « Lancer »
 remplace « Créer le DAG ».
@@ -24,8 +24,14 @@ PROTECTED = ("main", "master")  # on n'y va pas pour créer un DAG : une branche
 
 
 def proposed_branch(d: Deployment, resource: str) -> str:
-    """Nom de branche proposé dans la carte : client de l'orchestrator, ressource, « dag ». À changer à volonté."""
+    """Nom suggéré pour une nouvelle branche : client de l'orchestrator, ressource, « dag »."""
     return re.sub(r"[^a-z0-9_]+", "_", f"{(d.orchestrator or [d.slug])[0]}_{resource}_dag".lower()).strip("_")
+
+
+def default_branch(d: Deployment, resource: str, current: str) -> str:
+    """Branche préremplie dans la carte : celle où se trouve le clone ; sur une branche principale, le nom suggéré (on n'y
+    crée pas de DAG directement)."""
+    return proposed_branch(d, resource) if current in PROTECTED or not current else current
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:

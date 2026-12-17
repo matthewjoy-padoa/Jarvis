@@ -1535,6 +1535,7 @@ def _resource_card(d: Deployment, ref: str) -> dict | None:
     return {"block": block, "resource": resource, "choices": choices, "source": source,
             "creation_problem": dag_creation.problem(d, ref, dag_report.resources(d), source, has_dag),
             "proposed_branch": dag_creation.proposed_branch(d, ref),
+            "default_branch": dag_creation.default_branch(d, ref, source.get("label", "")),
             "kept": claude.kept_labels(dag_creation.CATEGORY), "kept_for": dag_creation.CATEGORY,
             "creation": next((r for r in claude.runs if r.about == d.slug and r.category == dag_creation.CATEGORY and r.title and dag_creation.title(d, ref).startswith(r.title)), None),
             "retours": [r for r in d.open_retours if r.resource == ref],
