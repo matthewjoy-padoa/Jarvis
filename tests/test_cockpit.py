@@ -472,7 +472,12 @@ def test_a_resource_without_dag_offers_to_create_it_on_the_branch_of_the_clone(d
     amt = card(c, "ressource", "amt_task").text
     assert "sur la branche <code>ma-branche</code> de ton clone orchestrator (<code>abc1234</code>)" in amt
     assert f'hx-post="{FICHE}/creer-dag/amt_task"' in amt and "data-dag-form" not in amt
-    assert 'name="branche" value="demo_amt_task_dag"' in amt and "Créée à partir de <code>ma-branche</code>" in amt  # un nom proposé, à changer
+    assert 'name="branche" value="ma-branche"' in amt and "Par défaut <code>ma-branche</code>" in amt  # la branche du clone, à remplacer par une autre
+    assert '<option value="demo_amt_task_dag">' in amt and "par exemple <code>demo_amt_task_dag</code>" in amt  # un nom suggéré pour une nouvelle
+    monkeypatch.setattr(main.dag_source, "status", lambda versioned: {**source, "label": "main"})  # clone sur main : un nouveau nom d'office
+    on_main = card(c, "ressource", "amt_task").text
+    assert 'name="branche" value="demo_amt_task_dag"' in on_main and "on ne crée pas de DAG directement" in on_main
+    monkeypatch.setattr(main.dag_source, "status", lambda versioned: source)
     asked = []
     monkeypatch.setattr(main.claude, "launch_about", lambda *args: asked.append(args) or ActionResult(True, "Agent #4 ouvert en discussion.", False, "4"))
     placed = []

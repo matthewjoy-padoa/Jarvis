@@ -14,6 +14,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 ## [0.14.3] · 2026-12-17
 
 - Cockpit, « Créer le DAG » : la carte demande **sur quelle branche** créer le DAG. Un nom est proposé (client, ressource, « dag »), à changer à volonté ; Jarvis crée la branche à partir de celle où se trouve le clone orchestrator, sans rien committer, ou s'y place si elle existe déjà. Écrire le nom de la branche actuelle garde le comportement d'avant ; `main` et `master` sont refusées, comme un nom que git n'accepte pas.
+- « Créer le DAG » : le champ de branche est prérempli avec la **branche actuelle du clone** (rien ne bouge sans y toucher) ; le nom d'une nouvelle branche reste suggéré. Clone sur `main` ou `master` : un nouveau nom est prérempli.
 
 ## [0.14.2] · 2026-12-16
 
