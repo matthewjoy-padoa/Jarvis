@@ -122,7 +122,14 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 .ck-ask-actions button { min-height: 32px; padding: 0 16px; border-radius: 8px; font-size: 13px; }
 .ck-ask-actions button.ck-run { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .ck-ask-working { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: 13px; }
-.ck-ask-spark { display: inline-flex; width: 14px; height: 14px; color: var(--accent); }
+.ck-ask-line { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ck-ask-step { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.ck-ask-working.is-done { border-color: var(--st-done); }
+.ck-ask-working a { flex: none; font-size: 12px; font-weight: 600; }
+.ck-ask-spark { flex: none; display: inline-flex; width: 14px; height: 14px; color: var(--accent); }
+.ck-ask-spark.is-busy { animation: ck-spin 2.4s linear infinite; }
+@keyframes ck-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ck-ask-spark.is-busy { animation: none; } }
 .ck-ask-spark svg { width: 100%; height: 100%; }
 
 /* Colonnes de même hauteur (la plus longue donne la sienne), lien du bas aligné d'une colonne à l'autre. */

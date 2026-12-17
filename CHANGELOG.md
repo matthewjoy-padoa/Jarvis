@@ -15,6 +15,8 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 - Cockpit : un bouton **« Lancer Airflow »** sur l'écran d'un client, dans la barre de l'étape. Il démarre l'Airflow local de l'orchestrator avec la commande de l'équipe (`docker compose … up -d --build` dans le clone ; autre commande : réglage `AIRFLOW_START`), suit le démarrage, puis devient un lien vers son interface, avec son port. Rien n'est relancé s'il répond déjà, et Jarvis ne l'arrête jamais. Son port est annoncé à Jarvis.app avec ceux des bases : il est transféré sur le Mac même s'il n'est pas dans la liste fixe de l'app.
 - Lancer un DAG depuis une carte : la **stack choisie la dernière fois est reproposée** (« ton dernier choix »), au lieu de revenir à chaque fois à celle de l'étape du projet. Le choix est partagé avec la page « Tous les DAGs » et la carte du rapport des DAGs.
+- Bandeau des créations de DAG : il **se relit vraiment** (une condition mal écrite l'en empêchait : il restait figé), montre l'**avancement** de Claude (durée, nombre d'actions, la dernière), annonce la fin 45 secondes avec un lien vers le compte rendu, puis s'efface de lui-même.
+- La colonne « Mappings » est retirée des écrans de construction et de recette, pour l'instant.
 
 ## [0.14.4] · 2026-12-17
 
