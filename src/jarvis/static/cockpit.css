@@ -172,8 +172,14 @@ a.ck-run, .ck-launch button.ck-run { gap: 6px; border-color: var(--accent); back
 a.ck-run:hover, .ck-launch button.ck-run:hover:not(:disabled) { border-color: var(--accent); color: var(--on-accent); filter: brightness(1.1); }
 .ck-run .ic { width: 11px; height: 11px; margin: 0; fill: currentColor; stroke: none; }
 /* Colonne « Injections » rangée par jalon inté : le choix, la ligne d'un jalon, « + n autres lignes ». */
-.ck-col-tools { display: flex; align-items: flex-start; gap: 8px; padding: 0 20px 10px; }
-.ck-report-open { flex: none; margin-left: auto; }
+/* Outils de la colonne Injections : le choix du jalon (qui se raccourcit s'il manque de la place), puis les boutons, jamais
+   coupés en plusieurs lignes ; trop à l'étroit, les boutons passent ensemble à la ligne suivante. */
+.ck-col-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 20px 10px; }
+.ck-col-tools .ck-jalon-pick { flex: 1 1 0; min-width: 96px; }  /* prend la place qui reste : un nom long est abrégé avant que les boutons ne passent à la ligne */
+.ck-col-tools .ck-jalon-pick > summary { width: max-content; }
+.ck-col-tools-buttons { flex: none; display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.ck-col-tools .ck-go { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 28px; white-space: nowrap; }
+.ck-create-many::before { content: "+"; font-weight: 700; line-height: 1; }
 /* Choisir son jalon : un bouton « Jalon  Tous ▾ » qui ouvre la liste des jalons (le menu de « Autre étape », aligné à gauche). */
 .ck-jalon-pick { position: relative; min-width: 0; }
 .ck-col:has(.ck-jalon-pick[open]) { overflow: visible; }  /* la liste des jalons dépasse d'une colonne courte : ne pas la couper */

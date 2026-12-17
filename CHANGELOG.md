@@ -18,6 +18,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 - Bandeau des créations de DAG : il **se relit vraiment** (une condition mal écrite l'en empêchait : il restait figé), montre l'**avancement** de Claude (durée, nombre d'actions, la dernière), annonce la fin 45 secondes avec un lien vers le compte rendu, puis s'efface de lui-même.
 - La colonne « Mappings » est retirée des écrans de construction et de recette, pour l'instant.
 - Les cartes passées au statut **« Non concerné »** dans Notion ne sont plus montrées nulle part dans Jarvis (actions, colonne Injections, ressources sans DAG, « Ma todo ») et ne comptent plus dans l'avancement : elles sont écartées à la lecture de la fiche.
+- Colonne Injections : le bouton « Créer des DAGs » ne se coupe plus sur plusieurs lignes quand un jalon est choisi. Le nom du jalon s'abrège d'abord ; trop à l'étroit, les deux boutons passent ensemble à la ligne.
 
 ## [0.14.4] · 2026-12-17
 
