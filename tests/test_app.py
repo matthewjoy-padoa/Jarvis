@@ -230,7 +230,7 @@ def test_filters_script_searches_without_accents_and_offers_hidden_matches():
     js = client.get("/static/filters.js").text
     assert 'normalize("NFD")' in js and "data-out" in js and "more-out" in js
     assert "filters-toggle" in js and "data-fold-filters" in js  # menus déroulants derrière « Filtres » sur la fiche
-    assert "filters.js?v=12" in client.get("/actions").text
+    assert "filters.js?v=13" in client.get("/actions").text
 
 
 def test_filters_are_remembered_per_page_in_the_browser():
