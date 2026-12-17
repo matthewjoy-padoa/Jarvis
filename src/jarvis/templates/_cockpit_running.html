@@ -1,0 +1,39 @@
+{# Ce qui tourne pour ce client, en direct : la liste de la colonne « En cours » de son écran, relue toutes les 5 secondes
+   (GET /deploiements/<client>/en-cours). Enchaînements de DAGs (leur étape en cours et la suite), DAGs suivis, DAGs lancés
+   hors de Jarvis (d'après Airflow), agents, PR ouvertes par un agent. Contexte : d, agents, agent_prs, watches, chains,
+   dags_running, running_extra (tickets avec retour montrés au-dessus : ils comptent dans « rien en cours »), running_oob
+   (réponse à une relecture : l'en-tête de la colonne est mis à jour avec). #}
+{% import "_cockpit_bits.html" as bits %}
+{% set chained = chains | map(attribute="steps") | sum(start=[]) | map(attribute="watch_id") | select | list %}
+{% set alone = watches | rejectattr("id", "in", chained) | list %}
+{% set outside = dags_running | rejectattr("dag_id", "in", watches | map(attribute="dag_id") | list) | list %}
+{% set dag_count = chains | length + alone | length + outside | length %}
+<div id="ck-running" hx-get="/deploiements/{{ d.slug }}/en-cours?retours={{ running_extra }}" hx-trigger="every 5s" hx-swap="outerHTML">
+  <ul>
+    {% for c in chains %}
+    {% set done = c.steps | selectattr("group", "equalto", "done") | list | length %}
+    {% set current = c.steps | selectattr("status", "equalto", "en cours") | first %}
+    {% set waiting = c.steps | selectattr("status", "equalto", "en attente") | map(attribute="dag_id") | list %}
+    {{ bits.row("in_progress", "Enchaînement #" ~ c.id ~ " · " ~ (done + 1 if current else done) ~ "/" ~ c.steps | length ~ (" · " ~ current.dag_id if current else ""),
+                c.padoa_env ~ " · lancé " ~ (c.started_at | quand) ~ (" · ensuite : " ~ waiting | join(", ") if waiting else " · dernière étape"), "",
+                card_url(d.slug, "suivi", current.watch_id) if current and current.watch_id else "/agents", ticket=(current and current.watch_id) | default(false, true)) }}
+    {% endfor %}
+    {% for w in alone %}
+    {{ bits.row("in_progress", "DAG " ~ w.dag_id, w.padoa_env ~ " · lancé " ~ (w.started_at | quand) ~ (" · " ~ w.clears ~ " relance(s) automatique(s)" if w.clears else "") ~ (" · " ~ w.summary if w.summary else ""), "", card_url(d.slug, "suivi", w.id), ticket=true) }}
+    {% endfor %}
+    {# DAGs en cours dans Airflow sans suivi de Jarvis (lancés ailleurs) : annoncés aussi. #}
+    {% for e in outside %}
+    {{ bits.row("in_progress", "DAG " ~ e.dag_id, "en cours dans Airflow" ~ (" · " ~ e.airflow.env if e.airflow and e.airflow.env else "") ~ " · lancé hors de Jarvis", "", "/deploiements/" ~ d.slug ~ "/dags") }}
+    {% endfor %}
+    {% for r in agents %}{% set idle = not r.running %}
+    {{ bits.row("todo" if idle else "in_progress", "Agent #" ~ r.id ~ " · " ~ r.name, "Attend ta réponse" if idle else "Travaille depuis " ~ (r.duration | duree),
+           "Répondre" if idle else "", card_url(d.slug, "agent", r.id), ticket=true) }}
+    {% endfor %}
+    {% for r in agent_prs %}
+    {{ bits.row("done", "PR ouverte · " ~ r.name, "Agent #" ~ r.id ~ ", à relire sur GitHub", "↗", r.pr_url, new_tab=true) }}
+    {% endfor %}
+  </ul>
+  {% if not (agents or agent_prs or dag_count or running_extra) %}<p class="ck-empty muted">Ni agent ni DAG en cours pour {{ d.client }}.</p>{% endif %}
+  {% set note = agents | length ~ " agent" ~ ("s" if agents | length > 1) ~ ", " ~ dag_count ~ " DAG" ~ (" · " ~ chains | length ~ " enchaînement" ~ ("s" if chains | length > 1) if chains else "") ~ (", " ~ running_extra ~ " ticket" ~ ("s" if running_extra > 1) ~ " avec retour" if running_extra else "") %}
+  {% if running_oob %}<span id="ck-en_cours-note" class="muted" hx-swap-oob="true">{{ note }}</span>{% endif %}
+</div>
