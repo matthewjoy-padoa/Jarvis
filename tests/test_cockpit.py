@@ -327,7 +327,7 @@ def test_history_is_capped_and_says_how_many_are_hidden():
 def test_injection_lines_open_a_card_that_launches_the_dag(demo_today, monkeypatch):
     c = in_cockpit()
     injections = column(c.get(FICHE).text, "injections")
-    assert re.findall(r'class="ck-go ck-run" href="[^"]+/carte/ressource/([a-z_]+)"', injections) == ["firm", "employer_user", "visit_histo", "vaccine_injection"]  # amt_task : aucun DAG
+    assert re.findall(r'class="ck-go ck-run" data-ck-line="[a-z_ ]+" href="[^"]+/carte/ressource/([a-z_]+)"', injections) == ["firm", "employer_user", "visit_histo", "vaccine_injection"]  # amt_task : aucun DAG
     firm = card(c, "ressource", "firm").text
     assert 'hx-post="/actions/dag/demo_client_firm"' in firm and "data-dag-form" in firm and 'name="dag_id" value="demo_client_firm"' in firm
     assert "donné par la fiche" in firm and "Aucun DAG du catalogue" not in firm
@@ -481,7 +481,7 @@ def test_a_resource_without_dag_offers_to_create_it_on_the_branch_of_the_clone(d
     injections = column(c.get(FICHE).text, "injections")  # amt_task n'a pas de DAG : « Créer le DAG », la branche en info-bulle
     assert re.findall(r'class="ck-go ck-create" href="[^"]+/carte/ressource/([a-z_]+)" title="([^"]+)"', injections) == [
         ("amt_task", "Aucun DAG sur la branche ma-branche du clone orchestrator : ouvrir la carte pour le créer")]
-    assert len(re.findall(r'class="ck-go ck-run" href', injections)) == 4  # les autres se lancent
+    assert len(re.findall(r'class="ck-go ck-run" data-ck-line="[a-z_ ]+" href', injections)) == 4  # les autres se lancent
     amt = card(c, "ressource", "amt_task").text
     assert "sur la branche <code>ma-branche</code> de ton clone orchestrator (<code>abc1234</code>)" in amt
     assert f'hx-post="{FICHE}/creer-dag/amt_task"' in amt and "data-dag-form" not in amt
@@ -716,7 +716,18 @@ def test_all_dags_page_lists_every_dag_to_filter_launch_and_chain(demo_today, mo
     live = c.get(f"{FICHE}/dags").text
     assert f'data-states="{FICHE}/dags/etats"' in live and "États d'après Jarvis seulement" not in live and "Vert, incomplet" in live
     screen = c.get(f"{FICHE}?etape=construction").text
-    assert 'class="ck-go ck-running"' in column(screen, "injections")  # la ligne de firm : « En cours » à la place de « Lancer »
+    # La ligne de firm : « En cours » à la place de « Lancer ». Les deux boutons sont dans la page, un seul montré ; la
+    # liste relue toutes les 5 s dit quelles ressources tournent, et cockpit.js bascule les boutons sans recharger l'écran.
+    injections = column(screen, "injections")
+    assert 'class="ck-go ck-running" data-ck-line="firm" href' in injections and 'class="ck-go ck-run" data-ck-line="firm" hidden' in injections
+    others = set(re.findall(r'class="ck-go ck-running" data-ck-line="([a-z_ ]+)" hidden', injections))  # les autres lignes : « Lancer »
+    assert others and others == set(re.findall(r'class="ck-go ck-run" data-ck-line="([a-z_ ]+)" href', injections))
+    assert 'id="ck-running" data-running="firm"' in screen and "/static/cockpit.js" in screen
+    assert 'id="ck-running" data-running="firm"' in c.get(f"{FICHE}/en-cours").text
+    seen["demo_etl_firm"]["state"] = "success"  # le DAG finit : la relecture ne nomme plus firm, sa ligne revient à « Lancer »
+    assert 'id="ck-running" data-running=""' in c.get(f"{FICHE}/en-cours").text
+    assert 'class="ck-go ck-running" data-ck-line="firm" hidden' in column(c.get(f"{FICHE}?etape=construction").text, "injections")
+    seen["demo_etl_firm"]["state"] = "running"
     assert "DAG demo_etl_firm" in column(screen, "en_cours") and "lancé hors de Jarvis" in column(screen, "en_cours")
     old = TestClient(app).get(f"{FICHE}/dags", follow_redirects=False)  # l'interface d'avant garde son onglet Injections
     assert old.status_code == 307 and old.headers["location"] == f"{FICHE}/injections"

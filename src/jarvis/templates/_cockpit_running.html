@@ -1,14 +1,15 @@
 {# Ce qui tourne pour ce client, en direct : la liste de la colonne « En cours » de son écran, relue toutes les 5 secondes
    (GET /deploiements/<client>/en-cours). Enchaînements de DAGs (leur étape en cours et la suite), DAGs suivis, DAGs lancés
    hors de Jarvis (d'après Airflow), agents, PR ouvertes par un agent. Contexte : d, agents, agent_prs, watches, chains,
-   dags_running, running_extra (tickets avec retour montrés au-dessus : ils comptent dans « rien en cours »), running_oob
-   (réponse à une relecture : l'en-tête de la colonne est mis à jour avec). #}
+   dags_running, running_resources (ressources dont un DAG tourne : cockpit.js y lit quelles lignes d'injection passent à
+   « En cours » ou reviennent à « Lancer »), running_extra (tickets avec retour montrés au-dessus : ils comptent dans
+   « rien en cours »), running_oob (réponse à une relecture : l'en-tête de la colonne est mis à jour avec). #}
 {% import "_cockpit_bits.html" as bits %}
 {% set chained = chains | map(attribute="steps") | sum(start=[]) | map(attribute="watch_id") | select | list %}
 {% set alone = watches | rejectattr("id", "in", chained) | list %}
 {% set outside = dags_running | rejectattr("dag_id", "in", watches | map(attribute="dag_id") | list) | list %}
 {% set dag_count = chains | length + alone | length + outside | length %}
-<div id="ck-running" hx-get="/deploiements/{{ d.slug }}/en-cours?retours={{ running_extra }}" hx-trigger="every 5s" hx-swap="outerHTML">
+<div id="ck-running" data-running="{{ running_resources | sort | join(' ') }}" hx-get="/deploiements/{{ d.slug }}/en-cours?retours={{ running_extra }}" hx-trigger="every 5s" hx-swap="outerHTML">
   <ul>
     {% for c in chains %}
     {% set done = c.steps | selectattr("group", "equalto", "done") | list | length %}

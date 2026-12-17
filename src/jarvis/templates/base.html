@@ -71,7 +71,7 @@
   <script src="/static/errors.js?v=4" defer></script>
   <script src="/static/shell.js?v=2" defer></script>
   <script src="/static/plaquettes.js?v=1" defer></script>
-  {% if cockpit %}<script src="/static/todo.js?v=1" defer></script>{% endif %}
+  {% if cockpit %}<script src="/static/todo.js?v=1" defer></script><script src="/static/cockpit.js?v=1" defer></script>{% endif %}
 </head>
 <body{% if current %} data-current-client="{{ current.client }}"{% endif %}>
   {% import "_icons.html" as ic %}

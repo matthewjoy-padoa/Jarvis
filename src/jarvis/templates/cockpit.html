@@ -47,12 +47,17 @@
 {% endmacro %}
 
 {# « Lancer » au bout d'une ligne d'injection : ouvre la carte de la ressource, où se choisissent le DAG et la stack. #}
-{% macro launch(card) %}<a data-ticket class="ck-go ck-run" href="{{ card }}" title="Choisir le DAG et la stack, puis lancer : rien ne part sans confirmation">{{ ic.icon("play") }}Lancer</a>{% endmacro %}
+{% macro launch(card, line="", hidden=false) %}<a data-ticket class="ck-go ck-run"{% if line %} data-ck-line="{{ line }}"{% endif %}{{ " hidden" if hidden }} href="{{ card }}" title="Choisir le DAG et la stack, puis lancer : rien ne part sans confirmation">{{ ic.icon("play") }}Lancer</a>{% endmacro %}
 {# Ce qu'on peut faire d'une ressource, au bout de sa ligne : lancer son DAG ; sans DAG, le créer sur la branche du clone
    orchestrator (rappelée dans l'info-bulle et dans la carte) quand Jarvis lit ce clone et connaît le client dans l'orchestrator. #}
 {% macro line_action(card, has_dag, resources) -%}
 {% set source = dag_source_status() %}
-{% if has_dag and resources and (resources | select("in", running_resources) | list) %}<a data-ticket class="ck-go ck-running" href="{{ card }}" title="Un DAG de cette ressource tourne en ce moment dans Airflow">En cours</a>
+{% if has_dag and resources %}
+{# « En cours » tant qu'un DAG de la ligne tourne, « Lancer » sinon : les deux sont dans la page, un seul est montré, et
+   cockpit.js bascule à chaque relecture de la liste « En cours » (5 s), sans recharger l'écran. #}
+{% set busy = resources | select("in", running_resources) | list | length > 0 %}
+<a data-ticket class="ck-go ck-running" data-ck-line="{{ resources | join(' ') }}"{{ " hidden" if not busy }} href="{{ card }}" title="Un DAG de cette ressource tourne en ce moment dans Airflow">En cours</a>
+{{- launch(card, resources | join(" "), busy) }}
 {% elif has_dag %}{{ launch(card) }}
 {% elif resources and d.orchestrator and source.local and source.label %}<a data-ticket class="ck-go ck-create" href="{{ card }}" title="Aucun DAG sur la branche {{ source.label }} du clone orchestrator : ouvrir la carte pour le créer">Créer le DAG</a>
 {% endif %}
