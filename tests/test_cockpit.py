@@ -583,6 +583,13 @@ def test_claude_asks_for_permission_on_the_client_screen_and_is_answered_there(d
     assert 'data-live=""' in idle and "ck-ask" not in idle.replace("ck-asks", "")  # plus rien : le bandeau ne prend aucune place et ne se relit plus
     creating = c.get(f"{FICHE}/autorisations").text if monkeypatch.setattr(main.claude, "runs", [chat]) is None else ""
     assert "creation=1&" in creating and "vu=" in creating  # une création de DAG : la page suit aussi la liste des DAGs
+    # une création de DAG ne s'ajoute pas à la page Claude : ni dans sa liste, ni dans le champ « Demande à Claude… », ni en pastille
+    report = replace(chat, id=9, category="rapport DAG", title="Rapport des DAGs · Client Démo", unread=True)
+    monkeypatch.setattr(main.claude, "runs", [replace(chat, unread=True), report])
+    assert [r.id for r in main._sessions()] == [9] and main.claude_status().run.id == 9 and main.templates.env.globals["claude_unread"]() == 1
+    listed = c.get("/claude").text
+    assert "Rapport des DAGs · Client Démo" in listed and "Créer le DAG · Client Démo · amt_task" not in listed
+    assert c.get("/claude/7").status_code == 200  # elle reste ouvrable par son adresse (lien de sa carte)
     # hors cockpit, le lien de la notification mène à la discussion, où l'autorisation se donne
     assert TestClient(app).get(f"{FICHE}?autorisation=7", follow_redirects=False).headers["location"] == "/claude/7"
 

@@ -1255,8 +1255,10 @@ def agent_stop(run_id: int):
 
 # --- page Claude : parler à un agent comme dans une messagerie ---------------------------------------------------------
 def _sessions() -> list:
-    """Sessions de la page Claude : les agents lancés sur un texte libre, le plus récent d'abord."""
-    return [r for r in claude.runs if r.slug == FREE_KEY]
+    """Sessions de la page Claude : les agents lancés sur un texte libre, le plus récent d'abord. Pas les créations de DAG
+    lancées depuis l'écran d'un client : elles se suivent là-bas (bandeau des autorisations, colonne « En cours », carte de
+    la ressource) et n'ajoutent ni discussion à la liste, ni pastille, ni message au champ « Demande à Claude… »."""
+    return [r for r in claude.runs if r.slug == FREE_KEY and r.category != dag_creation.CATEGORY]
 
 
 def _side(opened: int = 0, error: str = "") -> dict:

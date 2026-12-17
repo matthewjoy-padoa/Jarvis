@@ -14,6 +14,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 ## [0.14.4] · 2026-12-17
 
 - Cockpit, création de DAG : les **autorisations que Claude demande s'affichent sur l'écran du client** et dans la carte (« Autoriser », « Refuser »), sans passer par la page Claude ; la notification y mène. **Plusieurs DAGs d'un coup** : « Créer n DAGs » dans la colonne Injections ouvre une carte où cocher les ressources sans DAG ; une seule discussion, une seule branche. La consigne donnée à Claude est courte : ajouter la déclaration, sans exploration ni vérification. Pendant une création, le clone est relevé toutes les 3 secondes : dès que le DAG existe, la liste est régénérée et l'écran se recharge avec **« Lancer »**.
+- Une création de DAG lancée depuis l'écran d'un client n'ajoute plus de discussion à la page Claude (ni pastille, ni message dans le champ « Demande à Claude… ») : elle se suit sur l'écran du client. Sa discussion reste ouvrable depuis sa carte.
 - « Créer des DAGs » : la carte ne coche plus toutes les ressources sans DAG (un client peut en avoir plus de cent). Avec un jalon choisi dans la colonne, ses ressources à faire sont cochées et listées d'abord ; sinon rien n'est coché. « Tout cocher ou décocher » en un clic.
 
 ## [0.14.3] · 2026-12-17
