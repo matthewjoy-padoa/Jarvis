@@ -6,6 +6,18 @@
 {% set days = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"] %}
 {% set months = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"] %}
 {% set hour = now.hour %}
+{# Interface classique : l'entrée du cockpit, en tête de la page qui s'ouvre au lancement de l'app. Elle mène à l'écran du
+   client en cours s'il y en a un, sinon à l'accueil du cockpit. #}
+{% if not cockpit %}
+<form method="post" action="/interface" class="to-cockpit-home">
+  <input type="hidden" name="vers" value="{{ '/deploiements/' ~ current.slug if current else '/' }}">
+  <div class="to-cockpit-home-text">
+    <strong>Vue cockpit</strong>
+    <span>L'écran de chaque client, rangé par étape du projet : ce qu'il y a à traiter, les injections, les DAGs et ce qui tourne.</span>
+  </div>
+  <button type="submit" name="interface" value="cockpit">Ouvrir le cockpit{% if current %} · {{ current.client }}{% endif %}</button>
+</form>
+{% endif %}
 <div class="page-head">
   <div>
     {# `plain` (base.html) : vue classique, titre et phrases factuels, sans salutation #}
