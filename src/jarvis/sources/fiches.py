@@ -7,7 +7,7 @@ import yaml
 
 from jarvis.client_config import ConfigError, read_file
 from jarvis.sync_notion import ICON_FILE
-from jarvis.models import notion_link, Action, Deployment, Link, Regle, Remontee, ResourceInjection, RetourRecette, Stack
+from jarvis.models import NOT_CONCERNED, notion_link, Action, Deployment, Link, Regle, Remontee, ResourceInjection, RetourRecette, Stack
 
 
 def _split_frontmatter(text: str) -> dict:
@@ -83,6 +83,19 @@ def _from_config(cfg) -> dict:
     return {"configured": True, "archived": cfg.archived, "archived_at": cfg.archived_at, "auto_sync": cfg.auto_sync} if cfg else {}
 
 
+def _injection_counts(data: dict) -> dict[str, int]:
+    """Nombre de cartes d'injection par statut d'injection. La synchro l'écrit dans la fiche, toutes cartes comprises : dès
+    qu'une carte « Non concerné » est écartée, il est recompté sur celles qui restent (même calcul que sync_notion)."""
+    actions = data.get("actions") or []
+    if not any(a.get("status") == NOT_CONCERNED for a in actions):
+        return data.get("injection_counts") or {}
+    counts: dict[str, int] = {}
+    for a in actions:
+        if a.get("injection") and a.get("status") != NOT_CONCERNED:
+            counts[a.get("injection_status", "")] = counts.get(a.get("injection_status", ""), 0) + 1
+    return counts
+
+
 def parse_deployment(path: Path, clients_dir: Path | None = None) -> Deployment:
     """Fiche synchronisée, avec par-dessus ce qui appartient à la configuration du client (nom, logiciel, statut,
     dashboard, stacks, clés orchestrator) : une modification dans l'app s'affiche tout de suite, sans attendre la synchro."""
@@ -101,7 +114,7 @@ def parse_deployment(path: Path, clients_dir: Path | None = None) -> Deployment:
         notion_label=cfg.notion_label if cfg else "",
         synced_at=str(data.get("synced_at", "")),
         checked_at=_checked_at(path),
-        injection_counts=data.get("injection_counts") or {},
+        injection_counts=_injection_counts(data),
         milestones=data.get("milestones") or {},
         links=[Link(**l) for l in data.get("links", [])],
         stacks=[Stack(**s) for s in (cfg.stacks if cfg else data.get("stacks") or [])],
@@ -110,7 +123,7 @@ def parse_deployment(path: Path, clients_dir: Path | None = None) -> Deployment:
         orchestrator=cfg.orchestrator if cfg else data.get("orchestrator") or [],
         resources=[ResourceInjection(**r) for r in data.get("resources", [])],
         actions=[Action(**{**a, "notion_url": notion_link(a.get("notion_url", "")), "owners": _names(a.get("owners"), users)})
-                 for a in data.get("actions", [])],
+                 for a in data.get("actions", []) if a.get("status") != NOT_CONCERNED],  # cartes « Non concerné » : jamais montrées
         retours=[RetourRecette(**{**r, **content.get(r.get("notion_url", ""), {}), "notion_url": notion_link(r.get("notion_url", "")),
                                     "owners": _names(r.get("owners"), users)})
                  for r in data.get("retours", [])],

@@ -32,6 +32,8 @@ Synthèse et jalons, injections par ressource (une liste : l'état de chaque res
 
 **Raccourcis à droite** : les liens du client (Google Drive, dashboards Notion, stacks), ouverts dans ton navigateur. Le « + » en bas ouvre la page « Liens » : un groupe par sorte de lien, un lien par ligne avec ↗ pour l'ouvrir et ✕ pour le retirer (« Remettre » tant que rien n'est enregistré), « + Ajouter » pour une nouvelle ligne, puis « Enregistrer ». Les liens lus dans la fiche Notion du client y sont listés à part : ceux-là se retirent dans Notion, puis « Rafraîchir ».
 
+Une carte passée au statut **« Non concerné »** dans Notion n'est montrée nulle part dans Jarvis, et ne compte pas dans l'avancement.
+
 ## Cockpit
 
 Une autre interface, à essayer : **« Essayer le cockpit »** en pied de page. Le choix vaut pour ton navigateur ; l'icône à deux flèches de la barre du haut ramène à l'ancienne version.
