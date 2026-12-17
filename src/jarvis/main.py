@@ -1488,6 +1488,9 @@ def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "",
         milestone=next((g for g in milestones if g.ref == views["jalon"]), None),  # le jalon choisi ; None : tous
         asked_elsewhere=cockpit.asked_elsewhere(cockpit.STAGES[shown], tickets, by_ticket),
         missing_dags=_missing_dags(d) if "injections" in cockpit.STAGES[shown].columns else [],
+        # DAGs du client en cours d'après Airflow, lancés d'ici ou non : leur ligne d'injection et la colonne « En cours » le disent.
+        dags_running=(running := [e for e in dag_page.entries(d, dag_watch.watches, airflow.last_runs) if e.state == "run"]),
+        running_resources={r for e in running for r in e.resources},
         **_client_asks(d),
     )
     return page if d.archived else _remember(page, slug)  # une fiche archivée se consulte sans devenir le client en cours
@@ -1611,18 +1614,25 @@ def all_dags(request: Request, slug: str):
     request.state.current = d
     stacks = _test_stacks()
     wanted, staged = _views(request, "dags", "stack")["stack"], cockpit.airflow_env(cockpit.STAGES[cockpit.stage_index(d)])
-    found = dag_page.entries(d, dag_watch.watches)
+    found = dag_page.entries(d, dag_watch.watches, airflow.last_runs)
     page = _render(request, "dags.html", f"/deploiements/{slug}", d=d, entries=found, facets=dag_page.facets(found), stacks=stacks,
                    stack=next((s for s in (wanted, staged) if s in stacks), stacks[0]), source=dag_source.status(dag_catalogue.CATALOGUE),
-                   max_steps=MAX_STEPS)
+                   max_steps=MAX_STEPS, airflow_read=any(e.airflow is not None for e in found))
     return page if d.archived else _remember(page, slug)
+
+
+@app.get("/deploiements/{slug}/dags/etats")
+def dag_states(slug: str):
+    """État du dernier run de chaque DAG du client, relu par la page « Tous les DAGs » toutes les dix secondes :
+    {dag_id: [état, d'où il vient]}."""
+    return {e.dag_id: [e.state, e.state_note] for e in dag_page.entries(_get(slug), dag_watch.watches, airflow.last_runs)}
 
 
 @app.get("/deploiements/{slug}/dags/detail", response_class=HTMLResponse)
 def dag_detail(request: Request, slug: str, dag_id: str, stack: str = ""):
     """Panneau d'un DAG de la page « Tous les DAGs » : ses derniers runs suivis et son lancement seul."""
     d, stacks = _get(slug), _test_stacks()
-    entry = next((e for e in dag_page.entries(d, dag_watch.watches) if e.dag_id == dag_id), None)
+    entry = next((e for e in dag_page.entries(d, dag_watch.watches, airflow.last_runs) if e.dag_id == dag_id), None)
     if entry is None:
         raise HTTPException(404, f"{dag_id} n'est pas un DAG de {d.client} dans le catalogue.")
     return templates.TemplateResponse(request, "_dag_detail.html", {

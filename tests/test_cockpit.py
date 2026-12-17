@@ -13,6 +13,7 @@ from jarvis.main import INTERFACE_COOKIE, app
 from jarvis.models import Action, Deployment
 from jarvis.sources.claude_runner import WAITING, AgentRun
 from jarvis.sources.dag_watch import DagWatch
+from jarvis.sources.dags import DagChoice
 
 FICHE = "/deploiements/client-demo"
 TODAY = date(2026, 11, 12)
@@ -538,7 +539,7 @@ def test_several_missing_dags_are_created_at_once_in_one_discussion(demo_today, 
     monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: bare)
     source = {"local": True, "label": "ma-branche", "commit": "abc1234", "running": "", "error": ""}
     monkeypatch.setattr(main.dag_source, "status", lambda versioned: source)
-    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [] if set(resources or ()) & {"amt_task", "vaccine_injection"} else [SimpleNamespace(dag_id="d", label="d")])
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [] if set(resources or ()) & {"amt_task", "vaccine_injection"} else [DagChoice("demo_etl_autre", "demo", "etl", "", ("firm",))])
     c = in_cockpit()
     assert main._missing_dags(main._get("client-demo")) == ["amt_task", "vaccine_injection"]
     link = re.search(r'class="ck-go ck-create-many" href="([^"]+)"[^>]*>([^<]+)<', column(c.get(FICHE).text, "injections"))
@@ -665,7 +666,7 @@ def test_all_dags_page_lists_every_dag_to_filter_launch_and_chain(demo_today, mo
         ("visit_histo", "Transform & load", "ko", J4), ("documents", "CED", "none", ""), ("site", "ETL", "none", "")]
     assert dag_page.facets(found) == {
         "kind": [("etl", "ETL", 3), ("transform_and_load", "Transform & load", 1), ("etl_group", "ETL de groupe", 1), ("ced", "CED", 1)],
-        "state": [("ko", "En échec", 1), ("run", "En cours", 1), ("ok", "OK", 1), ("none", "Jamais lancé", 3)],
+        "state": [("ko", "En échec", 1), ("warn", "Vert, incomplet", 0), ("run", "En cours", 1), ("ok", "OK", 1), ("none", "Jamais lancé", 3)],
         "milestone": [(J1, J1, 1), (J4, J4, 3), ("", "Sans jalon", 2)]}
     c = in_cockpit()
     assert f'href="{FICHE}/dags">Tous les DAGs : voir, lancer, enchaîner' in column(c.get(FICHE).text, "injections")
@@ -688,6 +689,19 @@ def test_all_dags_page_lists_every_dag_to_filter_launch_and_chain(demo_today, mo
     never = c.get(f"{FICHE}/dags/detail", params={"dag_id": "demo_ced"}).text
     assert "Jamais lancé depuis Jarvis." in never and "Lancer seul sur integration" in never
     assert c.get(f"{FICHE}/dags/detail", params={"dag_id": "inconnu"}).status_code == 404
+    # Sans Airflow, la page le dit. Airflow lu : l'état vient de lui, y compris pour un DAG jamais lancé d'ici ; la page
+    # le relit en direct, et l'écran du client annonce les DAGs en cours (bouton de la ligne, colonne « En cours »).
+    assert "États d'après Jarvis seulement" in c.get(f"{FICHE}/dags").text
+    seen = {"demo_etl_site": {"state": "success", "run_id": "m1", "env": "snap"}, "demo_etl_firm": {"state": "running", "run_id": "m2", "env": "snap"}}
+    monkeypatch.setattr(main, "airflow", SimpleNamespace(last_runs=lambda ids: seen, base_url="", live=False))
+    states = c.get(f"{FICHE}/dags/etats").json()
+    assert (states["demo_etl_site"][0], states["demo_etl_firm"][0], states["demo_ced"][0]) == ("ok", "run", "none")
+    assert "success, sur snap" in states["demo_etl_site"][1]
+    live = c.get(f"{FICHE}/dags").text
+    assert f'data-states="{FICHE}/dags/etats"' in live and "États d'après Jarvis seulement" not in live and "Vert, incomplet" in live
+    screen = c.get(f"{FICHE}?etape=construction").text
+    assert 'class="ck-go ck-running"' in column(screen, "injections")  # la ligne de firm : « En cours » à la place de « Lancer »
+    assert "DAG demo_etl_firm" in column(screen, "en_cours") and "lancé hors de Jarvis" in column(screen, "en_cours")
     old = TestClient(app).get(f"{FICHE}/dags", follow_redirects=False)  # l'interface d'avant garde son onglet Injections
     assert old.status_code == 307 and old.headers["location"] == f"{FICHE}/injections"
     monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [])
@@ -821,3 +835,46 @@ def test_my_todo_panel_lists_what_waits_for_me(demo_today, monkeypatch):
 def test_old_interface_has_no_todo_panel():
     page = TestClient(app).get(f"{FICHE}/synthese").text
     assert "data-todo-open" not in page and 'id="todo"' not in page and "todo.js" not in page
+
+
+def test_the_state_of_a_dag_comes_from_airflow_and_a_green_run_with_failed_tasks_is_not_called_a_failure(demo_today, monkeypatch):
+    """Page « Tous les DAGs » : Airflow dit l'état du dernier run de chaque DAG, lancé de Jarvis ou non. Un run vert dont le
+    suivi de Jarvis a relevé des tâches en échec est « Vert, incomplet », pas « En échec ». Sans Airflow, les suivis seuls."""
+    from jarvis import dag_page
+    incomplete = replace(watch(1, 0, "en échec ou incomplet"), dag_id="d_emp", run_id="r1", summary="⚠️ etl vert mais incomplet : 25 tâche(s) en échec ou bloquée(s)")
+    failed = replace(watch(2, 0, "en échec ou incomplet"), dag_id="d_emp", run_id="r0", summary="❌ etl en échec")
+    entry = lambda runs, airflow: dag_page.DagEntry("d_emp", "demo", "etl", "employee", ("employee",), runs=runs, airflow=airflow)
+    assert entry([incomplete], {"state": "success", "run_id": "r1", "env": "integration"}).state == "warn"
+    assert "25 tâche(s)" in entry([incomplete], {"state": "success", "run_id": "r1"}).state_note
+    assert entry([incomplete], {"state": "success", "run_id": "r2"}).state == "ok"  # relancé depuis, hors de Jarvis : vert
+    assert entry([], {"state": "success", "run_id": "x", "env": "snap"}).state == "ok"  # jamais lancé d'ici, réussi dans Airflow
+    assert "success, sur snap" in entry([], {"state": "success", "run_id": "x", "env": "snap"}).state_note
+    assert entry([failed], {"state": "running", "run_id": "r9"}).state == "run" and entry([], {"state": "queued"}).state == "run"
+    assert entry([], {"state": "failed"}).state == "ko" and entry([incomplete], {}).state == "none"  # aucun run dans Airflow
+    assert entry([incomplete], None).state == "warn" and entry([failed], None).state == "ko" and entry([], None).state == "none"  # Airflow pas lu
+
+
+
+def test_the_last_run_of_every_dag_is_read_from_airflow_in_batches_and_kept_a_few_seconds():
+    import httpx
+
+    from jarvis.sources import airflow as airflow_source
+    from jarvis.sources.airflow import AirflowSource
+    calls = []
+
+    def api(request):
+        body = __import__("json").loads(request.content)
+        calls.append(body)
+        runs = [{"dag_id": "a", "dag_run_id": "a2", "state": "success", "conf": {"padoa_env": "snap"}},
+                {"dag_id": "a", "dag_run_id": "a1", "state": "failed", "conf": {}},
+                {"dag_id": "b", "dag_run_id": "b1", "state": "running", "conf": None}]
+        return httpx.Response(200, json={"dag_runs": runs if body["page_offset"] == 0 else []})
+
+    source = AirflowSource("http://airflow.test", "u", "p", transport=httpx.MockTransport(api))
+    found = source.last_runs(["b", "a", "c"])
+    assert found == {"a": {"state": "success", "run_id": "a2", "env": "snap"}, "b": {"state": "running", "run_id": "b1", "env": ""}}  # le plus récent de chacun
+    assert calls[0]["dag_ids"] == ["a", "b", "c"] and calls[0]["order_by"] == "-execution_date" and calls[0]["page_limit"] == airflow_source.RUNS_PAGE
+    assert source.last_runs(["a", "b", "c"]) is found and len(calls) == 1  # gardé quelques secondes : pas de nouvel appel
+    assert AirflowSource("", "", "").last_runs(["a"]) is None and source.last_runs([]) is None  # non configuré, ou rien à lire
+    down = AirflowSource("http://airflow.test", "u", "p", transport=httpx.MockTransport(lambda r: httpx.Response(503)))
+    assert down.last_runs(["a"]) is None and down._last_runs  # injoignable : None, gardé aussi pour ne pas ralentir chaque page

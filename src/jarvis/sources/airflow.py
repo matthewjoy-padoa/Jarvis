@@ -19,6 +19,8 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime
 
+import time
+
 import httpx
 
 from jarvis.config import child_environment, data_dir, secret
@@ -35,6 +37,11 @@ PREVIEW_TIMEOUT_S = 60  # aperçu : lecture seule, le couper ne laisse rien à m
 AIR_COMMAND = [sys.executable, "-m", "jarvis.air"]  # air.py, pour le lancement et pour le suivi (dag_watch.py)
 LAUNCHED = re.compile(r"^Lancé : run_id (\S+)", re.MULTILINE)  # ligne imprimée par `air.py run --yes`
 PREVIEW_END = "(aperçu"  # dernière ligne de l'aperçu (« relancer avec --yes ») : sans intérêt dans Jarvis
+
+
+RUNS_PAGE, RUNS_PAGES = 100, 5  # dernier run de chaque DAG : runs lus par lot, et nombre de lots au plus
+RUNS_TIMEOUT = 4  # s : une page n'attend pas Airflow plus longtemps
+RUNS_KEPT = 8  # s pendant lesquelles ce relevé est gardé (un échec aussi : un Airflow éteint ne ralentit qu'une page sur quelques-unes)
 
 
 @dataclass
@@ -55,6 +62,7 @@ class AirflowSource:
         self.live = bool(base_url and user and password)
         self.user, self.password = user, password  # transmis à air.py par l'environnement, jamais affichés
         self.runs: list[DagRun] = []
+        self._last_runs: dict[tuple, tuple[float, dict]] = {}  # dernier relevé des runs (last_runs), gardé quelques secondes
         self.http = httpx.Client(base_url=f"{self.base_url}/api/v1", auth=(user, password), timeout=20, transport=transport) if self.live else None
 
     @classmethod
@@ -133,6 +141,33 @@ class AirflowSource:
         warnings = "".join(f" · {line.strip()}" for line in text.splitlines() if line.startswith("⚠️"))
         return self._log(dag_id, padoa_env, client, card, ActionResult(
             True, f"{dag_id} lancé sur {padoa_env} (run {run.group(1)}){warnings}", simulated=False, run_id=run.group(1)))
+
+    def last_runs(self, dag_ids: list[str]) -> dict[str, dict] | None:
+        """Dernier run de chaque DAG d'après Airflow, lancé d'ici ou non : {dag_id: {"state", "run_id", "env"}} (state :
+        success, failed, running, queued ; env : la stack du run). Lu par lots (RUNS_PAGE runs, les plus récents d'abord,
+        RUNS_PAGES lots au plus) et gardé RUNS_KEPT secondes. None : Airflow non configuré ou injoignable."""
+        if not self.live or not dag_ids:
+            return None
+        key, now = tuple(sorted(dag_ids)), time.monotonic()
+        kept = self._last_runs.get(key)
+        if kept and now - kept[0] < RUNS_KEPT:
+            return kept[1]
+        found: dict[str, dict] = {}
+        try:
+            for page in range(RUNS_PAGES):
+                r = self.http.post("/dags/~/dagRuns/list", timeout=RUNS_TIMEOUT, json={
+                    "dag_ids": list(key), "order_by": "-execution_date", "page_limit": RUNS_PAGE, "page_offset": page * RUNS_PAGE})
+                r.raise_for_status()
+                runs = r.json().get("dag_runs") or []
+                for run in runs:
+                    found.setdefault(run["dag_id"], {"state": run.get("state") or "", "run_id": run.get("dag_run_id") or "",
+                                                    "env": (run.get("conf") or {}).get("padoa_env", "")})
+                if len(runs) < RUNS_PAGE or len(found) == len(key):
+                    break
+        except (httpx.HTTPError, ValueError, KeyError):
+            found = None
+        self._last_runs = {key: (now, found)}  # une seule liste gardée : celle du client affiché
+        return found
 
     def last_run_state(self, dag_id: str) -> str:
         if not self.live:

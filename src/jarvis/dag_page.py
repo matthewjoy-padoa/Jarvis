@@ -15,7 +15,20 @@ CED = "ced"
 KINDS = {"etl": "ETL", "transform_and_load": "Transform & load", "etl_group": "ETL de groupe",
          "transform_and_load-group": "Transform & load de groupe", CED: "CED"}
 KIND_ORDER = list(KINDS)
-STATES = {"ko": "En échec", "run": "En cours", "ok": "OK", "none": "Jamais lancé"}  # dernier run suivi, ce qui coince d'abord
+# État du dernier run, ce qui coince d'abord. « warn » : Airflow dit le run vert, mais des tâches y ont échoué ou sont
+# restées bloquées (c'est le suivi de Jarvis, air.py, qui le relève : « vert mais incomplet »).
+STATES = {"ko": "En échec", "warn": "Vert, incomplet", "run": "En cours", "ok": "OK", "none": "Jamais lancé"}
+AIRFLOW_STATES = {"success": "ok", "failed": "ko", "running": "run", "queued": "run"}
+INCOMPLETE = "vert mais incomplet"  # ce qu'écrit le suivi (air.py) pour un run vert dont des tâches ont échoué
+
+
+def watch_state(w) -> str:
+    """État que le suivi de Jarvis donne à un run."""
+    if w.group == IN_PROGRESS:
+        return "run"
+    if w.group == DONE:
+        return "ok"
+    return "warn" if INCOMPLETE in (w.summary or "") else "ko"
 RUNS_SHOWN = 3  # derniers runs montrés dans le panneau d'un DAG
 
 
@@ -28,6 +41,7 @@ class DagEntry:
     resources: tuple[str, ...] = ()
     milestone: str = ""  # jalon inté des cartes d'injection de ses ressources (le plus petit numéro) ; vide : aucun
     runs: list = field(default_factory=list)  # suivis de ses runs (DagWatch), le plus récent d'abord
+    airflow: dict | None = None  # son dernier run d'après Airflow (AirflowSource.last_runs), lancé d'ici ou non ; None : pas lu
 
     @property
     def kind_label(self) -> str:
@@ -39,10 +53,26 @@ class DagEntry:
 
     @property
     def state(self) -> str:
-        """État de son dernier run suivi : ok, ko, run (en cours) ou none (jamais lancé depuis Jarvis)."""
-        if not self.runs:
-            return "none"
-        return {DONE: "ok", IN_PROGRESS: "run"}.get(self.last.group, "ko")
+        """État de son dernier run (clé de STATES). Airflow fait foi quand il a pu être lu : un DAG lancé ailleurs que dans
+        Jarvis a ainsi son état. Le suivi de Jarvis de ce même run le précise (vert mais incomplet). Sans Airflow, seuls
+        les runs suivis par Jarvis comptent."""
+        if self.airflow is None:
+            return watch_state(self.last) if self.runs else "none"
+        state = AIRFLOW_STATES.get(self.airflow.get("state", ""), "none")
+        same = next((w for w in self.runs if w.run_id and w.run_id == self.airflow.get("run_id")), None)
+        return "warn" if state == "ok" and same and watch_state(same) == "warn" else state
+
+    @property
+    def state_note(self) -> str:
+        """D'où vient l'état affiché, en une phrase (info-bulle, panneau)."""
+        if self.state == "warn":
+            same = next((w for w in self.runs if INCOMPLETE in (w.summary or "")), None)
+            return (same.summary if same else "") or "Run vert dans Airflow, mais des tâches ont échoué."
+        if self.airflow is None:
+            return "D'après les runs suivis par Jarvis (Airflow n'a pas pu être lu)." if self.runs else "Jamais lancé depuis Jarvis (Airflow n'a pas pu être lu)."
+        if not self.airflow:
+            return "Aucun run de ce DAG dans Airflow."
+        return f"Dernier run dans Airflow : {self.airflow.get('state') or 'état inconnu'}" + (f", sur {self.airflow['env']}" if self.airflow.get("env") else "") + "."
 
     @property
     def card(self) -> str:
@@ -59,8 +89,9 @@ def _milestone_order(name: str) -> tuple:
     return (not name, number is None, number or 0, name)
 
 
-def entries(d: Deployment, watches=()) -> list[DagEntry]:
-    """Tous les DAGs du client au catalogue (ressource, groupe, CED), rangés par jalon puis par nom."""
+def entries(d: Deployment, watches=(), last_runs=None) -> list[DagEntry]:
+    """Tous les DAGs du client au catalogue (ressource, groupe, CED), rangés par jalon puis par nom. last_runs(dag_ids) :
+    le dernier run de chaque DAG d'après Airflow (AirflowSource.last_runs) ; absent ou None en retour : pas lu."""
     by_resource: dict[str, list[str]] = {}
     for a in d.injection_cards:
         if a.milestone:
@@ -80,15 +111,20 @@ def entries(d: Deployment, watches=()) -> list[DagEntry]:
     found += [DagEntry(c["dag_id"], c["customer"], CED, "documents", tuple(c.get("ressources") or ()), milestone(c.get("ressources") or ()),
                        runs.get(c["dag_id"], []))
               for c in dag_catalogue.ced_for(d.orchestrator)]
+    seen = last_runs([e.dag_id for e in found]) if last_runs and found else None
+    if seen is not None:
+        for e in found:
+            e.airflow = seen.get(e.dag_id, {})
     kind_rank = {k: i for i, k in enumerate(KIND_ORDER)}
     return sorted(found, key=lambda e: (_milestone_order(e.milestone), e.name, kind_rank.get(e.kind, 99), e.dag_id))
 
 
 def facets(found: list[DagEntry]) -> dict[str, list[tuple[str, str, int]]]:
-    """Filtres de la page : (valeur, libellé, nombre de DAGs) pour le type, le dernier run et le jalon ; rien de vide."""
-    def count(key, values):
-        return [(value, label, n) for value, label in values if (n := sum(key(e) == value for e in found))]
+    """Filtres de la page : (valeur, libellé, nombre de DAGs) pour le type, le dernier run et le jalon ; rien de vide, sauf
+    les états du dernier run, tous listés : la page les met à jour en direct, et un état vide peut se remplir."""
+    def count(key, values, keep_empty=False):
+        return [(value, label, n) for value, label in values if (n := sum(key(e) == value for e in found)) or keep_empty]
     milestones = sorted({e.milestone for e in found}, key=_milestone_order)
     return {"kind": count(lambda e: e.kind, KINDS.items()),
-            "state": count(lambda e: e.state, STATES.items()),
+            "state": count(lambda e: e.state, STATES.items(), keep_empty=True),
             "milestone": count(lambda e: e.milestone, [(m, m or "Sans jalon") for m in milestones])}
