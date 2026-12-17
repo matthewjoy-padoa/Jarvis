@@ -212,6 +212,14 @@ form.ck-launch .ck-branch { flex: 1 1 240px; }
 form.ck-many .ck-many-list { flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 12px; margin: 0; padding: 0; border: 0; }
 form.ck-many .ck-many-list label { flex-direction: row; align-items: center; gap: 6px; font-size: 13px; font-weight: 400; color: var(--text); }
 form.ck-launch .ck-branch input { width: 100%; padding: 6px 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+/* Mappings des ressources cochées (_dag_mappings.html) : une ligne par ressource, ses mappings dessous. */
+.ck-mappings { flex-basis: 100%; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.ck-mappings p { margin: 0; }
+.ck-mappings .ck-map { border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
+.ck-mappings .ck-map-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ck-mappings .ck-map-lines { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 2px; }
+.ck-mappings label, form.ck-many .ck-mappings label { flex-direction: row; align-items: center; gap: 6px; font-size: 13px; font-weight: 400; color: var(--text); }
+.ck-mappings .ck-map-all { font-weight: 600; }
 form.ck-launch .ck-launch-fixed { display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 11px; font-weight: 600; }
 form.ck-launch .ck-launch-fixed code { padding: 6px 0; color: var(--text); font-size: 13px; font-weight: 400; }
 .ck-launch button.ck-run { display: inline-flex; align-items: center; min-height: 32px; padding: 0 16px; border-radius: 8px; font-size: 13px; }

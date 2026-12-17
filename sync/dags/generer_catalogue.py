@@ -22,11 +22,14 @@ Formats d'identifiant (dags/*.py et dags/dag_builder/dependencies/*.py de l'orch
 """
 
 import argparse
+import ast
 import importlib.abc
 import importlib.machinery
+import inspect
 import json
 import subprocess
 import sys
+import textwrap
 import types
 from datetime import datetime
 from pathlib import Path
@@ -42,6 +45,18 @@ STUBS = {
 }
 
 
+class _AnyAttribute(type):
+    def __getattr__(cls, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return MagicMock()
+
+
+class _Anything(MagicMock, metaclass=_AnyAttribute):
+    """Ce qu'on importe d'un module vide : une classe qu'on peut appeler, dériver, et dont on lit n'importe quelle constante
+    (State.FAILED…)."""
+
+
 class _Stub(types.ModuleType):
     __path__: list = []
 
@@ -50,7 +65,7 @@ class _Stub(types.ModuleType):
             return "2.10.0"
         if name.startswith("__"):
             raise AttributeError(name)
-        return MagicMock
+        return _Anything
 
 
 class _StubFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
@@ -86,9 +101,131 @@ def _ced(customer, config, repo: Path) -> dict | None:
     }
 
 
-def main(repo: Path) -> dict:
+def _open(repo: Path) -> None:
+    """Rend le dépôt importable, Airflow et les connecteurs remplacés par des modules vides."""
     sys.meta_path.insert(0, _StubFinder())
     sys.path.insert(0, str(repo))
+
+
+def _importing(load):
+    """Résultat de load() ; un paquet extérieur au dépôt qui manque à cet environnement est remplacé par un module vide,
+    puis on recommence (les composants importent plus de paquets que la config, et leur code n'est que lu)."""
+    for _ in range(50):
+        try:
+            return load()
+        except ModuleNotFoundError as e:
+            package = (e.name or "").split(".")[0]
+            if not package or package in STUBS or package in ("src", "dags", "tests"):
+                raise
+            STUBS.add(package)
+    return load()
+
+
+def _read_by(function, seen: set, owner: type | None = None) -> set[str]:
+    """Noms des mappings (attributs de MAPPING_NAMES) lus par une fonction et par celles du dépôt qu'elle appelle, de
+    proche en proche (noms appelés, module.fonction, Classe.methode, self et cls, super()). Le code est lu, jamais exécuté.
+    owner : la classe d'une méthode."""
+    function = inspect.unwrap(getattr(function, "__func__", function))
+    if not isinstance(function, types.FunctionType) or function in seen or not function.__module__.startswith(("src.", "dags.")):
+        return set()
+    seen.add(function)
+    try:
+        tree = ast.parse(textwrap.dedent(inspect.getsource(function)))
+    except (OSError, TypeError, SyntaxError):
+        return set()
+    found, called = set(), set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "MAPPING_NAMES":
+            found.add(node.attr)
+        elif isinstance(node, ast.Name):
+            called.add(node.id)
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in ("self", "cls") and owner:
+            found |= _read_by(inspect.getattr_static(owner, node.attr, None), seen, owner)  # self.x(), cls.x()
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):  # module.fonction(), Classe.methode()
+            holder = function.__globals__.get(node.value.id)
+            if isinstance(holder, types.ModuleType) and not isinstance(holder, _Stub):
+                found |= _read_by(getattr(holder, node.attr, None), seen)
+            elif isinstance(holder, type) and holder.__module__.startswith(("src.", "dags.")):
+                found |= _read_by(inspect.getattr_static(holder, node.attr, None), seen, holder)
+        elif (owner and isinstance(node, ast.Attribute) and isinstance(node.value, ast.Call)
+              and isinstance(node.value.func, ast.Name) and node.value.func.id == "super"):
+            above = next((c for c in owner.__mro__[owner.__mro__.index(_definer(owner, function)) + 1:] if node.attr in vars(c)), None)
+            if above:
+                found |= _read_by(vars(above)[node.attr], seen, owner)
+    for name in called:
+        other = function.__globals__.get(name)
+        if isinstance(other, type) and other.__module__.startswith("src.lib.steps.transform"):
+            for method in vars(other).values():
+                found |= _read_by(method, seen, other)
+        else:
+            found |= _read_by(other, seen)
+    return found
+
+
+def _definer(owner: type, function) -> type:
+    """Classe de la hiérarchie qui définit cette méthode (owner si on ne la retrouve pas)."""
+    return next((c for c in owner.__mro__ if any(inspect.unwrap(getattr(v, "__func__", v)) is function for v in vars(c).values())), owner)
+
+
+def _own_dictionary(module, customer: str) -> tuple[str, str]:
+    """(fichier, nom) du dictionnaire de mappings propre au client, lu dans mappings_by_customer.py : celui que sa ligne
+    cite et qui vient d'un module du client (…software.<logiciel>.<client>.<fichier>), le dernier s'il y en a plusieurs.
+    ("", "") quand le client n'en a pas (dictionnaire du logiciel, ou vide)."""
+    tree = ast.parse(inspect.getsource(module))
+    origin = {a.asname or a.name: n.module for n in tree.body if isinstance(n, ast.ImportFrom) and n.module for a in n.names}
+    table = next((n.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Dict)
+                  and any(isinstance(t, ast.Name) and t.id == "MAPPINGS_BY_CUSTOMER" for t in n.targets)), None)
+    for key, value in zip(table.keys, table.values) if table else ():
+        if not (isinstance(key, ast.Attribute) and str(getattr(getattr(module, getattr(key.value, "id", ""), None), key.attr, "")) == customer):
+            continue
+        own = [n.id for n in ast.walk(value) if isinstance(n, ast.Name) and origin.get(n.id, "").count(".") >= 5]
+        if own:
+            return origin[own[-1]].replace(".", "/") + ".py", own[-1]
+    return "", ""
+
+
+def mappings(repo: Path, customer: str, resources: list[str]) -> dict:
+    """Pour un client : les mappings lus par le transform de chaque ressource, tels que l'orchestrator les résout (composant
+    du client, sinon de sa version, sinon de son logiciel), et ceux que son dictionnaire de mappings contient déjà.
+
+    Sortie : {"client", "logiciel", "fichier" et "dictionnaire" : le dictionnaire de mappings propre au client ("" s'il n'en
+    a pas), "noms": {attribut de MAPPING_NAMES: titre de l'onglet}, "declares": {attribut: rempli ?},
+    "ressources": {ressource: {"composant": fichier, "mappings": [attributs]} ou {"erreur": message}}}."""
+    _open(repo)
+
+    def load():
+        from dags.config_deployment import CONFIG_DEPLOYMENT
+        from src.dag_builder_reference.dag_reference_transform_and_load import get_abstract_component
+        from src.mappings.software import mappings_by_customer
+        from src.shared.constants.thesaurus import MAPPING_NAMES
+        return CONFIG_DEPLOYMENT, get_abstract_component, mappings_by_customer, MAPPING_NAMES
+
+    CONFIG_DEPLOYMENT, get_abstract_component, mappings_by_customer, MAPPING_NAMES = _importing(load)
+    MAPPINGS_BY_CUSTOMER = mappings_by_customer.MAPPINGS_BY_CUSTOMER
+
+    config = next((c for name, c in CONFIG_DEPLOYMENT.items() if str(name) == customer), None)
+    if config is None:
+        raise SystemExit(f"{customer} n'est pas déclaré dans dags/config_deployment.py")
+    names = {attribute: str(title) for attribute, title in MAPPING_NAMES.get_all_to_dict.items()}
+    by_title = {title: attribute for attribute, title in names.items()}
+    declared = next((m for name, m in MAPPINGS_BY_CUSTOMER.items() if str(name) == customer), None) or {}
+    out = {}
+    for resource in resources:
+        try:
+            component = _importing(lambda: get_abstract_component(resource, customer, config["software"], config.get("software_version")))
+            source = Path(inspect.getsourcefile(component))
+            out[resource] = {"composant": str(source.relative_to(repo)) if source.is_relative_to(repo) else str(source),
+                             "mappings": sorted(_read_by(component.transform, set(), component))}
+        except Exception as e:  # ressource inconnue ou sans composant : dite, sans bloquer les autres
+            out[resource] = {"erreur": f"{type(e).__name__}: {e}"[:300]}
+    file, dictionary = _own_dictionary(mappings_by_customer, customer)
+    return {"client": customer, "logiciel": str(config.get("software_version") or config.get("software")), "noms": names,
+            "fichier": file, "dictionnaire": dictionary,
+            "declares": {by_title.get(str(title), str(title)): bool(content) for title, content in declared.items()}, "ressources": out}
+
+
+def main(repo: Path) -> dict:
+    _open(repo)
     from dags.config_deployment import CONFIG_DEPLOYMENT
     from src.lib.constants.dag_name import DagName
     from src.settings.settings_by_customer import SETTINGS_BY_CUSTOMER
@@ -126,7 +263,14 @@ if __name__ == "__main__":
     args = argparse.ArgumentParser(description="Catalogue des DAGs d'injection de l'orchestrator")
     args.add_argument("repo", type=Path)
     args.add_argument("--sortie", type=Path, default=OUT, help="fichier écrit (défaut : sync/dags/catalogue.json)")
+    args.add_argument("--mappings", nargs="+", metavar=("CLIENT", "RESSOURCE"),
+                      help="au lieu du catalogue : les mappings lus par le transform de ces ressources du client, en JSON sur la sortie standard")
     a = args.parse_args()
+    if a.mappings:
+        report = mappings(a.repo.resolve(), a.mappings[0], a.mappings[1:])
+        sys.stdout = sys.__stdout__  # l'import de l'orchestrator a pu écrire avant : le JSON est la dernière ligne
+        print(json.dumps(report, ensure_ascii=False, sort_keys=True))
+        sys.exit(0)
     catalogue = main(a.repo.resolve())
     a.sortie.parent.mkdir(parents=True, exist_ok=True)
     a.sortie.write_text(json.dumps(catalogue, ensure_ascii=False, indent=1, sort_keys=True), encoding="utf-8")

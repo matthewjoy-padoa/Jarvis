@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.14.7] · 2026-12-17
+
+- Créer un DAG : la carte liste, sous chaque ressource, **les mappings que lit son transform** (relevés dans ton clone, comme l'orchestrator résout le composant du client) et dit lesquels sont prêts dans la feuille inversée du client, déjà dans le code, hérités du logiciel ou sans onglet. **« Écrire aussi les mappings cochés »** : Jarvis les copie lui-même de la feuille inversée dans le dossier du client (un fichier par domaine, au nom que lui donnent les autres clients du logiciel) et les relie dans son dictionnaire, sur la même branche, avant d'ouvrir la discussion Claude. Claude ne lit pas la feuille et n'écrit aucune valeur. Une ressource qui a déjà son DAG a la même liste dans sa carte, avec son bouton.
+
 ## [0.14.6] · 2026-12-17
 
 - « Tous les DAGs » : l'**état du dernier run est lu dans Airflow**, pour tous les DAGs du client, lancés depuis Jarvis ou non (un DAG réussi ailleurs n'est plus « jamais lancé »). Il est **relu toutes les dix secondes** sans recharger, avec un état **« En cours »** dont la pastille bat. Un run vert dont des tâches ont échoué est **« Vert, incomplet »**, plus « En échec ». Sans Airflow, la page le dit et garde les runs suivis par Jarvis.

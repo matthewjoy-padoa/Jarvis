@@ -90,9 +90,12 @@ def problem(d: Deployment, resource: str, known: list[str], source: dict, exists
     return ""
 
 
-def brief(d: Deployment, resources: "str | list[str]", branch: str, commit: str) -> str:
+def brief(d: Deployment, resources: "str | list[str]", branch: str, commit: str, mappings_written: bool = False) -> str:
     """Ce que Claude reçoit : la ou les déclarations à ajouter, sur quelle branche, et rien d'autre. Créer un DAG est une
-    modification courte de l'orchestrator : pas d'exploration, pas de vérification."""
+    modification courte de l'orchestrator : pas d'exploration, pas de vérification. mappings_written : Jarvis vient d'écrire
+    les mappings de ces ressources (dag_mappings.py) : Claude n'y touche pas."""
+    written = ("\n- Jarvis vient d'écrire les mappings de ces ressources dans le dossier du client (src/mappings, fichiers non commités) :"
+               "\n  n'y touche pas et ne les relis pas." if mappings_written else "")
     names = [resources] if isinstance(resources, str) else list(resources)
     customers = ", ".join(d.orchestrator)
     what = f"du DAG qui manque pour la ressource {names[0]}" if len(names) == 1 else f"des DAGs qui manquent pour les ressources {', '.join(names)}"
@@ -108,5 +111,5 @@ vérification.
 Règles :
 - N'ajoute que la déclaration. Si une ressource demande plus (extraction, mapping, transformation), ne l'écris pas : dis-le
   en une ligne.
-- Ne lance aucun DAG, et ne lis pas les logs des DAGs Airflow.
+- Ne lance aucun DAG, et ne lis pas les logs des DAGs Airflow.{written}
 - Réponds en trois lignes au plus : ce que tu as ajouté, et la branche ({branch})."""
