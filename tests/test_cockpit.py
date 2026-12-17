@@ -524,6 +524,17 @@ def test_a_resource_without_dag_offers_to_create_it_on_the_branch_of_the_clone(d
     assert "pas de client orchestrator" in unknown and "creer-dag" not in unknown and "ck-create" not in column(c.get(FICHE).text, "injections")
 
 
+def test_the_stack_chosen_last_is_offered_again_instead_of_the_stage_one(demo_today):
+    c = in_cockpit()
+    first = card(c, "ressource", "firm").text  # Client Démo est en recette : sa stack d'abord
+    assert '<option value="recette" selected>' in first and "celle de l'étape en cours" in first and 'data-view-key="dags.stack"' in first
+    c.cookies.set(main.VIEWS_COOKIE, "cockpit.qui:tous|dags.stack:integration")  # ce que filters.js note quand on choisit « integration »
+    again = card(c, "ressource", "firm").text
+    assert '<option value="integration" selected>' in again and "ton dernier choix" in again and '<option value="recette" selected>' not in again
+    c.cookies.set(main.VIEWS_COOKIE, "dags.stack:prod")  # une stack que la carte ne propose pas : ignorée
+    assert '<option value="recette" selected>' in card(c, "ressource", "firm").text
+
+
 def test_several_missing_dags_are_created_at_once_in_one_discussion(demo_today, monkeypatch):
     from jarvis.sources import ActionResult
     demo = main.fiches.get_deployment("client-demo")

@@ -22,6 +22,7 @@
 //   (#clé=valeur) l'emporte sur ce qui était gardé ; « Effacer les filtres » vide aussi la mémoire (le tri reste).
 // - Choix de vue : un clic sur une pastille [data-view="page.clé:valeur"] (Ouverts / Tous, Liste / Kanban, période…) le
 //   note dans le cookie jarvis_vues ; le serveur s'en sert quand l'adresse ne porte aucun choix de vue (main.py, _views).
+//   Une liste déroulante [data-view-key="page.clé"] y note de même la valeur choisie (la stack d'un lancement).
 (function () {
   const collator = new Intl.Collator("fr", { numeric: true, sensitivity: "base" });
   const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
@@ -365,12 +366,23 @@
   // Choix de vue gardés : les « page.clé:valeur » des pastilles actives de la barre, puis celui de la pastille cliquée
   // (il gagne), notés dans le cookie (un an, comme le client en cours) avant que la page ne change. Toute la barre, car
   // on a pu arriver par un lien direct qui montre autre chose que ce qui était gardé.
+  const keptViews = () => new Map((document.cookie.match(/(?:^|; )jarvis_vues=([^;]*)/)?.[1] || "").split("|").filter((p) => p.includes(":")).map((p) => p.split(":")));
+  const writeViews = (kept) => { document.cookie = `jarvis_vues=${[...kept].map((p) => p.join(":")).join("|")}; path=/; max-age=31536000; samesite=lax`; };
   function keepView(pill) {
-    const kept = new Map((document.cookie.match(/(?:^|; )jarvis_vues=([^;]*)/)?.[1] || "").split("|").filter((p) => p.includes(":")).map((p) => p.split(":")));
+    const kept = keptViews();
     const bar = pill.closest(".view-bar, .deadline-bar") || pill.parentElement;
     [...bar.querySelectorAll("a.active[data-view]"), pill].forEach((a) => kept.set(...a.dataset.view.split(":")));
-    document.cookie = `jarvis_vues=${[...kept].map((p) => p.join(":")).join("|")}; path=/; max-age=31536000; samesite=lax`;
+    writeViews(kept);
   }
+  // Un choix fait dans une liste déroulante [data-view-key="page.clé"] (la stack où lancer un DAG) est gardé de la même
+  // façon : la prochaine carte le repropose, au lieu de revenir au choix par défaut.
+  document.addEventListener("change", (e) => {
+    const picked = e.target.closest && e.target.closest("select[data-view-key]");
+    if (!picked || !/^[\w-]+$/.test(picked.value)) return;
+    const kept = keptViews();
+    kept.set(picked.dataset.viewKey, picked.value);
+    writeViews(kept);
+  });
 
   const keepClickedView = (e) => { const view = e.target.closest("a[data-view]"); if (view) keepView(view); };
   document.addEventListener("auxclick", keepClickedView); // clic molette : l'onglet ouvert doit montrer la vue cliquée

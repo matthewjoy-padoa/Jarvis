@@ -1772,6 +1772,11 @@ def cockpit_card(request: Request, slug: str, kind: str, ref: str):
     if not context:
         raise HTTPException(404, f"Carte inconnue : {kind} {ref}")
     context |= {"d": d, "kind": kind, "ref": ref, "stages": cockpit.STAGES, **_client_asks(d, inline=True)}
+    # La stack choisie la dernière fois (liste déroulante d'une carte, pastilles de « Tous les DAGs ») est reproposée, si
+    # cette carte la propose ; sinon celle de l'étape du projet.
+    kept_stack = _views(request, "dags", "stack")["stack"]
+    if kept_stack and kept_stack in (context.get("padoa_envs") or context.get("stacks") or ()):
+        context |= {"stack": kept_stack, "stack_kept": True}
     if request.headers.get("HX-Request"):
         return templates.TemplateResponse(request, "_cockpit_card.html", context)
     return _render(request, "cockpit_card.html", f"/deploiements/{slug}", **context)

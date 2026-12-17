@@ -18,10 +18,11 @@
   {{ caller() }}
 </header>
 {% endmacro %}
-{# Fin du formulaire de lancement d'une ressource : la stack (de test), celle de l'étape proposée d'abord, et le bouton. #}
+{# Fin du formulaire de lancement d'une ressource : la stack (de test) et le bouton. La dernière stack choisie est
+   reproposée (cookie des choix de vue, clé dags.stack, la même que la page « Tous les DAGs ») ; sans choix, celle de l'étape. #}
 {% macro stack_field() %}
-<label>Stack{% if stack in padoa_envs %} <small>celle de l'étape en cours</small>{% endif %}
-  <select name="padoa_env" aria-label="Stack cible">{% for e in padoa_envs %}<option value="{{ e }}"{{ " selected" if e == stack }}>{{ e }}</option>{% endfor %}</select></label>
+<label>Stack{% if stack_kept %} <small>ton dernier choix</small>{% elif stack in padoa_envs %} <small>celle de l'étape en cours</small>{% endif %}
+  <select name="padoa_env" aria-label="Stack cible" data-view-key="dags.stack">{% for e in padoa_envs %}<option value="{{ e }}"{{ " selected" if e == stack }}>{{ e }}</option>{% endfor %}</select></label>
 <button type="submit" class="ck-run">{{ ic.icon("play") }}Lancer le DAG</button>
 <p class="ck-launch-hint muted">Jarvis montre d'abord ce qui va partir (DAG, stack, ressources) : rien n'est lancé sans ta confirmation.</p>
 {% endmacro %}
@@ -124,7 +125,7 @@
   <p class="result ko">{{ problem | reglages }}</p>
   {% else %}
   <form class="dag-form ck-launch" hx-post="{{ fiche }}/rapport-dags" hx-target="next .dag-out">
-    <label>Stack <select name="padoa_env" aria-label="Stack dont lire le canal">{% for e in stacks %}<option value="{{ e }}"{{ " selected" if e == stack }}>{{ e }}</option>{% endfor %}</select></label>
+    <label>Stack <select name="padoa_env" aria-label="Stack dont lire le canal" data-view-key="dags.stack">{% for e in stacks %}<option value="{{ e }}"{{ " selected" if e == stack }}>{{ e }}</option>{% endfor %}</select></label>
     <button type="submit">Faire le rapport</button>
   </form>
   <div class="dag-out"></div>
