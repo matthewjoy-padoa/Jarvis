@@ -90,13 +90,9 @@ def test_missing_mappings_come_from_the_last_finished_run_of_each_dag(demo_today
     found = cockpit.missing_mappings(runs, lambda w: reports.get(w.id, ""))
     assert [(m.name, m.values, m.volume, m.watch.id) for m in found] == [("visit_type", 2, "1 204", 4), ("exam_kind", 1, "12", 4)]
 
-    monkeypatch.setattr(main.dag_watch, "watches", runs)
-    monkeypatch.setattr(main.dag_watch, "report", lambda w: reports.get(w.id, ""))
-    shown = column(in_cockpit().get(f"{FICHE}?etape=construction").text, "mappings")
-    assert "2 mappings à compléter" in shown and "visit_type" in shown and "2 valeurs manquantes · 1 204 lignes" in shown and ">snap<" in shown
-    assert "1 valeur manquante" in shown and f'{FICHE}/carte/suivi/4' in shown
-    monkeypatch.setattr(main.dag_watch, "watches", [])
-    assert "Aucune valeur manquante" in column(in_cockpit().get(f"{FICHE}?etape=recette").text, "mappings")
+    # La colonne « Mappings » est retirée des écrans pour l'instant (demande du 2026-12-17) : le calcul reste, pas l'affichage.
+    assert all("mappings" not in s.columns for s in cockpit.STAGES)
+    assert all("mappings" not in columns(in_cockpit().get(f"{FICHE}?etape={s.key}").text) for s in cockpit.STAGES)
 
 
 def test_second_batch_still_to_deploy_keeps_the_project_in_production_stage():
@@ -138,7 +134,7 @@ def test_cockpit_bar_replaces_navigation_dock_and_floating_buttons(demo_today):
 def test_client_screen_shows_the_columns_of_its_stage(demo_today):
     c = in_cockpit()
     page = c.get(FICHE).text  # Client Démo : recette 1 passée, freeze à venir
-    assert "Étape 3 sur 5" in page and columns(page) == ["retours", "injections", "mappings", "en_cours"]
+    assert "Étape 3 sur 5" in page and columns(page) == ["retours", "injections", "en_cours"]
     assert "J-25" in page and 'class="is-next" aria-current="step"' in page and "Recette 2" in page and "dans 5 j" in page
     assert re.search(r'class="ck-pill is-stage" href="[^"]+"[^>]*>snap-recette ↗', page)  # l'environnement de l'étape ressort
     assert f'data-ticket href="{FICHE}/ticket/retour/' in page  # une ligne ouvre la fenêtre du ticket
@@ -577,17 +573,29 @@ def test_claude_asks_for_permission_on_the_client_screen_and_is_answered_there(d
     ask = Ask("a1", "Edit", {"file_path": "dags/config_deployment.py", "old_string": "x", "new_string": "y"})
     monkeypatch.setattr(main.claude, "runs", [chat, other])
     monkeypatch.setattr(main.claude, "pending", lambda run: [ask] if run.id == 7 else [])
+    monkeypatch.setattr(main, "_progress", lambda run: (2, "Modifie dags/config_deployment.py"))
     c = in_cockpit()
     page = c.get(FICHE).text
     band = page[page.index('<div class="ck-asks"'):page.index('<div class="ck-cols">')]
     assert "Claude veut" in band and "dags/config_deployment.py" in band and "Créer le DAG · Client Démo · amt_task" in band
     assert f'hx-post="{FICHE}/autorisations/7/a1"' in band and 'data-live="1"' in band and ">Autoriser<" in band and ">Refuser<" in band
+    assert "every 3s [this.dataset.live==&#39;1&#39;]" in band or "every 3s [this.dataset.live=='1']" in band  # htmx ne relit que si la condition vaut vrai, pas « 1 »
     assert 'class="ck-asks is-inline"' in card(c, "ressource", "amt_task").text  # et dans la carte d'où la création est partie
     answered = []
     monkeypatch.setattr(main.claude, "answer", lambda run_id, ask_id, choice: answered.append((run_id, ask_id, choice)))
     monkeypatch.setattr(main.claude, "pending", lambda run: [])
     after = c.post(f"{FICHE}/autorisations/7/a1", data={"choix": "oui"}).text
-    assert answered == [(7, "a1", "oui")] and "Claude veut" not in after and "Claude travaille · Créer le DAG" in after
+    assert answered == [(7, "a1", "oui")] and "Claude veut" not in after
+    # l'avancement, relu toutes les 3 s : depuis quand, combien d'actions, la dernière
+    assert "<strong>Claude travaille</strong> · Créer le DAG · Client Démo · amt_task" in after and "2 actions" in after and "Modifie dags/config_deployment.py" in after
+    done = replace(chat, status="terminé", ended_at=datetime.now())  # finie à l'instant : annoncée, la page relit encore
+    monkeypatch.setattr(main.claude, "runs", [done])
+    finished = c.get(f"{FICHE}/autorisations").text
+    assert "<strong>Claude a fini</strong>" in finished and f'href="{FICHE}/carte/agent/7"' in finished and 'data-live="1"' in finished
+    monkeypatch.setattr(main.claude, "runs", [replace(done, ended_at=datetime.now() - timedelta(seconds=main.ASKS_DONE_SHOWN + 1))])
+    gone = c.get(f"{FICHE}/autorisations").text  # un instant plus tard : le bandeau s'efface de lui-même et cesse de relire
+    assert "Claude a fini" not in gone and 'data-live=""' in gone
+    monkeypatch.setattr(main.claude, "runs", [chat])
     assert c.post(f"{FICHE}/autorisations/8/a1", data={"choix": "oui"}).status_code == 404 and len(answered) == 1  # la discussion d'un autre client
     monkeypatch.setattr(main.claude, "runs", [])
     idle = c.get(f"{FICHE}/autorisations").text

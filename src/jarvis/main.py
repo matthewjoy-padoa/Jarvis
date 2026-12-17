@@ -1640,17 +1640,30 @@ def kept_grants_forget(slug: str, sorte: str = Form(...)):
     return HTMLResponse('<p class="muted ck-kept">Oublié : la prochaine discussion redemandera.</p>')
 
 
+ASKS_DONE_SHOWN = 45  # secondes pendant lesquelles une discussion finie reste annoncée dans le bandeau d'un client
+
+
+def _progress(run) -> tuple[int, str]:
+    """Où en est une discussion qui travaille : (nombre d'actions faites, la dernière), lus dans son journal."""
+    turns = thread(run, read_log(claude.log_path(run)))
+    steps = turns[-1].steps if turns and turns[-1].role != "toi" else []
+    return len(steps), (steps[-1][1] if steps else "")
+
+
 def _client_asks(d: Deployment, inline: bool = False, creating: bool = False) -> dict:
     """Ce que montre le bandeau des autorisations d'un client (_cockpit_asks.html) : les demandes en attente dans les
     discussions que Jarvis a ouvertes à son sujet (rapport des DAGs, création d'un DAG), et celles qui travaillent encore.
     inline : dans une carte plutôt qu'en haut de l'écran ; creating : la page suivait déjà une création de DAG."""
-    chats = [r for r in claude.runs if r.about == d.slug and r.chat and r.running]
+    about = [r for r in claude.runs if r.about == d.slug and r.chat]
+    chats = [r for r in about if r.running]
     waiting = [(r, asks) for r in chats if (asks := claude.pending(r))]
     asked = {r.id for r, _ in waiting}
+    # Celles qui viennent de finir restent annoncées un instant (ASKS_DONE_SHOWN), puis le bandeau s'efface de lui-même.
+    just_done = [r for r in about if not r.running and r.ended_at and (datetime.now() - r.ended_at).total_seconds() < ASKS_DONE_SHOWN]
     # Création d'un DAG en cours : la page suit aussi la liste des DAGs (dags_version : celle du catalogue affiché ;
     # dags_reading : Jarvis relit le clone), pour passer de « Créer le DAG » à « Lancer » dès que le DAG existe.
     creating = creating or any(r.category == dag_creation.CATEGORY for r in chats)
-    return {"asks_waiting": waiting, "asks_working": [r for r in chats if r.id not in asked], "asks_inline": inline,
+    return {"asks_waiting": waiting, "asks_working": [(r, _progress(r)) for r in chats if r.id not in asked], "asks_done": just_done, "asks_inline": inline,
             "dags_version": dag_source.status(dag_catalogue.CATALOGUE).get("commit", ""), "dags_reading": creating and bool(dag_source.running),
             "asks_creating": creating and bool(chats or dag_source.running)}
 
