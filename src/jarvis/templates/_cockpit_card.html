@@ -103,13 +103,16 @@
     <fieldset class="ck-many-list"><legend class="sr-only">Ressources dont créer le DAG</legend>
       {% for r in missing %}<label><input type="checkbox" name="ressource" value="{{ r }}"{{ " checked" if r in checked }}> <code>{{ r }}</code></label>{% endfor %}
     </fieldset>
+    {# Les mappings des ressources cochées, relus à chaque coche (quelques secondes pour une ressource pas encore relevée). #}
+    <div class="ck-mappings" hx-get="{{ fiche }}/mappings" hx-include="closest form" hx-target="this" hx-confirm="unset"
+         hx-trigger="load, change[target.name=='ressource'] from:closest form delay:400ms"><p class="muted">Lecture des mappings dans ton clone…</p></div>
     <label class="ck-branch">Branche où créer les DAGs
       <input type="text" name="branche" value="{{ default_branch }}" required spellcheck="false" autocomplete="off" autocapitalize="off" list="ck-branch-names"
              pattern="[A-Za-z0-9][A-Za-z0-9._\/\-]*" title="Nom de branche git : lettres, chiffres, . _ / -"></label>
     <datalist id="ck-branch-names"><option value="{{ source.label }}"><option value="{{ proposed_branch }}"></datalist>
     <button type="submit" class="ck-run">Créer les DAGs cochés</button>
-    <button type="button" class="secondary" onclick="const boxes = this.form.querySelectorAll('input[name=ressource]'); const all = [...boxes].every(b => b.checked); boxes.forEach(b => b.checked = !all);">Tout cocher ou décocher</button>
-    <small class="muted ck-launch-hint">Une seule discussion, sur une seule branche : par défaut celle de ton clone ; un autre nom (par exemple <code>{{ proposed_branch }}</code>), et Jarvis crée cette branche à partir d'elle. Rien n'est commité.</small>
+    <button type="button" class="secondary" onclick="const boxes = this.form.querySelectorAll('input[name=ressource]'); const all = [...boxes].every(b => b.checked); boxes.forEach(b => b.checked = !all); boxes[0]?.dispatchEvent(new Event('change', {bubbles: true}));">Tout cocher ou décocher</button>
+    <small class="muted ck-launch-hint">Une seule discussion, sur une seule branche : par défaut celle de ton clone ; un autre nom (par exemple <code>{{ proposed_branch }}</code>), et Jarvis crée cette branche à partir d'elle. Les mappings, c'est Jarvis qui les copie de la feuille inversée, pas Claude. Rien n'est commité.</small>
   </form>
   <div class="dag-out"></div>
   {% include "_cockpit_asks.html" %}
@@ -186,6 +189,7 @@
   {% else %}
   <form class="dag-form ck-launch" hx-post="{{ fiche }}/creer-dag/{{ ref }}" hx-target="next .dag-out"
         hx-confirm="Ouvrir une discussion Claude qui crée le DAG de {{ ref }} sur la branche indiquée ? Si ce n'est pas celle de ton clone ({{ source.label }}), Jarvis l'y place d'abord. Ce que tu lui as déjà autorisé ne sera pas redemandé.">
+    <div class="ck-mappings" hx-get="{{ fiche }}/mappings?ressource={{ ref | urlencode }}" hx-target="this" hx-confirm="unset" hx-trigger="load"><p class="muted">Lecture des mappings dans ton clone…</p></div>
     <label class="ck-branch">Branche où créer le DAG
       <input type="text" name="branche" value="{{ default_branch }}" required spellcheck="false" autocomplete="off" autocapitalize="off" list="ck-branch-names"
              pattern="[A-Za-z0-9][A-Za-z0-9._\/\-]*" title="Nom de branche git : lettres, chiffres, . _ / -" aria-describedby="ck-branch-hint"></label>
@@ -225,6 +229,13 @@
   {% for w, c in runs %}{{ line(w.group, w.status, w.dag_id, card_url(d.slug, "suivi", w.id), w.padoa_env ~ " · " ~ (w.started_at | quand)) }}{% endfor %}
   {% endif %}
 </section>
+{% if (choices or (resource and resource.dag_id)) and source.local and source.label and d.orchestrator %}
+{# La ressource a son DAG : ses mappings se complètent d'ici (sans DAG, ils sont dans le formulaire de création, plus haut). #}
+<section class="ticket-section">
+  <h3>Mappings</h3>
+  <div class="ck-mappings" hx-trigger="load" hx-get="{{ fiche }}/mappings?seule=1{% for r in (block.resources if block else [resource.name]) %}&ressource={{ r | urlencode }}{% endfor %}"><p class="muted">Lecture des mappings dans ton clone…</p></div>
+</section>
+{% endif %}
 {% if retours %}
 <section class="ticket-section">
   <h3>Retours ouverts sur cette ressource <span class="muted">· {{ retours | length }}</span></h3>

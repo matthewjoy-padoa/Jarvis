@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
-from fastapi import BackgroundTasks, FastAPI, Form, HTTPException, Request, WebSocket
+from fastapi import BackgroundTasks, FastAPI, Form, HTTPException, Query, Request, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers
@@ -25,7 +25,7 @@ from jarvis import client_config
 from jarvis.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
 from jarvis.models import (ACTION_STATUSES, DONE, INJECTION_STATUSES, KO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
                                actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
-from jarvis import bau, brief, cockpit, console, dag_creation, dag_page, dag_report, duplicates, env_file, first_launch, history, report, shell, sync_notion
+from jarvis import bau, brief, cockpit, console, dag_creation, dag_mappings, dag_page, dag_report, duplicates, env_file, first_launch, history, report, shell, sync_notion
 from jarvis.search import Index, christmas
 from jarvis.sources import ActionResult
 from jarvis.sources import brochures
@@ -1721,10 +1721,69 @@ def _missing_dags(d: Deployment) -> list[str]:
     return [r for r in dag_report.resources(d) if not _has_dag(d, r)] if d.orchestrator else []
 
 
-def _create_dags(request: Request, d: Deployment, resources: list[str], branche: str) -> HTMLResponse:
+def _mappings(d: Deployment, resources: list[str]) -> dict:
+    """Les mappings que lisent les transforms de ces ressources, pour le premier client orchestrator de la fiche : ce qui
+    est prêt dans la feuille inversée, déjà dans le code ou sans onglet (dag_mappings.plan). problem : ce qui empêche de
+    les lire ou de les écrire. Lit le clone tel qu'il est (quelques secondes pour une ressource pas encore relevée)."""
+    source, known = dag_source.status(dag_catalogue.CATALOGUE), dag_report.resources(d)
+    resources = [r for r in dict.fromkeys(resources) if r in known]
+    context = {"customer": (d.orchestrator or [""])[0], "plans": [], "found": None, "report": {}, "source": source, "resources": resources}
+    if not d.orchestrator:
+        return {**context, "problem": f"{d.client} n'a pas de client orchestrator dans sa configuration : renseigne sa clé pour lire ses mappings."}
+    if not source.get("local") or not source.get("label"):
+        return {**context, "problem": "Jarvis lit le catalogue figé du dépôt, pas ton clone orchestrator : sans clone, pas de mappings à lire ni à écrire (réglage ORCHESTRATOR_DIR)."}
+    repo, checkout = Path(source["repo"]), dag_source.current()
+    report, problem = dag_mappings.read(repo, checkout.version if checkout else "", context["customer"], resources)
+    problem = problem or dag_mappings.problem(report, context["customer"])
+    found = dag_mappings.sheets(repo, context["customer"])
+    plans = dag_mappings.plan(repo, report, found, resources) if not problem else []
+    first: dict[str, str] = {}  # un mapping lu par plusieurs ressources n'est proposé qu'une fois, sous la première
+    for p in plans:
+        for line in p.lines:
+            first.setdefault(line.name, p.resource)
+    return {**context, "repo": repo, "report": report, "found": found, "plans": plans, "problem": problem, "first": first,
+            "writable": any(line.state in (dag_mappings.READY, dag_mappings.NO_TAB) for p in plans for line in p.lines)}
+
+
+def _write_mappings(d: Deployment, resources: list[str], chosen: list[str]) -> tuple[str, str]:
+    """Écrit dans le clone les mappings cochés de ces ressources : (ce qui a été écrit, "") ou ("", ce qui l'empêche)."""
+    m = _mappings(d, resources)
+    if m["problem"]:
+        return "", m["problem"]
+    return dag_mappings.write(m["repo"], m["report"], m["found"], m["plans"], set(chosen))
+
+
+@app.get("/deploiements/{slug}/mappings", response_class=HTMLResponse)
+def dag_mappings_view(request: Request, slug: str, ressource: list[str] = Query(default=[]), seule: bool = False,
+                      vu: list[str] = Query(default=[]), mapping: list[str] = Query(default=[])):
+    """Les mappings des ressources cochées, relus à chaque coche dans la carte « Créer des DAGs » (vu et mapping : les
+    cases déjà montrées et celles qui sont cochées, pour qu'une case décochée le reste) ; seule : la partie « Mappings »
+    de la carte d'une ressource, avec son propre bouton."""
+    d = _get(slug)
+    return templates.TemplateResponse(request, "_dag_mappings.html", {"d": d, "fiche": f"/deploiements/{d.slug}", "alone": seule,
+                                                                         "states": dag_mappings, "unchecked": set(vu) - set(mapping),
+                                                                         **_mappings(d, ressource)})
+
+
+@app.post("/deploiements/{slug}/mappings", response_class=HTMLResponse)
+def dag_mappings_write(request: Request, slug: str, ressource: list[str] = Form(default=[]), mapping: list[str] = Form(default=[])):
+    """Écrit les mappings cochés d'une ressource qui a déjà son DAG, là où se trouve le clone (jamais sur une branche
+    principale). Rien n'est commité."""
+    d = _get(slug)
+    checkout = dag_source.current()  # la branche où se trouve le clone maintenant, pas celle du dernier catalogue
+    branch = checkout.label if checkout else dag_source.status(dag_catalogue.CATALOGUE).get("label", "")
+    if branch in dag_creation.PROTECTED:
+        return _result(request, ActionResult(False, f"Ton clone orchestrator est sur {branch} : place-le d'abord sur une branche à toi, les mappings s'écrivent là où il se trouve.", simulated=False))
+    done, problem = _write_mappings(d, ressource, mapping) if mapping else ("", "Coche au moins un mapping.")
+    return _result(request, ActionResult(not problem, problem or f"Mappings écrits sur la branche {branch} de ton clone orchestrator : {done}. Rien n'est commité.", simulated=False))
+
+
+def _create_dags(request: Request, d: Deployment, resources: list[str], branche: str, mappings: bool = False,
+                 mapping: "list[str] | None" = None) -> HTMLResponse:
     """Ouvre une seule discussion Claude qui ajoute les DAGs manquants de ces ressources, dans le clone de l'orchestrator, sur
     la branche choisie dans la carte : Jarvis la crée à partir de celle où se trouve le clone, ou s'y place si elle existe ;
-    vide, ou le nom de la branche actuelle : le clone reste où il est. Claude ne committe pas."""
+    vide, ou le nom de la branche actuelle : le clone reste où il est. Claude ne committe pas. mappings : Jarvis écrit
+    d'abord, sur cette branche, les mappings cochés (mapping) de ces ressources ; un échec est dit, sans empêcher les DAGs."""
     source, known = dag_source.status(dag_catalogue.CATALOGUE), dag_report.resources(d)
     resources = list(dict.fromkeys(resources))
     problem = "Coche au moins une ressource." if not resources else next(filter(None, (dag_creation.problem(d, r, known, source, _has_dag(d, r)) for r in resources)), "")
@@ -1736,26 +1795,31 @@ def _create_dags(request: Request, d: Deployment, resources: list[str], branche:
     if problem:
         return _result(request, ActionResult(False, problem, simulated=False))
     commit = source["commit"] if branch == source["label"] else dag_creation.head(repo) or source["commit"]  # une branche rejointe a le sien
-    result = claude.launch_about(dag_creation.brief(d, resources, branch, commit), dag_creation.title(d, resources), d.slug, dag_creation.CATEGORY)
+    done, trouble = _write_mappings(d, resources, mapping or []) if mappings and mapping else ("", "")
+    wrote = f" Mappings : {done}." if done else f" Mappings non écrits : {trouble}" if trouble else ""
+    result = claude.launch_about(dag_creation.brief(d, resources, branch, commit, bool(done)), dag_creation.title(d, resources), d.slug, dag_creation.CATEGORY)
     what = f"le DAG de {resources[0]}" if len(resources) == 1 else f"les {len(resources)} DAGs ({', '.join(resources)})"
     if result.ok:
-        result = ActionResult(True, f"Discussion ouverte : Claude ajoute {what} {where}. "
+        result = ActionResult(True, f"Discussion ouverte : Claude ajoute {what} {where}.{wrote} "
                                     "S'il a besoin d'une autorisation, il la demande ici même ; ce que tu as déjà autorisé n'est pas redemandé.", result.simulated, result.run_id)
-    elif branch != source["label"]:  # la discussion n'a pas pu s'ouvrir, mais le clone a déjà changé de branche : le dire
-        result = ActionResult(False, f"{result.message} Ton clone orchestrator est maintenant {where}.", result.simulated)
+    else:  # la discussion n'a pas pu s'ouvrir, mais le clone a peut-être déjà changé (branche, mappings) : le dire
+        moved = f" Ton clone orchestrator est maintenant {where}." if branch != source["label"] else ""
+        result = ActionResult(False, f"{result.message}{moved}{wrote}", result.simulated)
     return _discussion_opened(_result(request, result), result)
 
 
 @app.post("/deploiements/{slug}/creer-dag/{resource}", response_class=HTMLResponse)
-def dag_creation_start(request: Request, slug: str, resource: str, branche: str = Form("")):
+def dag_creation_start(request: Request, slug: str, resource: str, branche: str = Form(""), mappings: bool = Form(False),
+                       mapping: list[str] = Form(default=[])):
     """Crée le DAG manquant d'une ressource (bouton de sa carte) : voir _create_dags."""
-    return _create_dags(request, _get(slug), [resource], branche)
+    return _create_dags(request, _get(slug), [resource], branche, mappings, mapping)
 
 
 @app.post("/deploiements/{slug}/creer-dags", response_class=HTMLResponse)
-def dags_creation_start(request: Request, slug: str, ressource: list[str] = Form(default=[]), branche: str = Form("")):
+def dags_creation_start(request: Request, slug: str, ressource: list[str] = Form(default=[]), branche: str = Form(""),
+                        mappings: bool = Form(False), mapping: list[str] = Form(default=[])):
     """Crée d'un coup les DAGs manquants des ressources cochées (carte « Créer les DAGs ») : une seule discussion, une seule branche."""
-    return _create_dags(request, _get(slug), ressource, branche)
+    return _create_dags(request, _get(slug), ressource, branche, mappings, mapping)
 
 
 @app.post("/deploiements/{slug}/rapport-dags", response_class=HTMLResponse)
