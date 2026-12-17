@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.14.4] · 2026-12-17
+
+- Cockpit, création de DAG : les **autorisations que Claude demande s'affichent sur l'écran du client** et dans la carte (« Autoriser », « Refuser »), sans passer par la page Claude ; la notification y mène. **Plusieurs DAGs d'un coup** : « Créer n DAGs » dans la colonne Injections ouvre une carte où cocher les ressources sans DAG ; une seule discussion, une seule branche. La consigne donnée à Claude est courte : ajouter la déclaration, sans exploration ni vérification. Pendant une création, le clone est relevé toutes les 3 secondes : dès que le DAG existe, la liste est régénérée et l'écran se recharge avec **« Lancer »**.
+
 ## [0.14.3] · 2026-12-17
 
 - Cockpit, « Créer le DAG » : la carte demande **sur quelle branche** créer le DAG. Un nom est proposé (client, ressource, « dag »), à changer à volonté ; Jarvis crée la branche à partir de celle où se trouve le clone orchestrator, sans rien committer, ou s'y place si elle existe déjà. Écrire le nom de la branche actuelle garde le comportement d'avant ; `main` et `master` sont refusées, comme un nom que git n'accepte pas.

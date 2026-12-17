@@ -161,6 +161,9 @@
   </details>
 </section>
 
+{# Ce que Claude demande au sujet de ce client (création d'un DAG, rapport des DAGs) : on y répond ici, pas sur la page Claude. #}
+{% include "_cockpit_asks.html" %}
+
 <div class="ck-cols">
 {% for key in stage.columns %}
 
@@ -207,6 +210,8 @@
       </div>
     </details>
     {% endif %}
+    {% set clone = dag_source_status() %}
+    {% if missing_dags | length > 1 and clone.local and clone.label %}<a data-ticket class="ck-go ck-create-many" href="{{ card_url(d.slug, 'creer-dags', 'tous') }}" title="Créer d'un coup les DAGs des {{ missing_dags | length }} ressources qui n'en ont pas, dans une seule discussion">Créer {{ missing_dags | length }} DAGs</a>{% endif %}
     <a data-ticket class="ck-go ck-report-open" href="{{ card_url(d.slug, 'rapport-dags', 'nouveau') }}" title="Erreurs et incohérences des DAGs, toutes ressources, d'après le canal Slack de leurs reportings">Rapport des DAGs</a>
   </div>
   <ul>

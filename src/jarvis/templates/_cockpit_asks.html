@@ -1,0 +1,29 @@
+{# Autorisations que Claude attend dans les discussions ouvertes par Jarvis au sujet de ce client (rapport des DAGs, création
+   d'un DAG), là où on les a lancées : l'écran du client et la carte, sans passer par la page Claude. Se relit seul tant
+   qu'une de ces discussions travaille (data-live), et dès qu'une vient d'être ouverte (évènement ck-discussion).
+   Pendant une création de DAG (asks_creating), chaque relecture fait aussi relever le clone : dès que la liste des DAGs a
+   changé (dags_version), l'écran se recharge et « Créer le DAG » devient « Lancer ».
+   Contexte : d, asks_waiting [(discussion, [demandes])], asks_working [discussions], asks_inline (dans une carte). #}
+{% import "_icons.html" as ic %}
+<div class="ck-asks{{ ' is-inline' if asks_inline }}" data-live="{{ '1' if asks_waiting or asks_working or asks_creating }}"
+     hx-get="/deploiements/{{ d.slug }}/autorisations?{{ 'carte=1&' if asks_inline }}{{ 'creation=1&' if asks_creating }}vu={{ dags_version | urlencode }}" hx-trigger="every 3s [this.dataset.live], ck-discussion from:body" hx-swap="outerHTML">
+  {%- for run, asks in asks_waiting %}{% for ask in asks %}
+  <section class="ck-ask" role="group" aria-label="Autorisation demandée par Claude">
+    <div class="ck-ask-what">
+      <p><strong>Claude veut {{ ask.title }}</strong>{% if ask.target %} <span class="ck-ask-target">{{ ask.target }}</span>{% endif %}</p>
+      <small class="muted">{{ run.name }}</small>
+      {% if ask.detail %}<details><summary>Voir ce qui sera fait</summary><pre>{{ ask.detail }}</pre></details>{% endif %}
+    </div>
+    <form class="ck-ask-actions" hx-post="/deploiements/{{ d.slug }}/autorisations/{{ run.id }}/{{ ask.id }}{{ '?carte=1' if asks_inline }}" hx-target="closest .ck-asks" hx-swap="outerHTML">
+      <button type="submit" name="choix" value="oui" class="ck-run" title="Retenu pour la suite : la même chose ne sera pas redemandée">Autoriser</button>
+      <button type="submit" name="choix" value="non" class="secondary">Refuser</button>
+    </form>
+  </section>
+  {% endfor %}{% endfor %}
+  {%- for run in asks_working %}
+  <p class="ck-ask-working" role="status"><span class="ck-ask-spark" aria-hidden="true">{{ ic.claude_mark() }}</span>Claude travaille · {{ run.name }} <span class="muted">depuis {{ run.duration | duree }}</span></p>
+  {%- endfor %}
+  {%- if dags_reading and not asks_inline %}
+  <p class="ck-ask-working" role="status"><span class="ck-ask-spark" aria-hidden="true">{{ ic.claude_mark() }}</span>Jarvis relit les DAGs de ta branche : le bouton « Lancer » arrive.</p>
+  {%- endif %}
+</div>

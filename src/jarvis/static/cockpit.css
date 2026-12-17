@@ -102,6 +102,26 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 .ck-stage-pick > summary::after { content: " ▾"; }
 
 /* Trois colonnes, choisies par l'étape ; elles passent l'une sous l'autre sur un écran étroit. */
+/* Autorisations que Claude attend au sujet du client (_cockpit_asks.html) : un bandeau au-dessus des colonnes, ou dans une
+   carte (is-inline). Vide, il ne prend aucune place. */
+.ck-asks { display: flex; flex-direction: column; gap: 8px; padding: 0 var(--ck-gutter); }
+.ck-asks:has(> *) { padding-top: 12px; }
+.ck-asks.is-inline { padding-left: 0; padding-right: 0; }
+.ck-ask { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 16px; padding: 12px 16px; border: 1px solid var(--accent); border-radius: 12px; background: var(--surface); box-shadow: 0 0 0 3px var(--accent-soft); }
+.ck-ask-what { flex: 1 1 320px; min-width: 0; }
+.ck-ask-what p { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.ck-ask-target { color: var(--muted); }
+.ck-ask-what small { font-size: 12px; }
+.ck-ask details { margin-top: 6px; font-size: 12px; }
+.ck-ask summary { color: var(--muted); cursor: pointer; }
+.ck-ask pre { max-height: 220px; margin: 6px 0 0; padding: 8px 10px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
+.ck-ask-actions { display: flex; gap: 8px; margin: 0; }
+.ck-ask-actions button { min-height: 32px; padding: 0 16px; border-radius: 8px; font-size: 13px; }
+.ck-ask-actions button.ck-run { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.ck-ask-working { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: 13px; }
+.ck-ask-spark { display: inline-flex; width: 14px; height: 14px; color: var(--accent); }
+.ck-ask-spark svg { width: 100%; height: 100%; }
+
 /* Colonnes de même hauteur (la plus longue donne la sienne), lien du bas aligné d'une colonne à l'autre. */
 .ck-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); align-items: stretch; gap: 16px; padding: 12px var(--ck-gutter) 0; }
 .ck-col { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow: hidden; }
@@ -167,6 +187,8 @@ form.ck-launch label { flex-direction: column; align-items: flex-start; gap: 3px
 form.ck-launch label small { font-weight: 400; }
 form.ck-launch select { min-width: 150px; padding: 6px 8px; font-size: 13px; }
 form.ck-launch .ck-branch { flex: 1 1 240px; }
+form.ck-many .ck-many-list { flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 12px; margin: 0; padding: 0; border: 0; }
+form.ck-many .ck-many-list label { flex-direction: row; align-items: center; gap: 6px; font-size: 13px; font-weight: 400; color: var(--text); }
 form.ck-launch .ck-branch input { width: 100%; padding: 6px 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
 form.ck-launch .ck-launch-fixed { display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 11px; font-weight: 600; }
 form.ck-launch .ck-launch-fixed code { padding: 6px 0; color: var(--text); font-size: 13px; font-weight: 400; }

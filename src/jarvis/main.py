@@ -1452,14 +1452,14 @@ def sources(request: Request):
 
 
 @app.get("/deploiements/{slug}")
-def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "", jalon: str = ""):
+def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "", jalon: str = "", autorisation: int = 0):
     """Fiche d'un client : dans le cockpit, son écran par étape ; sinon l'onglet sur lequel s'ouvrent les fiches.
     qui=moi : seulement ce qui m'attend (mes retours et actions, les retours inté ↔ delivery que personne n'a pris) ; le
     choix est gardé comme les autres choix de vue (_views, pastille « cockpit.qui »). jalon=<référence> : la colonne
     « Injections » réduite aux injections à faire de ce jalon inté (pastille « cockpit.jalon », gardée d'un client à l'autre :
     les jalons portent les mêmes numéros partout)."""
-    if not _in_cockpit(request):
-        return RedirectResponse(_fiche_url(request, slug))
+    if not _in_cockpit(request):  # hors cockpit, une autorisation demandée (lien de sa notification) se donne sur la page Claude
+        return RedirectResponse(f"/claude/{autorisation}" if autorisation else _fiche_url(request, slug))
     d = _get(slug)
     request.state.current = d  # la fiche ouverte devient le client en cours
     shown, real = cockpit.pick_stage(d, etape)
@@ -1485,6 +1485,8 @@ def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "",
         milestones=(milestones := cockpit.injection_milestones(d, by_ticket, who)),
         milestone=next((g for g in milestones if g.ref == views["jalon"]), None),  # le jalon choisi ; None : tous
         asked_elsewhere=cockpit.asked_elsewhere(cockpit.STAGES[shown], tickets, by_ticket),
+        missing_dags=_missing_dags(d) if "injections" in cockpit.STAGES[shown].columns else [],
+        **_client_asks(d),
     )
     return page if d.archived else _remember(page, slug)  # une fiche archivée se consulte sans devenir le client en cours
 
@@ -1576,6 +1578,16 @@ def _dag_report_card(d: Deployment, ref: str) -> dict | None:
             "resources": dag_report.resources(d)}
 
 
+def _dags_creation_card(d: Deployment, ref: str) -> dict | None:
+    """Carte « Créer les DAGs » : les ressources sans DAG à cocher, et la branche où les créer."""
+    source = dag_source.status(dag_catalogue.CATALOGUE)
+    missing = _missing_dags(d)
+    return {"missing": missing, "source": source, "proposed_branch": dag_creation.proposed_branch(d),
+            "default_branch": dag_creation.default_branch(d, "", source.get("label", "")),
+            "creation_problem": dag_creation.problem(d, missing[0], missing, source, False) if missing else "",
+            "kept": claude.kept_labels(dag_creation.CATEGORY), "kept_for": dag_creation.CATEGORY}
+
+
 def _test_stacks() -> list[str]:
     """Stacks proposées par le cockpit pour lancer un DAG : jamais la prod (elle se lance de l'onglet Injections, en tapant PROD)."""
     return [e for e in PADOA_ENVS if e != "prod"]
@@ -1621,15 +1633,72 @@ def kept_grants_forget(slug: str, sorte: str = Form(...)):
     return HTMLResponse('<p class="muted ck-kept">Oublié : la prochaine discussion redemandera.</p>')
 
 
-@app.post("/deploiements/{slug}/creer-dag/{resource}", response_class=HTMLResponse)
-def dag_creation_start(request: Request, slug: str, resource: str, branche: str = Form("")):
-    """Ouvre une discussion Claude qui crée le DAG manquant d'une ressource, dans le clone de l'orchestrator, sur la branche
-    choisie dans la carte (branche) : Jarvis la crée à partir de celle où se trouve le clone, ou s'y place si elle existe ;
-    vide, ou le nom de la branche actuelle : le clone reste où il est. Claude n'y modifie rien sans qu'on l'accepte, et ne
-    committe pas."""
-    d, source = _get(slug), dag_source.status(dag_catalogue.CATALOGUE)
-    exists = bool(dag_catalogue.dags_for(d.orchestrator, [resource]) or any(r.name == resource and r.dag_id for r in d.resources))
-    if (problem := dag_creation.problem(d, resource, dag_report.resources(d), source, exists)):
+def _client_asks(d: Deployment, inline: bool = False, creating: bool = False) -> dict:
+    """Ce que montre le bandeau des autorisations d'un client (_cockpit_asks.html) : les demandes en attente dans les
+    discussions que Jarvis a ouvertes à son sujet (rapport des DAGs, création d'un DAG), et celles qui travaillent encore.
+    inline : dans une carte plutôt qu'en haut de l'écran ; creating : la page suivait déjà une création de DAG."""
+    chats = [r for r in claude.runs if r.about == d.slug and r.chat and r.running]
+    waiting = [(r, asks) for r in chats if (asks := claude.pending(r))]
+    asked = {r.id for r, _ in waiting}
+    # Création d'un DAG en cours : la page suit aussi la liste des DAGs (dags_version : celle du catalogue affiché ;
+    # dags_reading : Jarvis relit le clone), pour passer de « Créer le DAG » à « Lancer » dès que le DAG existe.
+    creating = creating or any(r.category == dag_creation.CATEGORY for r in chats)
+    return {"asks_waiting": waiting, "asks_working": [r for r in chats if r.id not in asked], "asks_inline": inline,
+            "dags_version": dag_source.status(dag_catalogue.CATALOGUE).get("commit", ""), "dags_reading": creating and bool(dag_source.running),
+            "asks_creating": creating and bool(chats or dag_source.running)}
+
+
+def _discussion_opened(response: HTMLResponse, result: ActionResult) -> HTMLResponse:
+    """Une discussion vient de s'ouvrir : les bandeaux des autorisations de la page se relisent tout de suite (ck-discussion)."""
+    if result.ok:
+        response.headers["HX-Trigger"] = "ck-discussion"
+    return response
+
+
+@app.get("/deploiements/{slug}/autorisations", response_class=HTMLResponse)
+def client_asks(request: Request, slug: str, carte: bool = False, creation: bool = False, vu: str = ""):
+    """Bandeau des autorisations que Claude attend au sujet de ce client, relu seul par la page tant qu'une discussion travaille.
+    creation : une création de DAG est suivie : le clone est relevé tout de suite, sans attendre le relevé de chaque minute,
+    et la liste des DAGs régénérée s'il a changé. vu : la version de la liste affichée ; dès qu'elle change, la page se
+    recharge (le bouton « Créer le DAG » y devient « Lancer »)."""
+    d = _get(slug)
+    if creation:
+        dag_source.refresh()
+    context = _client_asks(d, carte, creation)
+    response = templates.TemplateResponse(request, "_cockpit_asks.html", {"d": d, **context})
+    if creation and vu and context["dags_version"] != vu and not carte:  # la carte ouverte laisse l'écran se recharger
+        response.headers["HX-Refresh"] = "true"
+    return response
+
+
+@app.post("/deploiements/{slug}/autorisations/{run_id}/{ask_id}", response_class=HTMLResponse)
+def client_ask_answer(request: Request, slug: str, run_id: int, ask_id: str, choix: str = Form("non"), carte: bool = False):
+    """Ta réponse à une autorisation, donnée sur la page du client : « oui » (retenu pour la suite, ces discussions ne
+    redemandent pas la même chose) ou « non ». Le bandeau revient à jour ; une demande déjà partie ne change rien."""
+    d, run = _get(slug), claude.get(run_id)
+    if not run or run.about != d.slug:
+        raise HTTPException(404, f"Aucune discussion #{run_id} au sujet de {d.client}.")
+    claude.answer(run_id, ask_id, choix)
+    return templates.TemplateResponse(request, "_cockpit_asks.html", {"d": d, **_client_asks(d, carte)})
+
+
+def _has_dag(d: Deployment, resource: str) -> bool:
+    return bool(dag_catalogue.dags_for(d.orchestrator, [resource]) or any(r.name == resource and r.dag_id for r in d.resources))
+
+
+def _missing_dags(d: Deployment) -> list[str]:
+    """Ressources du client qu'aucun DAG du catalogue ne traite : celles dont la ligne propose « Créer le DAG »."""
+    return [r for r in dag_report.resources(d) if not _has_dag(d, r)] if d.orchestrator else []
+
+
+def _create_dags(request: Request, d: Deployment, resources: list[str], branche: str) -> HTMLResponse:
+    """Ouvre une seule discussion Claude qui ajoute les DAGs manquants de ces ressources, dans le clone de l'orchestrator, sur
+    la branche choisie dans la carte : Jarvis la crée à partir de celle où se trouve le clone, ou s'y place si elle existe ;
+    vide, ou le nom de la branche actuelle : le clone reste où il est. Claude ne committe pas."""
+    source, known = dag_source.status(dag_catalogue.CATALOGUE), dag_report.resources(d)
+    resources = list(dict.fromkeys(resources))
+    problem = "Coche au moins une ressource." if not resources else next(filter(None, (dag_creation.problem(d, r, known, source, _has_dag(d, r)) for r in resources)), "")
+    if problem:
         return _result(request, ActionResult(False, problem, simulated=False))
     branch = branche.strip() or source["label"]
     repo = Path(source.get("repo") or "")
@@ -1637,13 +1706,26 @@ def dag_creation_start(request: Request, slug: str, resource: str, branche: str 
     if problem:
         return _result(request, ActionResult(False, problem, simulated=False))
     commit = source["commit"] if branch == source["label"] else dag_creation.head(repo) or source["commit"]  # une branche rejointe a le sien
-    result = claude.launch_about(dag_creation.brief(d, resource, branch, commit), dag_creation.title(d, resource), d.slug, dag_creation.CATEGORY)
+    result = claude.launch_about(dag_creation.brief(d, resources, branch, commit), dag_creation.title(d, resources), d.slug, dag_creation.CATEGORY)
+    what = f"le DAG de {resources[0]}" if len(resources) == 1 else f"les {len(resources)} DAGs ({', '.join(resources)})"
     if result.ok:
-        result = ActionResult(True, f"Discussion ouverte : Claude prépare le DAG de {resource} {where}. "
-                                    "Ce qu'il doit te demander arrive dans la page Claude ; ce que tu as déjà autorisé n'est pas redemandé.", result.simulated, result.run_id)
+        result = ActionResult(True, f"Discussion ouverte : Claude ajoute {what} {where}. "
+                                    "S'il a besoin d'une autorisation, il la demande ici même ; ce que tu as déjà autorisé n'est pas redemandé.", result.simulated, result.run_id)
     elif branch != source["label"]:  # la discussion n'a pas pu s'ouvrir, mais le clone a déjà changé de branche : le dire
         result = ActionResult(False, f"{result.message} Ton clone orchestrator est maintenant {where}.", result.simulated)
-    return _result(request, result)
+    return _discussion_opened(_result(request, result), result)
+
+
+@app.post("/deploiements/{slug}/creer-dag/{resource}", response_class=HTMLResponse)
+def dag_creation_start(request: Request, slug: str, resource: str, branche: str = Form("")):
+    """Crée le DAG manquant d'une ressource (bouton de sa carte) : voir _create_dags."""
+    return _create_dags(request, _get(slug), [resource], branche)
+
+
+@app.post("/deploiements/{slug}/creer-dags", response_class=HTMLResponse)
+def dags_creation_start(request: Request, slug: str, ressource: list[str] = Form(default=[]), branche: str = Form("")):
+    """Crée d'un coup les DAGs manquants des ressources cochées (carte « Créer les DAGs ») : une seule discussion, une seule branche."""
+    return _create_dags(request, _get(slug), ressource, branche)
 
 
 @app.post("/deploiements/{slug}/rapport-dags", response_class=HTMLResponse)
@@ -1657,8 +1739,8 @@ def dag_report_start(request: Request, slug: str, padoa_env: str = Form(...)):
     result = claude.launch_about(dag_report.brief(d, padoa_env), dag_report.title(d, padoa_env), d.slug, dag_report.CATEGORY, dag_report.READ_TOOLS)
     if result.ok:
         result = ActionResult(True, f"Rapport demandé sur {padoa_env} : Claude lit {', '.join('#' + c for c in dag_report.channels(d, padoa_env))}. "
-                                    "Il apparaît dans « En cours », puis ici.", result.simulated, result.run_id)
-    return _result(request, result)
+                                    "S'il a besoin d'une autorisation, il la demande ici même ; le rapport arrive ensuite dans cette carte.", result.simulated, result.run_id)
+    return _discussion_opened(_result(request, result), result)
 
 
 def _watch_card(d: Deployment, ref: str) -> dict | None:
@@ -1669,7 +1751,7 @@ def _watch_card(d: Deployment, ref: str) -> dict | None:
 # Sortes de carte du cockpit, chacune avec ce qu'elle montre (None : la référence ne désigne rien chez ce client). Un retour
 # ou une action ont déjà leur fenêtre : le ticket.
 CARDS = {"etape": _stage_card, "jalon": _milestone_card, "jalon-inte": _injection_milestone_card, "ressource": _resource_card,
-         "rapport-dags": _dag_report_card,
+         "rapport-dags": _dag_report_card, "creer-dags": _dags_creation_card,
          "regle": _listed_card(lambda d: d.regles),
          "remontee": _listed_card(lambda d: d.remontees), "agent": _agent_card, "suivi": _watch_card}
 
@@ -1682,7 +1764,7 @@ def cockpit_card(request: Request, slug: str, kind: str, ref: str):
     context = CARDS[kind](d, ref) if kind in CARDS else None
     if not context:
         raise HTTPException(404, f"Carte inconnue : {kind} {ref}")
-    context |= {"d": d, "kind": kind, "ref": ref, "stages": cockpit.STAGES}
+    context |= {"d": d, "kind": kind, "ref": ref, "stages": cockpit.STAGES, **_client_asks(d, inline=True)}
     if request.headers.get("HX-Request"):
         return templates.TemplateResponse(request, "_cockpit_card.html", context)
     return _render(request, "cockpit_card.html", f"/deploiements/{slug}", **context)

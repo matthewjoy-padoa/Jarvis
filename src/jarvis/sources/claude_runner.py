@@ -1129,7 +1129,9 @@ class ClaudeRunner:
             for ask in self.pending(run):
                 if ask.id not in told and self.notifications:
                     self.notifications.add(f"agent:{run.id}:autorisation:{ask.id}", "agent", "warning", f"Claude demande une autorisation · {run.name}",
-                                           f"Il veut {ask.title} : {(ask.target or ask.detail)[:200]}", f"/claude/{run.id}", run.client)
+                                           f"Il veut {ask.title} : {(ask.target or ask.detail)[:200]}",
+                                           # discussion ouverte par Jarvis au sujet d'un client : la réponse se donne sur son écran
+                                           f"/deploiements/{run.about}?autorisation={run.id}" if run.about else f"/claude/{run.id}", run.client)
                 told.add(ask.id)
 
     def asks_dir(self, run: AgentRun) -> Path:
