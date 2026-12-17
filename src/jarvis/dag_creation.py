@@ -23,9 +23,10 @@ DECLARATIONS = "dags/config_deployment.py"  # où l'orchestrator déclare les DA
 PROTECTED = ("main", "master")  # on n'y va pas pour créer un DAG : une branche par sujet
 
 
-def proposed_branch(d: Deployment, resource: str) -> str:
-    """Nom suggéré pour une nouvelle branche : client de l'orchestrator, ressource, « dag »."""
-    return re.sub(r"[^a-z0-9_]+", "_", f"{(d.orchestrator or [d.slug])[0]}_{resource}_dag".lower()).strip("_")
+def proposed_branch(d: Deployment, resource: str = "") -> str:
+    """Nom suggéré pour une nouvelle branche : client de l'orchestrator, ressource, « dag » ; sans ressource (plusieurs
+    DAGs d'un coup) : client, « dags »."""
+    return re.sub(r"[^a-z0-9_]+", "_", f"{(d.orchestrator or [d.slug])[0]}_{resource + '_dag' if resource else 'dags'}".lower()).strip("_")
 
 
 def default_branch(d: Deployment, resource: str, current: str) -> str:
@@ -69,8 +70,10 @@ def head(repo: Path) -> str:
     return out.stdout.strip() if out.returncode == 0 else ""
 
 
-def title(d: Deployment, resource: str) -> str:
-    return f"Créer le DAG · {d.client} · {resource}"
+def title(d: Deployment, resources: "str | list[str]") -> str:
+    """Nom de la discussion : la ressource, ou leur nombre quand il y en a plusieurs."""
+    names = [resources] if isinstance(resources, str) else list(resources)
+    return f"Créer le DAG · {d.client} · {names[0]}" if len(names) == 1 else f"Créer {len(names)} DAGs · {d.client}"
 
 
 def problem(d: Deployment, resource: str, known: list[str], source: dict, exists: bool) -> str:
@@ -87,27 +90,23 @@ def problem(d: Deployment, resource: str, known: list[str], source: dict, exists
     return ""
 
 
-def brief(d: Deployment, resource: str, branch: str, commit: str) -> str:
-    """Ce que Claude reçoit : quoi créer, sur quelle branche, et ce qu'il ne fait pas."""
+def brief(d: Deployment, resources: "str | list[str]", branch: str, commit: str) -> str:
+    """Ce que Claude reçoit : la ou les déclarations à ajouter, sur quelle branche, et rien d'autre. Créer un DAG est une
+    modification courte de l'orchestrator : pas d'exploration, pas de vérification."""
+    names = [resources] if isinstance(resources, str) else list(resources)
     customers = ", ".join(d.orchestrator)
-    return f"""Crée le DAG qui manque pour injecter la ressource {resource} du client {d.client} (logiciel {d.software} ; dans l'orchestrator : {customers}).
+    what = f"du DAG qui manque pour la ressource {names[0]}" if len(names) == 1 else f"des DAGs qui manquent pour les ressources {', '.join(names)}"
+    return f"""Ajoute dans {DECLARATIONS} la déclaration {what} du client {d.client} (logiciel {d.software} ; dans l'orchestrator : {customers}).
 
 Tu es dans le clone de travail de l'orchestrator, sur la branche {branch} (commit {commit}) : Jarvis vient d'y placer le
-clone, à la demande de la personne. Travaille sur cette branche, telle qu'elle est : ne change pas de branche, n'en crée
-pas, ne committe pas et ne pousse rien. La personne relira et committera elle-même.
+clone, à la demande de la personne. Ne change pas de branche, n'en crée pas, ne committe pas et ne pousse rien.
 
-Aujourd'hui, aucun DAG de ce client ne traite {resource} dans {DECLARATIONS} : c'est ce fichier que Jarvis lit pour
-proposer les DAGs à lancer.
-
-À faire, dans l'ordre :
-1. Regarde comment les DAGs de ce client y sont déclarés, et comment {resource} l'est pour un autre client du même logiciel.
-2. Dis en deux lignes ce que tu vas ajouter et où, puis propose la modification : elle te sera accordée ou refusée dans la
-   discussion.
-3. Vérifie que le fichier se charge encore, sans lancer de DAG.
-4. Termine par ce que tu as changé, fichier par fichier, et par ce qui manque encore avant de pouvoir lancer.
+C'est une modification courte et connue : calque chaque déclaration sur celles des autres ressources de ce client dans ce
+fichier, et propose la modification tout de suite, en une seule fois. Pas d'exploration du dépôt, pas de test, pas de
+vérification.
 
 Règles :
-- N'ajoute que la déclaration du DAG. Si la ressource demande plus (extraction, mapping, transformation, requête à écrire),
-  ne l'écris pas : liste ce qui manque.
+- N'ajoute que la déclaration. Si une ressource demande plus (extraction, mapping, transformation), ne l'écris pas : dis-le
+  en une ligne.
 - Ne lance aucun DAG, et ne lis pas les logs des DAGs Airflow.
-- Rappelle la branche ({branch}) dans ta réponse finale."""
+- Réponds en trois lignes au plus : ce que tu as ajouté, et la branche ({branch})."""

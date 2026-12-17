@@ -482,11 +482,14 @@ def test_a_resource_without_dag_offers_to_create_it_on_the_branch_of_the_clone(d
     monkeypatch.setattr(main.claude, "launch_about", lambda *args: asked.append(args) or ActionResult(True, "Agent #4 ouvert en discussion.", False, "4"))
     placed = []
     monkeypatch.setattr(main.dag_creation, "place_on_branch", lambda repo, name, current: placed.append((name, current)) or (f"sur la branche {name}, où se trouve ton clone", ""))
-    assert "prépare le DAG de amt_task sur la branche ma-branche" in c.post(f"{FICHE}/creer-dag/amt_task", data={"branche": " ma-branche "}).text
+    opened = c.post(f"{FICHE}/creer-dag/amt_task", data={"branche": " ma-branche "})
+    assert "ajoute le DAG de amt_task sur la branche ma-branche" in opened.text and "il la demande ici même" in opened.text
+    assert opened.headers["HX-Trigger"] == "ck-discussion"  # les bandeaux d'autorisations de la page se relisent aussitôt
     text, title, about, category = asked[0]  # une discussion dans le clone, sans outil permis d'avance : chaque modification se demande
     assert (title, about, category) == ("Créer le DAG · Client Démo · amt_task", "client-demo", "création DAG")
     assert "sur la branche ma-branche (commit abc1234)" in text and "ne committe pas" in text and "dags/config_deployment.py" in text
     assert "dans l'orchestrator : demo" in text and "Ne lance aucun DAG" in text and "logs des DAGs Airflow" in text
+    assert "Pas d'exploration du dépôt, pas de test, pas de\nvérification" in text  # une modification courte : pas de vérifications
     assert "Un DAG traite déjà firm" in c.post(f"{FICHE}/creer-dag/firm").text and "pas une ressource" in c.post(f"{FICHE}/creer-dag/inconnue").text
     # Une branche au nom choisi : Jarvis y place le clone, le brief et la réponse l'annoncent ; un refus de git n'ouvre rien.
     monkeypatch.setattr(main.dag_creation, "place_on_branch", lambda repo, name, current: placed.append((name, current)) or (f"sur la branche {name}, créée à partir de {current}", ""))
@@ -519,6 +522,63 @@ def test_a_resource_without_dag_offers_to_create_it_on_the_branch_of_the_clone(d
     monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: demo)  # client inconnu de l'orchestrator : sa clé d'abord
     unknown = card(c, "ressource", "amt_task").text
     assert "pas de client orchestrator" in unknown and "creer-dag" not in unknown and "ck-create" not in column(c.get(FICHE).text, "injections")
+
+
+def test_several_missing_dags_are_created_at_once_in_one_discussion(demo_today, monkeypatch):
+    from jarvis.sources import ActionResult
+    demo = main.fiches.get_deployment("client-demo")
+    bare = replace(demo, orchestrator=["demo"], resources=[replace(r, dag_id="") for r in demo.resources])  # aucun DAG donné par la fiche
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: bare)
+    source = {"local": True, "label": "ma-branche", "commit": "abc1234", "running": "", "error": ""}
+    monkeypatch.setattr(main.dag_source, "status", lambda versioned: source)
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [] if set(resources or ()) & {"amt_task", "vaccine_injection"} else [SimpleNamespace(dag_id="d", label="d")])
+    c = in_cockpit()
+    assert main._missing_dags(main._get("client-demo")) == ["amt_task", "vaccine_injection"]
+    link = re.search(r'class="ck-go ck-create-many" href="([^"]+)"[^>]*>([^<]+)<', column(c.get(FICHE).text, "injections"))
+    assert link and link[1] == f"{FICHE}/carte/creer-dags/tous" and link[2] == "Créer 2 DAGs"
+    many = card(c, "creer-dags", "tous").text
+    assert re.findall(r'name="ressource" value="([a-z_]+)" checked', many) == ["amt_task", "vaccine_injection"]
+    assert f'hx-post="{FICHE}/creer-dags"' in many and 'name="branche" value="ma-branche"' in many and '<option value="demo_dags">' in many
+    asked, placed = [], []
+    monkeypatch.setattr(main.claude, "launch_about", lambda *args: asked.append(args) or ActionResult(True, "ouverte", False, "9"))
+    monkeypatch.setattr(main.dag_creation, "place_on_branch", lambda repo, name, current: placed.append(name) or (f"sur la branche {name}, créée à partir de {current}", ""))
+    monkeypatch.setattr(main.dag_creation, "head", lambda repo: "def5678")
+    done = c.post(f"{FICHE}/creer-dags", data={"ressource": ["amt_task", "vaccine_injection"], "branche": "demo_dags"})
+    assert "ajoute les 2 DAGs (amt_task, vaccine_injection) sur la branche demo_dags, créée à partir de ma-branche" in done.text and done.headers["HX-Trigger"] == "ck-discussion"
+    text, title, about, category = asked[0]  # une seule discussion, une seule branche
+    assert len(asked) == 1 and placed == ["demo_dags"] and (title, about, category) == ("Créer 2 DAGs · Client Démo", "client-demo", "création DAG")
+    assert "des DAGs qui manquent pour les ressources amt_task, vaccine_injection" in text and "sur la branche demo_dags (commit def5678)" in text
+    assert "Coche au moins une ressource" in c.post(f"{FICHE}/creer-dags", data={"branche": "demo_dags"}).text
+    assert "Un DAG traite déjà firm" in c.post(f"{FICHE}/creer-dags", data={"ressource": ["amt_task", "firm"], "branche": "x"}).text and len(asked) == 1
+
+
+def test_claude_asks_for_permission_on_the_client_screen_and_is_answered_there(demo_today, monkeypatch):
+    from jarvis.sources.claude_runner import Ask
+    chat = AgentRun(id=7, slug="_libre", client="Libre", subject="Crée le DAG", branch="", prompt="", started_at=datetime(2026, 11, 12, 9, 0),
+                    status="en cours", about="client-demo", category="création DAG", title="Créer le DAG · Client Démo · amt_task")
+    other = replace(chat, id=8, about="autre-client")
+    ask = Ask("a1", "Edit", {"file_path": "dags/config_deployment.py", "old_string": "x", "new_string": "y"})
+    monkeypatch.setattr(main.claude, "runs", [chat, other])
+    monkeypatch.setattr(main.claude, "pending", lambda run: [ask] if run.id == 7 else [])
+    c = in_cockpit()
+    page = c.get(FICHE).text
+    band = page[page.index('<div class="ck-asks"'):page.index('<div class="ck-cols">')]
+    assert "Claude veut" in band and "dags/config_deployment.py" in band and "Créer le DAG · Client Démo · amt_task" in band
+    assert f'hx-post="{FICHE}/autorisations/7/a1"' in band and 'data-live="1"' in band and ">Autoriser<" in band and ">Refuser<" in band
+    assert 'class="ck-asks is-inline"' in card(c, "ressource", "amt_task").text  # et dans la carte d'où la création est partie
+    answered = []
+    monkeypatch.setattr(main.claude, "answer", lambda run_id, ask_id, choice: answered.append((run_id, ask_id, choice)))
+    monkeypatch.setattr(main.claude, "pending", lambda run: [])
+    after = c.post(f"{FICHE}/autorisations/7/a1", data={"choix": "oui"}).text
+    assert answered == [(7, "a1", "oui")] and "Claude veut" not in after and "Claude travaille · Créer le DAG" in after
+    assert c.post(f"{FICHE}/autorisations/8/a1", data={"choix": "oui"}).status_code == 404 and len(answered) == 1  # la discussion d'un autre client
+    monkeypatch.setattr(main.claude, "runs", [])
+    idle = c.get(f"{FICHE}/autorisations").text
+    assert 'data-live=""' in idle and "ck-ask" not in idle.replace("ck-asks", "")  # plus rien : le bandeau ne prend aucune place et ne se relit plus
+    creating = c.get(f"{FICHE}/autorisations").text if monkeypatch.setattr(main.claude, "runs", [chat]) is None else ""
+    assert "creation=1&" in creating and "vu=" in creating  # une création de DAG : la page suit aussi la liste des DAGs
+    # hors cockpit, le lien de la notification mène à la discussion, où l'autorisation se donne
+    assert TestClient(app).get(f"{FICHE}?autorisation=7", follow_redirects=False).headers["location"] == "/claude/7"
 
 
 def test_the_clone_is_placed_on_the_chosen_branch_without_losing_work_in_progress(tmp_path):
