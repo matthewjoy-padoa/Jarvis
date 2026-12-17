@@ -1099,6 +1099,13 @@ img.client-icon { width: 1em; height: 1em; object-fit: contain; vertical-align: 
 .tool-launch button:hover:not(:disabled) { color: var(--text); }
 .tool-launch .ic { width: 16px; height: 16px; margin: 0; }
 .tool-launch-ext { margin-left: -4px; font-size: 12px; line-height: 1; }
+/* « Vue cockpit » : en vue dans la barre (libellé toujours affiché) et sur la fiche d'un client. */
+.tool-launch.to-cockpit button, .tool-launch.to-cockpit button:hover:not(:disabled) { border-color: var(--accent); background: var(--accent); color: var(--on-accent, #fff); font-weight: 600; white-space: nowrap; }
+.tool-launch.to-cockpit button:hover:not(:disabled) { filter: brightness(1.1); }
+/* La barre est pleine : sous 1 560 px, le bouton garde sa couleur et son icône, sans libellé (celui de la fiche le porte). */
+@media (max-width: 1560px) { .tool-launch.to-cockpit span { display: none; } .tool-launch.to-cockpit button { padding: 6px 10px; } }
+.to-cockpit-fiche { display: inline-flex; margin: 0; }
+.to-cockpit-fiche button { padding: 6px 14px; font-weight: 600; white-space: nowrap; }
 @media (max-width: 1440px) { .tool-launch-label { display: none; } }
 /* Booster gagné dans InteCG (static/booster.js) : le sachet du jeu tombe au milieu de l'écran, tremble dans un éclair,
    puis flotte ; un reflet le traverse. Sachet, éclair et mouvements reprennent ceux d'InteCG (src/styles/app.css). */

@@ -13,6 +13,11 @@
     {# Pages à imprimer (rapport.html), ouvertes à part : l'état des lieux à tout moment, le bilan une fois le déploiement terminé. #}
     {% set ended = d.ended_on() %}
     <div class="report-links">
+      {# Le cockpit de ce client : son écran rangé par étape du projet. Le choix vaut ensuite pour tout Jarvis, dans ce navigateur. #}
+      <form method="post" action="/interface" class="to-cockpit-fiche">
+        <input type="hidden" name="vers" value="/deploiements/{{ d.slug }}">
+        <button type="submit" name="interface" value="cockpit" title="Ouvrir l'écran de {{ d.client }} dans la vue cockpit">Vue cockpit de {{ d.client }}</button>
+      </form>
       <a class="btn-link" href="/deploiements/{{ d.slug }}/rapport/etat-des-lieux" target="_blank" rel="noopener" title="Page à imprimer : où en est le projet aujourd'hui">État des lieux</a>
       {% if ended %}<a class="btn-link" href="/deploiements/{{ d.slug }}/rapport/bilan" target="_blank" rel="noopener" title="Page à imprimer : le résumé du déploiement terminé">Bilan final</a>{% endif %}
     </div>
