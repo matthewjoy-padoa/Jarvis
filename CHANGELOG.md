@@ -20,6 +20,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 - « Tous les DAGs » : l'**état du dernier run est lu dans Airflow**, pour tous les DAGs du client, lancés depuis Jarvis ou non (un DAG réussi ailleurs n'est plus « jamais lancé »). Il est **relu toutes les dix secondes** sans recharger, avec un état **« En cours »** dont la pastille bat. Un run vert dont des tâches ont échoué est **« Vert, incomplet »**, plus « En échec ». Sans Airflow, la page le dit et garde les runs suivis par Jarvis.
 - Écran du client : une ligne d'injection dont un DAG tourne affiche **« En cours »** à la place de « Lancer », et la colonne « En cours » annonce aussi les DAGs lancés hors de Jarvis.
 - Suivi d'un DAG : **une seule notification par DAG**, à la fin du run, avec son issue et le nombre d'alertes relevées en route, au lieu d'une notification par erreur.
+- Écran du client : la colonne **« En cours » se relit toutes les 5 secondes**. Un DAG lancé depuis une carte ou depuis « Tous les DAGs » y apparaît sans recharger. Les **enchaînements** y ont leur ligne (étape en cours, la suite), et les DAGs y passent avant les agents.
 
 ## [0.14.5] · 2026-12-17
 

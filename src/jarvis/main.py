@@ -1471,14 +1471,10 @@ def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "",
     who = me if mine_only else ""  # filtre « Moi » : mon nom ; « Tous » : personne en particulier
     by_ticket = cockpit.exchanges_by_ticket(d, who)
     tickets = cockpit.tickets(d, by_ticket, who)
-    mine = [r for r in claude.runs if d.slug in (r.slug, r.about)]  # ses agents, et les discussions ouvertes à son sujet (rapport des DAGs)
-    # En cours : les agents qui travaillent et ceux qui attendent encore une réponse (pas ceux dont la suite la traite déjà).
-    busy = [r for r in mine if r.running or (r.status == WAITING and claude.can_reply(r, claude.follow_up(r.id)))]
     page = _render(
         request, "cockpit.html", f"/deploiements/{slug}", d=d, stages=cockpit.STAGES, shown=shown, real=real,
         marks=report.milestones(d, date.today()), setup=cockpit.setup_steps(d), open_first=cockpit.open_first,
-        agents=busy, agent_prs=[r for r in mine if r.pr_url and r not in busy][:3],
-        watches=[w for w in dag_watch.watches if w.slug == d.slug and w.running],
+        **(running := _running(d)),
         mappings=cockpit.missing_mappings([w for w in dag_watch.watches if w.slug == d.slug], dag_watch.report)
         if "mappings" in cockpit.STAGES[shown].columns else [],  # les rapports ne sont lus que pour l'écran qui les montre
         me=me, me_unknown=_me_unknown(), mine_only=mine_only, is_mine=cockpit.is_mine, keep=lambda items: cockpit.mine(items, who),
@@ -1489,11 +1485,31 @@ def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "",
         asked_elsewhere=cockpit.asked_elsewhere(cockpit.STAGES[shown], tickets, by_ticket),
         missing_dags=_missing_dags(d) if "injections" in cockpit.STAGES[shown].columns else [],
         # DAGs du client en cours d'après Airflow, lancés d'ici ou non : leur ligne d'injection et la colonne « En cours » le disent.
-        dags_running=(running := [e for e in dag_page.entries(d, dag_watch.watches, airflow.last_runs) if e.state == "run"]),
-        running_resources={r for e in running for r in e.resources},
+        running_resources={r for e in running["dags_running"] for r in e.resources},
         **_client_asks(d),
     )
     return page if d.archived else _remember(page, slug)  # une fiche archivée se consulte sans devenir le client en cours
+
+
+def _running(d: Deployment) -> dict:
+    """Ce qui tourne pour un client (colonne « En cours », _cockpit_running.html) : ses agents qui travaillent ou attendent
+    une réponse, les PR qu'ils ont ouvertes, ses DAGs suivis, ses enchaînements en cours, et ses DAGs en cours d'après
+    Airflow, lancés d'ici ou non."""
+    mine = [r for r in claude.runs if d.slug in (r.slug, r.about)]  # ses agents, et les discussions ouvertes à son sujet (rapport des DAGs)
+    # Les agents qui travaillent et ceux qui attendent encore une réponse (pas ceux dont la suite la traite déjà).
+    busy = [r for r in mine if r.running or (r.status == WAITING and claude.can_reply(r, claude.follow_up(r.id)))]
+    return {"agents": busy, "agent_prs": [r for r in mine if r.pr_url and r not in busy][:3],
+            "watches": [w for w in dag_watch.watches if w.slug == d.slug and w.running],
+            "chains": [c for c in dag_chains.chains if c.slug == d.slug and c.running],
+            "dags_running": [e for e in dag_page.entries(d, dag_watch.watches, airflow.last_runs) if e.state == "run"]}
+
+
+@app.get("/deploiements/{slug}/en-cours", response_class=HTMLResponse)
+def client_running(request: Request, slug: str, retours: int = 0):
+    """Liste « En cours » de l'écran d'un client, relue par la page toutes les 5 secondes. retours : le nombre de tickets
+    avec retour affichés au-dessus d'elle (ils comptent dans son en-tête)."""
+    d = _get(slug)
+    return templates.TemplateResponse(request, "_cockpit_running.html", {"d": d, **_running(d), "running_extra": max(retours, 0), "running_oob": True})
 
 
 @app.get("/ma-todo", response_class=HTMLResponse)
