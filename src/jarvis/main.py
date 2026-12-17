@@ -1579,10 +1579,15 @@ def _dag_report_card(d: Deployment, ref: str) -> dict | None:
 
 
 def _dags_creation_card(d: Deployment, ref: str) -> dict | None:
-    """Carte « Créer les DAGs » : les ressources sans DAG à cocher, et la branche où les créer."""
+    """Carte « Créer des DAGs » : les ressources sans DAG à cocher, et la branche où les créer. ref : le jalon inté choisi
+    dans la colonne Injections (MilestoneGroup.ref) : ses ressources à faire sont cochées d'avance et listées d'abord ;
+    « tous » : rien n'est coché (un client peut avoir plus de cent ressources sans DAG)."""
     source = dag_source.status(dag_catalogue.CATALOGUE)
     missing = _missing_dags(d)
-    return {"missing": missing, "source": source, "proposed_branch": dag_creation.proposed_branch(d),
+    group = cockpit.milestone_group(d, ref)
+    wanted = {r for line, _ in group.todo for r in line["resources"]} if group else set()
+    missing = [r for r in missing if r in wanted] + [r for r in missing if r not in wanted]
+    return {"missing": missing, "checked": wanted & set(missing), "milestone": group, "source": source, "proposed_branch": dag_creation.proposed_branch(d),
             "default_branch": dag_creation.default_branch(d, "", source.get("label", "")),
             "creation_problem": dag_creation.problem(d, missing[0], missing, source, False) if missing else "",
             "kept": claude.kept_labels(dag_creation.CATEGORY), "kept_for": dag_creation.CATEGORY}

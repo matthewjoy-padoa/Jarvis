@@ -535,9 +535,15 @@ def test_several_missing_dags_are_created_at_once_in_one_discussion(demo_today, 
     c = in_cockpit()
     assert main._missing_dags(main._get("client-demo")) == ["amt_task", "vaccine_injection"]
     link = re.search(r'class="ck-go ck-create-many" href="([^"]+)"[^>]*>([^<]+)<', column(c.get(FICHE).text, "injections"))
-    assert link and link[1] == f"{FICHE}/carte/creer-dags/tous" and link[2] == "Créer 2 DAGs"
+    assert link and link[1] == f"{FICHE}/carte/creer-dags/tous" and link[2] == "Créer des DAGs"
     many = card(c, "creer-dags", "tous").text
-    assert re.findall(r'name="ressource" value="([a-z_]+)" checked', many) == ["amt_task", "vaccine_injection"]
+    assert re.findall(r'name="ressource" value="([a-z_]+)"( checked)?>', many) == [("amt_task", ""), ("vaccine_injection", "")]  # rien de coché d'office
+    assert "Coche celles dont tu veux le DAG" in many and "Tout cocher ou décocher" in many
+    jalon = SimpleNamespace(label="Jalon 1 : Essai", todo=[({"resources": ["vaccine_injection"]}, [])])  # un jalon choisi : ses ressources à faire, cochées et d'abord
+    monkeypatch.setattr(main.cockpit, "milestone_group", lambda d, ref: jalon if ref == "1" else None)
+    picked = card(c, "creer-dags", "1").text
+    assert re.findall(r'name="ressource" value="([a-z_]+)"( checked)?>', picked) == [("vaccine_injection", " checked"), ("amt_task", "")]
+    assert "Celles de <strong>Jalon 1 : Essai</strong> qui restent à faire sont cochées (1)" in picked
     assert f'hx-post="{FICHE}/creer-dags"' in many and 'name="branche" value="ma-branche"' in many and '<option value="demo_dags">' in many
     asked, placed = [], []
     monkeypatch.setattr(main.claude, "launch_about", lambda *args: asked.append(args) or ActionResult(True, "ouverte", False, "9"))
