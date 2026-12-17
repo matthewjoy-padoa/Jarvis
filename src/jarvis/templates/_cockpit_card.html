@@ -149,14 +149,18 @@
     {{ stack_field() }}
   </form>
   {% else %}
-  {# Aucun DAG : le créer, sur la branche où se trouve le clone de l'orchestrator (dag_creation), rappelée ici. #}
+  {# Aucun DAG : le créer, sur une branche au nom choisi ici (proposé, à changer), créée par Jarvis à partir de celle où se
+     trouve le clone de l'orchestrator (dag_creation.place_on_branch), rappelée ici. #}
   <p class="muted ck-launch">Aucun DAG ne traite cette ressource{% if source.local and source.label %} sur la branche <code>{{ source.label }}</code> de ton clone orchestrator (<code>{{ source.commit }}</code>){% endif %} : rien à lancer d'ici.</p>
   {% if creation_problem %}<p class="muted">{{ creation_problem | reglages }}</p>
   {% else %}
   <form class="dag-form ck-launch" hx-post="{{ fiche }}/creer-dag/{{ ref }}" hx-target="next .dag-out"
-        hx-confirm="Ouvrir une discussion Claude qui crée le DAG de {{ ref }} sur la branche {{ source.label }} ? Ce que tu lui as déjà autorisé ne sera pas redemandé.">
-    <button type="submit">Créer le DAG sur {{ source.label }}</button>
-    <small class="muted">Claude travaille dans ton clone, sur cette branche, sans committer. Ce que tu lui autorises une fois reste permis, pour cette discussion et pour les prochaines créations.</small>
+        hx-confirm="Placer ton clone orchestrator sur la branche choisie, puis ouvrir une discussion Claude qui y crée le DAG de {{ ref }} ? Ce que tu lui as déjà autorisé ne sera pas redemandé.">
+    <label class="ck-branch">Branche où créer le DAG
+      <input type="text" name="branche" value="{{ proposed_branch }}" required spellcheck="false" autocomplete="off" autocapitalize="off"
+             pattern="[A-Za-z0-9][A-Za-z0-9._\/\-]*" title="Nom de branche git : lettres, chiffres, . _ / -" aria-describedby="ck-branch-hint"></label>
+    <button type="submit" class="ck-run">Créer le DAG</button>
+    <small class="muted ck-launch-hint" id="ck-branch-hint">Créée à partir de <code>{{ source.label }}</code>, où se trouve ton clone ; si elle existe déjà, le clone s'y place. Pour rester sur <code>{{ source.label }}</code>, écris son nom. Claude y travaille sans committer ; ce que tu lui autorises une fois reste permis, pour cette discussion et pour les prochaines créations.</small>
   </form>
   {% endif %}
   {{ kept_line() }}

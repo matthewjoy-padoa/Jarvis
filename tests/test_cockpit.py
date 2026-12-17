@@ -471,16 +471,29 @@ def test_a_resource_without_dag_offers_to_create_it_on_the_branch_of_the_clone(d
     assert len(re.findall(r'class="ck-go ck-run" href', injections)) == 4  # les autres se lancent
     amt = card(c, "ressource", "amt_task").text
     assert "sur la branche <code>ma-branche</code> de ton clone orchestrator (<code>abc1234</code>)" in amt
-    assert "Créer le DAG sur ma-branche" in amt and f'hx-post="{FICHE}/creer-dag/amt_task"' in amt and "data-dag-form" not in amt
+    assert f'hx-post="{FICHE}/creer-dag/amt_task"' in amt and "data-dag-form" not in amt
+    assert 'name="branche" value="demo_amt_task_dag"' in amt and "Créée à partir de <code>ma-branche</code>" in amt  # un nom proposé, à changer
     asked = []
     monkeypatch.setattr(main.claude, "launch_about", lambda *args: asked.append(args) or ActionResult(True, "Agent #4 ouvert en discussion.", False, "4"))
-    assert "prépare le DAG de amt_task sur la branche ma-branche" in c.post(f"{FICHE}/creer-dag/amt_task").text
+    placed = []
+    monkeypatch.setattr(main.dag_creation, "place_on_branch", lambda repo, name, current: placed.append((name, current)) or (f"sur la branche {name}, où se trouve ton clone", ""))
+    assert "prépare le DAG de amt_task sur la branche ma-branche" in c.post(f"{FICHE}/creer-dag/amt_task", data={"branche": " ma-branche "}).text
     text, title, about, category = asked[0]  # une discussion dans le clone, sans outil permis d'avance : chaque modification se demande
     assert (title, about, category) == ("Créer le DAG · Client Démo · amt_task", "client-demo", "création DAG")
     assert "sur la branche ma-branche (commit abc1234)" in text and "ne committe pas" in text and "dags/config_deployment.py" in text
     assert "dans l'orchestrator : demo" in text and "Ne lance aucun DAG" in text and "logs des DAGs Airflow" in text
     assert "Un DAG traite déjà firm" in c.post(f"{FICHE}/creer-dag/firm").text and "pas une ressource" in c.post(f"{FICHE}/creer-dag/inconnue").text
-    assert len(asked) == 1
+    # Une branche au nom choisi : Jarvis y place le clone, le brief et la réponse l'annoncent ; un refus de git n'ouvre rien.
+    monkeypatch.setattr(main.dag_creation, "place_on_branch", lambda repo, name, current: placed.append((name, current)) or (f"sur la branche {name}, créée à partir de {current}", ""))
+    monkeypatch.setattr(main.dag_creation, "head", lambda repo: "def5678")
+    assert "sur la branche demo_amt_dag, créée à partir de ma-branche" in c.post(f"{FICHE}/creer-dag/amt_task", data={"branche": "demo_amt_dag"}).text
+    assert placed == [("ma-branche", "ma-branche"), ("demo_amt_dag", "ma-branche")] and "sur la branche demo_amt_dag (commit def5678)" in asked[1][0]
+    monkeypatch.setattr(main.claude, "launch_about", lambda *args: ActionResult(False, "Claude Code introuvable."))  # discussion impossible : le clone a bougé, on le dit
+    assert "Claude Code introuvable. Ton clone orchestrator est maintenant sur la branche autre, créée à partir de ma-branche." in c.post(f"{FICHE}/creer-dag/amt_task", data={"branche": "autre"}).text
+    monkeypatch.setattr(main.dag_creation, "place_on_branch", lambda repo, name, current: ("", "Impossible de créer la branche x y : nom refusé"))
+    assert "nom refusé" in c.post(f"{FICHE}/creer-dag/amt_task", data={"branche": "x y"}).text
+
+    assert len(asked) == 2  # deux discussions ouvertes ; ni un refus ni une ressource déjà servie n'en ouvrent
     asking = AgentRun(id=4, slug="_libre", client="Libre", subject="Crée le DAG", branch="", prompt="", started_at=datetime(2026, 11, 12, 9, 0),
                       status="en cours", about="client-demo", category="création DAG", title="Créer le DAG · Client Démo · amt_task")
     monkeypatch.setattr(main.claude, "runs", [asking])  # déjà demandée : la carte y renvoie
@@ -501,6 +514,34 @@ def test_a_resource_without_dag_offers_to_create_it_on_the_branch_of_the_clone(d
     monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: demo)  # client inconnu de l'orchestrator : sa clé d'abord
     unknown = card(c, "ressource", "amt_task").text
     assert "pas de client orchestrator" in unknown and "creer-dag" not in unknown and "ck-create" not in column(c.get(FICHE).text, "injections")
+
+
+def test_the_clone_is_placed_on_the_chosen_branch_without_losing_work_in_progress(tmp_path):
+    """dag_creation.place_on_branch, avec un vrai dépôt : branche créée à partir de l'actuelle (les modifications en cours
+    suivent), branche existante rejointe, nom de l'actuelle sans effet, main et les noms invalides refusés."""
+    import subprocess
+
+    from jarvis import dag_creation
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@example.test", *args],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    git("init", "-q", "-b", "travail")
+    (tmp_path / "dags.py").write_text("un\n")
+    git("add", "-A"), git("commit", "-q", "-m", "départ")
+    (tmp_path / "dags.py").write_text("un\ndeux\n")  # travail en cours, non commité
+    assert dag_creation.place_on_branch(tmp_path, "travail", "travail") == ("sur la branche travail, où se trouve ton clone", "")
+    assert dag_creation.place_on_branch(tmp_path, "demo/amt_task_dag", "travail") == ("sur la branche demo/amt_task_dag, créée à partir de travail", "")
+    assert git("branch", "--show-current") == "demo/amt_task_dag" and (tmp_path / "dags.py").read_text() == "un\ndeux\n"
+    assert dag_creation.head(tmp_path) == git("rev-parse", "--short", "HEAD") and git("log", "--oneline").count("\n") == 0  # rien de commité
+    assert dag_creation.place_on_branch(tmp_path, "travail", "demo/amt_task_dag") == ("sur la branche travail, qui existait déjà", "")
+    for name, why in (("main", "choisis une branche à toi"), ("master", "choisis une branche à toi"), ("deux mots", "pas un nom de branche valide"),
+                      ("-f", "pas un nom de branche valide"), ("a..b", "pas un nom de branche valide")):
+        done, problem = dag_creation.place_on_branch(tmp_path, name, "travail")
+        assert not done and why in problem, name
+    assert git("branch", "--show-current") == "travail"
+    assert dag_creation.proposed_branch(Deployment(slug="acme-sst", client="Acme", software="L", orchestrator=["Acme 2"]), "amt_task") == "acme_2_amt_task_dag"
 
 
 def test_all_dags_page_lists_every_dag_to_filter_launch_and_chain(demo_today, monkeypatch):

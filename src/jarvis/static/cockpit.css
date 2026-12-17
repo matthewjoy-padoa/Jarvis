@@ -166,6 +166,8 @@ form.ck-launch { align-items: flex-end; padding: 12px 14px; border: 1px solid va
 form.ck-launch label { flex-direction: column; align-items: flex-start; gap: 3px; font-size: 11px; font-weight: 600; }
 form.ck-launch label small { font-weight: 400; }
 form.ck-launch select { min-width: 150px; padding: 6px 8px; font-size: 13px; }
+form.ck-launch .ck-branch { flex: 1 1 240px; }
+form.ck-launch .ck-branch input { width: 100%; padding: 6px 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
 form.ck-launch .ck-launch-fixed { display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 11px; font-weight: 600; }
 form.ck-launch .ck-launch-fixed code { padding: 6px 0; color: var(--text); font-size: 13px; font-weight: 400; }
 .ck-launch button.ck-run { display: inline-flex; align-items: center; min-height: 32px; padding: 0 16px; border-radius: 8px; font-size: 13px; }

@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.14.3] · 2026-12-17
+
+- Cockpit, « Créer le DAG » : la carte demande **sur quelle branche** créer le DAG. Un nom est proposé (client, ressource, « dag »), à changer à volonté ; Jarvis crée la branche à partir de celle où se trouve le clone orchestrator, sans rien committer, ou s'y place si elle existe déjà. Écrire le nom de la branche actuelle garde le comportement d'avant ; `main` et `master` sont refusées, comme un nom que git n'accepte pas.
+
 ## [0.14.2] · 2026-12-16
 
 - Cockpit, écran du client : la **construction commence dès que le client est mis en place** (configuré, relié à Notion et synchronisé, client de l'orchestrator renseigné), sans attendre la date de réception des données ; la case « Dates de réception des données et de freeze » disparaît de « Mise en place » et les liens deviennent facultatifs. Une colonne **Mappings** en construction et en recette : les mappings à compléter d'après le dernier run suivi de chaque DAG (valeurs manquantes, lignes concernées), chaque ligne menant au rapport du run. Au cadrage, « Règles de reprise » laisse la place aux **jalons de la reprise**. Les colonnes ont toutes la même hauteur, leurs lignes aussi, et leur lien du bas est aligné.
