@@ -1534,6 +1534,7 @@ def _resource_card(d: Deployment, ref: str) -> dict | None:
     has_dag = bool(choices or (resource and resource.dag_id))
     return {"block": block, "resource": resource, "choices": choices, "source": source,
             "creation_problem": dag_creation.problem(d, ref, dag_report.resources(d), source, has_dag),
+            "proposed_branch": dag_creation.proposed_branch(d, ref),
             "kept": claude.kept_labels(dag_creation.CATEGORY), "kept_for": dag_creation.CATEGORY,
             "creation": next((r for r in claude.runs if r.about == d.slug and r.category == dag_creation.CATEGORY and r.title and dag_creation.title(d, ref).startswith(r.title)), None),
             "retours": [r for r in d.open_retours if r.resource == ref],
@@ -1620,17 +1621,27 @@ def kept_grants_forget(slug: str, sorte: str = Form(...)):
 
 
 @app.post("/deploiements/{slug}/creer-dag/{resource}", response_class=HTMLResponse)
-def dag_creation_start(request: Request, slug: str, resource: str):
-    """Ouvre une discussion Claude qui crée le DAG manquant d'une ressource, dans le clone de l'orchestrator, sur la branche où
-    il se trouve (celle d'où viennent les DAGs proposés). Claude n'y modifie rien sans qu'on l'accepte, et ne committe pas."""
+def dag_creation_start(request: Request, slug: str, resource: str, branche: str = Form("")):
+    """Ouvre une discussion Claude qui crée le DAG manquant d'une ressource, dans le clone de l'orchestrator, sur la branche
+    choisie dans la carte (branche) : Jarvis la crée à partir de celle où se trouve le clone, ou s'y place si elle existe ;
+    vide, ou le nom de la branche actuelle : le clone reste où il est. Claude n'y modifie rien sans qu'on l'accepte, et ne
+    committe pas."""
     d, source = _get(slug), dag_source.status(dag_catalogue.CATALOGUE)
     exists = bool(dag_catalogue.dags_for(d.orchestrator, [resource]) or any(r.name == resource and r.dag_id for r in d.resources))
     if (problem := dag_creation.problem(d, resource, dag_report.resources(d), source, exists)):
         return _result(request, ActionResult(False, problem, simulated=False))
-    result = claude.launch_about(dag_creation.brief(d, resource, source["label"], source["commit"]), dag_creation.title(d, resource), d.slug, dag_creation.CATEGORY)
+    branch = branche.strip() or source["label"]
+    repo = Path(source.get("repo") or "")
+    where, problem = dag_creation.place_on_branch(repo, branch, source["label"])
+    if problem:
+        return _result(request, ActionResult(False, problem, simulated=False))
+    commit = source["commit"] if branch == source["label"] else dag_creation.head(repo) or source["commit"]  # une branche rejointe a le sien
+    result = claude.launch_about(dag_creation.brief(d, resource, branch, commit), dag_creation.title(d, resource), d.slug, dag_creation.CATEGORY)
     if result.ok:
-        result = ActionResult(True, f"Discussion ouverte : Claude prépare le DAG de {resource} sur la branche {source['label']}. "
+        result = ActionResult(True, f"Discussion ouverte : Claude prépare le DAG de {resource} {where}. "
                                     "Ce qu'il doit te demander arrive dans la page Claude ; ce que tu as déjà autorisé n'est pas redemandé.", result.simulated, result.run_id)
+    elif branch != source["label"]:  # la discussion n'a pas pu s'ouvrir, mais le clone a déjà changé de branche : le dire
+        result = ActionResult(False, f"{result.message} Ton clone orchestrator est maintenant {where}.", result.simulated)
     return _result(request, result)
 
 
