@@ -263,8 +263,24 @@ def test_agents_and_dag_watches_have_their_row_their_card_and_their_place_in_the
     monkeypatch.setattr(main.dag_watch, "watches", [watch(7, 0, "suivi en cours", slug="client-demo", clears=2)])
     c = in_cockpit()
     running = column(c.get(FICHE).text, "en_cours")
-    assert re.findall(r'/carte/(agent|suivi)/(\d+)"', running) == [("agent", "1"), ("agent", "4"), ("suivi", "7")]  # #3 : sa suite #4 traite déjà sa réponse
+    # les DAGs d'abord, puis les agents (#3 : sa suite #4 traite déjà sa réponse)
+    assert re.findall(r'/carte/(agent|suivi)/(\d+)"', running) == [("suivi", "7"), ("agent", "1"), ("agent", "4")]
     assert "PR ouverte · retour R-02" in running and "2 relance(s) automatique(s)" in running
+    # La liste se relit seule toutes les 5 secondes : un DAG lancé depuis une carte y apparaît sans recharger. Un enchaînement
+    # y tient en une ligne (son étape en cours, la suite), et le suivi de cette étape n'est pas répété dessous.
+    assert f'hx-get="{FICHE}/en-cours?retours=1" hx-trigger="every 5s"' in running  # un ticket avec retour est montré au-dessus, à cette étape
+    assert 'id="ck-en_cours-note">2 agents, 1 DAG, 1 ticket avec retour<' in running
+    from jarvis.sources.dag_chain import DagChain, Step
+    chain = DagChain(id=2, slug="client-demo", client="Client Démo", padoa_env="integration", started_at=datetime(2026, 11, 12, 9, 0),
+                     steps=[Step("dag_a", "vert", 6), Step("dag_8", "en cours", 8), Step("dag_c"), Step("dag_d")])
+    monkeypatch.setattr(main.dag_chains, "chains", [chain, replace(chain, id=1, status="arrêtée à l'étape 1"), replace(chain, id=3, slug="autre")])
+    monkeypatch.setattr(main.dag_watch, "watches", [watch(8, 0, "suivi en cours", slug="client-demo"), watch(7, 0, "suivi en cours", slug="client-demo", clears=2)])
+    live = c.get(f"{FICHE}/en-cours").text
+    assert "Enchaînement #2 · 2/4 · dag_8" in live and "ensuite : dag_c, dag_d" in live and "Enchaînement #1" not in live and "Enchaînement #3" not in live
+    assert re.findall(r'/carte/(agent|suivi)/(\d+)"', live) == [("suivi", "8"), ("suivi", "7"), ("agent", "1"), ("agent", "4")]  # #8 : par sa chaîne seulement
+    assert live.count("DAG dag_8") == 0 and 'id="ck-en_cours-note" class="muted" hx-swap-oob="true">2 agents, 2 DAG · 1 enchaînement<' in live
+    monkeypatch.setattr(main.dag_chains, "chains", [])
+    monkeypatch.setattr(main.dag_watch, "watches", [watch(7, 0, "suivi en cours", slug="client-demo", clears=2)])
     waiting, answered, watched = card(c, "agent", 1).text, card(c, "agent", 3).text, card(c, "suivi", 7).text
     assert 'href="/agents/1#repondre">Répondre' in waiting and "Je garde les examens sans date" in waiting
     assert 'href="/agents/3">Ouvrir' in answered and "#repondre" not in answered

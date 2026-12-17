@@ -34,7 +34,7 @@
    vers la vue en grand. #}
 {% macro column(key, title, note="", empty="", more="", more_label="", new_tab=false) %}
 <section class="ck-col" aria-labelledby="ck-{{ key }}">
-  <header><h2 id="ck-{{ key }}">{{ title }}</h2>{% if note %}<span class="muted">{{ note }}</span>{% endif %}</header>
+  <header><h2 id="ck-{{ key }}">{{ title }}</h2>{% if note %}<span class="muted" id="ck-{{ key }}-note">{{ note }}</span>{% endif %}</header>
   {{ caller() }}
   {% if empty %}<p class="ck-empty muted">{{ empty }}</p>{% endif %}
   {% if more %}<a class="ck-all" href="{{ more }}"{% if new_tab %} target="_blank" rel="noopener"{% endif %}>{{ more_label }}</a>{% endif %}
@@ -234,27 +234,17 @@
 {% endcall %}
 
 {% elif key == "en_cours" %}
-{# Sans colonne « À traiter » à cette étape, les tickets qui portent un retour inté ↔ delivery ouvert viennent ici
+{# Ce qui tourne pour ce client : enchaînements, DAGs, agents. La liste se relit seule toutes les 5 secondes
+   (_cockpit_running.html) : un DAG lancé depuis une carte ou depuis « Tous les DAGs » y apparaît sans recharger. Sans
+   colonne « À traiter » à cette étape, les tickets qui portent un retour inté ↔ delivery ouvert viennent ici, au-dessus
    (cockpit.asked_elsewhere). #}
-{% call column(key, "En cours", n(agents | length, "agent") ~ ", " ~ watches | length ~ " DAG" ~ (", " ~ n(asked_elsewhere | length, "ticket") ~ " avec retour" if asked_elsewhere else ""),
-               "" if agents or watches or agent_prs or asked_elsewhere or dags_running else "Ni agent ni DAG en cours pour " ~ d.client ~ ".", "/agents", "Tous les agents et les suivis de DAG") %}
-  <ul>
-    {{ action_rows(asked_elsewhere) }}
-    {% for r in agents %}{% set waiting = not r.running %}
-    {{ bits.row("todo" if waiting else "in_progress", "Agent #" ~ r.id ~ " · " ~ r.name, "Attend ta réponse" if waiting else "Travaille depuis " ~ (r.duration | duree),
-           "Répondre" if waiting else "", card_url(d.slug, "agent", r.id), ticket=true) }}
-    {% endfor %}
-    {# DAGs en cours dans Airflow sans suivi de Jarvis (lancés ailleurs) : annoncés aussi. #}
-    {% for e in dags_running if e.dag_id not in (watches | map(attribute="dag_id") | list) %}
-    {{ bits.row("in_progress", "DAG " ~ e.dag_id, "en cours dans Airflow" ~ (" · " ~ e.airflow.env if e.airflow and e.airflow.env else "") ~ " · lancé hors de Jarvis", "", fiche ~ "/dags") }}
-    {% endfor %}
-    {% for w in watches %}
-    {{ bits.row("in_progress", "DAG " ~ w.dag_id, w.padoa_env ~ " · lancé " ~ (w.started_at | quand) ~ (" · " ~ w.clears ~ " relance(s) automatique(s)" if w.clears else ""), "", card_url(d.slug, "suivi", w.id), ticket=true) }}
-    {% endfor %}
-    {% for r in agent_prs %}
-    {{ bits.row("done", "PR ouverte · " ~ r.name, "Agent #" ~ r.id ~ ", à relire sur GitHub", "↗", r.pr_url, new_tab=true) }}
-    {% endfor %}
-  </ul>
+{% set running_extra = asked_elsewhere | length %}
+{% set chained = chains | map(attribute="steps") | sum(start=[]) | map(attribute="watch_id") | select | list %}
+{% set dag_count = chains | length + (watches | rejectattr("id", "in", chained) | list | length) + (dags_running | rejectattr("dag_id", "in", watches | map(attribute="dag_id") | list) | list | length) %}
+{% call column(key, "En cours", n(agents | length, "agent") ~ ", " ~ dag_count ~ " DAG" ~ (" · " ~ n(chains | length, "enchaînement") if chains else "") ~ (", " ~ n(running_extra, "ticket") ~ " avec retour" if running_extra else ""),
+               "", "/agents", "Tous les agents et les suivis de DAG") %}
+  {% if asked_elsewhere %}<ul>{{ action_rows(asked_elsewhere) }}</ul>{% endif %}
+  {% include "_cockpit_running.html" %}
 {% endcall %}
 
 {% elif key == "mise_en_place" %}
