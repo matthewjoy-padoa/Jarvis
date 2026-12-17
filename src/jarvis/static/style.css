@@ -1104,6 +1104,12 @@ img.client-icon { width: 1em; height: 1em; object-fit: contain; vertical-align: 
 .tool-launch.to-cockpit button:hover:not(:disabled) { filter: brightness(1.1); }
 /* La barre est pleine : sous 1 560 px, le bouton garde sa couleur et son icône, sans libellé (celui de la fiche le porte). */
 @media (max-width: 1560px) { .tool-launch.to-cockpit span { display: none; } .tool-launch.to-cockpit button { padding: 6px 10px; } }
+.to-cockpit-home { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; margin: 0 0 16px; padding: 14px 18px;
+  border: 1px solid var(--accent); border-radius: 14px; background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.to-cockpit-home-text { flex: 1 1 320px; display: flex; flex-direction: column; gap: 2px; }
+.to-cockpit-home-text strong { font-size: 16px; }
+.to-cockpit-home-text span { color: var(--muted); font-size: 13.5px; }
+.to-cockpit-home button { flex: none; padding: 9px 18px; font-weight: 600; white-space: nowrap; }
 .to-cockpit-fiche { display: inline-flex; margin: 0; }
 .to-cockpit-fiche button { padding: 6px 14px; font-weight: 600; white-space: nowrap; }
 @media (max-width: 1440px) { .tool-launch-label { display: none; } }

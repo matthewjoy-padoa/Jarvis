@@ -116,6 +116,9 @@ def test_the_classic_interface_has_a_visible_button_to_the_cockpit_in_its_bar_an
     assert 'class="tool-launch to-cockpit"' in bar and 'name="interface" value="cockpit"' in bar and "<span>Vue cockpit</span>" in bar  # dans la barre, sur toutes les pages
     assert 'class="to-cockpit-fiche"' in page and f'name="vers" value="{FICHE}"' in page and "Vue cockpit de Client Démo" in page  # et sur la fiche
     assert 'class="tool-launch to-cockpit"' in c.get("/clients").text
+    home = c.get("/").text  # la page qui s'ouvre au lancement de l'app : l'entrée du cockpit en tête
+    assert home.index('class="to-cockpit-home"') < home.index('class="page-head"') and "Ouvrir le cockpit" in home and 'name="vers" value="/"' in home
+    assert "to-cockpit-home" not in in_cockpit().get("/").text  # pas dans le cockpit lui-même
     went = c.post("/interface", data={"interface": "cockpit", "vers": FICHE}, follow_redirects=False)
     assert went.status_code == 303 and went.headers["location"] == FICHE and INTERFACE_COOKIE in went.headers["set-cookie"]
     assert "to-cockpit" not in in_cockpit().get(FICHE).text  # une fois dans le cockpit, le bouton n'a plus lieu d'être

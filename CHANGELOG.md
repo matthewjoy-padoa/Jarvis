@@ -13,7 +13,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 ## [0.14.7] · 2026-12-17
 
-- Interface classique : un bouton **« Vue cockpit »** en vue. Sur la fiche d'un client, « Vue cockpit de <client> » ouvre son écran dans le cockpit ; dans la barre du haut, un bouton vert sur toutes les pages (réduit à son icône quand la barre est pleine). Le lien « Essayer le cockpit » du pied de page reste.
+- Interface classique : un bouton **« Vue cockpit »** en vue. Sur l'**accueil**, la page qui s'ouvre au lancement de l'app, un encart « Vue cockpit » en tête, avec « Ouvrir le cockpit » (sur l'écran du client en cours s'il y en a un). Sur la fiche d'un client, « Vue cockpit de <client> » ouvre son écran dans le cockpit ; dans la barre du haut, un bouton vert sur toutes les pages (réduit à son icône quand la barre est pleine). Le lien « Essayer le cockpit » du pied de page reste.
 - Créer un DAG : la carte liste, sous chaque ressource, **les mappings que lit son transform** (relevés dans ton clone, comme l'orchestrator résout le composant du client) et dit lesquels sont prêts dans la feuille inversée du client, déjà dans le code, hérités du logiciel ou sans onglet. **« Écrire aussi les mappings cochés »** : Jarvis les copie lui-même de la feuille inversée dans le dossier du client (un fichier par domaine, au nom que lui donnent les autres clients du logiciel) et les relie dans son dictionnaire, sur la même branche, avant d'ouvrir la discussion Claude. Claude ne lit pas la feuille et n'écrit aucune valeur. Une ressource qui a déjà son DAG a la même liste dans sa carte, avec son bouton.
 
 ## [0.14.6] · 2026-12-17
