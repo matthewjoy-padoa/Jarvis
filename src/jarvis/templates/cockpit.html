@@ -211,7 +211,7 @@
     </details>
     {% endif %}
     {% set clone = dag_source_status() %}
-    {% if missing_dags | length > 1 and clone.local and clone.label %}<a data-ticket class="ck-go ck-create-many" href="{{ card_url(d.slug, 'creer-dags', 'tous') }}" title="Créer d'un coup les DAGs des {{ missing_dags | length }} ressources qui n'en ont pas, dans une seule discussion">Créer {{ missing_dags | length }} DAGs</a>{% endif %}
+    {% if missing_dags | length > 1 and clone.local and clone.label %}<a data-ticket class="ck-go ck-create-many" href="{{ card_url(d.slug, 'creer-dags', picked.ref if picked else 'tous') }}" title="{{ missing_dags | length }} ressources n'ont pas de DAG : en cocher plusieurs et créer leurs DAGs d'un coup, dans une seule discussion{{ ' (celles de ' ~ picked.label ~ ' sont cochées d\'avance)' if picked }}">Créer des DAGs</a>{% endif %}
     <a data-ticket class="ck-go ck-report-open" href="{{ card_url(d.slug, 'rapport-dags', 'nouveau') }}" title="Erreurs et incohérences des DAGs, toutes ressources, d'après le canal Slack de leurs reportings">Rapport des DAGs</a>
   </div>
   <ul>

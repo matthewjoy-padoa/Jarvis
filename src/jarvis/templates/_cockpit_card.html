@@ -89,22 +89,25 @@
 </section>
 
 {% elif kind == "creer-dags" %}
-{# Créer d'un coup les DAGs manquants : les ressources sans DAG, toutes cochées, et la branche. Une seule discussion Claude. #}
-{% call head("Injections", "Créer les DAGs manquants") %}
+{# Créer plusieurs DAGs d'un coup : les ressources sans DAG à cocher (celles du jalon choisi le sont déjà), et la branche.
+   Une seule discussion Claude. #}
+{% call head("Injections", "Créer des DAGs") %}
   {% if not missing %}<p class="muted">Toutes les ressources de {{ d.client }} ont un DAG{% if source.local and source.label %} sur la branche <code>{{ source.label }}</code>{% endif %}.</p>
   {% elif creation_problem %}<p class="result ko">{{ creation_problem | reglages }}</p>
   {% else %}
-  <p class="muted">{{ missing | length }} ressource{{ "s" if missing | length > 1 }} sans DAG sur la branche <code>{{ source.label }}</code> de ton clone orchestrator (<code>{{ source.commit }}</code>). Décoche celles à laisser.</p>
+  <p class="muted">{{ missing | length }} ressource{{ "s" if missing | length > 1 }} sans DAG sur la branche <code>{{ source.label }}</code> de ton clone orchestrator (<code>{{ source.commit }}</code>).
+    {% if checked %}Celles de <strong>{{ milestone.label }}</strong> qui restent à faire sont cochées ({{ checked | length }}) : ajuste si besoin.{% else %}Coche celles dont tu veux le DAG.{% endif %}</p>
   <form class="dag-form ck-launch ck-many" hx-post="{{ fiche }}/creer-dags" hx-target="next .dag-out"
         hx-confirm="Ouvrir une discussion Claude qui ajoute les DAGs des ressources cochées sur la branche indiquée ? Si ce n'est pas celle de ton clone ({{ source.label }}), Jarvis l'y place d'abord.">
     <fieldset class="ck-many-list"><legend class="sr-only">Ressources dont créer le DAG</legend>
-      {% for r in missing %}<label><input type="checkbox" name="ressource" value="{{ r }}" checked> <code>{{ r }}</code></label>{% endfor %}
+      {% for r in missing %}<label><input type="checkbox" name="ressource" value="{{ r }}"{{ " checked" if r in checked }}> <code>{{ r }}</code></label>{% endfor %}
     </fieldset>
     <label class="ck-branch">Branche où créer les DAGs
       <input type="text" name="branche" value="{{ default_branch }}" required spellcheck="false" autocomplete="off" autocapitalize="off" list="ck-branch-names"
              pattern="[A-Za-z0-9][A-Za-z0-9._\/\-]*" title="Nom de branche git : lettres, chiffres, . _ / -"></label>
     <datalist id="ck-branch-names"><option value="{{ source.label }}"><option value="{{ proposed_branch }}"></datalist>
-    <button type="submit" class="ck-run">Créer les DAGs</button>
+    <button type="submit" class="ck-run">Créer les DAGs cochés</button>
+    <button type="button" class="secondary" onclick="const boxes = this.form.querySelectorAll('input[name=ressource]'); const all = [...boxes].every(b => b.checked); boxes.forEach(b => b.checked = !all);">Tout cocher ou décocher</button>
     <small class="muted ck-launch-hint">Une seule discussion, sur une seule branche : par défaut celle de ton clone ; un autre nom (par exemple <code>{{ proposed_branch }}</code>), et Jarvis crée cette branche à partir d'elle. Rien n'est commité.</small>
   </form>
   <div class="dag-out"></div>
