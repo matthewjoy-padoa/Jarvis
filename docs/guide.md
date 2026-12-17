@@ -6,6 +6,7 @@ Tout ce que fait Jarvis, fonction par fonction. Pour installer et démarrer : le
 - [Fiche client](#fiche-client)
 - [Cockpit](#cockpit)
 - [Ouvrir la base d'un client](#ouvrir-la-base-dun-client)
+- [Lancer Airflow](#lancer-airflow)
 - [Synchroniser avec Notion](#synchroniser-avec-notion)
 - [Demandes BAU](#demandes-bau)
 - [Lancer des DAGs](#lancer-des-dags)
@@ -60,6 +61,15 @@ Sur la fiche d'un client, **« Ouvrir la base »** ouvre le tunnel vers sa base 
 - **Ouverte** : le bouton affiche le nom de la base et son port, sur la machine de Jarvis. Avec Jarvis.app, ce port est aussi transféré sur ton Mac, tout seul : ton outil SQL s'y connecte sur `localhost`, sans passer par VS Code. « Relancer » relit les identifiants et relance le tunnel, « Couper » le retire.
 
 Jarvis ne réécrit pas le script : il lance `tools/connect_db.sh` du clone `integration-db-builder` (`DB_BUILDER_DIR`, cherché sur la machine au premier lancement). Il faut donc ce clone, `vault` et `docker` sur la machine de Jarvis. Rien de la sortie du script n'est gardé : les identifiants de la base ne passent ni par la page ni par un fichier. « Ouverte » se lit sur le port : un tunnel ouvert à la main sur le même port s'affiche de la même façon.
+
+## Lancer Airflow
+
+Sur l'écran d'un client (cockpit), dans la barre de l'étape, **« Lancer Airflow »** démarre l'Airflow local de l'orchestrator, comme tu le ferais dans un terminal.
+
+- **Arrêté** : un clic lance la commande de démarrage de l'équipe dans le clone de l'orchestrator (`docker compose -f docker/docker-compose.local.yaml up -d --build`, avec `docker-compose.linux.yaml` sous Linux). Une autre commande se donne dans **Réglages → Airflow** (`AIRFLOW_START`). Le bouton affiche « Airflow démarre… » ; la première construction de l'image peut prendre plusieurs minutes.
+- **Lancé** : le bouton devient un lien, « ● Airflow · 8888 ↗ », qui ouvre son interface. Rien n'est relancé s'il répond déjà, et Jarvis ne l'arrête jamais : des DAGs peuvent y tourner.
+- **Port** : celui de l'adresse d'Airflow des Réglages. Jarvis.app le transfère sur ton Mac (8888 est dans ses ports ; un autre port est ajouté tout seul).
+- Si le démarrage échoue, le bouton en donne la dernière ligne ; Jarvis ne garde pas le reste et ne lit jamais les logs d'Airflow.
 
 ## Synchroniser avec Notion
 

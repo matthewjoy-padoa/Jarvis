@@ -50,6 +50,9 @@ FIELDS = (
     Field("AIRFLOW_BASE_URL", "Adresse d'Airflow", "url", "Vue depuis la machine de Jarvis : sur la VM, http://localhost:8888"),
     Field("AIRFLOW_USER", "Utilisateur Airflow", "secret"),
     Field("AIRFLOW_PASSWORD", "Mot de passe Airflow", "secret"),
+    Field("AIRFLOW_START", "Commande de démarrage d'Airflow", "text",
+          "Lancée dans le dossier de integration-orchestrator par le bouton « Lancer Airflow ». Vide : docker compose -f "
+          "docker/docker-compose.local.yaml up -d --build (avec docker-compose.linux.yaml sous Linux)"),
     Field("NOTION_TOKEN", "Jeton Notion", "secret", "Facultatif.",
           section=NOTION),
     Field("JARVIS_NOTION_DASHBOARDS", "Liste des dashboards clients", "text",

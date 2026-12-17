@@ -141,6 +141,9 @@
   <a data-ticket class="ck-stage-badge" href="{{ card_url(d.slug, 'etape', stage.key) }}" title="Résumé et historique de l'étape">Étape {{ shown + 1 }} sur {{ stages | length }}</a>
   <strong>{{ stage.label }}</strong>
   <span class="ck-stage-purpose muted">{% if shown != real %}Aperçu : le projet est à l'étape {{ real + 1 }}, {{ stages[real].label | lower }}. <a href="{{ fiche }}">Y revenir</a>{% else %}{{ stage.purpose }}{% endif %}</span>
+  {# L'Airflow local de l'orchestrator : le même pour tous les clients, démarré d'ici comme on ouvre la base. Dans la barre
+     de l'étape, où il reste de la place : le bandeau du client garde sa hauteur. #}
+  {% if not d.archived %}<div hx-get="/airflow/local" hx-trigger="load" hx-swap="outerHTML"></div>{% endif %}
   {% for label, path in stage.links %}
   <a class="ck-stage-link" href="{{ path.format(slug=d.slug) }}"{% if "/rapport/" in path %} target="_blank" rel="noopener"{% endif %}>{{ label }}</a>
   {% endfor %}
