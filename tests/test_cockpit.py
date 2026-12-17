@@ -290,9 +290,18 @@ def test_agents_and_dag_watches_have_their_row_their_card_and_their_place_in_the
                      steps=[Step("dag_a", "vert", 6), Step("dag_8", "en cours", 8), Step("dag_c"), Step("dag_d")])
     monkeypatch.setattr(main.dag_chains, "chains", [chain, replace(chain, id=1, status="arrêtée à l'étape 1"), replace(chain, id=3, slug="autre")])
     monkeypatch.setattr(main.dag_watch, "watches", [watch(8, 0, "suivi en cours", slug="client-demo"), watch(7, 0, "suivi en cours", slug="client-demo", clears=2)])
-    live = c.get(f"{FICHE}/en-cours").text
+    done = [replace(watch(5, 1, "vert", slug="client-demo"), ended_at=at(1, 11)), replace(watch(4, 2, "en échec ou incomplet", slug="client-demo"), ended_at=at(2, 11)),
+            replace(watch(3, 3, "vert", slug="autre"), ended_at=at(3, 11))]
+    monkeypatch.setattr(main.dag_watch, "watches", [*main.dag_watch.watches, *done])
+    whole = c.get(f"{FICHE}/en-cours").text
+    live, _, history = whole.partition('class="ck-subhead"')
     assert "Enchaînement #2 · 2/4 · dag_8" in live and "ensuite : dag_c, dag_d" in live and "Enchaînement #1" not in live and "Enchaînement #3" not in live
     assert re.findall(r'/carte/(agent|suivi)/(\d+)"', live) == [("suivi", "8"), ("suivi", "7"), ("agent", "1"), ("agent", "4")]  # #8 : par sa chaîne seulement
+    # Dessous, l'historique : les derniers DAGs et enchaînements finis de ce client, le plus récent d'abord (relus avec la liste)
+    assert "Historique" in history and "Enchaînement #3" not in history and "dag_3" not in history
+    assert re.findall(r">(DAG dag_\d|Enchaînement #\d)", history) == ["Enchaînement #1", "DAG dag_5", "DAG dag_4"]
+    assert "snap · vert · " in history and "snap · en échec · " in history and "arrêtée à l" in history
+    live = whole
     assert live.count("DAG dag_8") == 0 and 'id="ck-en_cours-note" class="muted" hx-swap-oob="true">2 agents, 2 DAG · 1 enchaînement<' in live
     monkeypatch.setattr(main.dag_chains, "chains", [])
     monkeypatch.setattr(main.dag_watch, "watches", [watch(7, 0, "suivi en cours", slug="client-demo", clears=2)])

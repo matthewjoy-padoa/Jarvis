@@ -1501,7 +1501,31 @@ def _running(d: Deployment) -> dict:
             "watches": [w for w in dag_watch.watches if w.slug == d.slug and w.running],
             "chains": [c for c in dag_chains.chains if c.slug == d.slug and c.running],
             "dags_running": (dags_running := [e for e in dag_page.entries(d, dag_watch.watches, airflow.last_runs) if e.state == "run"]),
-            "running_resources": {r for e in dags_running for r in e.resources}}
+            "running_resources": {r for e in dags_running for r in e.resources},
+            "history": _run_history(d)}
+
+
+HISTORY_ROWS = 6  # derniers runs et enchaînements finis montrés sous « En cours »
+HISTORY_STATES = {"ok": ("done", "vert"), "warn": ("todo", "vert, incomplet"), "ko": ("ko", "en échec")}  # état → (pastille, mot)
+
+
+def _run_history(d: Deployment) -> list[dict]:
+    """Historique sous « En cours » : les derniers DAGs suivis et enchaînements finis de ce client, le plus récent d'abord.
+    Un run lancé par un enchaînement n'est pas répété : il se lit dans la ligne de son enchaînement."""
+    chains = [c for c in dag_chains.chains if c.slug == d.slug and not c.running]
+    chained = {s.watch_id for c in dag_chains.chains if c.slug == d.slug for s in c.steps if s.watch_id}
+    rows = []
+    for w in dag_watch.watches:
+        if w.slug == d.slug and not w.running and w.id not in chained:
+            group, word = HISTORY_STATES[dag_page.watch_state(w)]
+            rows.append({"at": w.ended_at or w.started_at, "group": group, "title": f"DAG {w.dag_id}", "sub": f"{w.padoa_env} · {word}",
+                         "href": cockpit.card_url(d.slug, "suivi", w.id), "ticket": True})
+    for c in chains:
+        done = sum(s.group == DONE for s in c.steps)
+        last = next((s for s in reversed(c.steps) if s.watch_id), None)
+        rows.append({"at": c.ended_at or c.started_at, "group": c.group, "title": f"Enchaînement #{c.id} · {done}/{len(c.steps)} vert{'s' if done > 1 else ''}",
+                     "sub": f"{c.padoa_env} · {c.status}", "href": cockpit.card_url(d.slug, "suivi", last.watch_id) if last else "/agents", "ticket": bool(last)})
+    return sorted(rows, key=lambda r: r["at"], reverse=True)[:HISTORY_ROWS]
 
 
 @app.get("/deploiements/{slug}/en-cours", response_class=HTMLResponse)

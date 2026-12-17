@@ -205,6 +205,14 @@
   {% include "_cockpit_asks.html" %}
   <div class="ticket-actions"><a href="{{ fiche }}/injections?vue=ressources#{{ d.slug }}-{{ ref }}">Ouvrir dans Injections</a></div>
 {% endcall %}
+{% if (choices or (resource and resource.dag_id)) and source.local and source.label and d.orchestrator %}
+{# La ressource a son DAG : ses mappings se complètent d'ici (sans DAG, ils sont dans le formulaire de création, plus haut).
+   Juste sous le lancement, avant les cartes et les runs : c'est ce qu'on regarde avant de lancer. #}
+<section class="ticket-section">
+  <h3>Mappings</h3>
+  <div class="ck-mappings" hx-trigger="load" hx-get="{{ fiche }}/mappings?seule=1{% for r in (block.resources if block else [resource.name]) %}&ressource={{ r | urlencode }}{% endfor %}"><p class="muted">Lecture des mappings dans ton clone…</p></div>
+</section>
+{% endif %}
 {% if block %}
 <section class="ticket-section">
   <h3>Cartes d'injection <span class="muted">· {{ block.cards | length }}</span></h3>
@@ -229,13 +237,6 @@
   {% for w, c in runs %}{{ line(w.group, w.status, w.dag_id, card_url(d.slug, "suivi", w.id), w.padoa_env ~ " · " ~ (w.started_at | quand)) }}{% endfor %}
   {% endif %}
 </section>
-{% if (choices or (resource and resource.dag_id)) and source.local and source.label and d.orchestrator %}
-{# La ressource a son DAG : ses mappings se complètent d'ici (sans DAG, ils sont dans le formulaire de création, plus haut). #}
-<section class="ticket-section">
-  <h3>Mappings</h3>
-  <div class="ck-mappings" hx-trigger="load" hx-get="{{ fiche }}/mappings?seule=1{% for r in (block.resources if block else [resource.name]) %}&ressource={{ r | urlencode }}{% endfor %}"><p class="muted">Lecture des mappings dans ton clone…</p></div>
-</section>
-{% endif %}
 {% if retours %}
 <section class="ticket-section">
   <h3>Retours ouverts sur cette ressource <span class="muted">· {{ retours | length }}</span></h3>

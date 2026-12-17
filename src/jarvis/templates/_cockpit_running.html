@@ -35,6 +35,16 @@
     {% endfor %}
   </ul>
   {% if not (agents or agent_prs or dag_count or running_extra) %}<p class="ck-empty muted">Ni agent ni DAG en cours pour {{ d.client }}.</p>{% endif %}
+  {# Historique : les derniers DAGs et enchaînements finis (history, main._run_history). Relu avec la liste : un run qui
+     finit y descend sans recharger. #}
+  {% if history %}
+  <p class="ck-subhead">Historique <span class="muted">· les {{ history | length }} derniers</span></p>
+  <ul class="ck-history">
+    {% for h in history %}
+    {{ bits.row(h.group, h.title, h.sub ~ " · " ~ (h.at | quand), "", h.href, ticket=h.ticket) }}
+    {% endfor %}
+  </ul>
+  {% endif %}
   {% set note = agents | length ~ " agent" ~ ("s" if agents | length > 1) ~ ", " ~ dag_count ~ " DAG" ~ (" · " ~ chains | length ~ " enchaînement" ~ ("s" if chains | length > 1) if chains else "") ~ (", " ~ running_extra ~ " ticket" ~ ("s" if running_extra > 1) ~ " avec retour" if running_extra else "") %}
   {% if running_oob %}<span id="ck-en_cours-note" class="muted" hx-swap-oob="true">{{ note }}</span>{% endif %}
 </div>
