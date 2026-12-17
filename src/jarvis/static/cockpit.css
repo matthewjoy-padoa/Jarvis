@@ -93,6 +93,9 @@ a.ck-days:hover strong { color: var(--accent); }
 .ck-stage { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px var(--ck-gutter) 0; }
 a.ck-stage-badge { padding: 2px 10px; border-radius: 999px; background: var(--text); color: var(--surface); font-size: 12px; font-weight: 700; white-space: nowrap; }  /* « a. » : passe devant a[data-ticket] de style.css */
 .ck-stage-purpose { flex: 1 1 320px; min-width: 0; }
+.ck-stage .airflow-local { gap: 6px; font-size: 12.5px; white-space: nowrap; }  /* bouton « Airflow » (_airflow_local.html) */
+.ck-stage .airflow-local button { height: 32px; padding: 0 12px; border-radius: 8px; font-size: 13px; }
+.ck-stage .airflow-local .client-db-error { flex-basis: auto; max-width: 40ch; white-space: normal; }
 .ck-stage-link { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
                  color: var(--text); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .ck-stage-link:hover { border-color: var(--accent); }

@@ -1,0 +1,16 @@
+{# Bouton « Airflow » : démarrer l'Airflow local de l'orchestrator (sources/airflow_local.py), comme on ouvre la base d'un
+   client. Attend : af (airflow_local.State), af_problem (ce qui empêche de le démarrer d'ici), af_url, af_port. Le bloc se
+   remplace lui-même et se relit seul pendant le démarrage. Jarvis ne l'arrête jamais. #}
+<span class="client-db airflow-local"{% if af.status == "démarrage" %} hx-get="/airflow/local" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  {% if af.status == "lancé" %}
+  <a class="client-db-state is-open" href="{{ af_url }}" target="airflow" rel="noopener" title="Airflow est lancé : son interface répond sur le port {{ af_port }} de la machine de Jarvis, et sur le même port de ton poste si tu passes par Jarvis.app. Ouvrir Airflow">● Airflow · {{ af_port }} ↗</a>
+  {% elif af.status == "démarrage" %}
+  <span class="client-db-state" role="status">Airflow démarre… <span class="muted">{{ (now() - af.since) | duree }}</span></span>
+  {% elif af_problem %}
+  <a class="client-db-state client-db-off" href="/reglages#AIRFLOW_BASE_URL" title="{{ af_problem }}">Airflow : à régler</a>
+  {% else %}
+  {% if af.error %}<span class="client-db-error" role="alert">{{ af.error }}</span>{% endif %}
+  <button type="button" class="secondary auto-sync" hx-post="/airflow/local" hx-target="closest .airflow-local" hx-swap="outerHTML" hx-disabled-elt="this"
+          title="Démarre l'Airflow local dans le clone de l'orchestrator (docker compose). Rien n'est lancé s'il répond déjà.">{{ "Réessayer" if af.error else "Lancer Airflow" }}</button>
+  {% endif %}
+</span>

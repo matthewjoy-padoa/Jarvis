@@ -40,7 +40,7 @@ L'app arrive dans `~/Applications/Jarvis.app` : glisse-la dans le Dock.
 | Connexion | Elle se refait seule après une coupure ou la veille. VM éteinte (la nuit) ou VPN non connecté : laisse l'app ouverte, l'écran de chargement dit ce qu'il attend et Jarvis revient dès que la VM répond. |
 | GitHub depuis la VM | L'app transfère l'agent SSH de ton Mac tant qu'elle est ouverte : Jarvis et ses agents font leurs `git fetch` et `git push` avec tes clés, sans clé posée sur la VM. App fermée, il faut une clé sur la VM. |
 | Fermer la fenêtre | Elle est cachée, les notifications continuent. `Cmd+Q` arrête tout. |
-| Ports ouverts | 8765 Jarvis, 8888 Airflow, 4004 Flow Digger, 5173 InteCG, 8250 connexion à Vault, et le port de la base de chaque client (celui saisi sur sa fiche), ajouté tout seul. |
+| Ports ouverts | 8765 Jarvis, 8888 Airflow, 4004 Flow Digger, 5173 InteCG, 8250 connexion à Vault, et, ajoutés tout seuls, le port de la base de chaque client (celui saisi sur sa fiche) et celui d'Airflow s'il n'est pas le 8888. |
 | Un souci | `~/Library/Logs/jarvis-tunnel.log` |
 
 ## Bon à savoir

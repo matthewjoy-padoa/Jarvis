@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.14.5] · 2026-12-17
+
+- Cockpit : un bouton **« Lancer Airflow »** sur l'écran d'un client, dans la barre de l'étape. Il démarre l'Airflow local de l'orchestrator avec la commande de l'équipe (`docker compose … up -d --build` dans le clone ; autre commande : réglage `AIRFLOW_START`), suit le démarrage, puis devient un lien vers son interface, avec son port. Rien n'est relancé s'il répond déjà, et Jarvis ne l'arrête jamais. Son port est annoncé à Jarvis.app avec ceux des bases : il est transféré sur le Mac même s'il n'est pas dans la liste fixe de l'app.
+
 ## [0.14.4] · 2026-12-17
 
 - Cockpit, création de DAG : les **autorisations que Claude demande s'affichent sur l'écran du client** et dans la carte (« Autoriser », « Refuser »), sans passer par la page Claude ; la notification y mène. **Plusieurs DAGs d'un coup** : « Créer n DAGs » dans la colonne Injections ouvre une carte où cocher les ressources sans DAG ; une seule discussion, une seule branche. La consigne donnée à Claude est courte : ajouter la déclaration, sans exploration ni vérification. Pendant une création, le clone est relevé toutes les 3 secondes : dès que le DAG existe, la liste est régénérée et l'écran se recharge avec **« Lancer »**.

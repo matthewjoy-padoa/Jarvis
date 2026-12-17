@@ -45,7 +45,7 @@ from jarvis.sources.sync_routine import SyncRoutine
 from jarvis.sources import connections, flow_digger, notion_api, running_code
 from jarvis.sources.external import external_statuses
 from jarvis.sources.journal import changes_since, group_changes
-from jarvis.sources import client_db, intecg
+from jarvis.sources import airflow_local, client_db, intecg
 from jarvis.sources import watchers
 from jarvis.sources.notifications import Notification, NotificationStore
 from jarvis.sources.personal import PersonalStore, remind_date
@@ -1840,9 +1840,32 @@ def jarvis_boot():
 
 @app.get("/jarvis/ports", response_class=PlainTextResponse)
 def jarvis_ports():
-    """Ports des bases des clients, un par ligne. Jarvis.app les relit toutes les 5 s et les ajoute à son tunnel
-    (deploy/mac/jarvis-tunnel.sh) : une base ouverte sur la machine de Jarvis répond alors aussi sur le poste."""
-    return "\n".join(map(str, client_config.db_ports()))
+    """Ports des bases des clients et de l'Airflow local, un par ligne. Jarvis.app les relit toutes les 5 s et les ajoute à
+    son tunnel (deploy/mac/jarvis-tunnel.sh) : une base ouverte ou un Airflow lancé sur la machine de Jarvis répondent
+    alors aussi sur le poste."""
+    return "\n".join(map(str, sorted({*client_config.db_ports(), *filter(None, [airflow_local.port(airflow.base_url)])})))
+
+
+local_airflow = airflow_local.LocalAirflow()
+
+
+def _airflow_local(state: airflow_local.State | None = None) -> dict:
+    """Ce que montre le bouton « Airflow » (_airflow_local.html)."""
+    repo, url = claude.orchestrator_dir, airflow.base_url
+    return {"af": state or local_airflow.state(url), "af_problem": local_airflow.problem(repo, url), "af_url": url,
+            "af_port": airflow_local.port(url), "now": datetime.now}
+
+
+@app.get("/airflow/local", response_class=HTMLResponse)
+def airflow_local_state(request: Request):
+    """Bouton « Airflow » : où en est l'Airflow local (relu seul pendant un démarrage)."""
+    return templates.TemplateResponse(request, "_airflow_local.html", _airflow_local())
+
+
+@app.post("/airflow/local", response_class=HTMLResponse)
+def airflow_local_start(request: Request):
+    """Démarre l'Airflow local de l'orchestrator avec la commande de l'équipe, dans son clone. Sans effet s'il répond déjà."""
+    return templates.TemplateResponse(request, "_airflow_local.html", _airflow_local(local_airflow.start(claude.orchestrator_dir, airflow.base_url)))
 
 
 @app.get("/outils/flow-digger")
