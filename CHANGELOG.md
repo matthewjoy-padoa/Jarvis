@@ -13,6 +13,8 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 ## [0.14.7] · 2026-12-17
 
+- Carte d'une ressource : la partie **« Mappings »** remonte juste sous le lancement du DAG, avant les cartes d'injection et les runs : plus besoin de la chercher en bas de la carte.
+- Écran du client : un **historique** sous « En cours », les six derniers DAGs et enchaînements finis (vert, vert incomplet, en échec), relus avec la colonne : un run qui finit y descend sans recharger.
 - Accueil du cockpit : un encart en tête, avec un bouton « Ouvrir l'écran de <client> » vers l'écran du client en cours, rangé par étape. Il n'y avait jusque-là que son nom, en lien discret dans sa carte.
 - Écran du client : le bouton **« En cours »** d'une ligne d'injection **revient à « Lancer » quand le DAG finit**, sans recharger (et passe à « En cours » quand un DAG part). Il gardait l'état du chargement de l'écran : un DAG fini depuis longtemps restait « En cours ». Il suit maintenant la relecture de la colonne « En cours », toutes les 5 secondes.
 - Interface classique : un bouton **« Vue cockpit »** en vue. Sur l'**accueil**, la page qui s'ouvre au lancement de l'app, un encart « Vue cockpit » en tête, avec « Ouvrir le cockpit » (sur l'écran du client en cours s'il y en a un). Sur la fiche d'un client, « Vue cockpit de <client> » ouvre son écran dans le cockpit ; dans la barre du haut, un bouton vert sur toutes les pages (réduit à son icône quand la barre est pleine). Le lien « Essayer le cockpit » du pied de page reste.
