@@ -11,6 +11,13 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.14.12] · 2026-12-18
+
+- **Rapport des DAGs** refait à partir des runs suivis par Jarvis : pour l'environnement de l'écran, le dernier run suivi de chaque DAG du client et ce qu'il faut y regarder (tâches en échec, mappings à compléter, lignes non liées, relances), en comptes seulement. Il s'affiche tout de suite, sans discussion Claude ; les pastilles de la carte changent d'environnement. Un run lancé ailleurs que dans Jarvis n'y figure pas.
+- **« Lancer un agent »** sur les DAGs à regarder : un agent, dans le clone de l'orchestrator, lit les rapports de fin de ces runs et le code, puis propose une cause et une solution pour chacun. Il ne modifie rien et ne lance rien. Il se suit dans « En cours », pas sur la page Claude, et sa carte montre son compte rendu et de quoi lui écrire.
+- Colonne **« En cours »** : un agent qui attend quelque chose de toi passe en tête, en couleur, avec ce qu'il attend en bouton : « Autoriser » (il travaille et demande à faire quelque chose) ou « Répondre » (il a fini sur une question). L'en-tête de la colonne le compte (« 2 agents (1 t'attend) »). Une question d'un agent lancé depuis l'écran reste signalée 24 heures.
+- Le rapport ne lit plus Slack : le réglage `SLACK_DAG_CHANNELS` (« Canaux Slack des reportings de DAG ») disparaît de Réglages.
+
 ## [0.14.11] · 2026-12-18
 
 - Écran d'un client : bouton **« Environnement »** dans la barre de l'étape. Un seul choix (integration, snap, recette) pour tout l'écran : c'est là que partent les DAGs lancés d'une carte ou de « Tous les DAGs », et c'est le canal de cet environnement que lit le rapport des DAGs. Le choix est gardé d'un client à l'autre ; sans choix, c'est l'environnement de l'étape du projet. La liste « Stack » d'une carte reste, pour un lancement ailleurs : elle règle le même choix.

@@ -285,13 +285,14 @@ def test_agents_and_dag_watches_have_their_row_their_card_and_their_place_in_the
     monkeypatch.setattr(main.dag_watch, "watches", [watch(7, 0, "suivi en cours", slug="client-demo", clears=2)])
     c = in_cockpit()
     running = column(c.get(FICHE).text, "en_cours")
-    # les DAGs d'abord, puis les agents (#3 : sa suite #4 traite déjà sa réponse)
-    assert re.findall(r'/carte/(agent|suivi)/(\d+)"', running) == [("suivi", "7"), ("agent", "1"), ("agent", "4")]
+    # l'agent qui attend une réponse en tête et en couleur, puis les DAGs, puis les agents qui travaillent (#3 : sa suite #4 traite déjà sa réponse)
+    assert re.findall(r'/carte/(agent|suivi)/(\d+)"', running) == [("agent", "1"), ("suivi", "7"), ("agent", "4")]
+    assert running.count('class="ck-row ck-needs"') == 1 and "Te pose une question" in running and '<span class="ck-row-side">Répondre</span>' in running
     assert "PR ouverte · retour R-02" in running and "2 relance(s) automatique(s)" in running
     # La liste se relit seule toutes les 5 secondes : un DAG lancé depuis une carte y apparaît sans recharger. Un enchaînement
     # y tient en une ligne (son étape en cours, la suite), et le suivi de cette étape n'est pas répété dessous.
     assert f'hx-get="{FICHE}/en-cours?retours=1" hx-trigger="every 5s"' in running  # un ticket avec retour est montré au-dessus, à cette étape
-    assert 'id="ck-en_cours-note">2 agents, 1 DAG, 1 ticket avec retour<' in running
+    assert 'id="ck-en_cours-note">2 agents (1 t&#39;attend), 1 DAG, 1 ticket avec retour<' in running
     from jarvis.sources.dag_chain import DagChain, Step
     chain = DagChain(id=2, slug="client-demo", client="Client Démo", padoa_env="integration", started_at=datetime(2026, 11, 12, 9, 0),
                      steps=[Step("dag_a", "vert", 6), Step("dag_8", "en cours", 8), Step("dag_c"), Step("dag_d")])
@@ -304,14 +305,14 @@ def test_agents_and_dag_watches_have_their_row_their_card_and_their_place_in_the
     live, _, history = whole.partition('class="ck-subhead"')
     assert "Enchaînement #2 · 2/4 · dag_8" in live and "ensuite : dag_c, dag_d" in live and "Enchaînement #1" not in live and "Enchaînement #3" not in live
     # L'enchaînement se déplie sur toutes ses étapes (suivis #6 puis #8) ; #8 n'a pas de ligne à lui
-    assert re.findall(r'/carte/(agent|suivi)/(\d+)"', live) == [("suivi", "6"), ("suivi", "8"), ("suivi", "7"), ("agent", "1"), ("agent", "4")]
+    assert re.findall(r'/carte/(agent|suivi)/(\d+)"', live) == [("agent", "1"), ("suivi", "6"), ("suivi", "8"), ("suivi", "7"), ("agent", "4")]
     assert '<details class="ck-row-text" data-keep-open="chaine-2">' in live and re.findall(r"<small>(\d\. [^<·]+)", live)[:4] == ["1. vert", "2. en cours", "3. en attente", "4. en attente"]
     # Dessous, l'historique : les derniers DAGs et enchaînements finis de ce client, le plus récent d'abord (relus avec la liste)
     assert "Historique" in history and "Enchaînement #3" not in history and "dag_3" not in history
     assert re.findall(r">(DAG dag_\d|Enchaînement #\d)", history) == ["Enchaînement #1", "DAG dag_5", "DAG dag_4"]
     assert "snap · vert · " in history and "snap · en échec · " in history and "arrêtée à l" in history
     live = whole
-    assert live.count("DAG dag_8") == 0 and 'id="ck-en_cours-note" class="muted" hx-swap-oob="true">2 agents, 2 DAG · 1 enchaînement<' in live
+    assert live.count("DAG dag_8") == 0 and 'id="ck-en_cours-note" class="muted" hx-swap-oob="true">2 agents (1 t&#39;attend), 2 DAG · 1 enchaînement<' in live
     # Un enchaînement arrêté sur un DAG vert dont une tâche a échoué : « En cours » propose de le continuer, la carte du suivi aussi.
     incomplete = "⚠️ dag_9 vert mais incomplet : 1 tâche(s) en échec ou bloquée(s) · voir le rapport"
     stopped = DagChain(id=4, slug="client-demo", client="Client Démo", padoa_env="integration", started_at=datetime.now() - timedelta(minutes=20),
@@ -489,41 +490,100 @@ def test_injections_column_shows_what_is_left_to_do_in_the_chosen_milestone(demo
     assert "Aucun jalon lu dans Notion pour ces cartes" in unread and "ck-jalon-pick" not in unread
 
 
-def test_dag_report_opens_a_claude_discussion_on_the_slack_channel_of_the_stack(demo_today, monkeypatch):
+def test_dag_report_is_built_from_the_runs_jarvis_followed_and_offers_an_agent(demo_today, monkeypatch, tmp_path):
+    """Rapport des DAGs : le dernier run suivi de chaque DAG sur l'environnement de l'écran, ce qu'il faut y regarder (des
+    comptes, tirés du suivi et de son rapport de fin), et un agent à lancer sur ces DAGs. Ni Slack ni Airflow ne sont lus."""
     from jarvis import dag_report
     from jarvis.sources import ActionResult
-    demo = main.fiches.get_deployment("client-demo")
+    d = replace(main.fiches.get_deployment("client-demo"), orchestrator=["demo"])
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
+    choices = [DagChoice(f"demo_etl_{r}", "demo", "etl", "", (r,)) for r in ("firm", "visit_histo", "employee", "site", "vaccine")]
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: choices)
+    monkeypatch.setattr(main.dag_catalogue, "ced_for", lambda customers, path=None: [])
+    run = lambda i, days, dag, status="vert", env="recette", **more: replace(watch(i, days, status, slug="client-demo", **more), dag_id=f"demo_etl_{dag}", padoa_env=env)
+    incomplete = "Run fini : vert mais incomplet : 1 tâche en échec."
+    runs = [run(5, 0, "firm", "en échec ou incomplet", summary=incomplete), run(4, 1, "firm"),  # le plus récent d'abord : seul le dernier compte
+            run(3, 1, "visit_histo", clears=2), run(2, 2, "employee"), run(1, 3, "site", env="snap")]
+    reports = {5: "## ⚠️ demo_etl_firm · recette · success\n\n⚠️ Tâches en échec : `load_firm`, `compare_firm`\n",
+               3: "## ✅ x\n\n### Compare and identify\n| resource | in flow only | flow ≠ db | not linked mandatory | not linked optional |\n|---|---:|---:|---:|---:|\n"
+                  "| visit_histo | 1 204 | – | 12 | 3 |\n| visit_type | 4 | 2 | – | 9 |\n\n### Mappings manquants (41 valeurs)\n"
+                  "**MAPPING_VISIT_TYPE** · 38 valeurs · volumétrie 1 204\n\n**MAPPING_OUTCOME** · 3 valeurs · volumétrie 7\n",
+               2: "## ✅ x\n\n### Tâches les plus longues\n| task | instances | durée cumulée |\n"}
+    monkeypatch.setattr(main.dag_watch, "watches", runs)
+    monkeypatch.setattr(main.dag_watch, "report", lambda w: reports.get(w.id, ""))
+    monkeypatch.setattr(main.dag_watch, "state_dir", tmp_path)
+
+    found = dag_report.lines(d, runs, main.dag_watch.report, "recette")
+    assert [(l.entry.name, l.state, l.problem, l.notes) for l in found] == [
+        ("firm", "warn", True, ("2 tâches en échec",)),  # vert dans Airflow, des tâches en échec : à regarder, en tête
+        ("visit_histo", "ok", True, ("2 mappings à compléter (41 valeurs)", "12 lignes non liées (lien obligatoire)", "2 relances automatiques")),
+        ("employee", "ok", False, ()),
+        ("site", "none", False, ()), ("vaccine", "none", False, ())]  # site n'a tourné que sur snap : jamais suivi sur recette
+    assert [l.entry.name for l in dag_report.lines(d, runs, main.dag_watch.report, "snap") if l.watch] == ["site"]
+
     c = in_cockpit()
     assert f'class="ck-go ck-report-open" href="{FICHE}/carte/rapport-dags/nouveau"' in column(c.get(FICHE).text, "injections")
-    monkeypatch.delenv("SLACK_DAG_CHANNELS", raising=False)  # sans réglage : la carte dit quoi renseigner, rien à lancer
-    unset = card(c, "rapport-dags", "nouveau").text
-    assert "Aucun canal réglé" in unset and "hx-post" not in unset
-    monkeypatch.setenv("SLACK_DAG_CHANNELS", "snap=dags-[client]-snap; recette = #dags-[client]-recette ;mal formé")
-    assert dag_report.channel_models() == {"snap": "dags-[client]-snap", "recette": "dags-[client]-recette"}
-    d = replace(demo, orchestrator=["demo", "demo_lot2"])
-    assert dag_report.channels(d, "recette") == ["dags-demo-recette", "dags-demo_lot2-recette"] and dag_report.channels(d, "prod") == []
-    assert "pas de client orchestrator" in dag_report.problem(replace(demo, orchestrator=[]), "snap") and dag_report.problem(d, "snap") == ""
-    brief = dag_report.brief(d, "recette")  # ce que Claude reçoit : les canaux, toutes les ressources, et ce qu'il ne recopie pas
-    assert "#dags-demo-recette, #dags-demo_lot2-recette" in brief and "7 derniers jours" in brief and "amt_task, employer_user, firm" in brief
-    assert "jamais le nom d'un salarié" in brief and "Ne lis aucun autre canal" in brief and "Lecture seule" in brief
-    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
-    form = card(c, "rapport-dags", "nouveau").text  # la stack de l'étape (recette) est proposée d'abord
-    assert f'hx-post="{FICHE}/rapport-dags"' in form and re.findall(r'<option value="([a-z]+)"( selected)?>', form) == [("snap", ""), ("recette", " selected")]
+    shown = card(c, "rapport-dags", "nouveau").text  # sans choix : l'environnement de l'étape (recette)
+    assert 'class="active" data-view="dags.stack:recette">recette</a>' in shown and f'href="{FICHE}/carte/rapport-dags/nouveau?stack=snap"' in shown
+    assert "2 à regarder" in shown and "1 sans alerte" in shown and "2 jamais suivis sur recette" in shown
+    assert shown.index("À regarder") < shown.index(f'href="{FICHE}/carte/suivi/5">firm</a>') < shown.index(f'href="{FICHE}/carte/suivi/3">visit_histo</a>') < shown.index("Sans alerte")
+    assert "2 tâches en échec" in shown and "2 mappings à compléter (41 valeurs)" in shown and "MAPPING_VISIT_TYPE" not in shown  # des comptes, pas de nom ni de valeur
+    assert "site, vaccine" in shown and "Lancer un agent sur ces 2 DAGs" in shown and f'hx-post="{FICHE}/rapport-dags"' in shown
+    assert "Slack" not in shown and "canal" not in shown
+    snap = c.get(f"{FICHE}/carte/rapport-dags/nouveau?stack=snap", headers={"HX-Request": "true"}).text  # la pastille « snap »
+    assert "0 à regarder" in snap and "1 sans alerte" in snap and "Rien à regarder sur snap" in snap and "Lancer un agent" not in snap
+    c.cookies.set(main.VIEWS_COOKIE, "dags.stack:snap")  # le bouton « Environnement » de l'écran : le rapport le suit
+    assert 'class="active" data-view="dags.stack:snap">snap</a>' in card(c, "rapport-dags", "nouveau").text
+    c.cookies.clear()
+    c = in_cockpit()
+
     asked = []
     monkeypatch.setattr(main.claude, "launch_about", lambda *args: asked.append(args) or ActionResult(True, "Agent #9 ouvert en discussion.", False, "9"))
+    assert "Rien à analyser sur snap" in c.post(f"{FICHE}/rapport-dags", data={"padoa_env": "snap"}).text and not asked
+    assert "Environnement inconnu : prod" in c.post(f"{FICHE}/rapport-dags", data={"padoa_env": "prod"}).text and not asked
     done = c.post(f"{FICHE}/rapport-dags", data={"padoa_env": "recette"}).text
-    assert "Claude lit #dags-demo-recette, #dags-demo_lot2-recette" in done
-    assert asked[0][1:] == ("Rapport des DAGs · Client Démo · recette", "client-demo", "rapport DAG", dag_report.READ_TOOLS) and asked[0][0] == brief
-    assert all(tool.startswith("mcp__claude_ai_Slack__slack_") and "send" not in tool for tool in dag_report.READ_TOOLS)  # lecture seule
-    assert "Aucun canal réglé pour la stack prod" in c.post(f"{FICHE}/rapport-dags", data={"padoa_env": "prod"}).text and len(asked) == 1
-    report = AgentRun(id=9, slug="_libre", client="Libre", subject="Rapport", branch="", prompt="", started_at=datetime(2026, 11, 12, 9, 0),
-                      status="terminé", about="client-demo", category="rapport DAG", title="Rapport des DAGs · Client Démo · recette",
-                      summary="2 ressources en erreur.\n\n| Ressource | État |\n|---|---|\n| firm | erreur |")
-    monkeypatch.setattr(main.claude, "runs", [report])  # le rapport fini : dans la carte, et lisible mis en forme
-    assert f'href="{FICHE}/carte/agent/9">Rapport des DAGs · Client Démo · recette' in card(c, "rapport-dags", "nouveau").text
+    assert "Agent lancé sur 2 DAG(s) de recette" in done and "sans rien modifier" in done
+    brief, *rest = asked[0]
+    assert rest == ["Analyse des DAGs · Client Démo · recette", "client-demo", "rapport DAG", (f"Read(/{tmp_path / 'air'}/**)",)]  # lecture des rapports de fin, rien d'autre
+    assert "- demo_etl_firm (firm) · vert, incomplet · 2 tâches en échec" in brief and str(main.dag_watch.report_path(runs[0])) in brief
+    assert "demo_etl_visit_histo" in brief and "demo_etl_employee" not in brief  # les seuls DAGs à regarder
+    assert "ne modifie aucun fichier, ne lance aucun DAG" in brief and "Ne lis pas les logs d'Airflow" in brief and "jamais le nom d'un salarié" in brief
+    assert "MAPPING_VISIT_TYPE" not in brief  # le contenu des rapports n'est pas recopié : l'agent les lit lui-même
+    report = AgentRun(id=9, slug="_libre", client="Libre", subject="Analyse", branch="", prompt="", started_at=datetime(2026, 11, 12, 9, 0),
+                      status="terminé", about="client-demo", category="rapport DAG", title="Analyse des DAGs · Client Démo · recette",
+                      summary="2 DAGs analysés.\n\n| DAG | Cause |\n|---|---|\n| firm | mapping |")
+    monkeypatch.setattr(main.claude, "runs", [report])  # l'analyse finie : dans la carte, et lisible mise en forme
+    assert f'href="{FICHE}/carte/agent/9">Analyse des DAGs · Client Démo · recette' in card(c, "rapport-dags", "nouveau").text
+    shown = card(c, "agent", 9).text  # sa carte : le compte rendu et de quoi lui écrire, sans passer par la page Claude
+    assert "<table" in shown and "/claude/" not in shown and "2 DAGs analysés." in shown
+    assert f'hx-post="{FICHE}/agents/9/message"' in shown and "Lui écrire" in shown and "Te pose une question" not in shown
+    assert main._agent_card(replace(d, slug="autre-client"), "9") is None  # l'agent n'est celui que de son client
+
+    # Un agent qui attend quelque chose est mis en avant dans « En cours » : une question posée dans son compte rendu…
+    asking = replace(report, summary="Deux causes possibles.\n\nQuestions :\n1. Le mapping doit-il couvrir les valeurs vides ?", ended_at=datetime.now() - timedelta(minutes=3))
+    monkeypatch.setattr(main.claude, "runs", [asking])
+    running = column(c.get(FICHE).text, "en_cours")
+    assert 'class="ck-row ck-needs"' in running and "Te pose une question" in running and '<span class="ck-row-side">Répondre</span>' in running
+    assert "1 agent (1 t&#39;attend)" in c.get(f"{FICHE}/en-cours").text or "1 agent (1 t'attend)" in c.get(f"{FICHE}/en-cours").text
     shown = card(c, "agent", 9).text
-    assert "<table" in shown and 'href="/claude/9"' in shown and "2 ressources en erreur." in shown
-    assert main._agent_card(replace(d, slug="autre-client"), "9") is None  # la discussion n'est celle que de son client
+    assert "Lui répondre" in shown and 'class="badge g-todo">Te pose une question' in shown and "Ta réponse à sa question" in shown
+    said = []
+    monkeypatch.setattr(main.claude, "say", lambda run_id, message: said.append((run_id, message)) or ActionResult(True, "Agent #9 reparti avec ton message.", False, "9"))
+    assert "reparti avec ton message" in c.post(f"{FICHE}/agents/9/message", data={"message": "Oui, les vides aussi."}).text
+    assert said == [(9, "Oui, les vides aussi.")] and c.post(f"{FICHE}/agents/99/message", data={"message": "x"}).status_code == 404 and len(said) == 1
+    old = replace(asking, ended_at=datetime.now() - timedelta(days=2))  # une question vieille de deux jours : plus signalée
+    monkeypatch.setattr(main.claude, "runs", [old])
+    assert "ck-needs" not in column(c.get(FICHE).text, "en_cours")
+    # … ou une autorisation demandée pendant qu'il travaille
+    from jarvis.sources.claude_runner import Ask
+    working = replace(report, status="en cours", summary="", ended_at=None)
+    monkeypatch.setattr(main.claude, "runs", [working])
+    monkeypatch.setattr(main.claude, "pending", lambda run: [Ask("a1", "Read", {"file_path": "/data/airflow/air/x.md"})])
+    monkeypatch.setattr(main, "_progress", lambda run: (3, "Lit dags/config_deployment.py"))
+    running = column(c.get(FICHE).text, "en_cours")
+    assert 'class="ck-row ck-needs"' in running and "Demande une autorisation pour continuer" in running and '<span class="ck-row-side">Autoriser</span>' in running
+    shown = card(c, "agent", 9).text
+    assert "Demande une autorisation" in shown and "Il travaille : 3 actions · Lit dags/config_deployment.py" in shown and "Lui écrire" not in shown
 
 
 def test_a_resource_without_dag_offers_to_create_it_on_the_branch_of_the_clone(demo_today, monkeypatch):
@@ -693,11 +753,13 @@ def test_claude_asks_for_permission_on_the_client_screen_and_is_answered_there(d
     creating = c.get(f"{FICHE}/autorisations").text if monkeypatch.setattr(main.claude, "runs", [chat]) is None else ""
     assert "creation=1&" in creating and "vu=" in creating  # une création de DAG : la page suit aussi la liste des DAGs
     # une création de DAG ne s'ajoute pas à la page Claude : ni dans sa liste, ni dans le champ « Demande à Claude… », ni en pastille
-    report = replace(chat, id=9, category="rapport DAG", title="Rapport des DAGs · Client Démo", unread=True)
-    monkeypatch.setattr(main.claude, "runs", [replace(chat, unread=True), report])
+    # ni une analyse des DAGs : ces agents se suivent sur l'écran du client, colonne « En cours »
+    free = replace(chat, id=9, about="", category="", title="Question libre", unread=True)
+    analysis = replace(chat, id=10, category="rapport DAG", title="Analyse des DAGs · Client Démo · recette", unread=True)
+    monkeypatch.setattr(main.claude, "runs", [replace(chat, unread=True), analysis, free])
     assert [r.id for r in main._sessions()] == [9] and main.claude_status().run.id == 9 and main.templates.env.globals["claude_unread"]() == 1
     listed = c.get("/claude").text
-    assert "Rapport des DAGs · Client Démo" in listed and "Créer le DAG · Client Démo · amt_task" not in listed
+    assert "Question libre" in listed and "Créer le DAG · Client Démo · amt_task" not in listed and "Analyse des DAGs" not in listed
     assert c.get("/claude/7").status_code == 200  # elle reste ouvrable par son adresse (lien de sa carte)
     # hors cockpit, le lien de la notification mène à la discussion, où l'autorisation se donne
     assert TestClient(app).get(f"{FICHE}?autorisation=7", follow_redirects=False).headers["location"] == "/claude/7"

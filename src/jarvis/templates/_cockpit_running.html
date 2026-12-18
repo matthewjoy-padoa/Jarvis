@@ -11,6 +11,12 @@
 {% set dag_count = chains | length + alone | length + outside | length %}
 <div id="ck-running" data-running="{{ running_resources | sort | join(' ') }}" hx-get="/deploiements/{{ d.slug }}/en-cours?retours={{ running_extra }}" hx-trigger="every 5s" hx-swap="outerHTML">
   <ul>
+    {# Un agent qui attend quelque chose de toi (agent_needs, main._agent_need) : en tête et en couleur. Une autorisation
+       (il travaille et demande à faire quelque chose) ou une réponse (il a fini sur une question) ; sa carte y répond. #}
+    {% for r in agents if r.id in agent_needs %}{% set need = agent_needs[r.id] %}
+    {{ bits.row("todo", "Agent #" ~ r.id ~ " · " ~ r.name, "Demande une autorisation pour continuer" if need == "autorisation" else "Te pose une question",
+           "Autoriser" if need == "autorisation" else "Répondre", card_url(d.slug, "agent", r.id), ticket=true, cls="ck-needs") }}
+    {% endfor %}
     {# Enchaînement arrêté sur un DAG qu'Airflow dit vert mais dont des tâches ont échoué : on peut passer outre. « Continuer »
        lance les DAGs restants, sans relancer celui-là (POST /agents/chaines/<n>/continuer) ; « Ne pas continuer » y renonce
        (…/abandonner) : la suite ne part pas, l'enchaînement passe dans l'historique. La ligne devient la réponse, puis la
@@ -68,9 +74,8 @@
     {% for e in outside %}
     {{ bits.row("in_progress", "DAG " ~ e.dag_id, "en cours dans Airflow" ~ (" · " ~ e.airflow.env if e.airflow and e.airflow.env else "") ~ " · lancé hors de Jarvis", "", "/deploiements/" ~ d.slug ~ "/dags") }}
     {% endfor %}
-    {% for r in agents %}{% set idle = not r.running %}
-    {{ bits.row("todo" if idle else "in_progress", "Agent #" ~ r.id ~ " · " ~ r.name, "Attend ta réponse" if idle else "Travaille depuis " ~ (r.duration | duree),
-           "Répondre" if idle else "", card_url(d.slug, "agent", r.id), ticket=true) }}
+    {% for r in agents if r.id not in agent_needs %}
+    {{ bits.row("in_progress", "Agent #" ~ r.id ~ " · " ~ r.name, "Travaille depuis " ~ (r.duration | duree), "", card_url(d.slug, "agent", r.id), ticket=true) }}
     {% endfor %}
     {% for r in agent_prs %}
     {{ bits.row("done", "PR ouverte · " ~ r.name, "Agent #" ~ r.id ~ ", à relire sur GitHub", "↗", r.pr_url, new_tab=true) }}
@@ -87,6 +92,6 @@
     {% endfor %}
   </ul>
   {% endif %}
-  {% set note = agents | length ~ " agent" ~ ("s" if agents | length > 1) ~ ", " ~ dag_count ~ " DAG" ~ (" · " ~ chains | length ~ " enchaînement" ~ ("s" if chains | length > 1) if chains else "") ~ (", " ~ running_extra ~ " ticket" ~ ("s" if running_extra > 1) ~ " avec retour" if running_extra else "") %}
+  {% set note = agents | length ~ " agent" ~ ("s" if agents | length > 1) ~ (" (" ~ agent_needs | length ~ " t'attend" ~ ("ent" if agent_needs | length > 1) ~ ")" if agent_needs) ~ ", " ~ dag_count ~ " DAG" ~ (" · " ~ chains | length ~ " enchaînement" ~ ("s" if chains | length > 1) if chains else "") ~ (", " ~ running_extra ~ " ticket" ~ ("s" if running_extra > 1) ~ " avec retour" if running_extra else "") %}
   {% if running_oob %}<span id="ck-en_cours-note" class="muted" hx-swap-oob="true">{{ note }}</span>{% endif %}
 </div>

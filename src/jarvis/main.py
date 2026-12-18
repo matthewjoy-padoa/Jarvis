@@ -1269,11 +1269,29 @@ def agent_stop(run_id: int):
 
 
 # --- page Claude : parler à un agent comme dans une messagerie ---------------------------------------------------------
+# Agents que Jarvis lance depuis l'écran d'un client (création de DAG, analyse des DAGs) : suivis sur cet écran, colonne
+# « En cours », où ils sont mis en avant quand ils attendent une autorisation ou une réponse. Jamais sur la page Claude.
+CLIENT_CATEGORIES = (dag_creation.CATEGORY, dag_report.CATEGORY)
+QUESTION_SHOWN = timedelta(hours=24)  # un de ces agents fini sur une question reste mis en avant ce temps-là dans « En cours »
+
+
 def _sessions() -> list:
-    """Sessions de la page Claude : les agents lancés sur un texte libre, le plus récent d'abord. Pas les créations de DAG
-    lancées depuis l'écran d'un client : elles se suivent là-bas (bandeau des autorisations, colonne « En cours », carte de
-    la ressource) et n'ajoutent ni discussion à la liste, ni pastille, ni message au champ « Demande à Claude… »."""
-    return [r for r in claude.runs if r.slug == FREE_KEY and r.category != dag_creation.CATEGORY]
+    """Sessions de la page Claude : les agents lancés sur un texte libre, le plus récent d'abord. Pas ceux lancés depuis
+    l'écran d'un client (CLIENT_CATEGORIES) : ils se suivent là-bas (bandeau des autorisations, colonne « En cours », leur
+    carte) et n'ajoutent ni discussion à la liste, ni pastille, ni message au champ « Demande à Claude… »."""
+    return [r for r in claude.runs if r.slug == FREE_KEY and r.category not in CLIENT_CATEGORIES]
+
+
+def _agent_need(run) -> str:
+    """Ce qu'un agent attend de toi : "autorisation" (il travaille et demande à faire quelque chose), "question" (il a fini
+    en posant une question, pas encore répondue), "" (rien). Un agent lancé depuis l'écran d'un client pose ses questions
+    dans son compte rendu : elle reste signalée QUESTION_SHOWN, ou jusqu'à ce que tu lui écrives."""
+    if run.running:
+        return "autorisation" if run.chat and claude.pending(run) else ""
+    if run.status == WAITING:
+        return "question" if claude.can_reply(run, claude.follow_up(run.id)) else ""
+    recent = run.chat and run.category in CLIENT_CATEGORIES and not run.archived_at and run.ended_at and datetime.now() - run.ended_at < QUESTION_SHOWN
+    return "question" if recent and agent_questions(run.summary)[1] else ""
 
 
 def _side(opened: int = 0, error: str = "") -> dict:
@@ -1511,9 +1529,11 @@ def _running(d: Deployment) -> dict:
     Airflow, lancés d'ici ou non. running_resources : les ressources de ces DAGs, dont la ligne d'injection dit « En cours »
     à la place de « Lancer » ; l'écran les relit avec la liste, pour qu'un DAG fini rende son bouton sans recharger."""
     mine = [r for r in claude.runs if d.slug in (r.slug, r.about)]  # ses agents, et les discussions ouvertes à son sujet (rapport des DAGs)
-    # Les agents qui travaillent et ceux qui attendent encore une réponse (pas ceux dont la suite la traite déjà).
-    busy = [r for r in mine if r.running or (r.status == WAITING and claude.can_reply(r, claude.follow_up(r.id)))]
-    return {"agents": busy, "agent_prs": [r for r in mine if r.pr_url and r not in busy][:3],
+    # Les agents qui travaillent et ceux qui attendent quelque chose de toi (pas ceux dont la suite traite déjà la réponse) ;
+    # ces derniers en tête : la colonne les met en avant.
+    needs = {r.id: need for r in mine if (need := _agent_need(r))}
+    busy = sorted((r for r in mine if r.running or r.id in needs), key=lambda r: r.id not in needs)
+    return {"agents": busy, "agent_needs": needs, "agent_prs": [r for r in mine if r.pr_url and r not in busy][:3],
             "watches": [w for w in dag_watch.watches if w.slug == d.slug and w.running],
             "chains": [c for c in dag_chains.chains if c.slug == d.slug and c.running],
             # Arrêtés depuis peu sur un DAG vert dont une tâche a échoué : la colonne propose de les continuer.
@@ -1628,20 +1648,23 @@ def _agent_card(d: Deployment, ref: str) -> dict | None:
     run = claude.find(int(ref)) if ref.isdecimal() else None
     if not run or d.slug not in (run.slug, run.about):
         return None
-    return {"item": run, "can_reply": claude.can_reply(run, claude.follow_up(run.id))}
+    own = bool(run.chat) and run.category in CLIENT_CATEGORIES  # lancé depuis cet écran : tout se fait dans sa carte
+    return {"item": run, "can_reply": claude.can_reply(run, claude.follow_up(run.id)), "own": own, "need": _agent_need(run),
+            "progress": _progress(run) if own and run.running else None}
 
 
 def _dag_reports(d: Deployment) -> list:
-    """Rapports des DAGs déjà demandés pour ce client (discussions Claude), le plus récent d'abord."""
+    """Analyses des DAGs déjà demandées pour ce client (discussions Claude), la plus récente d'abord."""
     return [r for r in claude.runs if r.about == d.slug and r.category == dag_report.CATEGORY]
 
 
 def _dag_report_card(d: Deployment, ref: str) -> dict | None:
-    """Carte « Rapport des DAGs » : la stack à choisir (celle de l'étape d'abord), et les rapports déjà faits."""
-    return {"stacks": list(dag_report.channel_models()), "stack": cockpit.airflow_env(cockpit.STAGES[cockpit.stage_index(d)]),
-            "problem": dag_report.problem(d), "reports": _dag_reports(d)[:5], "days": dag_report.DAYS,
-            "kept": claude.kept_labels(dag_report.CATEGORY), "kept_for": dag_report.CATEGORY,
-            "resources": dag_report.resources(d)}
+    """Carte « Rapport des DAGs » : pour l'environnement de l'écran (celui de l'étape sans choix), le dernier run suivi de
+    chaque DAG et ce qu'il faut y regarder ; de là, un agent à lancer sur les DAGs à regarder, et les analyses déjà faites.
+    Le rapport est calculé pour l'environnement que la carte retient (report_lines) : cockpit_card le fixe après coup."""
+    return {"stacks": _test_stacks(), "stack": cockpit.airflow_env(cockpit.STAGES[cockpit.stage_index(d)]),
+            "report_lines": lambda stack: dag_report.lines(d, dag_watch.watches, dag_watch.report, stack),
+            "reports": _dag_reports(d)[:5], "kept": claude.kept_labels(dag_report.CATEGORY), "kept_for": dag_report.CATEGORY}
 
 
 def _dags_creation_card(d: Deployment, ref: str) -> dict | None:
@@ -1711,7 +1734,7 @@ def kept_grants_forget(slug: str, sorte: str = Form(...)):
     """« Oublier » d'une carte du cockpit : ce que tu avais autorisé aux discussions de cette sorte (rapport des DAGs, création
     d'un DAG) n'est plus permis d'avance ; la prochaine redemande."""
     _get(slug)
-    if sorte not in (dag_report.CATEGORY, dag_creation.CATEGORY):
+    if sorte not in CLIENT_CATEGORIES:
         raise HTTPException(404, f"Sorte de discussion inconnue : {sorte}")
     claude.forget(sorte)
     return HTMLResponse('<p class="muted ck-kept">Oublié : la prochaine discussion redemandera.</p>')
@@ -1891,16 +1914,34 @@ def dags_creation_start(request: Request, slug: str, ressource: list[str] = Form
 
 @app.post("/deploiements/{slug}/rapport-dags", response_class=HTMLResponse)
 def dag_report_start(request: Request, slug: str, padoa_env: str = Form(...)):
-    """Ouvre une discussion Claude qui lit le canal Slack des reportings de cette stack et rend le rapport des erreurs et
-    incohérences, toutes ressources confondues. Jarvis ne lit pas Slack : seuls les outils de lecture du connecteur sont
-    permis d'avance à la discussion (dag_report.READ_TOOLS)."""
+    """Lance un agent (une discussion Claude, dans le clone de l'orchestrator) sur les DAGs à regarder du rapport de cet
+    environnement : il lit leurs rapports de fin et le code, puis propose une cause et une solution. Il ne modifie rien et
+    ne lance rien ; seule la lecture des rapports de fin de Jarvis lui est permise d'avance."""
     d = _get(slug)
-    if (problem := dag_report.problem(d, padoa_env)):
-        return _result(request, ActionResult(False, problem, simulated=False))
-    result = claude.launch_about(dag_report.brief(d, padoa_env), dag_report.title(d, padoa_env), d.slug, dag_report.CATEGORY, dag_report.READ_TOOLS)
+    if padoa_env not in _test_stacks():
+        return _result(request, ActionResult(False, f"Environnement inconnu : {padoa_env}", simulated=False))
+    problems = [l for l in dag_report.lines(d, dag_watch.watches, dag_watch.report, padoa_env) if l.problem]
+    if not problems:
+        return _result(request, ActionResult(False, f"Rien à analyser sur {padoa_env} : aucun run suivi n'y a d'erreur ni d'incohérence.", simulated=False))
+    folder = dag_watch.report_path(problems[0].watch).parent
+    result = claude.launch_about(dag_report.brief(d, padoa_env, problems, dag_watch.report_path), dag_report.title(d, padoa_env), d.slug,
+                                 dag_report.CATEGORY, dag_report.read_grants(folder))
     if result.ok:
-        result = ActionResult(True, f"Rapport demandé sur {padoa_env} : Claude lit {', '.join('#' + c for c in dag_report.channels(d, padoa_env))}. "
-                                    "S'il a besoin d'une autorisation, il la demande ici même ; le rapport arrive ensuite dans cette carte.", result.simulated, result.run_id)
+        result = ActionResult(True, f"Agent lancé sur {len(problems)} DAG(s) de {padoa_env} : il lit leurs rapports de fin et le code, sans rien modifier. "
+                                    "Suis-le dans « En cours » : il y est mis en avant s'il attend une autorisation ou une réponse. "
+                                    "Son analyse arrive ensuite dans cette carte.", result.simulated, result.run_id)
+    return _discussion_opened(_result(request, result), result)
+
+
+@app.post("/deploiements/{slug}/agents/{run_id}/message", response_class=HTMLResponse)
+def client_agent_message(request: Request, slug: str, run_id: int, message: str = Form("")):
+    """Ce que tu écris à un agent lancé depuis l'écran de ce client (carte de l'agent) : la réponse à sa question, ou une
+    précision. Il repart avec, dans la même session ; la page Claude n'y est pour rien."""
+    d = _get(slug)
+    run = claude.find(run_id)
+    if not run or run.about != d.slug or not run.chat or run.category not in CLIENT_CATEGORIES:
+        raise HTTPException(404, f"Agent inconnu pour {d.client} : {run_id}")
+    result = claude.say(run_id, message)
     return _discussion_opened(_result(request, result), result)
 
 
@@ -1936,6 +1977,8 @@ def cockpit_card(request: Request, slug: str, kind: str, ref: str):
     kept_stack = _views(request, "dags", "stack")["stack"]
     if kept_stack and kept_stack in (context.get("padoa_envs") or context.get("stacks") or ()):
         context |= {"stack": kept_stack, "stack_kept": True}
+    if (report_lines := context.pop("report_lines", None)):  # le rapport des DAGs, pour l'environnement retenu
+        context["lines"] = report_lines(context["stack"] if context["stack"] in context["stacks"] else context["stacks"][0])
     if request.headers.get("HX-Request"):
         return templates.TemplateResponse(request, "_cockpit_card.html", context)
     return _render(request, "cockpit_card.html", f"/deploiements/{slug}", **context)
