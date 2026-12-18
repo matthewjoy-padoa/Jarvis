@@ -11,16 +11,32 @@
 {% set dag_count = chains | length + alone | length + outside | length %}
 <div id="ck-running" data-running="{{ running_resources | sort | join(' ') }}" hx-get="/deploiements/{{ d.slug }}/en-cours?retours={{ running_extra }}" hx-trigger="every 5s" hx-swap="outerHTML">
   <ul>
+    {# Un enchaînement : l'avancement de son étape en cours sous son titre ; au clic, il se déplie sur toutes ses étapes
+       (état, lien vers leur suivi). Ouvert, il le reste malgré la relecture toutes les 5 s (data-keep-open, base.html). #}
     {% for c in chains %}
     {% set done = c.steps | selectattr("group", "equalto", "done") | list | length %}
     {% set current = c.steps | selectattr("status", "equalto", "en cours") | first %}
     {% set waiting = c.steps | selectattr("status", "equalto", "en attente") | map(attribute="dag_id") | list %}
-    {{ bits.row("in_progress", "Enchaînement #" ~ c.id ~ " · " ~ (done + 1 if current else done) ~ "/" ~ c.steps | length ~ (" · " ~ current.dag_id if current else ""),
-                c.padoa_env ~ " · lancé " ~ (c.started_at | quand) ~ (" · ensuite : " ~ waiting | join(", ") if waiting else " · dernière étape"), "",
-                card_url(d.slug, "suivi", current.watch_id) if current and current.watch_id else "/agents", ticket=(current and current.watch_id) | default(false, true)) }}
+    {% set current_watch = watches | selectattr("id", "equalto", current.watch_id) | first if current else none %}
+    <li class="ck-row ck-chain">
+      <span class="ck-dot key g-in_progress" aria-hidden="true"></span>
+      <details class="ck-row-text" data-keep-open="chaine-{{ c.id }}">
+        <summary>
+          <span class="ck-chain-title">Enchaînement #{{ c.id }} · {{ done + 1 if current else done }}/{{ c.steps | length }}{{ " · " ~ current.dag_id if current }}</span>
+          <small>{{ c.padoa_env }} · lancé {{ c.started_at | quand }}{{ " · ensuite : " ~ waiting | join(", ") if waiting else " · dernière étape" }}</small>
+          {{ bits.dag_progress(current_watch.progress if current_watch) }}
+        </summary>
+        <ol class="ck-chain-steps">
+          {% for step in c.steps %}
+          {{ bits.row(step.group, step.dag_id, loop.index ~ ". " ~ step.status ~ (" · " ~ step.message if step.message else ""), "",
+                      card_url(d.slug, "suivi", step.watch_id) if step.watch_id else "", ticket=step.watch_id is not none) }}
+          {% endfor %}
+        </ol>
+      </details>
+    </li>
     {% endfor %}
     {% for w in alone %}
-    {{ bits.row("in_progress", "DAG " ~ w.dag_id, w.padoa_env ~ " · lancé " ~ (w.started_at | quand) ~ (" · " ~ w.clears ~ " relance(s) automatique(s)" if w.clears else "") ~ (" · " ~ w.summary if w.summary else ""), "", card_url(d.slug, "suivi", w.id), ticket=true) }}
+    {% call bits.row("in_progress", "DAG " ~ w.dag_id, w.padoa_env ~ " · lancé " ~ (w.started_at | quand) ~ (" · " ~ w.clears ~ " relance(s) automatique(s)" if w.clears else "") ~ (" · " ~ w.summary if w.summary else ""), "", card_url(d.slug, "suivi", w.id), ticket=true) %}{{ bits.dag_progress(w.progress) }}{% endcall %}
     {% endfor %}
     {# DAGs en cours dans Airflow sans suivi de Jarvis (lancés ailleurs) : annoncés aussi. #}
     {% for e in outside %}

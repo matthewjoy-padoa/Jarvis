@@ -53,7 +53,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="/static/style.css?v=221">
+  <link rel="stylesheet" href="/static/style.css?v=223">
   {% if plain %}<link rel="stylesheet" href="/static/sobre.css?v=14">{% endif %}
   {% if cockpit %}<link rel="stylesheet" href="/static/cockpit.css?v=26">{% endif %}
   <script src="https://unpkg.com/htmx.org@1.9.12" defer></script>
@@ -196,6 +196,16 @@
       });
       setTimeout(poll, 1500);
     }));
+    // <details data-keep-open="clé"> dans un morceau relu par htmx (listes relues toutes les 5 s) : ouvert avant la relecture,
+    // il l'est encore après (sinon le nouveau HTML, envoyé fermé, le referme). Retenu le temps d'une relecture seulement.
+    let keptOpen = new Set();
+    document.addEventListener("htmx:beforeSwap", (e) => {
+      keptOpen = new Set([...e.detail.target.querySelectorAll("details[data-keep-open][open]")].map((d) => d.dataset.keepOpen));
+    });
+    document.addEventListener("htmx:afterSwap", () => {
+      if (keptOpen.size) document.querySelectorAll("details[data-keep-open]").forEach((d) => { if (keptOpen.has(d.dataset.keepOpen)) d.open = true; });
+      keptOpen = new Set();
+    });
     // Synchro réussie : le message reste visible quelques secondes, puis la page se recharge avec les données.
     document.addEventListener("htmx:afterSwap", () => document.querySelectorAll("[data-reload-after]:not([data-armed])").forEach((el) => {
       el.dataset.armed = "1";

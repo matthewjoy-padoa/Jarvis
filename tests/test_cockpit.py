@@ -303,7 +303,9 @@ def test_agents_and_dag_watches_have_their_row_their_card_and_their_place_in_the
     whole = c.get(f"{FICHE}/en-cours").text
     live, _, history = whole.partition('class="ck-subhead"')
     assert "Enchaînement #2 · 2/4 · dag_8" in live and "ensuite : dag_c, dag_d" in live and "Enchaînement #1" not in live and "Enchaînement #3" not in live
-    assert re.findall(r'/carte/(agent|suivi)/(\d+)"', live) == [("suivi", "8"), ("suivi", "7"), ("agent", "1"), ("agent", "4")]  # #8 : par sa chaîne seulement
+    # L'enchaînement se déplie sur toutes ses étapes (suivis #6 puis #8) ; #8 n'a pas de ligne à lui
+    assert re.findall(r'/carte/(agent|suivi)/(\d+)"', live) == [("suivi", "6"), ("suivi", "8"), ("suivi", "7"), ("agent", "1"), ("agent", "4")]
+    assert '<details class="ck-row-text" data-keep-open="chaine-2">' in live and re.findall(r"<small>(\d\. [^<·]+)", live)[:4] == ["1. vert", "2. en cours", "3. en attente", "4. en attente"]
     # Dessous, l'historique : les derniers DAGs et enchaînements finis de ce client, le plus récent d'abord (relus avec la liste)
     assert "Historique" in history and "Enchaînement #3" not in history and "dag_3" not in history
     assert re.findall(r">(DAG dag_\d|Enchaînement #\d)", history) == ["Enchaînement #1", "DAG dag_5", "DAG dag_4"]
