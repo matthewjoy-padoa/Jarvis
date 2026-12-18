@@ -164,3 +164,35 @@ def test_a_wrong_chain_starts_nothing(app, data, why):
 
 def test_stopping_an_unknown_chain_is_a_404(app):
     assert app.post("/agents/chaines/9/arreter").status_code == 404
+
+
+def test_a_chain_stopped_on_a_green_dag_with_a_failed_task_can_be_continued(tmp_path):
+    """Un DAG qu'Airflow dit vert mais dont une tâche a échoué arrête la chaîne, qui propose alors de passer outre :
+    « Continuer » lance les DAGs restants, dans l'ordre, sans relancer celui-là."""
+    launch, notes = FakeLaunch(), NotificationStore(tmp_path / "notifications.json")
+    runner = ChainRunner(tmp_path / "chaines.json", launch, notes)
+    chain = runner.start("acme", "Acme", "snap", DAGS)
+    assert not chain.paused and not chain.resumable and runner.resume(chain.id) == (False, "Enchaînement #1 : il tourne déjà.")
+    end(runner, 1, "en échec ou incomplet", "⚠️ etl-firm vert mais incomplet : 1 tâche(s) en échec ou bloquée(s) · voir le rapport")
+    assert chain.status == "arrêtée à l'étape 1" and chain.paused and chain.left == DAGS[1:] and chain.stopped_step.dag_id == DAGS[0]
+    ok, said = runner.resume(chain.id)
+    assert ok and said == "Enchaînement #1 repris sur snap : acme-etl-employee → acme-etl-visit."
+    assert launch.launched == DAGS[:2] and chain.running and not chain.paused  # le DAG qui a arrêté la chaîne n'est pas relancé
+    assert [s.status for s in chain.steps] == ["en échec ou incomplet", "en cours", "en attente"]
+    end(runner, 2, "vert")
+    end(runner, 3, "vert")
+    assert launch.launched == DAGS and chain.status == "terminée" and not chain.resumable
+    assert [n.title for n in notes.all()] == ["Enchaînement #1 terminée · snap", "Enchaînement #1 arrêtée à l'étape 1 · snap"]  # la fin de la reprise est notifiée aussi
+    assert runner.resume(chain.id) == (False, "Enchaînement #1 : plus aucun DAG à lancer.") and runner.resume(99) == (False, "Enchaînement #99 inconnu.")
+    again = ChainRunner(tmp_path / "chaines.json", launch, notes)  # relu du disque : la reprise est gardée
+    assert again.get(chain.id).resumed == 1 and again.get(chain.id).status == "terminée"
+
+
+def test_a_really_failed_dag_is_not_offered_as_a_pause_but_its_chain_can_still_be_continued(tmp_path):
+    launch = FakeLaunch()
+    runner = ChainRunner(tmp_path / "chaines.json", launch)
+    chain = runner.start("acme", "Acme", "snap", DAGS)
+    end(runner, 1, "vert")
+    end(runner, 2, "en échec ou incomplet", "❌ etl-employee en échec · voir le rapport")
+    assert not chain.paused and chain.resumable and chain.left == DAGS[2:] and chain.stopped_step.dag_id == DAGS[1]
+    assert runner.resume(chain.id)[0] and launch.launched == DAGS

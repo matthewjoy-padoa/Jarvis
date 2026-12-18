@@ -1,5 +1,9 @@
 """Enchaînement de DAG : plusieurs DAG lancés dans l'ordre, le suivant seulement si le précédent finit vert.
 
+Une chaîne arrêtée peut être continuée (ChainRunner.resume) : ses DAGs non lancés repartent, celui qui l'a arrêtée n'est
+pas relancé. C'est la réponse au DAG qu'Airflow dit vert mais dont une tâche a échoué (« vert mais incomplet »,
+DagChain.paused) : la chaîne s'arrête dessus, et l'écran du client propose de passer outre.
+
 Chaque étape passe par le lancement habituel (main._launch_watched) : c'est le suivi du run (sources/dag_watch.py) qui dit
 quand il est fini et s'il est vert. Sans Airflow configuré, rien ne part : la chaîne s'arrête à la première étape.
 Jamais en prod. État : data/airflow/chaines.json (noms de DAG et de client seulement).
@@ -18,6 +22,7 @@ from jarvis.models import DONE, IN_PROGRESS, KO, TODO
 log = logging.getLogger(__name__)
 
 WAITING, RUNNING, GREEN, SIMULATED, SKIPPED = "en attente", "en cours", "vert", "simulé", "non lancé"
+INCOMPLETE = "vert mais incomplet"  # ce qu'écrit le suivi (air.py) dans son résumé pour un run vert dont des tâches ont échoué
 STEP_STATUSES = {WAITING: TODO, RUNNING: IN_PROGRESS, GREEN: DONE, SIMULATED: DONE}  # tout autre état (échec, arrêté…) : KO
 CHAIN_STATUSES = {"en cours": IN_PROGRESS, "terminée": DONE}  # « arrêtée… » : KO
 MAX_STEPS = 20
@@ -47,10 +52,31 @@ class DagChain:
     status: str = "en cours"
     ended_at: datetime | None = None
     simulated: bool = False
+    resumed: int = 0  # nombre de reprises après un arrêt (resume)
 
     @property
     def group(self) -> str:
         return CHAIN_STATUSES.get(self.status, KO)
+
+    @property
+    def left(self) -> list[str]:
+        """Les DAGs qu'un arrêt a laissés de côté, dans l'ordre : ceux qu'une reprise lancerait."""
+        return [s.dag_id for s in self.steps if s.status == SKIPPED]
+
+    @property
+    def resumable(self) -> bool:
+        return not self.running and bool(self.left)
+
+    @property
+    def stopped_step(self) -> "Step | None":
+        """L'étape sur laquelle la chaîne s'est arrêtée : la dernière qui n'est ni verte ni laissée de côté."""
+        return next((s for s in reversed(self.steps) if s.status != SKIPPED and s.group == KO), None) if not self.running else None
+
+    @property
+    def paused(self) -> bool:
+        """Arrêtée sur un DAG vert dont des tâches ont échoué, avec des DAGs encore à lancer : on peut passer outre."""
+        step = self.stopped_step
+        return self.resumable and bool(step) and INCOMPLETE in (step.message or "")
 
     @property
     def running(self) -> bool:
@@ -137,6 +163,25 @@ class ChainRunner:
                         self._stop_at(chain, chain.steps.index(step) + 1, step, "suivi introuvable", "")
                         self._save()
 
+    def resume(self, chain_id: int) -> tuple[bool, str]:
+        """Continue une chaîne arrêtée : ses DAGs non lancés repartent, dans l'ordre ; le DAG qui l'a arrêtée n'est pas
+        relancé (on passe outre). Renvoie (fait, ce qu'on en dit)."""
+        with self._lock:
+            chain = self.get(chain_id)
+            if not chain:
+                return False, f"Enchaînement #{chain_id} inconnu."
+            if not chain.resumable:
+                return False, f"Enchaînement #{chain.id} : " + ("il tourne déjà." if chain.running else "plus aucun DAG à lancer.")
+            left = chain.left
+            for s in chain.steps:
+                if s.status == SKIPPED:
+                    s.status = WAITING
+            chain.status, chain.ended_at, chain.resumed = "en cours", None, chain.resumed + 1
+            self._advance(chain)
+            if chain.group == KO:  # la reprise n'a pas pu lancer le DAG suivant
+                return False, f"Enchaînement #{chain.id} {chain.status}."
+            return True, f"Enchaînement #{chain.id} repris sur {chain.padoa_env} : {' → '.join(left)}."
+
     def stop(self, chain_id: int) -> bool:
         """Arrête la chaîne : le run en cours continue (et son suivi aussi), les étapes suivantes ne partent pas."""
         with self._lock:
@@ -164,5 +209,6 @@ class ChainRunner:
     def _finish(self, chain: DagChain, status: str, level: str, detail: str) -> None:
         chain.status, chain.ended_at = status, datetime.now()
         if self.notifications:
-            self.notifications.add(f"chaine:{chain.id}:{chain.started_at.isoformat()}", "dag", level,
+            # une reprise finit à son tour : sa fin se notifie aussi (clé distincte par reprise)
+            self.notifications.add(f"chaine:{chain.id}:{chain.started_at.isoformat()}" + (f":{chain.resumed}" if chain.resumed else ""), "dag", level,
                                    f"Enchaînement #{chain.id} {status} · {chain.padoa_env}", detail[:400], f"/agents#chaine-{chain.id}", chain.client)

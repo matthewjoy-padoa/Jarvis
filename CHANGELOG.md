@@ -18,6 +18,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 ## [0.14.7] · 2026-12-17
 
+- Enchaînements : **« Continuer »** un enchaînement arrêté. Quand un DAG finit vert dans Airflow mais avec une tâche en échec, l'enchaînement s'arrête dessus et sa ligne, en tête de « En cours », propose de passer outre : les DAGs restants partent dans l'ordre, sans relancer celui-là. La carte du suivi d'un DAG qui a arrêté un enchaînement propose la même reprise, quelle qu'en soit la cause.
 - Carte d'une ressource : la partie **« Mappings »** remonte juste sous le lancement du DAG, avant les cartes d'injection et les runs : plus besoin de la chercher en bas de la carte.
 - Écran du client : un **historique** sous « En cours », les six derniers DAGs et enchaînements finis (vert, vert incomplet, en échec), relus avec la colonne : un run qui finit y descend sans recharger.
 - Accueil du cockpit : un encart en tête, avec un bouton « Ouvrir l'écran de <client> » vers l'écran du client en cours, rangé par étape. Il n'y avait jusque-là que son nom, en lien discret dans sa carte.

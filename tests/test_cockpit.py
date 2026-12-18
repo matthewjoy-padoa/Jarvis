@@ -312,6 +312,22 @@ def test_agents_and_dag_watches_have_their_row_their_card_and_their_place_in_the
     assert "snap · vert · " in history and "snap · en échec · " in history and "arrêtée à l" in history
     live = whole
     assert live.count("DAG dag_8") == 0 and 'id="ck-en_cours-note" class="muted" hx-swap-oob="true">2 agents, 2 DAG · 1 enchaînement<' in live
+    # Un enchaînement arrêté sur un DAG vert dont une tâche a échoué : « En cours » propose de le continuer, la carte du suivi aussi.
+    incomplete = "⚠️ dag_9 vert mais incomplet : 1 tâche(s) en échec ou bloquée(s) · voir le rapport"
+    stopped = DagChain(id=4, slug="client-demo", client="Client Démo", padoa_env="integration", started_at=datetime.now() - timedelta(minutes=20),
+                       status="arrêtée à l'étape 1", ended_at=datetime.now() - timedelta(minutes=5),
+                       steps=[Step("dag_9", "en échec ou incomplet", 9, incomplete), Step("dag_e", "non lancé"), Step("dag_f", "non lancé")])
+    monkeypatch.setattr(main.dag_chains, "chains", [stopped, replace(stopped, id=5, ended_at=datetime.now() - timedelta(days=2))])
+    monkeypatch.setattr(main.dag_watch, "watches", [replace(watch(9, 0, "en échec ou incomplet", slug="client-demo"), summary=incomplete)])
+    paused, _, older = c.get(f"{FICHE}/en-cours").text.partition('class="ck-subhead"')
+    assert "Enchaînement #4 arrêté · dag_9" in paused and "reste : dag_e, dag_f" in paused and 'hx-post="/agents/chaines/4/continuer"' in paused
+    assert ">Continuer<" in paused and "Enchaînement #5" not in paused and "Enchaînement #5" in older and "Enchaînement #4" not in older  # l'ancien : dans l'historique
+    stop_card = card(c, "suivi", 9).text
+    assert "Enchaînement #4" in stop_card and "Continuer l'enchaînement" in stop_card.replace("&#39;", "'") and "<code>dag_e</code>" in stop_card
+    resumed = []
+    monkeypatch.setattr(main.dag_chains, "resume", lambda chain_id: resumed.append(chain_id) or (True, "Enchaînement #4 repris sur integration : dag_e → dag_f."))
+    assert "repris sur integration : dag_e → dag_f" in c.post("/agents/chaines/4/continuer").text and resumed == [4]
+    assert c.post("/agents/chaines/99/continuer").status_code == 404
     monkeypatch.setattr(main.dag_chains, "chains", [])
     monkeypatch.setattr(main.dag_watch, "watches", [watch(7, 0, "suivi en cours", slug="client-demo", clears=2)])
     waiting, answered, watched = card(c, "agent", 1).text, card(c, "agent", 3).text, card(c, "suivi", 7).text

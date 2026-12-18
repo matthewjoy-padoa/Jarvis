@@ -11,18 +11,38 @@
 {% set dag_count = chains | length + alone | length + outside | length %}
 <div id="ck-running" data-running="{{ running_resources | sort | join(' ') }}" hx-get="/deploiements/{{ d.slug }}/en-cours?retours={{ running_extra }}" hx-trigger="every 5s" hx-swap="outerHTML">
   <ul>
+    {# Enchaînement arrêté sur un DAG qu'Airflow dit vert mais dont des tâches ont échoué : on peut passer outre. « Continuer »
+       lance les DAGs restants, sans relancer celui-là (POST /agents/chaines/<n>/continuer) ; la ligne devient la réponse,
+       puis la relecture suivante montre l'enchaînement reparti. #}
+    {% for c in paused %}
+    {% set stopped = c.stopped_step %}
+    <li class="ck-row ck-paused">
+      <span class="ck-dot key g-todo" aria-hidden="true"></span>
+      <span class="ck-row-text">
+        {% if stopped.watch_id %}<a data-ticket href="{{ card_url(d.slug, 'suivi', stopped.watch_id) }}">Enchaînement #{{ c.id }} arrêté · {{ stopped.dag_id }}</a>
+        {% else %}<span>Enchaînement #{{ c.id }} arrêté · {{ stopped.dag_id }}</span>{% endif %}
+        <small>Vert dans Airflow, mais des tâches ont échoué · reste : {{ c.left | join(", ") }}</small>
+      </span>
+      <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/continuer" hx-target="closest li" hx-swap="innerHTML"
+            hx-confirm="Continuer l'enchaînement #{{ c.id }} sur {{ c.padoa_env }} malgré les tâches en échec de {{ stopped.dag_id }} ? Les DAGs restants partent dans l'ordre : {{ c.left | join(', ') }}.">
+        <button type="submit" class="ck-run" title="Passer outre : lancer les {{ c.left | length }} DAG(s) restants, sans relancer {{ stopped.dag_id }}">Continuer</button>
+      </form>
+    </li>
+    {% endfor %}
     {# Un enchaînement : l'avancement de son étape en cours sous son titre ; au clic, il se déplie sur toutes ses étapes
        (état, lien vers leur suivi). Ouvert, il le reste malgré la relecture toutes les 5 s (data-keep-open, base.html). #}
     {% for c in chains %}
     {% set done = c.steps | selectattr("group", "equalto", "done") | list | length %}
     {% set current = c.steps | selectattr("status", "equalto", "en cours") | first %}
+    {# le rang de l'étape en cours dans la chaîne (une étape sur laquelle on est passé outre compte aussi) #}
+    {% set rank = namespace(n=done) %}{% for s in c.steps if s.status == "en cours" %}{% set rank.n = c.steps.index(s) + 1 %}{% endfor %}
     {% set waiting = c.steps | selectattr("status", "equalto", "en attente") | map(attribute="dag_id") | list %}
     {% set current_watch = watches | selectattr("id", "equalto", current.watch_id) | first if current else none %}
     <li class="ck-row ck-chain">
       <span class="ck-dot key g-in_progress" aria-hidden="true"></span>
       <details class="ck-row-text" data-keep-open="chaine-{{ c.id }}">
         <summary>
-          <span class="ck-chain-title">Enchaînement #{{ c.id }} · {{ done + 1 if current else done }}/{{ c.steps | length }}{{ " · " ~ current.dag_id if current }}</span>
+          <span class="ck-chain-title">Enchaînement #{{ c.id }} · {{ rank.n }}/{{ c.steps | length }}{{ " · " ~ current.dag_id if current }}</span>
           <small>{{ c.padoa_env }} · lancé {{ c.started_at | quand }}{{ " · ensuite : " ~ waiting | join(", ") if waiting else " · dernière étape" }}</small>
           {{ bits.dag_progress(current_watch.progress if current_watch) }}
         </summary>
@@ -50,7 +70,7 @@
     {{ bits.row("done", "PR ouverte · " ~ r.name, "Agent #" ~ r.id ~ ", à relire sur GitHub", "↗", r.pr_url, new_tab=true) }}
     {% endfor %}
   </ul>
-  {% if not (agents or agent_prs or dag_count or running_extra) %}<p class="ck-empty muted">Ni agent ni DAG en cours pour {{ d.client }}.</p>{% endif %}
+  {% if not (agents or agent_prs or dag_count or running_extra or paused) %}<p class="ck-empty muted">Ni agent ni DAG en cours pour {{ d.client }}.</p>{% endif %}
   {# Historique : les derniers DAGs et enchaînements finis (history, main._run_history). Relu avec la liste : un run qui
      finit y descend sans recharger. #}
   {% if history %}

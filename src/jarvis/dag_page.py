@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 
 from jarvis.models import DONE, IN_PROGRESS, Deployment, milestone_number
 from jarvis.sources import dags as dag_catalogue
+from jarvis.sources.dag_chain import INCOMPLETE  # ce qu'écrit le suivi (air.py) pour un run vert dont des tâches ont échoué
 
 CED = "ced"
 KINDS = {"etl": "ETL", "transform_and_load": "Transform & load", "etl_group": "ETL de groupe",
@@ -19,7 +20,6 @@ KIND_ORDER = list(KINDS)
 # restées bloquées (c'est le suivi de Jarvis, air.py, qui le relève : « vert mais incomplet »).
 STATES = {"ko": "En échec", "warn": "Vert, incomplet", "run": "En cours", "ok": "OK", "none": "Jamais lancé"}
 AIRFLOW_STATES = {"success": "ok", "failed": "ko", "running": "run", "queued": "run"}
-INCOMPLETE = "vert mais incomplet"  # ce qu'écrit le suivi (air.py) pour un run vert dont des tâches ont échoué
 
 
 def watch_state(w) -> str:
