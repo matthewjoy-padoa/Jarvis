@@ -21,25 +21,23 @@
   </div>
 </div>
 {% if kanban %}
-{% call(d, a) kb.board(kanban_columns(cards, ACTION_STATUSES), "Équipe:equipe,Injection:injection,Responsable:responsable" ~ (",Client:client" if show_client else ""), "Actions par statut", "hors des actives") %}
-<article class="kb-card"{% if a.ref %} data-ticket-card{% endif %}{% if not show_all and not a.is_active %} hidden data-out{% endif %} data-group="{{ a.group }}" data-responsable="{{ a.owner }}" data-equipe="{{ a.teams | join('|') if a.teams else 'Sans équipe' }}" data-injection="{{ a.injection_status or 'Sans injection' }}" data-client="{{ d.client }}">
+{% call(d, a) kb.board(kanban_columns(cards, ACTION_STATUSES), "Équipe:equipe,Responsable:responsable" ~ (",Client:client" if show_client else ""), "Actions par statut", "hors des actives") %}
+<article class="kb-card"{% if a.ref %} data-ticket-card{% endif %}{% if not show_all and not a.is_active %} hidden data-out{% endif %} data-group="{{ a.group }}" data-responsable="{{ a.owner }}" data-equipe="{{ a.teams | join('|') if a.teams else 'Sans équipe' }}" data-client="{{ d.client }}">
   <p class="kb-title">{% if a.vigilance %}{{ ic.icon("alert", "Point de vigilance", "ic-alert") }} {% endif %}{% if a.event %}{{ ic.icon("flag", "Date clé", "ic-muted") }} {% endif %}{% if a.ref %}<a data-ticket href="{{ ticket_url(d.slug, 'action', a.ref) }}">{{ a.title }}</a>{% else %}{{ a.title }}{% endif %}</p>
   <p class="kb-meta">{% for t in a.teams %}<span class="team team-{{ t | lower }}">{{ t }}</span>{% endfor %}
     {% if show_client %}<a class="muted" href="/deploiements/{{ d.slug }}/actions?vue=kanban">{{ d.client }}</a>{% endif %}
     {% if a.owner %}<span class="muted">{{ ic.icon("user") }} {{ a.owner }}</span>{% endif %}
     {% if a.due %}<span class="{{ 'late' if a.group != 'done' and a.due < today else 'muted' }}">{{ ic.icon("calendar") }} {{ a.due.strftime("%d/%m") }}</span>{% endif %}</p>
-  {% if a.injection_status %}<p class="kb-meta"><span class="badge g-{{ a.injection_group }}">{{ a.injection_status }}</span></p>{% endif %}
 </article>
 {% endcall %}
 {% else %}
 {% set all_actions = cards | map(attribute=1) | list %}
 {% set has_owner = all_actions | selectattr("owner") | list | length > 0 %}
-{# Une colonne vide partout (équipe, injection, responsable) n'est pas affichée. #}
+{# Une colonne vide partout (équipe, responsable) n'est pas affichée. #}
 {% set has_team = all_actions | selectattr("teams") | list | length > 0 %}
-{% set has_injection = all_actions | selectattr("injection_status") | list | length > 0 %}
 {# Toutes les actions sont envoyées : en vue « Actives », les autres sont masquées (data-out) et la recherche propose de les afficher. #}
 <table data-filterable data-fold-filters class="actions-table" data-out-label="hors des actives">
-  <thead><tr>{% if show_client %}<th data-filter>Client</th>{% endif %}<th>Intitulé</th>{% if has_team %}<th data-filter="equipe" data-multi>Équipe</th>{% endif %}<th data-filter>Statut</th>{% if has_injection %}<th data-filter>Injection</th>{% endif %}{% if has_owner %}<th data-filter>Responsable</th>{% endif %}<th>Échéance</th></tr></thead>
+  <thead><tr>{% if show_client %}<th data-filter>Client</th>{% endif %}<th>Intitulé</th>{% if has_team %}<th data-filter="equipe" data-multi>Équipe</th>{% endif %}<th data-filter>Statut</th>{% if has_owner %}<th data-filter>Responsable</th>{% endif %}<th>Échéance</th></tr></thead>
   <tbody>
   {% for d, a in cards %}
     {% set tone, gap = due_gap(a.due, today) if a.group != "done" else ("", "") %}
@@ -50,7 +48,6 @@
         {% if a.comment %}<br><span class="muted">{{ a.comment }}</span>{% endif %}</td>
       {% if has_team %}<td data-values="{{ a.teams | join('|') if a.teams else 'Sans équipe' }}">{% for t in a.teams %}<span class="team team-{{ t | lower }}">{{ t }}</span>{% else %}<span class="muted">—</span>{% endfor %}</td>{% endif %}
       <td><span class="badge g-{{ a.group }}">{{ a.status }}</span></td>
-      {% if has_injection %}<td>{% if a.injection_status %}<span class="badge g-{{ a.injection_group }}">{{ a.injection_status }}</span>{% else %}—{% endif %}</td>{% endif %}
       {% if has_owner %}<td class="muted">{{ a.owner or "—" }}</td>{% endif %}
       <td class="due" data-sort="{{ a.due.isoformat() if a.due else '' }}">{% if a.due %}<span class="{{ 'late' if tone == 'late' else 'muted' }}">{{ a.due.strftime("%d/%m/%Y") }}</span>{% if gap %}<span class="due-gap gap-{{ tone }}">{{ gap }}</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
     </tr>

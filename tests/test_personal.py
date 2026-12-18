@@ -75,7 +75,7 @@ def test_brief_lists_late_today_week_ko_milestones_and_reminders(tmp_path):
     d = Deployment(
         slug="acme", client="Acme", software="Uegar",
         milestones={"deploiement": today + timedelta(days=5), "freeze": today + timedelta(days=30)},
-        actions=[Action(title="Injection des firms", injection=True, injection_status="Vérification KO recette", resources=["firm"]),
+        actions=[Action(title="Injection des firms", injection=True, status="En cours", injection_status="Vérification KO recette", resources=["firm"]),
                  Action(title="Préparer le COPIL", status="À faire", due=today - timedelta(days=2)),
                  Action(title="Envoyer le planning", status="À faire", due=today + timedelta(days=3))],
         retours=[RetourRecette(id="0001AB", data_type="Adhérents", status="À faire", due=today)],
@@ -85,10 +85,11 @@ def test_brief_lists_late_today_week_ko_milestones_and_reminders(tmp_path):
     text = brief.build([d], main._deadlines([d]), reminders, today, main._in_period)
     assert text.splitlines()[0] == "*Brief du vendredi 13 novembre*"
     for expected in ("*Acme* · déploiement le 18/11/2026 (J-5)", "🔴 En retard (1)", "• 11/11 · Action · Préparer le COPIL", "🟠 Aujourd'hui (1)",
-                     "🟡 Dans les 7 jours (1)", "• 16/11 · Action · Envoyer le planning", "⚠️ Injections KO (1)", "• Injection des firms (firm)",
+                     "🟡 Dans les 7 jours (1)", "• 16/11 · Action · Envoyer le planning",
                      "🏁 Jalons dans les 7 jours (1)", "• Relancer la DSI", "• Poser mes congés"):
         assert expected in text, expected
     assert "13/12" not in text  # jalon à 30 jours : hors brief
+    assert "Injections KO" not in text  # la colonne d'injection ne décide plus de l'état d'une carte : pas de KO d'injection
 
 
 def test_brief_of_a_quiet_client_says_so_and_long_sections_are_cut():

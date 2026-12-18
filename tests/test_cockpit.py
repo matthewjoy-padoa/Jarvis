@@ -414,18 +414,18 @@ J1, J4, J12 = "Jalon 1 : Adhérents", "Jalon 4 : Dossiers", "Jalon 12 : Prépa r
 
 
 def injection(title: str, n: int, resource: str, status: str, milestone: str, **more) -> Action:
-    return Action(title=title, injection=True, injection_status=status, resources=[resource] if resource else [], milestone=milestone,
+    return Action(title=title, injection=True, status=status, resources=[resource] if resource else [], milestone=milestone,
                   notion_url=f"https://www.notion.so/x-{n:032x}", **more)
 
 
-INJECTIONS = [injection("Adhérents", 0xC01, "firm", "Ressource injectée en prod", J1),
-              injection("Visites anciennes", 0xC02, "visit_histo", "Vérification KO recette", J4),
-              injection("Types de visite", 0xC03, "visit_histo", "En cours de dev", J4),
-              injection("Vaccins", 0xC04, "vaccine_injection", "En cours de dev", J4),
-              injection("Notes", 0xC05, "note_academic", "A faire", J4),
-              injection("Examens", 0xC06, "med_tag", "A faire", J4),
-              injection("Documents des visites", 0xC07, "visit_histo", "A faire", J12),
-              injection("Rappels", 0xC08, "manual_reminder", "A faire", "")]
+INJECTIONS = [injection("Adhérents", 0xC01, "firm", "Terminé", J1),
+              injection("Visites anciennes", 0xC02, "visit_histo", "En cours", J4, injection_status="Validé"),  # colonne d'injection : ignorée
+              injection("Types de visite", 0xC03, "visit_histo", "À faire", J4),
+              injection("Vaccins", 0xC04, "vaccine_injection", "À valider", J4),
+              injection("Notes", 0xC05, "note_academic", "À faire", J4),
+              injection("Examens", 0xC06, "med_tag", "À faire", J4),
+              injection("Documents des visites", 0xC07, "visit_histo", "À faire", J12),
+              injection("Rappels", 0xC08, "manual_reminder", "À faire", "")]
 
 
 def test_injection_cards_are_grouped_by_their_notion_milestone():
@@ -440,8 +440,9 @@ def test_injection_cards_are_grouped_by_their_notion_milestone():
     assert [(g.label, g.ref, len(g.cards), g.done) for g in groups] == [(J1, "1", 1, True), (J4, "4", 5, False), (J12, "12", 1, False), ("Sans jalon", "sans", 1, False)]
     assert [len(g.todo) for g in groups] == [0, 4, 1, 1]  # ce qui reste à faire : les lignes dont une carte n'est pas terminée
     j4 = groups[1]  # ses lignes : une par ressource, réduites aux cartes du jalon, ce qui coince d'abord
-    assert [(b["label"], [a.title for a in b["cards"]]) for b, _ in j4.lines][0] == ("visit_histo", ["Visites anciennes", "Types de visite"])
-    assert j4.worst == "ko" and j4.counts == {"todo": 2, "in_progress": 2, "ko": 1, "done": 0}
+    assert [(b["label"], [a.title for a in b["cards"]]) for b, _ in j4.lines][:2] == [  # les lignes en cours d'abord, la carte en cours en tête
+        ("vaccine_injection", ["Vaccins"]), ("visit_histo", ["Visites anciennes", "Types de visite"])]
+    assert j4.worst == "in_progress" and j4.counts == {"todo": 3, "in_progress": 2, "ko": 0, "done": 0}  # d'après « Statut »
     assert cockpit.MilestoneGroup("Hors/série", [], []).ref.isalnum()  # sans numéro : un condensé, sûr dans une adresse
     assert cockpit.milestone_group(d, "12").name == J12 and cockpit.milestone_group(d, "sans").cards[0].title == "Rappels" and cockpit.milestone_group(d, "99") is None
     line = next(b for b in d.injection_lines if b["label"] == "visit_histo")  # la carte d'une ressource range ses cartes par jalon
@@ -465,7 +466,7 @@ def test_injections_column_shows_what_is_left_to_do_in_the_chosen_milestone(demo
     chosen = column(page.text, "injections")  # le jalon 4 : ses lignes à faire seulement, ce qui coince d'abord
     assert f'jalon=4" class="active" data-view="cockpit.jalon:4"' in chosen and "4 lignes à faire · 0/5 cartes terminées" in chosen
     assert f"<strong>{J4}</strong></summary>" in chosen  # le bouton dit le jalon choisi
-    assert re.findall(r'/carte/ressource/([a-z_]+)">', chosen) == ["visit_histo", "vaccine_injection", "med_tag", "note_academic"]
+    assert re.findall(r'/carte/ressource/([a-z_]+)">', chosen) == ["vaccine_injection", "visit_histo", "med_tag", "note_academic"]
     assert f'<li class="ck-more"><a data-ticket href="{FICHE}/carte/jalon-inte/4">Tout le jalon : 5 cartes</a>' in chosen
     done = column(c.get(f"{FICHE}?jalon=1").text, "injections")  # un jalon terminé : plus rien à faire, et on le dit
     assert "Plus rien à faire dans ce jalon." in done and "/carte/ressource/" not in done

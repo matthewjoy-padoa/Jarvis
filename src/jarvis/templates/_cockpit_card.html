@@ -149,14 +149,14 @@
 <section class="ticket-section">
   <h3>Ressources <span class="muted">· {{ group.lines | length }}</span></h3>
   {% for b, exchanges in group.lines %}
-  {{ line(b.cards[0].injection_group, b.cards[0].injection_status or b.cards[0].status, b.label, card_url(d.slug, "ressource", (b.resources or [b.id])[0]),
+  {{ line(b.cards[0].group, b.cards[0].status, b.label, card_url(d.slug, "ressource", (b.resources or [b.id])[0]),
           (b.cards | length) ~ " carte" ~ ("s" if b.cards | length > 1 else "")) }}
   {% endfor %}
 </section>
 <section class="ticket-section">
   <h3>Cartes d'injection <span class="muted">· {{ group.cards | length }}</span></h3>
   {% for a in group.cards %}
-  {{ line(a.injection_group, a.injection_status or a.status, a.title, ticket_url(d.slug, "action", a.ref) if a.ref else "", a.resources | join(", ")) }}
+  {{ line(a.group, a.status, a.title, ticket_url(d.slug, "action", a.ref) if a.ref else "", a.resources | join(", ")) }}
   {% endfor %}
 </section>
 
@@ -220,7 +220,7 @@
   {% for name, cards in card_groups %}
   {% if name or card_groups | length > 1 %}<p class="ck-card-group">{{ name or "Sans jalon" }} <span class="muted">· {{ cards | length }}</span></p>{% endif %}
   {% for a in cards %}
-  {{ line(a.injection_group, a.injection_status or a.status, a.title, ticket_url(d.slug, "action", a.ref) if a.ref else "", "échéance le " ~ a.due.strftime("%d/%m") if a.due else "") }}
+  {{ line(a.group, a.status, a.title, ticket_url(d.slug, "action", a.ref) if a.ref else "", "échéance le " ~ a.due.strftime("%d/%m") if a.due else "") }}
   {% endfor %}
   {% endfor %}
 </section>

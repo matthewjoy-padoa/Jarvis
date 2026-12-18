@@ -11,6 +11,12 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.14.10] · 2026-12-18
+
+- **L'état d'une carte vient de sa colonne « Statut »** de Notion, partout (cockpit et interface classique) : lignes et cartes d'injection, jalons, avancement, compteurs, recherche. Jusqu'ici une carte d'injection suivait « Statut intégration - Injections », que l'équipe ne remplit pas : une carte passée « En cours » ou « Terminé » restait « A faire » à l'écran.
+- « Statut intégration - Injections » reste lu par la synchro et visible sur la fiche d'une carte et dans le journal des changements ; il ne décide plus de rien. « Statut » n'a pas de KO : les blocs « Injections KO » et « Où ça coince » ne reçoivent plus de carte d'injection.
+- Page Actions : plus de colonne ni de filtre « Injection ». Onglet Injections : la colonne et le détail replié sont par « Statut ».
+
 ## [0.14.9] · 2026-12-18
 
 - Enchaînement arrêté sur un DAG vert dont une tâche a échoué : à côté de « Continuer », **« Ne pas continuer »**. La suite ne part pas et l'enchaînement quitte la tête de « En cours » pour l'historique (« suite non lancée ») ; la carte du suivi du DAG permet encore de le continuer.

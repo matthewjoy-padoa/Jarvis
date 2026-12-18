@@ -84,15 +84,17 @@ def _from_config(cfg) -> dict:
 
 
 def _injection_counts(data: dict) -> dict[str, int]:
-    """Nombre de cartes d'injection par statut d'injection. La synchro l'écrit dans la fiche, toutes cartes comprises : dès
-    qu'une carte « Non concerné » est écartée, il est recompté sur celles qui restent (même calcul que sync_notion)."""
+    """Nombre de cartes d'injection par « Statut », sans les cartes « Non concerné ». Recompté à chaque lecture sur les cartes
+    de la fiche : le compte qu'une synchro d'avant le 2026-12-18 y a écrit est par « Statut intégration - Injections », et
+    une synchro « inchangé » ne réécrit pas la fiche. Sans carte dans la fiche (fiche d'essai), le compte écrit est gardé."""
     actions = data.get("actions") or []
-    if not any(a.get("status") == NOT_CONCERNED for a in actions):
+    if not actions:
         return data.get("injection_counts") or {}
     counts: dict[str, int] = {}
     for a in actions:
-        if a.get("injection") and a.get("status") != NOT_CONCERNED:
-            counts[a.get("injection_status", "")] = counts.get(a.get("injection_status", ""), 0) + 1
+        status = a.get("status") or "À faire"
+        if a.get("injection") and status != NOT_CONCERNED:
+            counts[status] = counts.get(status, 0) + 1
     return counts
 
 

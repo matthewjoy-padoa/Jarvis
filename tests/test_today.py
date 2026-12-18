@@ -47,9 +47,9 @@ def acme(tmp_path):
         slug="acme", client="Acme", software="Uegar",
         milestones={"deploiement": today + timedelta(days=10)},
         actions=[
-            Action(title="Injection des firms", injection=True, injection_status="Vérification KO recette", resources=["firm"], notion_url=C),
-            Action(title="Injection des firms (lot 2)", injection=True, injection_status="Validé", resources=["firm"]),
-            Action(title="Injection des visites", injection=True, injection_status="A faire", resources=["visit_histo"]),
+            Action(title="Injection des firms", injection=True, status="En cours", injection_status="Vérification KO recette", resources=["firm"], notion_url=C),
+            Action(title="Injection des firms (lot 2)", injection=True, status="Terminé", resources=["firm"]),
+            Action(title="Injection des visites", injection=True, status="À faire", resources=["visit_histo"]),
             Action(title="Préparer le COPIL", status="À faire", due=today - timedelta(days=2)),
         ],
         retours=[RetourRecette(id="0001AB", data_type="Adhérents", status="À faire", due=today, notion_url=R)],
@@ -88,7 +88,7 @@ def app(acme, monkeypatch):
 def test_today_page(app):
     html = app.get("/").text
     assert "Accueil" in html and "Préparer le COPIL" in html and "Retour 0001AB" in html  # en retard, aujourd'hui
-    assert "Injection des firms" in html and 'injections?vue=ressources#acme-firm"' in html  # KO, lien vers le bloc
+    assert "Injections KO <span class=\"muted\">· 0</span>" in html  # « Statut » n'a pas de KO : la colonne d'injection ne compte pas
     assert "Déploiement" in html and "J-10" in html  # prochain jalon
     assert 'hx-get="/quoi-de-neuf"' in html
 
@@ -108,15 +108,15 @@ def test_whats_new_fragment(app):
 def test_injections_grouped_by_resource(acme):
     d, _ = acme
     blocks = d.injection_blocks
-    assert [b["label"] for b in blocks] == ["firm", "visit_histo"]  # le bloc avec un KO d'abord
-    assert blocks[0]["counts"]["ko"] == 1 and blocks[0]["counts"]["done"] == 1 and blocks[0]["id"] == "firm"
+    assert [b["label"] for b in blocks] == ["firm", "visit_histo"]  # le bloc en cours d'abord
+    assert blocks[0]["counts"] == {"todo": 0, "in_progress": 1, "ko": 0, "done": 1} and blocks[0]["id"] == "firm"  # d'après « Statut »
 
 
 def test_grouped_view_is_the_default(app):
     html = app.get("/deploiements/acme/injections").text
-    assert '<li class="inj-row" id="acme-firm" data-group="ko">' in html  # une ligne par ressource, ce qui bloque en haut
+    assert '<li class="inj-row" id="acme-firm" data-group="in_progress">' in html  # une ligne par ressource, la plus avancée en haut
     assert html.index('id="acme-firm"') < html.index('id="acme-visit_histo"')
-    assert "Vérification KO recette · Injection des firms · 2 cartes" in html  # la carte en KO est nommée
+    assert "En cours · 2 cartes" in html and "Vérification KO recette" not in html  # le « Statut », pas le statut d'injection
     assert "Répartition des injections" not in html and "data-inj-stack" in html  # ni graphique ni bloc : la liste, et la stack en haut
     assert 'id="acme-firm"' not in app.get("/deploiements/acme/injections?vue=liste").text
 
@@ -183,10 +183,10 @@ def test_ticket_of_an_action_and_unknown_tickets(app, acme):
 
 
 def test_lists_open_tickets_in_the_drawer(app):
-    for path in ["/deploiements/acme/recette?tous=true", "/deploiements/acme/actions?tous=true", "/deploiements/acme/recette?vue=kanban&tous=true", "/"]:
+    for path in ["/deploiements/acme/recette?tous=true", "/deploiements/acme/actions?tous=true", "/deploiements/acme/recette?vue=kanban&tous=true"]:
         html = app.get(path).text
         assert 'data-ticket href="/deploiements/acme/ticket/' in html, path
-        assert path == "/" or "data-ticket-card" in html, path  # toute la carte ou la ligne est cliquable
+        assert "data-ticket-card" in html, path  # toute la carte ou la ligne est cliquable
 
 
 def test_home_counters_lead_to_the_counted_tickets(app, acme):
@@ -196,8 +196,6 @@ def test_home_counters_lead_to_the_counted_tickets(app, acme):
     # le seul retard n'a pas de ticket (pas de lien Notion) : la tuile ouvre la liste filtrée
     assert 'class="stat stat-ko stat-link" href="/deadlines?periode=retard"' in html
     assert 'class="count-link" href="/deadlines?periode=retard"' in html  # la phrase de Jarvis aussi
-    assert 'href="/deploiements/acme/ticket/action/' in html.split("Injections KO")[0]  # une seule injection KO : son ticket
-    assert 'href="/deploiements/acme/injections?vue=liste#groupe=ko"' in html  # titre du bloc KO : la liste filtrée
     assert 'href="/deadlines?periode=semaine"' not in html  # rien dans les 7 jours : rien à ouvrir
     d, _ = acme
     d.actions.append(Action(title="Relancer le client", status="À faire", due=date.today(), notion_url="https://app.notion.com/" + "d" * 32))

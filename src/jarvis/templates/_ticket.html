@@ -14,7 +14,7 @@
     <div class="ticket-badges">
       <span class="badge g-{{ item.group }}">{{ item.status }}</span>
       {% if not is_retour and item.retour_type %}{{ exchange_kind(item.retour_type) }}{% endif %}
-      {% if not is_retour and item.injection_status %}<span class="badge g-{{ item.injection_group }}" title="Statut intégration - Injections">Injection : {{ item.injection_status }}</span>{% endif %}
+      {% if not is_retour and item.injection_status %}<span class="badge g-{{ status_group(item.injection_status) }}" title="Statut intégration - Injections">Injection : {{ item.injection_status }}</span>{% endif %}
       {% if not is_retour %}{% for t in item.teams %}<span class="team team-{{ t | lower }}">{{ t }}</span>{% endfor %}{% endif %}
     </div>
     <div class="ticket-actions">

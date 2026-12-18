@@ -52,7 +52,7 @@ SCHEMAS = {
 def actions_pages(n):
     return [{"id": f"{i:032x}", "url": f"https://www.notion.so/Carte-{i}-{i:032x}", "created_time": "2026-10-01T08:00:00.000Z",
              "last_edited_time": "2026-11-05T10:00:00.000Z",
-             "properties": {"Intitulé": prop("ti", "title", [{"plain_text": f"Carte {i}"}]), "Statut": prop("st", "status", {"name": "À faire"}),
+             "properties": {"Intitulé": prop("ti", "title", [{"plain_text": f"Carte {i}"}]), "Statut": prop("st", "status", {"name": "En cours" if i == 3 else "À faire"}),
                             "Statut intégration - Injections": prop("si", "select", {"name": "KO" if i == 0 else "A faire"}),
                             "Deadline": prop("dl", "date", {"start": "2026-11-20"}), "Point de vigilance": prop("pv", "checkbox", i == 1),
                             "Événement": prop("ev", "checkbox", False),
@@ -141,7 +141,7 @@ def test_refresh_writes_the_fiche_from_notion(root):
     assert result["cartes"] == 150 and result["retours"] == 2 and result["mode"] == "api"  # 2 pages d'actions lues
     d = parse_deployment(root / "data" / "deploiements" / "acme.md")
     assert sum(a.injection for a in d.actions) == 100  # i % 3 in (0, 1) sur 150 cartes
-    assert d.injection_counts == {"KO": 1, "A faire": 99}
+    assert d.injection_counts == {"En cours": 1, "À faire": 99}  # par « Statut » ; le « KO » de la colonne d'injection ne compte pas
     assert {a.title: a.resources for a in d.actions}["Carte 0"] == ["firm"] and {a.title: a.resources for a in d.actions}["Carte 1"] == ["visit_histo"]
     assert len(d.vigilance) == 1 and str(d.go_live) == "2026-11-17"
     assert [(x.title, x.retour_type, x.parent_ref) for x in d.exchanges] == [("Carte 2", "Retour CDP", "000001")]  # son ticket : la page liée

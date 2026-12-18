@@ -28,7 +28,7 @@ def build(deployments: list, items: list[dict], reminders: list, today: date, in
         def lines(periode: str) -> list[str]:
             return [f"{i['date'].strftime('%d/%m')} · {i['kind']} · {i['label']}" for i in mine if in_period(i, periode, today)]
 
-        ko = [f"{a.title}" + (f" ({', '.join(a.resources)})" if a.resources else "") for a in d.injection_cards if a.injection_group == "ko"]
+        ko = [f"{a.title}" + (f" ({', '.join(a.resources)})" if a.resources else "") for a in d.injection_cards if a.group == "ko"]
         milestones = [f"{i['date'].strftime('%d/%m')} · {i['label']}" for i in mine
                       if i["kind"] == "Jalon" and today <= i["date"] <= today + timedelta(days=7)]
         body = (_section("🔴 En retard", lines("retard")) + _section("🟠 Aujourd'hui", lines("aujourdhui"))

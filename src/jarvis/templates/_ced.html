@@ -40,12 +40,11 @@
   <h2>Cartes Notion sur les fichiers</h2>
   {% if d.ced_cards %}
   <table>
-    <thead><tr><th>Carte</th><th>Statut</th><th>Statut injection</th><th>Deadline</th></tr></thead>
+    <thead><tr><th>Carte</th><th>Statut</th><th>Deadline</th></tr></thead>
     <tbody>
     {% for a in d.ced_cards %}
       <tr><td>{% if a.notion_url %}<a href="{{ a.notion_url }}" target="_blank" rel="noopener">{{ a.title }}</a>{% else %}{{ a.title }}{% endif %}</td>
         <td><span class="badge g-{{ a.group }}">{{ a.status }}</span></td>
-        <td><span class="badge g-{{ a.injection_group }}">{{ a.injection_status }}</span></td>
         <td class="muted">{{ a.due.strftime("%d/%m/%Y") if a.due else "—" }}</td></tr>
     {% endfor %}
     </tbody>

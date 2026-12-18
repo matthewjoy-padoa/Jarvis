@@ -97,5 +97,5 @@ def test_cards_set_to_not_concerned_in_notion_are_never_shown_nor_counted(tmp_pa
     assert [a.title for a in after.actions] == ["Carte gardée", *(a.title for a in before.actions)]  # l'autre n'est pas chargée
     resources = {r for line in after.injection_lines for r in line["resources"]}
     assert "ressource_gardee" in resources and "ressource_hors_perimetre" not in resources
-    kept = Counter(a.injection_status for a in after.actions if a.injection)
-    assert after.injection_counts == dict(kept) and kept["Validé"] == 1 and "A faire" not in kept  # recompté sans elle
+    kept = Counter(a.status for a in after.actions if a.injection)  # compté par « Statut », pas par statut d'injection
+    assert after.injection_counts == dict(kept) and kept["Terminé"] >= 1 and "Non concerné" not in kept and "Validé" not in kept

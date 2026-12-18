@@ -303,7 +303,7 @@ def _runs(watches, now: datetime) -> Runs:
 
 def _left(d: Deployment) -> list[tuple[str, int, str]]:
     rows = [("Retours de recette ouverts", len(d.open_retours), "recette"),
-            ("Cartes d'injection non terminées", sum(a.injection_group != DONE for a in d.injection_cards), "injections"),
+            ("Cartes d'injection non terminées", sum(a.group != DONE for a in d.injection_cards), "injections"),
             ("Actions non terminées", d.open_actions, "actions"),
             ("Points de vigilance", len(d.vigilance), "actions")]
     return [row for row in rows if row[1]]

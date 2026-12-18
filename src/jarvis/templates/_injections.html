@@ -19,22 +19,22 @@
   {% set scope = {"client": d.client} if show_client else {} %}
   {{ charts.segbar(d.client if show_client else "Répartition des injections", d.injection_groups, "cartes", slim=true, filter_key="groupe", scope=scope, href=(base ~ "?vue=liste") if grouped else None) }}
   {# Détail par statut : replié, une ligne qui s'ouvre au clic. #}
-  {% if d.injection_counts %}<details class="fold"><summary>Par statut d'injection{% if show_client %} <span class="muted">· {{ d.client }}</span>{% endif %}</summary>
-  {{ charts.hbars("Par statut d'injection", d.injection_counts | dictsort(by="value", reverse=true), 5, filter_key="injection", scope=scope, href=(base ~ "?vue=liste") if grouped else None) }}
+  {% if d.injection_counts %}<details class="fold"><summary>Par statut{% if show_client %} <span class="muted">· {{ d.client }}</span>{% endif %}</summary>
+  {{ charts.hbars("Par statut", d.injection_counts | dictsort(by="value", reverse=true), 5, filter_key="injection", scope=scope, href=(base ~ "?vue=liste") if grouped else None) }}
   </details>{% endif %}
 </section>
 {% endfor %}
 {% if grouped %}{% include "_injections_blocks.html" %}{% else %}
 <table data-filterable data-fold-filters>
-  <thead><tr>{% if show_client %}<th data-filter="client">Client</th>{% endif %}<th>Carte</th><th data-filter="injection">Statut injection</th><th>Ressources</th><th data-nosort>Lancer un DAG</th></tr></thead>
+  <thead><tr>{% if show_client %}<th data-filter="client">Client</th>{% endif %}<th>Carte</th><th data-filter="injection">Statut</th><th>Ressources</th><th data-nosort>Lancer un DAG</th></tr></thead>
   <tbody>
   {% for d in deployments %}
   {% for a in d.injection_cards %}
     {% set choices = dags_for(d.orchestrator, a.resources) %}
-    <tr data-group="{{ a.injection_group }}">
+    <tr data-group="{{ a.group }}">
       {% if show_client %}<td><a href="/deploiements/{{ d.slug }}/injections">{{ d.client }}</a></td>{% endif %}
       <td>{% if a.notion_url %}<a href="{{ a.notion_url }}" target="_blank" rel="noopener">{{ a.title }}</a>{% else %}{{ a.title }}{% endif %}</td>
-      <td><span class="badge g-{{ a.injection_group }}">{{ a.injection_status }}</span></td>
+      <td><span class="badge g-{{ a.group }}">{{ a.status }}</span></td>
       <td>{% for r in a.resources %}<code class="res">{{ r }}</code> {% else %}<span class="muted" title="Lier la ressource à la carte (ou à sa carte Bible) dans Notion">aucune</span>{% endfor %}</td>
       <td class="actions">
         {% if choices %}
