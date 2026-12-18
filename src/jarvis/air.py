@@ -25,7 +25,7 @@ Credentials: AIRFLOW_USER / AIRFLOW_PASSWORD (UI login), from the environment or
 State: .claude/state/air.json (default client) and .claude/state/air/ (watch state, reports).
 Journal of finished runs: journal/airflow-runs.md.
 
-Jarvis : script d'Arthur repris tel quel, sauf trois adaptations repérées « Jarvis » (2026-11-12).
+Jarvis : script d'Arthur repris tel quel, sauf quelques adaptations repérées « Jarvis » (2026-11-12, avancement : 2026-12-18).
 Jarvis lance `python -m jarvis.air watch DAG_ID RUN_ID --client C` après chaque « Lancer » réel
 (sources/dag_watch.py) avec AIRFLOW_URL / AIRFLOW_USER / AIRFLOW_PASSWORD, AIR_STATE_DIR (data/airflow : état,
 rapports, journal, jamais le vault : ils contiennent des valeurs client) et AIR_NOTIFY=print (notifications de Jarvis).
@@ -310,6 +310,24 @@ def ti_now(dag_id, run_id, ti):
 
 def ti_label(ti):
     return ti["task_id"] + (f"[{ti['map_index']}]" if ti.get("map_index", -1) >= 0 else "")
+
+
+def progress(all_tis, st, max_clears):
+    """Jarvis : avancement du run (ligne « [etat] {json} » à chaque passage du suivi, quand AIR_PROGRESS=print), lu par la
+    colonne « En cours » de Jarvis, qui trie et coupe pour l'affichage. Des faits seulement : noms de tâches et comptes, aucune
+    valeur client. Une tâche découpée compte un élément par lot ; listes plafonnées (LIMIT) pour borner la ligne."""
+    LIMIT = 50
+    by_state = lambda *states: [t for t in all_tis if t.get("state") in states]
+    wave = st.get("wave")
+    return {
+        "total": len(all_tis), "finies": len(by_state("success", "skipped")),
+        "en_cours": [{"tache": ti_label(t), "depuis": t.get("start_date")} for t in by_state("running")][:LIMIT],
+        "en_attente": sum(1 for t in all_tis if t.get("state") in ACTIVE and t.get("state") != "running"),
+        "echecs": [{"tache": ti_label(t), "relances": st["clears"].get(ti_label(t), 0),
+                    "bloquee": bool(st["notified"].get(f"{ti_label(t)}#{t.get('try_number')}"))} for t in by_state("failed")][:LIMIT],
+        "amont": len(by_state("upstream_failed")), "max_relances": max_clears,
+        "vague": {"tache": wave["task_id"], "lots": wave["par"]} if wave and wave.get("par", 1) > 1 else None,
+    }
 
 
 def ti_log(dag_id, run_id, ti, try_number=None):
@@ -697,6 +715,8 @@ def watch(dag_id, run_id, max_clears, interval, client, clear_killed=True):
                 print(f"{waiting} tâche(s)/batch(s) en échec attendent leur tour", flush=True)
             st["waiting"] = waiting
             save_json(path, st)
+            if os.environ.get("AIR_PROGRESS") == "print":  # Jarvis : avancement lu par dag_watch.py (colonne « En cours »)
+                print("[etat] " + json.dumps(progress(all_tis, st, max_clears), ensure_ascii=False), flush=True)
             # A run can be "success" with failed batches (its leaf tasks decide): finished only when nothing is left to clear
             if state in ("success", "failed") and not (cleared or busy or waiting):
                 now_tis = tis(dag_id, run_id)

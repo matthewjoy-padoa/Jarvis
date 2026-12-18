@@ -9,10 +9,37 @@
   <span class="ck-row-text">
     {% if href %}<a {% if ticket %}data-ticket {% endif %}href="{{ href }}"{% if new_tab %} target="_blank" rel="noopener"{% endif %}>{{ title }}</a>{% else %}<span>{{ title }}</span>{% endif %}
     {% if sub %}<small>{{ sub }}</small>{% endif %}
+    {% if caller is defined %}{{ caller() }}{% endif %}
   </span>
   {% if side %}<span class="ck-row-side{{ ' is-late' if late }}">{{ side }}</span>{% endif %}
 </li>
 {% endmacro %}
+{# Avancement d'un DAG suivi (air.progress, relevé à chaque passage du suivi) : barre des tâches finies, tâches en cours,
+   échecs (relancés automatiquement, ou à regarder). Rien sans relevé (suivi qui démarre). #}
+{% macro dag_progress(p) -%}
+{% if p and p.total %}
+<span class="ck-dag-progress">
+  <span class="gauge-track" role="progressbar" aria-label="Tâches finies" aria-valuemin="0" aria-valuemax="{{ p.total }}" aria-valuenow="{{ p.finies }}"><span class="gauge-fill" style="width: {{ (100 * p.finies / p.total) | round | int }}%"></span></span>
+  <small>
+    <strong>{{ p.finies }}/{{ p.total }} tâches</strong>
+    {%- if p.en_cours %} · en cours :
+      {%- for r in p.en_cours[:3] %}{% set ago = r.depuis | depuis %} <code>{{ r.tache }}</code>{% if ago %} ({{ ago }}){% endif %}{{ "," if not loop.last }}{% endfor %}
+      {%- if p.en_cours | length > 3 %} et {{ p.en_cours | length - 3 }} autre(s){% endif %}
+    {%- endif %}
+    {%- if p.en_attente %} · {{ p.en_attente }} en attente{% endif %}
+    {%- if p.vague %} · lots de <code>{{ p.vague.tache }}</code> par vagues de {{ p.vague.lots }}{% endif %}
+  </small>
+  {# Les échecs à regarder d'abord (pas de relance automatique), puis ceux que le suivi relance. #}
+  {% set failures = p.echecs | sort(attribute="bloquee", reverse=true) %}
+  {% for e in failures[:5] %}
+    {% if e.bloquee %}<small class="ck-dag-fail is-stuck">⛔ <code>{{ e.tache }}</code> : à regarder, pas de relance automatique</small>
+    {% else %}<small class="ck-dag-fail">↻ <code>{{ e.tache }}</code> : en échec, relancée {{ e.relances }}/{{ p.max_relances }}</small>{% endif %}
+  {% endfor %}
+  {% if failures | length > 5 %}<small class="muted">et {{ failures | length - 5 }} autre(s) échec(s) : voir le suivi</small>{% endif %}
+  {% if p.amont %}<small class="muted">{{ p.amont }} tâche(s) bloquée(s) par un échec en amont</small>{% endif %}
+</span>
+{% endif %}
+{%- endmacro %}
 {# Type du retour, dans les couleurs de Notion : la demande de l'inté en rouge, le retour du chef de projet en vert. #}
 {% macro kind(retour_type) -%}
 <span class="ck-kind{{ ' is-ask' if retour_type == 'Demande inté' }}">{{ retour_type }}</span>

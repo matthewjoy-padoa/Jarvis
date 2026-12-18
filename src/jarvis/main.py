@@ -408,6 +408,23 @@ def settings_links(text) -> Markup:
 
 templates.env.filters["reglages"] = settings_links
 templates.env.filters["duree"] = duration_text
+
+
+def parse_iso(iso: str | None) -> datetime | None:
+    """Date ISO (fichier d'état, Airflow : « 2026-12-18T09:12:03.1+00:00 ») ; None si elle manque ou est illisible."""
+    try:
+        return datetime.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return None
+
+
+def since_text(iso: str | None) -> str:
+    """Durée écoulée depuis une date ISO : « 3 min » ; "" si illisible."""
+    start = parse_iso(iso)
+    return duration_text(datetime.now(start.tzinfo) - start) if start else ""
+
+
+templates.env.filters["depuis"] = since_text  # tâche d'un DAG en cours depuis… (colonne « En cours »)
 templates.env.filters["agent_group"] = lambda status: status_group(status, AGENT_STATUSES)  # passages d'un agent
 templates.env.filters["agent_report"] = report_of  # compte rendu sans le bloc de questions en JSON
 templates.env.filters["tokens"] = tokens_text
@@ -423,10 +440,8 @@ templates.env.filters["au_hasard"] = pick
 
 def when_iso(iso: str) -> str:
     """when_text d'une date ISO (fichier d'état) ; vide si elle manque ou est illisible."""
-    try:
-        return when_text(datetime.fromisoformat(iso))
-    except (TypeError, ValueError):
-        return ""
+    moment = parse_iso(iso)
+    return when_text(moment) if moment else ""
 
 
 templates.env.filters["quand_iso"] = when_iso

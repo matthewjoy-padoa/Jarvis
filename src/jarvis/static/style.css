@@ -2418,3 +2418,21 @@ td.actions button, td.actions select, .dag-form select, .dag-form button, button
 /* Titre de page à la même hauteur partout : avec ou sans encadré .page-head, avec ou sans onglets à sa droite. */
 main > h1:first-child { margin-top: 0; }
 .page-head > .segmented { margin: 0; }
+
+/* Avancement d'un DAG suivi, sous sa ligne de la colonne « En cours » (_cockpit_bits.html, dag_progress) */
+.ck-dag-progress { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+.ck-dag-progress code { font-size: 11px; }
+.ck-row-text .ck-dag-progress small { white-space: normal; overflow: visible; }  /* le détail passe à la ligne, sans « … » (cockpit.css coupe les sous-lignes) */
+.ck-dag-progress .gauge-track { display: block; height: 4px; max-width: 240px; }
+.ck-dag-progress .gauge-fill { display: block; }
+.ck-dag-fail { color: var(--muted); }
+.ck-dag-fail.is-stuck { color: var(--danger); font-weight: 600; }
+
+/* Enchaînement dans « En cours » : une ligne qui se déplie au clic sur toutes ses étapes (_cockpit_running.html) */
+.ck-chain summary { display: flex; flex-direction: column; cursor: pointer; list-style: none; }
+.ck-chain summary::-webkit-details-marker { display: none; }
+.ck-chain-title { font-weight: 500; }
+.ck-chain-title::after { content: " ▸"; color: var(--muted); }
+.ck-chain [open] > summary .ck-chain-title::after { content: " ▾"; }
+.ck-chain-steps { list-style: none; margin: 6px 0 2px; padding: 0 0 0 4px; }
+.ck-chain-steps > .ck-row { padding: 3px 0; border: 0; }

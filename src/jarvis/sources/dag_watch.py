@@ -1,7 +1,8 @@
 """Suivi des runs lancés depuis Jarvis : après chaque « Lancer » réel, `air.py watch` (le script d'Arthur, jarvis/air.py)
 tourne en tâche de fond. Il relance les tâches en échec passager (3 fois au plus), signale le reste, puis écrit un rapport.
 
-Ses lignes « [notif] {"title", "msg"} » deviennent des notifications de Jarvis ; tout le reste va au journal du suivi.
+Ses lignes « [notif] {"title", "msg"} » deviennent des notifications de Jarvis, ses lignes « [etat] {json} » l'avancement du
+run (tâches finies, en cours, en échec : colonne « En cours » de la fiche) ; tout le reste va au journal du suivi.
 État, journaux, rapports : data/airflow (AIR_STATE_DIR), hors de git et jamais dans le vault (valeurs client possibles).
 Comme /air, le suivi ne passe que par l'API REST, avec les mêmes identifiants que le lancement : rien à régler pour les logs
 (ceux des tâches viennent de l'API ; aucun fichier de logs, pas de docker exec ni de commande airflow).
@@ -15,13 +16,13 @@ import os
 import re
 import subprocess
 import threading
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from jarvis.safe_write import write_json
 from jarvis.config import child_environment
 from jarvis.models import DONE, IN_PROGRESS, KO, status_group
+from jarvis.safe_write import write_json
 from jarvis.sources.airflow import AIR_COMMAND
 
 WATCH_STATUSES = {"suivi en cours": IN_PROGRESS, "vert": DONE, "en échec ou incomplet": KO, "Airflow injoignable": KO,
@@ -29,6 +30,7 @@ WATCH_STATUSES = {"suivi en cours": IN_PROGRESS, "vert": DONE, "en échec ou inc
 EXIT_STATUS = {0: "vert", 1: "en échec ou incomplet", 2: "Airflow injoignable"}  # codes de sortie de air.py watch
 CLEAR = "Clear "  # début des lignes qu'air.py imprime à chaque relance d'une tâche ou d'un batch
 NOTIF = "[notif] "  # préfixe des lignes JSON imprimées par air.notify sous Jarvis (AIR_NOTIFY=print)
+ETAT = "[etat] "  # préfixe des lignes JSON d'avancement imprimées par air.watch sous Jarvis (air.progress)
 
 
 def watch_options() -> list[str]:
@@ -58,6 +60,7 @@ class DagWatch:
     summary: str = ""  # dernière notification du suivi, ou cause de sa fin
     clears: int = 0  # relances automatiques faites par le suivi (lignes « Clear <tâche> (n/max) » d'air.py)
     alerts: int = 0  # messages d'alerte reçus du suivi pendant le run : comptés dans sa notification de fin, pas notifiés un à un
+    progress: dict = field(default_factory=dict)  # dernier avancement envoyé par air.py (air.progress), relevé à chaque passage
 
     @property
     def group(self) -> str:
@@ -66,6 +69,15 @@ class DagWatch:
     @property
     def running(self) -> bool:
         return self.group == IN_PROGRESS
+
+
+def _payload(line: str, prefix: str) -> dict | None:
+    """JSON d'une ligne « [notif] {…} » ou « [etat] {…} » d'air.py ; None si illisible (le suivi continue)."""
+    try:
+        data = json.loads(line[len(prefix):])
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def report_name(dag_id: str, run_id: str) -> str:
@@ -145,7 +157,7 @@ class DagWatcher:
         return w
 
     def _spawn(self, w: DagWatch) -> None:
-        env = {**child_environment(), **self.airflow_env, "AIR_STATE_DIR": str(self.state_dir), "AIR_NOTIFY": "print", "PYTHONUNBUFFERED": "1"}
+        env = {**child_environment(), **self.airflow_env, "AIR_STATE_DIR": str(self.state_dir), "AIR_NOTIFY": "print", "AIR_PROGRESS": "print", "PYTHONUNBUFFERED": "1"}
         cmd = [*self.command, "watch", w.dag_id, w.run_id, "--client", w.customer, *watch_options()]
         threading.Thread(target=self._work, args=(w, cmd, env), name=f"suivi-{w.id}", daemon=True).start()
 
@@ -156,6 +168,11 @@ class DagWatcher:
                 proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
                 self._procs[w.id] = proc
                 for line in proc.stdout:
+                    if line.startswith(ETAT):  # avancement : gardé avec le suivi, pas dans son journal (une ligne par minute)
+                        if (state := _payload(line, ETAT)) is not None:
+                            w.progress = state
+                            self._save()
+                        continue
                     out.write(line)
                     out.flush()
                     last = line.strip() or last
@@ -164,7 +181,7 @@ class DagWatcher:
                         self._save()  # gardé tout de suite : un redémarrage de Jarvis ne remet pas le compte à zéro
                     if line.startswith(NOTIF):
                         notes += 1
-                        self._note(w, json.loads(line[len(NOTIF):]).get("msg", ""))
+                        self._note(w, (_payload(line, NOTIF) or {}).get("msg", ""))
                 code = proc.wait()
         except Exception as e:  # noqa: BLE001 : tout échec doit finir en état visible, pas en thread mort
             w.summary, code = f"Suivi impossible : {e}", None
@@ -178,6 +195,7 @@ class DagWatcher:
             status = EXIT_STATUS.get(code, "en échec ou incomplet")
             if code and not notes:  # sorti sans rien notifier (401, run introuvable…) : sa dernière ligne dit pourquoi
                 w.summary = last[:300] or f"Code de sortie {code} : voir le journal du suivi."
+        w.progress = {}  # avancement d'un run fini : plus montré, pas gardé
         if w.id not in self._stopped:  # arrêté par toi : rien à t'apprendre. Avant de dire le suivi fini : qui le voit fini a sa notification
             self._notify_end(w, status)
         w.status, w.ended_at = status, datetime.now()
