@@ -61,3 +61,16 @@ def test_no_progress_yet_no_bar(demo_today, monkeypatch):
     monkeypatch.setattr(main.dag_watch, "watches", [watch(7, 0, "suivi en cours", slug="client-demo")])
     running = column(in_cockpit().get(FICHE).text, "en_cours")
     assert "/carte/suivi/7" in running and "ck-dag-progress" not in running
+
+
+def test_a_chain_shows_its_running_step_progress_and_unfolds_on_all_its_steps(demo_today, monkeypatch):
+    from jarvis.sources.dag_chain import DagChain, Step
+    progress = {"total": 10, "finies": 4, "en_cours": [], "en_attente": 6, "echecs": [], "amont": 0, "max_relances": 3, "vague": None}
+    monkeypatch.setattr(main.dag_watch, "watches", [watch(8, 0, "suivi en cours", slug="client-demo", progress=progress), watch(6, 1, "vert", slug="client-demo")])
+    chain = DagChain(id=2, slug="client-demo", client="Client Démo", padoa_env="integration", started_at=datetime(2026, 11, 12, 9, 0),
+                     steps=[Step("dag_a", "vert", 6), Step("dag_b", "en cours", 8), Step("dag_c")])
+    monkeypatch.setattr(main.dag_chains, "chains", [chain])
+    live = in_cockpit().get(f"{FICHE}/en-cours").text.partition('class="ck-subhead"')[0]
+    summary, steps = live.split("<summary>")[1].split("</summary>")[0], live.split('<ol class="ck-chain-steps">')[1].split("</ol>")[0]
+    assert "<strong>4/10 tâches</strong>" in summary  # visible même replié
+    assert [s for s in ("dag_a", "dag_b", "dag_c") if s in steps] == ["dag_a", "dag_b", "dag_c"] and "ck-dag-progress" not in steps

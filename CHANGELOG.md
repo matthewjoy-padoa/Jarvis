@@ -14,6 +14,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 ## [0.14.8] · 2026-12-18
 
 - Colonne **« En cours »** : sous chaque DAG suivi (et sous l'étape en cours d'un enchaînement), son avancement, relevé à chaque passage du suivi (toutes les minutes par défaut) : une barre et « 14/23 tâches », les tâches en cours et depuis quand, celles en attente, la vague de lots en cours, et les échecs (relancés automatiquement, avec leur nombre de relances, ou « à regarder » quand le suivi ne les relance pas). `air.py` l'envoie sur une ligne `[etat]` (une adaptation « Jarvis » de plus), sans appel de plus à Airflow et sans valeur client ; le dernier relevé reste avec le suivi au redémarrage. Les DAGs lancés hors de Jarvis n'ont pas de suivi, donc pas d'avancement.
+- Un **enchaînement** dans « En cours » montre sous son titre l'avancement de son étape en cours, et se déplie au clic sur tous ses DAGs, dans l'ordre : état de chacun (vert, en cours, en attente, en échec…) et lien vers son suivi. Déplié, il le reste malgré la relecture de la liste toutes les 5 secondes.
 
 ## [0.14.7] · 2026-12-17
 
