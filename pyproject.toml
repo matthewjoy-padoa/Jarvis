@@ -1,6 +1,6 @@
 [project]
 name = "jarvis"
-version = "0.14.10"
+version = "0.14.11"
 description = "Tableau de bord de déploiement client : injections, tâches, recettes, deadlines et actions"
 requires-python = ">=3.12"
 dependencies = [

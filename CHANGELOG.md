@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.14.11] · 2026-12-18
+
+- Écran d'un client : bouton **« Environnement »** dans la barre de l'étape. Un seul choix (integration, snap, recette) pour tout l'écran : c'est là que partent les DAGs lancés d'une carte ou de « Tous les DAGs », et c'est le canal de cet environnement que lit le rapport des DAGs. Le choix est gardé d'un client à l'autre ; sans choix, c'est l'environnement de l'étape du projet. La liste « Stack » d'une carte reste, pour un lancement ailleurs : elle règle le même choix.
+
 ## [0.14.10] · 2026-12-18
 
 - **L'état d'une carte vient de sa colonne « Statut »** de Notion, partout (cockpit et interface classique) : lignes et cartes d'injection, jalons, avancement, compteurs, recherche. Jusqu'ici une carte d'injection suivait « Statut intégration - Injections », que l'équipe ne remplit pas : une carte passée « En cours » ou « Terminé » restait « A faire » à l'écran.

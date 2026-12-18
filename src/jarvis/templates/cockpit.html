@@ -147,6 +147,20 @@
   <a data-ticket class="ck-stage-badge" href="{{ card_url(d.slug, 'etape', stage.key) }}" title="Résumé et historique de l'étape">Étape {{ shown + 1 }} sur {{ stages | length }}</a>
   <strong>{{ stage.label }}</strong>
   <span class="ck-stage-purpose muted">{% if shown != real %}Aperçu : le projet est à l'étape {{ real + 1 }}, {{ stages[real].label | lower }}. <a href="{{ fiche }}">Y revenir</a>{% else %}{{ stage.purpose }}{% endif %}</span>
+  {# L'environnement de la page : celui où partent les DAGs lancés d'ici et dont le rapport des DAGs lit le canal. Un seul
+     choix pour tout l'écran, gardé (data-view, filters.js, clé dags.stack : la même que la liste « Stack » d'une carte et
+     que la page « Tous les DAGs ») ; le lien recharge l'écran. Sans choix : l'environnement de l'étape du projet. #}
+  {% if not d.archived %}
+  <details class="ck-stage-pick ck-env-pick" data-ck-menu>
+    <summary title="Environnement où partent les DAGs lancés de cet écran, et dont le rapport des DAGs lit le canal">Environnement <strong>{{ page_env }}</strong></summary>
+    <div class="ck-menu">
+      {% set here = request.url.path ~ ("?" ~ request.url.query if request.url.query else "") %}
+      {% for e in page_envs %}
+      <a href="{{ here }}" class="{{ 'active' if e == page_env }}" data-view="dags.stack:{{ e }}"{% if e == page_env %} aria-current="true"{% endif %}>{{ e }}{% if e == stage_env %} <small>(étape du projet)</small>{% endif %}</a>
+      {% endfor %}
+    </div>
+  </details>
+  {% endif %}
   {# L'Airflow local de l'orchestrator : le même pour tous les clients, démarré d'ici comme on ouvre la base. Dans la barre
      de l'étape, où il reste de la place : le bandeau du client garde sa hauteur. #}
   {% if not d.archived %}<div hx-get="/airflow/local" hx-trigger="load" hx-swap="outerHTML"></div>{% endif %}
