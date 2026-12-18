@@ -1500,19 +1500,24 @@ def _running(d: Deployment) -> dict:
     return {"agents": busy, "agent_prs": [r for r in mine if r.pr_url and r not in busy][:3],
             "watches": [w for w in dag_watch.watches if w.slug == d.slug and w.running],
             "chains": [c for c in dag_chains.chains if c.slug == d.slug and c.running],
+            # Arrêtés depuis peu sur un DAG vert dont une tâche a échoué : la colonne propose de les continuer.
+            "paused": [c for c in dag_chains.chains if c.slug == d.slug and c.paused and c.ended_at and datetime.now() - c.ended_at < PAUSED_SHOWN],
             "dags_running": (dags_running := [e for e in dag_page.entries(d, dag_watch.watches, airflow.last_runs) if e.state == "run"]),
             "running_resources": {r for e in dags_running for r in e.resources},
             "history": _run_history(d)}
 
 
 HISTORY_ROWS = 6  # derniers runs et enchaînements finis montrés sous « En cours »
+PAUSED_SHOWN = timedelta(hours=24)  # un enchaînement arrêté sur un DAG vert incomplet reste proposé à la reprise ce temps-là dans « En cours »
 HISTORY_STATES = {"ok": ("done", "vert"), "warn": ("todo", "vert, incomplet"), "ko": ("ko", "en échec")}  # état → (pastille, mot)
 
 
 def _run_history(d: Deployment) -> list[dict]:
     """Historique sous « En cours » : les derniers DAGs suivis et enchaînements finis de ce client, le plus récent d'abord.
     Un run lancé par un enchaînement n'est pas répété : il se lit dans la ligne de son enchaînement."""
-    chains = [c for c in dag_chains.chains if c.slug == d.slug and not c.running]
+    # un enchaînement arrêté depuis peu sur un DAG vert incomplet est déjà au-dessus, avec « Continuer » (_running, paused)
+    chains = [c for c in dag_chains.chains if c.slug == d.slug and not c.running
+              and not (c.paused and c.ended_at and datetime.now() - c.ended_at < PAUSED_SHOWN)]
     chained = {s.watch_id for c in dag_chains.chains if c.slug == d.slug for s in c.steps if s.watch_id}
     rows = []
     for w in dag_watch.watches:
@@ -1878,8 +1883,13 @@ def dag_report_start(request: Request, slug: str, padoa_env: str = Form(...)):
 
 
 def _watch_card(d: Deployment, ref: str) -> dict | None:
+    """Carte d'un suivi de DAG. chain : l'enchaînement dont ce run était une étape ; stopped_here : il s'est arrêté sur lui,
+    et la carte propose de le continuer."""
     watch = dag_watch.get(int(ref)) if ref.isdecimal() else None
-    return {"item": watch} if watch and watch.slug == d.slug else None
+    if not watch or watch.slug != d.slug:
+        return None
+    chain, step = next(((c, s) for c in dag_chains.chains for s in c.steps if s.watch_id == watch.id), (None, None))
+    return {"item": watch, "chain": chain, "stopped_here": bool(chain and chain.resumable and chain.stopped_step is step)}
 
 
 # Sortes de carte du cockpit, chacune avec ce qu'elle montre (None : la référence ne désigne rien chez ce client). Un retour
@@ -2368,7 +2378,16 @@ def chain_start(request: Request, slug: str, padoa_env: str = Form(...), dag_id:
     if chain.group == "ko":
         return _result(request, ActionResult(False, f"Enchaînement #{chain.id} {chain.status} · {first.dag_id} : {first.message}", simulated=False))
     return _result(request, ActionResult(True, f"Enchaînement #{chain.id} lancé sur {padoa_env} : chaque DAG part quand le précédent finit vert"
-                                               f" · {' → '.join(dag_ids)} · à suivre dans Agents → DAG", simulated=False))
+                                               f" · {' → '.join(dag_ids)} · à suivre dans « En cours » et dans Agents → DAG", simulated=False))
+
+
+@app.post("/agents/chaines/{chain_id}/continuer", response_class=HTMLResponse)
+def chain_resume(request: Request, chain_id: int):
+    """Continue un enchaînement arrêté : ses DAGs non lancés repartent, sans relancer celui qui l'a arrêté (on passe outre)."""
+    if not dag_chains.get(chain_id):
+        raise HTTPException(404, f"Enchaînement #{chain_id} inconnu")
+    ok, message = dag_chains.resume(chain_id)
+    return _result(request, ActionResult(ok, message, simulated=False))
 
 
 @app.post("/agents/chaines/{chain_id}/arreter")

@@ -150,6 +150,11 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 .ck-row-side { flex: none; color: var(--muted); font-size: 12px; line-height: 20px; font-variant-numeric: tabular-nums; }
 .ck-row-side.is-late { color: var(--st-ko); font-weight: 600; }
 .ck-empty { margin: 0; padding: 14px 20px; border-top: 1px solid var(--border); }
+/* Enchaînement arrêté sur un DAG vert incomplet, dans « En cours » : sa ligne porte le bouton « Continuer ». */
+.ck-paused { align-items: center; background: color-mix(in srgb, var(--st-todo) 10%, transparent); }
+.ck-paused-go { flex: none; margin: 0; }
+.ck-paused-go button { min-height: 28px; padding: 0 14px; border-radius: 8px; border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 600; }
+.ck-paused .result { margin: 0; font-size: 12.5px; }
 /* Sous-titre dans une colonne (« Historique » sous « En cours ») ; ses lignes sont un peu en retrait de ton. */
 .ck-subhead { margin: 0; padding: 10px 20px 6px; border-top: 1px solid var(--border); background: var(--bg); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 .ck-subhead .muted { font-weight: 400; letter-spacing: 0; text-transform: none; }

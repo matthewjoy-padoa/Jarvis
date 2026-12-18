@@ -312,5 +312,22 @@
   </dl>
   {% if item.summary %}<p class="ticket-text">{{ item.summary }}</p>{% endif %}
 </section>
+{# Ce run était une étape d'un enchaînement qui s'est arrêté sur lui : on peut passer outre et lancer la suite. #}
+{% if chain %}
+<section class="ticket-section">
+  <h3>Enchaînement #{{ chain.id }} <span class="muted">· {{ chain.status }}</span></h3>
+  {% if stopped_here %}
+  <p class="muted">Il s'est arrêté sur ce DAG. Reste à lancer, dans l'ordre : {% for dag in chain.left %}<code>{{ dag }}</code>{{ ", " if not loop.last }}{% endfor %}.</p>
+  <form class="dag-form ck-launch" hx-post="/agents/chaines/{{ chain.id }}/continuer" hx-target="next .dag-out"
+        hx-confirm="Continuer l'enchaînement #{{ chain.id }} sur {{ chain.padoa_env }} sans relancer {{ item.dag_id }} ? Les DAGs restants partent dans l'ordre.">
+    <button type="submit" class="ck-run">Continuer l'enchaînement</button>
+    <small class="muted ck-launch-hint">On passe outre : <code>{{ item.dag_id }}</code> n'est pas relancé, les {{ chain.left | length }} DAG(s) suivants partent, chacun quand le précédent finit vert.</small>
+  </form>
+  <div class="dag-out"></div>
+  {% else %}
+  <p class="muted">{% for s in chain.steps %}<code>{{ s.dag_id }}</code> <span class="badge g-{{ s.group }}">{{ s.status }}</span>{{ " → " if not loop.last }}{% endfor %}</p>
+  {% endif %}
+</section>
+{% endif %}
 {% endif %}
 </article>
