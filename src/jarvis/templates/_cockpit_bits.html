@@ -3,8 +3,8 @@
    « Demande inté » ou « Retour CDP »). Aucune ne lit le contexte : tout passe par leurs paramètres. #}
 {# Une ligne : la pastille de son état, son titre (un lien, qui ouvre la fenêtre de drawer.js quand ticket), un sous-texte et,
    à droite, une date ou un chiffre (late : en rouge). #}
-{% macro row(group, title, sub="", side="", href="", ticket=false, new_tab=false, late=false) %}
-<li class="ck-row"{% if ticket %} data-ticket-card{% endif %}>
+{% macro row(group, title, sub="", side="", href="", ticket=false, new_tab=false, late=false, cls="") %}
+<li class="ck-row{{ ' ' ~ cls if cls }}"{% if ticket %} data-ticket-card{% endif %}>
   <span class="ck-dot key g-{{ group }}" aria-hidden="true"></span>
   <span class="ck-row-text">
     {% if href %}<a {% if ticket %}data-ticket {% endif %}href="{{ href }}"{% if new_tab %} target="_blank" rel="noopener"{% endif %}>{{ title }}</a>{% else %}<span>{{ title }}</span>{% endif %}

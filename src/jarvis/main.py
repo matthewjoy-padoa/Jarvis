@@ -1269,11 +1269,29 @@ def agent_stop(run_id: int):
 
 
 # --- page Claude : parler à un agent comme dans une messagerie ---------------------------------------------------------
+# Agents que Jarvis lance depuis l'écran d'un client (création de DAG, analyse des DAGs) : suivis sur cet écran, colonne
+# « En cours », où ils sont mis en avant quand ils attendent une autorisation ou une réponse. Jamais sur la page Claude.
+CLIENT_CATEGORIES = (dag_creation.CATEGORY, dag_report.CATEGORY)
+QUESTION_SHOWN = timedelta(hours=24)  # un de ces agents fini sur une question reste mis en avant ce temps-là dans « En cours »
+
+
 def _sessions() -> list:
-    """Sessions de la page Claude : les agents lancés sur un texte libre, le plus récent d'abord. Pas les créations de DAG
-    lancées depuis l'écran d'un client : elles se suivent là-bas (bandeau des autorisations, colonne « En cours », carte de
-    la ressource) et n'ajoutent ni discussion à la liste, ni pastille, ni message au champ « Demande à Claude… »."""
-    return [r for r in claude.runs if r.slug == FREE_KEY and r.category != dag_creation.CATEGORY]
+    """Sessions de la page Claude : les agents lancés sur un texte libre, le plus récent d'abord. Pas ceux lancés depuis
+    l'écran d'un client (CLIENT_CATEGORIES) : ils se suivent là-bas (bandeau des autorisations, colonne « En cours », leur
+    carte) et n'ajoutent ni discussion à la liste, ni pastille, ni message au champ « Demande à Claude… »."""
+    return [r for r in claude.runs if r.slug == FREE_KEY and r.category not in CLIENT_CATEGORIES]
+
+
+def _agent_need(run) -> str:
+    """Ce qu'un agent attend de toi : "autorisation" (il travaille et demande à faire quelque chose), "question" (il a fini
+    en posant une question, pas encore répondue), "" (rien). Un agent lancé depuis l'écran d'un client pose ses questions
+    dans son compte rendu : elle reste signalée QUESTION_SHOWN, ou jusqu'à ce que tu lui écrives."""
+    if run.running:
+        return "autorisation" if run.chat and claude.pending(run) else ""
+    if run.status == WAITING:
+        return "question" if claude.can_reply(run, claude.follow_up(run.id)) else ""
+    recent = run.chat and run.category in CLIENT_CATEGORIES and not run.archived_at and run.ended_at and datetime.now() - run.ended_at < QUESTION_SHOWN
+    return "question" if recent and agent_questions(run.summary)[1] else ""
 
 
 def _side(opened: int = 0, error: str = "") -> dict:
@@ -1511,9 +1529,11 @@ def _running(d: Deployment) -> dict:
     Airflow, lancés d'ici ou non. running_resources : les ressources de ces DAGs, dont la ligne d'injection dit « En cours »
     à la place de « Lancer » ; l'écran les relit avec la liste, pour qu'un DAG fini rende son bouton sans recharger."""
     mine = [r for r in claude.runs if d.slug in (r.slug, r.about)]  # ses agents, et les discussions ouvertes à son sujet (rapport des DAGs)
-    # Les agents qui travaillent et ceux qui attendent encore une réponse (pas ceux dont la suite la traite déjà).
-    busy = [r for r in mine if r.running or (r.status == WAITING and claude.can_reply(r, claude.follow_up(r.id)))]
-    return {"agents": busy, "agent_prs": [r for r in mine if r.pr_url and r not in busy][:3],
+    # Les agents qui travaillent et ceux qui attendent quelque chose de toi (pas ceux dont la suite traite déjà la réponse) ;
+    # ces derniers en tête : la colonne les met en avant.
+    needs = {r.id: need for r in mine if (need := _agent_need(r))}
+    busy = sorted((r for r in mine if r.running or r.id in needs), key=lambda r: r.id not in needs)
+    return {"agents": busy, "agent_needs": needs, "agent_prs": [r for r in mine if r.pr_url and r not in busy][:3],
             "watches": [w for w in dag_watch.watches if w.slug == d.slug and w.running],
             "chains": [c for c in dag_chains.chains if c.slug == d.slug and c.running],
             # Arrêtés depuis peu sur un DAG vert dont une tâche a échoué : la colonne propose de les continuer.
@@ -1628,7 +1648,9 @@ def _agent_card(d: Deployment, ref: str) -> dict | None:
     run = claude.find(int(ref)) if ref.isdecimal() else None
     if not run or d.slug not in (run.slug, run.about):
         return None
-    return {"item": run, "can_reply": claude.can_reply(run, claude.follow_up(run.id))}
+    own = bool(run.chat) and run.category in CLIENT_CATEGORIES  # lancé depuis cet écran : tout se fait dans sa carte
+    return {"item": run, "can_reply": claude.can_reply(run, claude.follow_up(run.id)), "own": own, "need": _agent_need(run),
+            "progress": _progress(run) if own and run.running else None}
 
 
 def _dag_reports(d: Deployment) -> list:
@@ -1712,7 +1734,7 @@ def kept_grants_forget(slug: str, sorte: str = Form(...)):
     """« Oublier » d'une carte du cockpit : ce que tu avais autorisé aux discussions de cette sorte (rapport des DAGs, création
     d'un DAG) n'est plus permis d'avance ; la prochaine redemande."""
     _get(slug)
-    if sorte not in (dag_report.CATEGORY, dag_creation.CATEGORY):
+    if sorte not in CLIENT_CATEGORIES:
         raise HTTPException(404, f"Sorte de discussion inconnue : {sorte}")
     claude.forget(sorte)
     return HTMLResponse('<p class="muted ck-kept">Oublié : la prochaine discussion redemandera.</p>')
@@ -1906,7 +1928,20 @@ def dag_report_start(request: Request, slug: str, padoa_env: str = Form(...)):
                                  dag_report.CATEGORY, dag_report.read_grants(folder))
     if result.ok:
         result = ActionResult(True, f"Agent lancé sur {len(problems)} DAG(s) de {padoa_env} : il lit leurs rapports de fin et le code, sans rien modifier. "
-                                    "S'il a besoin d'une autorisation, il la demande ici même ; son analyse arrive ensuite dans cette carte.", result.simulated, result.run_id)
+                                    "Suis-le dans « En cours » : il y est mis en avant s'il attend une autorisation ou une réponse. "
+                                    "Son analyse arrive ensuite dans cette carte.", result.simulated, result.run_id)
+    return _discussion_opened(_result(request, result), result)
+
+
+@app.post("/deploiements/{slug}/agents/{run_id}/message", response_class=HTMLResponse)
+def client_agent_message(request: Request, slug: str, run_id: int, message: str = Form("")):
+    """Ce que tu écris à un agent lancé depuis l'écran de ce client (carte de l'agent) : la réponse à sa question, ou une
+    précision. Il repart avec, dans la même session ; la page Claude n'y est pour rien."""
+    d = _get(slug)
+    run = claude.find(run_id)
+    if not run or run.about != d.slug or not run.chat or run.category not in CLIENT_CATEGORIES:
+        raise HTTPException(404, f"Agent inconnu pour {d.client} : {run_id}")
+    result = claude.say(run_id, message)
     return _discussion_opened(_result(request, result), result)
 
 

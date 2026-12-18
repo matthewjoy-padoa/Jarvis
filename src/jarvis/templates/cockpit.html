@@ -260,7 +260,7 @@
 {% set running_extra = asked_elsewhere | length %}
 {% set chained = chains | map(attribute="steps") | sum(start=[]) | map(attribute="watch_id") | select | list %}
 {% set dag_count = chains | length + (watches | rejectattr("id", "in", chained) | list | length) + (dags_running | rejectattr("dag_id", "in", watches | map(attribute="dag_id") | list) | list | length) %}
-{% call column(key, "En cours", n(agents | length, "agent") ~ ", " ~ dag_count ~ " DAG" ~ (" · " ~ n(chains | length, "enchaînement") if chains else "") ~ (", " ~ n(running_extra, "ticket") ~ " avec retour" if running_extra else ""),
+{% call column(key, "En cours", n(agents | length, "agent") ~ (" (" ~ agent_needs | length ~ " t'attend" ~ ("ent" if agent_needs | length > 1) ~ ")" if agent_needs) ~ ", " ~ dag_count ~ " DAG" ~ (" · " ~ n(chains | length, "enchaînement") if chains else "") ~ (", " ~ n(running_extra, "ticket") ~ " avec retour" if running_extra else ""),
                "", "/agents", "Tous les agents et les suivis de DAG") %}
   {% if asked_elsewhere %}<ul>{{ action_rows(asked_elsewhere) }}</ul>{% endif %}
   {% include "_cockpit_running.html" %}
