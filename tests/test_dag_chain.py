@@ -196,3 +196,18 @@ def test_a_really_failed_dag_is_not_offered_as_a_pause_but_its_chain_can_still_b
     end(runner, 2, "en échec ou incomplet", "❌ etl-employee en échec · voir le rapport")
     assert not chain.paused and chain.resumable and chain.left == DAGS[2:] and chain.stopped_step.dag_id == DAGS[1]
     assert runner.resume(chain.id)[0] and launch.launched == DAGS
+
+
+def test_a_paused_chain_can_be_left_there_and_still_continued_later(tmp_path):
+    """« Ne pas continuer » : la suite ne part pas, la chaîne n'attend plus de décision (elle quitte la tête de « En cours »),
+    mais la carte du suivi peut encore la continuer."""
+    launch = FakeLaunch()
+    runner = ChainRunner(tmp_path / "chaines.json", launch)
+    chain = runner.start("acme", "Acme", "snap", DAGS)
+    assert runner.abandon(chain.id) == (False, "Enchaînement #1 : il n'attend pas de décision.")  # elle tourne
+    end(runner, 1, "en échec ou incomplet", "⚠️ etl-firm vert mais incomplet : 1 tâche(s) en échec ou bloquée(s) · voir le rapport")
+    assert runner.abandon(chain.id) == (True, "Enchaînement #1 non continué : acme-etl-employee, acme-etl-visit ne sont pas lancés.")
+    assert chain.abandoned and not chain.paused and chain.resumable and launch.launched == DAGS[:1]
+    assert ChainRunner(tmp_path / "chaines.json", launch).get(chain.id).abandoned  # gardé sur le disque
+    assert runner.abandon(chain.id)[0] is False and runner.abandon(99) == (False, "Enchaînement #99 inconnu.")
+    assert runner.resume(chain.id)[0] and not chain.abandoned and launch.launched == DAGS[:2]

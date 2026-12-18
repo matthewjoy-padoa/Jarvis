@@ -12,8 +12,9 @@
 <div id="ck-running" data-running="{{ running_resources | sort | join(' ') }}" hx-get="/deploiements/{{ d.slug }}/en-cours?retours={{ running_extra }}" hx-trigger="every 5s" hx-swap="outerHTML">
   <ul>
     {# Enchaînement arrêté sur un DAG qu'Airflow dit vert mais dont des tâches ont échoué : on peut passer outre. « Continuer »
-       lance les DAGs restants, sans relancer celui-là (POST /agents/chaines/<n>/continuer) ; la ligne devient la réponse,
-       puis la relecture suivante montre l'enchaînement reparti. #}
+       lance les DAGs restants, sans relancer celui-là (POST /agents/chaines/<n>/continuer) ; « Ne pas continuer » y renonce
+       (…/abandonner) : la suite ne part pas, l'enchaînement passe dans l'historique. La ligne devient la réponse, puis la
+       relecture suivante montre l'enchaînement reparti, ou dans l'historique. #}
     {% for c in paused %}
     {% set stopped = c.stopped_step %}
     <li class="ck-row ck-paused">
@@ -23,10 +24,15 @@
         {% else %}<span>Enchaînement #{{ c.id }} arrêté · {{ stopped.dag_id }}</span>{% endif %}
         <small>Vert dans Airflow, mais des tâches ont échoué · reste : {{ c.left | join(", ") }}</small>
       </span>
-      <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/continuer" hx-target="closest li" hx-swap="innerHTML"
-            hx-confirm="Continuer l'enchaînement #{{ c.id }} sur {{ c.padoa_env }} malgré les tâches en échec de {{ stopped.dag_id }} ? Les DAGs restants partent dans l'ordre : {{ c.left | join(', ') }}.">
-        <button type="submit" class="ck-run" title="Passer outre : lancer les {{ c.left | length }} DAG(s) restants, sans relancer {{ stopped.dag_id }}">Continuer</button>
-      </form>
+      <div class="ck-paused-actions">
+        <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/abandonner" hx-target="closest li" hx-swap="innerHTML">
+          <button type="submit" class="ck-paused-skip" title="Ne pas lancer {{ c.left | join(', ') }} : l'enchaînement s'arrête là et passe dans l'historique">Ne pas continuer</button>
+        </form>
+        <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/continuer" hx-target="closest li" hx-swap="innerHTML"
+              hx-confirm="Continuer l'enchaînement #{{ c.id }} sur {{ c.padoa_env }} malgré les tâches en échec de {{ stopped.dag_id }} ? Les DAGs restants partent dans l'ordre : {{ c.left | join(', ') }}.">
+          <button type="submit" class="ck-run" title="Passer outre : lancer les {{ c.left | length }} DAG(s) restants, sans relancer {{ stopped.dag_id }}">Continuer</button>
+        </form>
+      </div>
     </li>
     {% endfor %}
     {# Un enchaînement : l'avancement de son étape en cours sous son titre ; au clic, il se déplie sur toutes ses étapes
