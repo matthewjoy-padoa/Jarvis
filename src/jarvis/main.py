@@ -1632,16 +1632,17 @@ def _agent_card(d: Deployment, ref: str) -> dict | None:
 
 
 def _dag_reports(d: Deployment) -> list:
-    """Rapports des DAGs déjà demandés pour ce client (discussions Claude), le plus récent d'abord."""
+    """Analyses des DAGs déjà demandées pour ce client (discussions Claude), la plus récente d'abord."""
     return [r for r in claude.runs if r.about == d.slug and r.category == dag_report.CATEGORY]
 
 
 def _dag_report_card(d: Deployment, ref: str) -> dict | None:
-    """Carte « Rapport des DAGs » : la stack à choisir (celle de l'étape d'abord), et les rapports déjà faits."""
-    return {"stacks": list(dag_report.channel_models()), "stack": cockpit.airflow_env(cockpit.STAGES[cockpit.stage_index(d)]),
-            "problem": dag_report.problem(d), "reports": _dag_reports(d)[:5], "days": dag_report.DAYS,
-            "kept": claude.kept_labels(dag_report.CATEGORY), "kept_for": dag_report.CATEGORY,
-            "resources": dag_report.resources(d)}
+    """Carte « Rapport des DAGs » : pour l'environnement de l'écran (celui de l'étape sans choix), le dernier run suivi de
+    chaque DAG et ce qu'il faut y regarder ; de là, un agent à lancer sur les DAGs à regarder, et les analyses déjà faites.
+    Le rapport est calculé pour l'environnement que la carte retient (report_lines) : cockpit_card le fixe après coup."""
+    return {"stacks": _test_stacks(), "stack": cockpit.airflow_env(cockpit.STAGES[cockpit.stage_index(d)]),
+            "report_lines": lambda stack: dag_report.lines(d, dag_watch.watches, dag_watch.report, stack),
+            "reports": _dag_reports(d)[:5], "kept": claude.kept_labels(dag_report.CATEGORY), "kept_for": dag_report.CATEGORY}
 
 
 def _dags_creation_card(d: Deployment, ref: str) -> dict | None:
@@ -1891,16 +1892,21 @@ def dags_creation_start(request: Request, slug: str, ressource: list[str] = Form
 
 @app.post("/deploiements/{slug}/rapport-dags", response_class=HTMLResponse)
 def dag_report_start(request: Request, slug: str, padoa_env: str = Form(...)):
-    """Ouvre une discussion Claude qui lit le canal Slack des reportings de cette stack et rend le rapport des erreurs et
-    incohérences, toutes ressources confondues. Jarvis ne lit pas Slack : seuls les outils de lecture du connecteur sont
-    permis d'avance à la discussion (dag_report.READ_TOOLS)."""
+    """Lance un agent (une discussion Claude, dans le clone de l'orchestrator) sur les DAGs à regarder du rapport de cet
+    environnement : il lit leurs rapports de fin et le code, puis propose une cause et une solution. Il ne modifie rien et
+    ne lance rien ; seule la lecture des rapports de fin de Jarvis lui est permise d'avance."""
     d = _get(slug)
-    if (problem := dag_report.problem(d, padoa_env)):
-        return _result(request, ActionResult(False, problem, simulated=False))
-    result = claude.launch_about(dag_report.brief(d, padoa_env), dag_report.title(d, padoa_env), d.slug, dag_report.CATEGORY, dag_report.READ_TOOLS)
+    if padoa_env not in _test_stacks():
+        return _result(request, ActionResult(False, f"Environnement inconnu : {padoa_env}", simulated=False))
+    problems = [l for l in dag_report.lines(d, dag_watch.watches, dag_watch.report, padoa_env) if l.problem]
+    if not problems:
+        return _result(request, ActionResult(False, f"Rien à analyser sur {padoa_env} : aucun run suivi n'y a d'erreur ni d'incohérence.", simulated=False))
+    folder = dag_watch.report_path(problems[0].watch).parent
+    result = claude.launch_about(dag_report.brief(d, padoa_env, problems, dag_watch.report_path), dag_report.title(d, padoa_env), d.slug,
+                                 dag_report.CATEGORY, dag_report.read_grants(folder))
     if result.ok:
-        result = ActionResult(True, f"Rapport demandé sur {padoa_env} : Claude lit {', '.join('#' + c for c in dag_report.channels(d, padoa_env))}. "
-                                    "S'il a besoin d'une autorisation, il la demande ici même ; le rapport arrive ensuite dans cette carte.", result.simulated, result.run_id)
+        result = ActionResult(True, f"Agent lancé sur {len(problems)} DAG(s) de {padoa_env} : il lit leurs rapports de fin et le code, sans rien modifier. "
+                                    "S'il a besoin d'une autorisation, il la demande ici même ; son analyse arrive ensuite dans cette carte.", result.simulated, result.run_id)
     return _discussion_opened(_result(request, result), result)
 
 
@@ -1936,6 +1942,8 @@ def cockpit_card(request: Request, slug: str, kind: str, ref: str):
     kept_stack = _views(request, "dags", "stack")["stack"]
     if kept_stack and kept_stack in (context.get("padoa_envs") or context.get("stacks") or ()):
         context |= {"stack": kept_stack, "stack_kept": True}
+    if (report_lines := context.pop("report_lines", None)):  # le rapport des DAGs, pour l'environnement retenu
+        context["lines"] = report_lines(context["stack"] if context["stack"] in context["stacks"] else context["stacks"][0])
     if request.headers.get("HX-Request"):
         return templates.TemplateResponse(request, "_cockpit_card.html", context)
     return _render(request, "cockpit_card.html", f"/deploiements/{slug}", **context)

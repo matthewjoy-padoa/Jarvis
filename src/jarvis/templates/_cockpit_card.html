@@ -121,25 +121,52 @@
 {% endcall %}
 
 {% elif kind == "rapport-dags" %}
+{# Rapport des DAGs : d'après les runs suivis par Jarvis sur un environnement (dag_report.lines), jamais d'après Slack ni
+   Airflow. L'environnement est celui de l'écran ; les pastilles le changent ici même (même choix gardé, dags.stack). #}
+{% set problems = lines | selectattr("problem") | list %}
+{% set quiet = lines | selectattr("watch") | rejectattr("problem") | list %}
+{% set never = lines | rejectattr("watch") | list %}
 {% call head("Injections", "Rapport des DAGs") %}
-  <p class="muted">Claude lit le canal Slack où tombent les reportings des DAGs de {{ d.client }} sur une stack, les {{ days }} derniers jours, et
-    rend les erreurs et les incohérences de {{ "ses " ~ resources | length ~ " ressources" if resources else "toutes ses ressources" }}. Des comptes seulement, aucune donnée.</p>
-  {% if problem %}
-  <p class="result ko">{{ problem | reglages }}</p>
-  {% else %}
+  <p class="muted">Le dernier run suivi par Jarvis de chaque DAG de {{ d.client }} sur un environnement, et ce qu'il faut y regarder. Des comptes
+    seulement ; un run lancé ailleurs que dans Jarvis n'y figure pas.</p>
+  <p class="segmented ck-report-envs" role="group" aria-label="Environnement du rapport">
+    {%- for e in stacks %}<a data-ticket href="{{ card_url(d.slug, 'rapport-dags', ref) }}?stack={{ e }}" class="{{ 'active' if e == stack }}" data-view="dags.stack:{{ e }}">{{ e }}</a>{% endfor -%}
+  </p>
+  <div class="ticket-badges"><span class="badge {{ 'g-ko' if problems else 'g-done' }}">{{ problems | length }} à regarder</span><span class="badge g-done">{{ quiet | length }} sans alerte</span><span class="badge">{{ never | length }} jamais suivi{{ "s" if never | length > 1 }} sur {{ stack }}</span></div>
+{% endcall %}
+{% macro report_line(l) %}{{ line(l.group, l.state_label, l.entry.name, card_url(d.slug, "suivi", l.watch.id),
+                              ([l.entry.kind_label, l.watch.started_at | quand] + (l.notes | list)) | join(" · ")) }}{% endmacro %}
+<section class="ticket-section">
+  <h3>À regarder <span class="muted">· {{ problems | length }}</span></h3>
+  {% for l in problems %}{{ report_line(l) }}
+  {% else %}<p class="muted">{{ "Rien à regarder sur " ~ stack ~ " : aucun run suivi n'y a d'erreur ni d'incohérence." if quiet else "Aucun DAG de " ~ d.client ~ " n'a de run suivi sur " ~ stack ~ "." }}</p>{% endfor %}
+  {% if problems %}
   <form class="dag-form ck-launch" hx-post="{{ fiche }}/rapport-dags" hx-target="next .dag-out">
-    <label>Stack <select name="padoa_env" aria-label="Stack dont lire le canal" data-view-key="dags.stack">{% for e in stacks %}<option value="{{ e }}"{{ " selected" if e == stack }}>{{ e }}</option>{% endfor %}</select></label>
-    <button type="submit">Faire le rapport</button>
+    <input type="hidden" name="padoa_env" value="{{ stack }}">
+    <button type="submit">Lancer un agent sur {{ "ces " ~ problems | length ~ " DAGs" if problems | length > 1 else "ce DAG" }}</button>
+    <p class="ck-launch-hint muted">Il lit leurs rapports de fin et le code de l'orchestrator, puis propose une cause et une solution pour chacun. Il ne modifie rien et ne lance rien.</p>
   </form>
   <div class="dag-out"></div>
   {% include "_cockpit_asks.html" %}
   {{ kept_line() }}
   {% endif %}
-{% endcall %}
+</section>
+{% if quiet %}
 <section class="ticket-section">
-  <h3>Derniers rapports <span class="muted">· {{ reports | length }}</span></h3>
+  <h3>Sans alerte <span class="muted">· {{ quiet | length }}</span></h3>
+  {% for l in quiet %}{{ report_line(l) }}{% endfor %}
+</section>
+{% endif %}
+{% if never %}
+<section class="ticket-section">
+  <details class="fold"><summary>Jamais suivis sur {{ stack }} <span class="muted">· {{ never | length }}</span></summary>
+  <p class="muted">{{ never | map(attribute="entry.name") | unique | join(", ") }}</p></details>
+</section>
+{% endif %}
+<section class="ticket-section">
+  <h3>Analyses demandées <span class="muted">· {{ reports | length }}</span></h3>
   {% for r in reports %}{{ line(r.group, r.status, r.name, card_url(d.slug, "agent", r.id), r.started_at | quand) }}
-  {% else %}<p class="muted">Aucun rapport demandé pour {{ d.client }}.</p>{% endfor %}
+  {% else %}<p class="muted">Aucun agent lancé sur les DAGs de {{ d.client }}.</p>{% endfor %}
 </section>
 
 {% elif kind == "jalon-inte" %}

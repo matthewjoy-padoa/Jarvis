@@ -147,12 +147,12 @@
   <a data-ticket class="ck-stage-badge" href="{{ card_url(d.slug, 'etape', stage.key) }}" title="Résumé et historique de l'étape">Étape {{ shown + 1 }} sur {{ stages | length }}</a>
   <strong>{{ stage.label }}</strong>
   <span class="ck-stage-purpose muted">{% if shown != real %}Aperçu : le projet est à l'étape {{ real + 1 }}, {{ stages[real].label | lower }}. <a href="{{ fiche }}">Y revenir</a>{% else %}{{ stage.purpose }}{% endif %}</span>
-  {# L'environnement de la page : celui où partent les DAGs lancés d'ici et dont le rapport des DAGs lit le canal. Un seul
+  {# L'environnement de la page : celui où partent les DAGs lancés d'ici et dont le rapport des DAGs montre les runs. Un seul
      choix pour tout l'écran, gardé (data-view, filters.js, clé dags.stack : la même que la liste « Stack » d'une carte et
      que la page « Tous les DAGs ») ; le lien recharge l'écran. Sans choix : l'environnement de l'étape du projet. #}
   {% if not d.archived %}
   <details class="ck-stage-pick ck-env-pick" data-ck-menu>
-    <summary title="Environnement où partent les DAGs lancés de cet écran, et dont le rapport des DAGs lit le canal">Environnement <strong>{{ page_env }}</strong></summary>
+    <summary title="Environnement où partent les DAGs lancés de cet écran, et dont le rapport des DAGs montre les runs">Environnement <strong>{{ page_env }}</strong></summary>
     <div class="ck-menu">
       {% set here = request.url.path ~ ("?" ~ request.url.query if request.url.query else "") %}
       {% for e in page_envs %}
@@ -236,7 +236,7 @@
     <span class="ck-col-tools-buttons">
     {% set clone = dag_source_status() %}
     {% if missing_dags | length > 1 and clone.local and clone.label %}<a data-ticket class="ck-go ck-create-many" href="{{ card_url(d.slug, 'creer-dags', picked.ref if picked else 'tous') }}" title="{{ missing_dags | length }} ressources n'ont pas de DAG : en cocher plusieurs et créer leurs DAGs d'un coup, dans une seule discussion{{ ' (celles de ' ~ picked.label ~ ' sont cochées d\'avance)' if picked }}">Créer des DAGs</a>{% endif %}
-    <a data-ticket class="ck-go ck-report-open" href="{{ card_url(d.slug, 'rapport-dags', 'nouveau') }}" title="Erreurs et incohérences des DAGs, toutes ressources, d'après le canal Slack de leurs reportings">Rapport des DAGs</a>
+    <a data-ticket class="ck-go ck-report-open" href="{{ card_url(d.slug, 'rapport-dags', 'nouveau') }}" title="Dernier run suivi de chaque DAG sur l'environnement de l'écran, ce qu'il faut y regarder, et un agent à lancer dessus">Rapport des DAGs</a>
     </span>
   </div>
   <ul>
