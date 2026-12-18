@@ -1489,6 +1489,7 @@ def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "",
     page = _render(
         request, "cockpit.html", f"/deploiements/{slug}", d=d, stages=cockpit.STAGES, shown=shown, real=real,
         marks=report.milestones(d, date.today()), setup=cockpit.setup_steps(d), open_first=cockpit.open_first,
+        page_env=_page_stack(request, d), page_envs=_test_stacks(), stage_env=cockpit.airflow_env(cockpit.STAGES[real]),
         **_running(d),
         mappings=cockpit.missing_mappings([w for w in dag_watch.watches if w.slug == d.slug], dag_watch.report)
         if "mappings" in cockpit.STAGES[shown].columns else [],  # les rapports ne sont lus que pour l'écran qui les montre
@@ -1663,6 +1664,14 @@ def _test_stacks() -> list[str]:
     return [e for e in PADOA_ENVS if e != "prod"]
 
 
+def _page_stack(request: Request, d: Deployment) -> str:
+    """Environnement du cockpit pour ce client : le dernier choisi (bouton « Environnement » de l'écran du client, liste
+    d'une carte, pastilles de « Tous les DAGs » : même choix gardé, dags.stack), sinon celui de l'étape du projet."""
+    stacks = _test_stacks()
+    wanted, staged = _views(request, "dags", "stack")["stack"], cockpit.airflow_env(cockpit.STAGES[cockpit.stage_index(d)])
+    return next((s for s in (wanted, staged) if s in stacks), stacks[0])
+
+
 @app.get("/deploiements/{slug}/dags", response_class=HTMLResponse)
 def all_dags(request: Request, slug: str):
     """Page « Tous les DAGs » du cockpit : tous les DAGs du client au catalogue, à filtrer, à lancer seuls ou à la suite.
@@ -1672,11 +1681,9 @@ def all_dags(request: Request, slug: str):
         return RedirectResponse(f"/deploiements/{slug}/injections")
     d = _get(slug)
     request.state.current = d
-    stacks = _test_stacks()
-    wanted, staged = _views(request, "dags", "stack")["stack"], cockpit.airflow_env(cockpit.STAGES[cockpit.stage_index(d)])
     found = dag_page.entries(d, dag_watch.watches, airflow.last_runs)
-    page = _render(request, "dags.html", f"/deploiements/{slug}", d=d, entries=found, facets=dag_page.facets(found), stacks=stacks,
-                   stack=next((s for s in (wanted, staged) if s in stacks), stacks[0]), source=dag_source.status(dag_catalogue.CATALOGUE),
+    page = _render(request, "dags.html", f"/deploiements/{slug}", d=d, entries=found, facets=dag_page.facets(found), stacks=_test_stacks(),
+                   stack=_page_stack(request, d), source=dag_source.status(dag_catalogue.CATALOGUE),
                    max_steps=MAX_STEPS, airflow_read=any(e.airflow is not None for e in found))
     return page if d.archived else _remember(page, slug)
 

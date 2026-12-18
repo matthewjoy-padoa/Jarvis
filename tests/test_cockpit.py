@@ -598,9 +598,27 @@ def test_the_stack_chosen_last_is_offered_again_instead_of_the_stage_one(demo_to
     assert '<option value="recette" selected>' in first and "celle de l'étape en cours" in first and 'data-view-key="dags.stack"' in first
     c.cookies.set(main.VIEWS_COOKIE, "cockpit.qui:tous|dags.stack:integration")  # ce que filters.js note quand on choisit « integration »
     again = card(c, "ressource", "firm").text
-    assert '<option value="integration" selected>' in again and "ton dernier choix" in again and '<option value="recette" selected>' not in again
+    assert '<option value="integration" selected>' in again and "l'environnement choisi sur l'écran" in again and '<option value="recette" selected>' not in again
     c.cookies.set(main.VIEWS_COOKIE, "dags.stack:prod")  # une stack que la carte ne propose pas : ignorée
     assert '<option value="recette" selected>' in card(c, "ressource", "firm").text
+
+
+def test_the_environment_button_sets_the_stack_of_the_whole_screen(demo_today):
+    """Bouton « Environnement » de l'écran du client : un seul choix pour tous les lancements et pour le rapport des DAGs,
+    gardé par le navigateur (même clé que la liste « Stack » d'une carte et que « Tous les DAGs »)."""
+    c = in_cockpit()
+    page = c.get(f"{FICHE}?qui=tous").text  # Client Démo est en recette : sans choix, l'environnement de son étape
+    assert "Environnement <strong>recette</strong>" in page
+    picks = re.findall(r'<a href="([^"]+)" class="([a-z]*)" data-view="dags[.]stack:([a-z]+)"( aria-current="true")?>([a-z]+)( <small>[^<]+</small>)?</a>', page)
+    assert [(p[2], p[1], bool(p[3]), p[5]) for p in picks] == [("integration", "", False, ""), ("snap", "", False, ""),
+                                                             ("recette", "active", True, " <small>(étape du projet)</small>")]  # jamais la prod
+    assert {p[0] for p in picks} == {f"{FICHE}?qui=tous"}  # le lien recharge l'écran tel qu'il est : filters.js a noté le choix au clic
+    c.cookies.set(main.VIEWS_COOKIE, "dags.stack:snap")  # ce que le clic sur « snap » note
+    assert "Environnement <strong>snap</strong>" in c.get(FICHE).text
+    assert '<option value="snap" selected>' in card(c, "ressource", "firm").text  # les cartes de lancement le reprennent
+    assert 'class="active" data-view="dags.stack:snap"' in c.get(f"{FICHE}/dags").text  # et la page « Tous les DAGs »
+    c.cookies.set(main.VIEWS_COOKIE, "dags.stack:prod")  # un environnement que le cockpit ne propose pas : celui de l'étape
+    assert "Environnement <strong>recette</strong>" in c.get(FICHE).text
 
 
 def test_several_missing_dags_are_created_at_once_in_one_discussion(demo_today, monkeypatch):
