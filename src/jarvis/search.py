@@ -257,12 +257,11 @@ def _retour_items(d: Deployment, today: date, ticket_url) -> list[Item]:
 def _action_items(d: Deployment, today: date, ticket_url) -> list[Item]:
     out = []
     for a in d.actions:
-        injection = a.injection and bool(a.injection_status)
         out.append(Item(
             "injection" if a.injection else "action", a.title,
             ticket_url(d.slug, "action", a.ref) if a.ref else a.notion_url or f"/deploiements/{d.slug}/actions",
             sub=" · ".join(p for p in (d.client, ", ".join(a.teams), a.owner, " ".join(a.resources)) if p),
-            badge=a.injection_status if injection else a.status, group=a.injection_group if injection else a.group,
+            badge=a.status, group=a.group,
             ref=a.ref, slug=d.slug, owners=(a.owner,) if a.owner else (), due=a.due,
             late=bool(a.due and a.due < today and a.group != DONE), vigilance=a.vigilance,
             ticket=bool(a.ref),

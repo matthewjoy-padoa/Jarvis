@@ -40,13 +40,13 @@ def test_health_degradation_is_notified_once_seen():
 def test_key_milestone_at_j7_and_j1():
     today = date(2026, 11, 9)
     d = dep(milestones={"freeze": today + timedelta(days=1), "deploiement": today + timedelta(days=7), "formation": today + timedelta(days=1)},
-            actions=[Action(title="Injection firm", injection=True, injection_status="Vérification KO recette"),
-                     Action(title="Injection visites", injection=True, injection_status="Validé")],
+            actions=[Action(title="Injection firm", injection=True, status="En cours", injection_status="Vérification KO recette"),
+                     Action(title="Injection visites", injection=True, status="Terminé")],
             retours=[RetourRecette(id="0001AB", status="À faire")])
     notes = {n["title"]: n for n in watchers.milestone_notes([d], today)}
     assert set(notes) == {"Acme · Freeze demain (10/11)", "Acme · Déploiement dans 7 jours (16/11)"}  # formation : pas un jalon suivi
     assert notes["Acme · Freeze demain (10/11)"]["level"] == "urgent"
-    assert notes["Acme · Freeze demain (10/11)"]["detail"] == "Reste 1 injection(s) non terminée(s) dont 1 KO, et 1 retour(s) de recette ouvert(s)."
+    assert notes["Acme · Freeze demain (10/11)"]["detail"] == "Reste 1 injection(s) non terminée(s) dont 0 KO, et 1 retour(s) de recette ouvert(s)."
     assert notes["Acme · Déploiement dans 7 jours (16/11)"]["level"] == "info"
     assert watchers.milestone_notes([d], today + timedelta(days=2)) == []
 

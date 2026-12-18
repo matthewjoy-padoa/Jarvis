@@ -77,8 +77,8 @@ def milestone_notes(deployments: list[Deployment], today: date) -> list[dict]:
             left = (day - today).days
             if left not in REMINDERS:
                 continue
-            ko = sum(1 for a in d.injection_cards if a.injection_group == KO)
-            todo = sum(1 for a in d.injection_cards if a.injection_group != DONE)
+            ko = sum(1 for a in d.injection_cards if a.group == KO)
+            todo = sum(1 for a in d.injection_cards if a.group != DONE)
             label = MILESTONE_LABELS.get(key, key)
             notes.append(_note(
                 f"jalon:{d.slug}:{key}:{day}:J-{left}", "deadline", REMINDERS[left],

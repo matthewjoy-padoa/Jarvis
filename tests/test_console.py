@@ -27,9 +27,9 @@ def text(out: dict) -> str:
 @pytest.fixture
 def acme(tmp_path, monkeypatch):
     d = Deployment(slug="acme", client="Acme", software="Uegar", orchestrator=["acme-uegar"],
-                   injection_counts={"Vérification KO inté/snap": 1, "A faire": 3},  # totaux Notion, comme la synthèse
-                   actions=[Action(title="Injection des firms", injection=True, injection_status="Vérification KO inté/snap", resources=["firm"])],
-                   retours=[RetourRecette(id="R-7", data_type="AMT", status="À faire"), RetourRecette(id="R-8", data_type="AMT", status="Validé")])
+                   injection_counts={"En cours": 1, "À faire": 3},  # cartes d'injection par « Statut », comme la synthèse
+                   actions=[Action(title="Injection des firms", injection=True, status="En cours", resources=["firm"])],
+                   retours=[RetourRecette(id="R-7", data_type="AMT", status="OPS - Vérifié et pas OK"), RetourRecette(id="R-8", data_type="AMT", status="Validé")])
     other = Deployment(slug="globex", client="Globex", software="Pulse")
     catalogue = tmp_path / "catalogue.json"
     catalogue.write_text(json.dumps({"clients": {"acme-uegar": {"dags": DAGS}}}))
@@ -63,9 +63,9 @@ def test_client_shows_and_switches_the_current_client(acme):
 
 def test_status_and_blocking_points(acme):
     etat = text(run(acme, "etat"))
-    assert "Acme" in etat and "1 retour(s) ouvert(s) sur 2" in etat and "1 KO" in etat
+    assert "Acme" in etat and "1 retour(s) ouvert(s) sur 2" in etat and "1 en cours · 0 KO" in etat  # injections : d'après « Statut »
     coince = text(run(acme, "coince"))
-    assert "t-head" in coince and "firm" in coince and 'href="/deploiements/acme/injections?vue=ressources#acme-firm"' in coince
+    assert "t-head" in coince and "AMT" in coince and 'href="/deploiements/acme/recette#type=AMT"' in coince  # un retour KO, pas une injection
 
 
 def test_dags_lists_the_client_catalogue_filtered_by_words(acme):

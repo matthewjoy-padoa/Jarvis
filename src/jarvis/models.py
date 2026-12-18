@@ -168,7 +168,7 @@ CED_TITLE = re.compile(r"\b(CED|GED|fichiers?)\b", re.IGNORECASE)
 class Action:
     title: str
     status: str = "À faire"
-    injection_status: str = ""  # « Statut intégration - Injections »
+    injection_status: str = ""  # « Statut intégration - Injections » : montré sur la fiche de la carte seulement, l'état vient de « Statut »
     injection: bool = False  # carte d'injection : « INTE Injection » dans Actions à mener (manuel ou Bible)
     resources: list[str] = field(default_factory=list)  # ressources liées (noms orchestrator : firm, visit_histo…)
     teams: list[str] = field(default_factory=list)  # équipes (INTE, OPS, Formation…), d'après les types d'action
@@ -188,19 +188,14 @@ class Action:
         return status_group(self.status, ACTION_STATUSES)
 
     @property
-    def injection_group(self) -> str:
-        return status_group(self.injection_status, INJECTION_STATUSES)
-
-    @property
     def is_active(self) -> bool:
         """Action à suivre, jamais une action terminée : vigilance, date clé, échéance passée ou dans les 30 jours, ou travail en
-        cours (action ou injection)."""
+        cours."""
         if self.group == DONE:
             return False
         return bool(self.vigilance or self.event
                     or (self.due and (self.due - date.today()).days <= 30)
-                    or self.group == IN_PROGRESS
-                    or self.injection_group in (IN_PROGRESS, KO))
+                    or self.group == IN_PROGRESS)
 
     @property
     def is_exchange(self) -> bool:
@@ -334,7 +329,7 @@ class Deployment:
     notion_label: str = ""  # libellé du dashboard intégration (configuration) ; vide : « Dashboard »
     synced_at: str = ""  # fiche réécrite (données changées), « JJ/MM/AAAA HH:MM »
     checked_at: str = ""  # dernière vérification dans Notion, même sans changement (data/notion/verifications.json)
-    injection_counts: dict[str, int] = field(default_factory=dict)  # synchro Notion : nb de cartes par statut
+    injection_counts: dict[str, int] = field(default_factory=dict)  # nb de cartes d'injection par « Statut »
     milestones: dict[str, date] = field(default_factory=dict)
     links: list[Link] = field(default_factory=list)
     stacks: list[Stack] = field(default_factory=list)
@@ -387,7 +382,7 @@ class Deployment:
         """Avancement intégration : part des cartes (synchro Notion) ou des ressources au statut terminé, en %."""
         if self.injection_counts:
             total = sum(self.injection_counts.values())
-            done = sum(n for s, n in self.injection_counts.items() if status_group(s, INJECTION_STATUSES) == DONE)
+            done = sum(n for s, n in self.injection_counts.items() if status_group(s, ACTION_STATUSES) == DONE)
             return round(100 * done / total) if total else 0
         if not self.resources:
             return 0
@@ -416,13 +411,13 @@ class Deployment:
         rank = GROUP_RANK
         out = []
         for key, cards in blocks.items():
-            counts = group_counts([a.injection_group for a in cards])
+            counts = group_counts([a.group for a in cards])
             worst = min((rank[g] for g, n in counts.items() if n), default=3)
             out.append({
                 "resources": list(key),
                 "id": "-".join(key) or "sans-ressource",
                 "label": " + ".join(key) or "Sans ressource liée",
-                "cards": sorted(cards, key=lambda a: (rank[a.injection_group], a.due or date.max, a.title)),
+                "cards": sorted(cards, key=lambda a: (rank[a.group], a.due or date.max, a.title)),
                 "counts": counts,
                 "worst": worst,
             })
@@ -431,7 +426,7 @@ class Deployment:
     def injection_state(self, resources) -> dict:
         """Où en sont les cartes d'injection liées à l'une de ces ressources (ligne d'un groupe, onglet Injections) :
         {group: l'état le plus en retard, vide sans carte ; cards ; ko}."""
-        groups = [a.injection_group for a in self.injection_cards if set(a.resources) & set(resources)]
+        groups = [a.group for a in self.injection_cards if set(a.resources) & set(resources)]
         worst = next((g for g in (KO, IN_PROGRESS, TODO, DONE) if g in groups), "")
         return {"group": worst, "cards": len(groups), "ko": groups.count(KO)}
 
@@ -460,7 +455,7 @@ class Deployment:
 
     @property
     def injection_cards(self) -> list[Action]:
-        """Cartes Notion avec un statut d'injection (toutes, « A faire » compris, comme la vue TO DO du dashboard)."""
+        """Cartes d'injection (« INTE Injection » dans Actions à mener), toutes, « À faire » compris."""
         return [a for a in self.actions if a.injection]
 
     @property
@@ -501,7 +496,7 @@ class Deployment:
         if self.injection_counts:
             counts = {g: 0 for g in GROUP_LABELS if g != OTHER}
             for status, n in self.injection_counts.items():
-                counts[status_group(status, INJECTION_STATUSES)] += n
+                counts[status_group(status, ACTION_STATUSES)] += n
             return counts
         return group_counts([r.group for r in self.resources])
 

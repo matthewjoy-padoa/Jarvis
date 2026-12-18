@@ -225,19 +225,19 @@ class MilestoneGroup:
     @property
     def todo(self) -> list[tuple]:
         """Ses lignes d'injection qui restent à faire : celles dont une carte au moins n'est pas terminée."""
-        return [(b, exchanges) for b, exchanges in self.lines if any(a.injection_group != DONE for a in b["cards"])]
+        return [(b, exchanges) for b, exchanges in self.lines if any(a.group != DONE for a in b["cards"])]
 
     @property
     def counts(self) -> dict[str, int]:
-        return group_counts([a.injection_group for a in self.cards])
+        return group_counts([a.group for a in self.cards])
 
     @property
     def worst(self) -> str:
-        return self.cards[0].injection_group
+        return self.cards[0].group
 
     @property
     def done(self) -> bool:
-        return all(a.injection_group == DONE for a in self.cards)
+        return all(a.group == DONE for a in self.cards)
 
 
 def injection_milestones(d: Deployment, by_ticket: dict[str, list], me: str = "") -> list[MilestoneGroup]:
@@ -246,7 +246,7 @@ def injection_milestones(d: Deployment, by_ticket: dict[str, list], me: str = ""
     by_name: dict[str, list] = {}
     for a in d.injection_cards:
         by_name.setdefault(a.milestone, []).append(a)
-    rank = lambda a: (GROUP_RANK[a.injection_group], a.due or date.max, a.title)
+    rank = lambda a: (GROUP_RANK[a.group], a.due or date.max, a.title)
     groups = [MilestoneGroup(name, sorted(cards, key=rank), injection_lines(d, by_ticket, me, d.lines_of(cards))) for name, cards in by_name.items()]
     return sorted((g for g in groups if g.lines or not me), key=lambda g: _milestone_order(g.name))
 

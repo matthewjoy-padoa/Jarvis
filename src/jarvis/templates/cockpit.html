@@ -72,7 +72,7 @@
 {% macro line_rows(pairs) %}
 {% for b, exchanges in pairs %}
 {% set card = card_url(d.slug, "ressource", (b.resources or [b.id])[0]) %}
-{{ bits.row(b.cards[0].injection_group, b.label, tally(b.counts), line_action(card, dags_for(d.orchestrator, b.resources) | length > 0, b.resources), card, ticket=true) }}
+{{ bits.row(b.cards[0].group, b.label, tally(b.counts), line_action(card, dags_for(d.orchestrator, b.resources) | length > 0, b.resources), card, ticket=true) }}
 {{ exchange_rows(exchanges) }}
 {% endfor %}
 {% endmacro %}

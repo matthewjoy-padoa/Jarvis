@@ -50,19 +50,19 @@
   {% set choices = dags_for(d.orchestrator, b.resources) %}
   {% set worst = b.cards[0] %}{# cartes triées : la plus en retard d'abord #}
   {% set runs = runs_of(choices) %}
-  <li class="inj-row" id="{{ d.slug }}-{{ b.id }}" data-group="{{ worst.injection_group }}">
-    <span class="key g-{{ worst.injection_group }}" aria-hidden="true"></span>
+  <li class="inj-row" id="{{ d.slug }}-{{ b.id }}" data-group="{{ worst.group }}">
+    <span class="key g-{{ worst.group }}" aria-hidden="true"></span>
     <details class="inj-what">
       <summary>
         <span class="res-name">{% for r in b.resources %}<code class="res">{{ r }}</code> {% else %}<span class="muted">{{ b.label }}</span>{% endfor %}</span>
-        <span class="inj-state">{{ worst.injection_status or "sans statut" }}{% if worst.injection_group == "ko" %} · {{ worst.title }}{% endif %}{% if b.cards | length > 1 %} · {{ b.cards | length }} cartes{% endif %}</span>
+        <span class="inj-state">{{ worst.status or "sans statut" }}{% if worst.group == "ko" %} · {{ worst.title }}{% endif %}{% if b.cards | length > 1 %} · {{ b.cards | length }} cartes{% endif %}</span>
         {{ last_run(runs) }}
       </summary>
       <table>
         <tbody>
         {% for a in b.cards %}
           <tr><td>{% if a.notion_url %}<a href="{{ a.notion_url }}" target="_blank" rel="noopener">{{ a.title }}</a>{% else %}{{ a.title }}{% endif %}{% if a.vigilance %} {{ ic.icon("alert", "Point de vigilance", "ic-alert") }}{% endif %}</td>
-            <td><span class="badge g-{{ a.injection_group }}">{{ a.injection_status }}</span></td>
+            <td><span class="badge g-{{ a.group }}">{{ a.status }}</span></td>
             <td class="muted">{{ a.due.strftime("%d/%m/%Y") if a.due else "—" }}</td></tr>
         {% endfor %}
         </tbody>

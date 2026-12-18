@@ -294,7 +294,7 @@ def build_deployment(config: dict, client: dict, regles_rows: list[dict], caches
     counts: dict[str, int] = {}
     for a in actions:
         if a["injection"]:  # seules les cartes d'injection comptent dans le suivi des injections
-            counts[a["injection_status"]] = counts.get(a["injection_status"], 0) + 1
+            counts[a["status"]] = counts.get(a["status"], 0) + 1
     regles = [
         {
             "title": r.get("intitule") or "(sans titre)",

@@ -62,9 +62,9 @@ def test_full_sync_writes_a_fiche_with_every_card(root):
     assert (summary["cartes"], summary["retours"], summary["regles"]) == (4, 1, 1)
     d = fiche(root)
     assert d.go_live == date(2027, 6, 1)
-    assert d.injection_counts == {"Vérification KO recette": 1, "Ressource injectée en prod": 1}  # COPIL et extraction : pas des injections
+    assert d.injection_counts == {"En cours": 1, "Terminé": 1}  # par « Statut » ; COPIL et extraction : pas des injections
     assert sorted(a.title for a in d.injection_cards) == ["Injection des vaccins", "Injection des visites"]
-    assert d.progress == 50  # 1 injection en prod sur 2 cartes d'injection
+    assert d.progress == 50  # 1 injection terminée sur 2 cartes d'injection
     assert "COPIL #9" not in [a.title for a in d.actions if a.is_active]  # ni vigilance, ni date, ni en cours
     assert d.retours[0].id == "ABC123"
     assert not (raw(root) / "actions.json").exists()  # résultats bruts consommés, cache gardé
@@ -75,7 +75,7 @@ def test_sync_keeps_the_figures_of_the_day(root):
     sync("demo", root)
     rows = json.loads((raw(root) / "chiffres.json").read_text())
     assert [r["jour"] for r in rows] == [date.today().isoformat()]
-    assert rows[0]["injections"]["done"] == 1 and sum(rows[0]["retours"].values()) == 1  # 1 injection en prod, 1 retour
+    assert rows[0]["injections"]["done"] == 1 and sum(rows[0]["retours"].values()) == 1  # 1 injection terminée, 1 retour
     first_sync(root)  # une deuxième synchro le même jour ne fait pas une deuxième ligne
     assert len(json.loads((raw(root) / "chiffres.json").read_text())) == 1
 

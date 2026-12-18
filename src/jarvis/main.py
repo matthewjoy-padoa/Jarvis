@@ -730,7 +730,7 @@ def today_page(request: Request):
     today = date.today()
     items = _deadlines(deployments)
     by_period = {p: [i for i in items if _in_period(i, p, today)] for p in PERIODS}
-    ko = [(d, a) for d in deployments for a in d.injection_cards if a.injection_group == "ko"]
+    ko = [(d, a) for d in deployments for a in d.injection_cards if a.group == "ko"]
     ko_url = f"/deploiements/{current.slug}/injections?vue=liste#groupe=ko" if current else ""
     links = {p: _tile_link(found, f"/deadlines?periode={p}") for p, found in by_period.items()}
     links["ko"] = _tile_link(ko, ko_url, lambda da: ticket_url(da[0].slug, "action", da[1].ref) if da[1].ref else None)
