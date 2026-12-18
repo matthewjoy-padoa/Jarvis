@@ -1,0 +1,63 @@
+"""Avancement d'un DAG suivi dans la colonne « En cours » : air.py le résume à chaque passage (ligne « [etat] »),
+le suivi de Jarvis le garde, la ligne du DAG le montre (tâches finies, en cours, échecs)."""
+
+import json
+from datetime import UTC, datetime, timedelta
+
+from test_cockpit import FICHE, column, in_cockpit, watch
+from test_dag_watch import AIRFLOW_ENV, fake_air, notif, start, wait_done
+
+from jarvis import air, main
+from jarvis.sources.dag_watch import DagWatcher
+
+
+def ti(task_id, state, map_index=-1, try_number=1, start_date=None):
+    return {"task_id": task_id, "state": state, "map_index": map_index, "try_number": try_number, "start_date": start_date}
+
+
+def test_air_sums_up_the_run_without_any_client_value():
+    tis = [ti("extract", "success"), ti("clean", "skipped"), ti("transform_and_load_firm.load", "running", start_date="2026-12-18T09:00:00+00:00"),
+           ti("transform_and_load_location.load", "failed", try_number=2), ti("transform_and_load_vaccine.load", "failed"),
+           ti("report", "upstream_failed"), ti("batch", "queued", map_index=0), ti("batch", "success", map_index=1)]
+    st = {"clears": {"transform_and_load_location.load": 1}, "notified": {"transform_and_load_vaccine.load#1": "fatal"},
+          "wave": {"task_id": "batch", "par": 2}}
+    assert air.progress(tis, st, 3) == {
+        "total": 8, "finies": 3, "en_attente": 1, "amont": 1, "max_relances": 3, "vague": {"tache": "batch", "lots": 2},
+        "en_cours": [{"tache": "transform_and_load_firm.load", "depuis": "2026-12-18T09:00:00+00:00"}],
+        "echecs": [{"tache": "transform_and_load_location.load", "relances": 1, "bloquee": False},
+                   {"tache": "transform_and_load_vaccine.load", "relances": 0, "bloquee": True}]}
+
+
+def test_the_watch_keeps_the_last_progress_and_leaves_it_out_of_its_journal(tmp_path):
+    first = {"total": 4, "finies": 1, "en_cours": [], "en_attente": 3, "echecs": [], "amont": 0, "max_relances": 3, "vague": None}
+    last = {**first, "finies": 4, "en_attente": 0}
+    lines = ["[etat] " + json.dumps(first), "[etat] {pas du json", "[etat] " + json.dumps(last), notif("✅ etl-firm vert")]
+    watcher = DagWatcher(tmp_path / "airflow", None, AIRFLOW_ENV, command=fake_air(tmp_path, lines))
+    w = start(watcher)
+    seen = []
+    watcher._save = lambda: seen.append(dict(w.progress))  # chaque relevé est gardé avec le suivi (redémarrage)
+    wait_done(w)
+    assert last in seen and "[etat]" not in watcher.log(w)
+    assert w.progress == {}  # run fini : l'avancement n'est plus montré ni gardé
+
+
+def test_the_running_column_shows_tasks_done_running_and_failed(demo_today, monkeypatch):
+    since = (datetime.now(UTC) - timedelta(minutes=3)).isoformat()
+    progress = {"total": 23, "finies": 14, "en_attente": 6, "amont": 2, "max_relances": 3, "vague": {"tache": "batch", "lots": 2},
+                "en_cours": [{"tache": "transform_and_load_firm.load", "depuis": since}],
+                "echecs": [{"tache": "transform_and_load_location.clean", "relances": 1, "bloquee": False},
+                           {"tache": "transform_and_load_vaccine.load", "relances": 0, "bloquee": True}]}
+    monkeypatch.setattr(main.dag_watch, "watches", [watch(7, 0, "suivi en cours", slug="client-demo", progress=progress)])
+    running = column(in_cockpit().get(FICHE).text, "en_cours")
+    assert 'aria-valuenow="14"' in running and 'style="width: 61%"' in running and "<strong>14/23 tâches</strong>" in running
+    assert "en cours : <code>transform_and_load_firm.load</code> (3 min)" in running and "6 en attente" in running
+    assert "lots de <code>batch</code> par vagues de 2" in running
+    assert "en échec, relancée 1/3" in running and "2 tâche(s) bloquée(s) par un échec en amont" in running
+    stuck, retried = running.index("ck-dag-fail is-stuck"), running.index("en échec, relancée")
+    assert stuck < retried  # à regarder d'abord
+
+
+def test_no_progress_yet_no_bar(demo_today, monkeypatch):
+    monkeypatch.setattr(main.dag_watch, "watches", [watch(7, 0, "suivi en cours", slug="client-demo")])
+    running = column(in_cockpit().get(FICHE).text, "en_cours")
+    assert "/carte/suivi/7" in running and "ck-dag-progress" not in running
