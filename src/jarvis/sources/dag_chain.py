@@ -2,7 +2,8 @@
 
 Une chaîne arrêtée peut être continuée (ChainRunner.resume) : ses DAGs non lancés repartent, celui qui l'a arrêtée n'est
 pas relancé. C'est la réponse au DAG qu'Airflow dit vert mais dont une tâche a échoué (« vert mais incomplet »,
-DagChain.paused) : la chaîne s'arrête dessus, et l'écran du client propose de passer outre.
+DagChain.paused) : la chaîne s'arrête dessus, et l'écran du client propose de passer outre, ou de ne pas continuer
+(ChainRunner.abandon : la suite n'est pas lancée, la chaîne quitte la tête de « En cours » pour l'historique).
 
 Chaque étape passe par le lancement habituel (main._launch_watched) : c'est le suivi du run (sources/dag_watch.py) qui dit
 quand il est fini et s'il est vert. Sans Airflow configuré, rien ne part : la chaîne s'arrête à la première étape.
@@ -53,6 +54,7 @@ class DagChain:
     ended_at: datetime | None = None
     simulated: bool = False
     resumed: int = 0  # nombre de reprises après un arrêt (resume)
+    abandoned: bool = False  # « Ne pas continuer » : on renonce à la suite, la chaîne n'attend plus de décision (abandon)
 
     @property
     def group(self) -> str:
@@ -76,7 +78,7 @@ class DagChain:
     def paused(self) -> bool:
         """Arrêtée sur un DAG vert dont des tâches ont échoué, avec des DAGs encore à lancer : on peut passer outre."""
         step = self.stopped_step
-        return self.resumable and bool(step) and INCOMPLETE in (step.message or "")
+        return self.resumable and not self.abandoned and bool(step) and INCOMPLETE in (step.message or "")
 
     @property
     def running(self) -> bool:
@@ -176,11 +178,25 @@ class ChainRunner:
             for s in chain.steps:
                 if s.status == SKIPPED:
                     s.status = WAITING
-            chain.status, chain.ended_at, chain.resumed = "en cours", None, chain.resumed + 1
+            chain.status, chain.ended_at, chain.resumed, chain.abandoned = "en cours", None, chain.resumed + 1, False
             self._advance(chain)
             if chain.group == KO:  # la reprise n'a pas pu lancer le DAG suivant
                 return False, f"Enchaînement #{chain.id} {chain.status}."
             return True, f"Enchaînement #{chain.id} repris sur {chain.padoa_env} : {' → '.join(left)}."
+
+    def abandon(self, chain_id: int) -> tuple[bool, str]:
+        """« Ne pas continuer » une chaîne arrêtée sur un DAG vert incomplet : sa suite n'est pas lancée, elle n'est plus
+        proposée à la reprise dans « En cours » et passe dans l'historique. La carte du suivi permet encore de la continuer."""
+        with self._lock:
+            chain = self.get(chain_id)
+            if not chain:
+                return False, f"Enchaînement #{chain_id} inconnu."
+            if not chain.paused:
+                return False, f"Enchaînement #{chain.id} : il n'attend pas de décision."
+            chain.abandoned = True
+            self._save()
+            left = chain.left
+            return True, f"Enchaînement #{chain.id} non continué : {', '.join(left)} " + ("n'est pas lancé." if len(left) == 1 else "ne sont pas lancés.")
 
     def stop(self, chain_id: int) -> bool:
         """Arrête la chaîne : le run en cours continue (et son suivi aussi), les étapes suivantes ne partent pas."""

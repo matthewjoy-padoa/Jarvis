@@ -1544,7 +1544,7 @@ def _run_history(d: Deployment) -> list[dict]:
         done = sum(s.group == DONE for s in c.steps)
         last = next((s for s in reversed(c.steps) if s.watch_id), None)
         rows.append({"at": c.ended_at or c.started_at, "group": c.group, "title": f"Enchaînement #{c.id} · {done}/{len(c.steps)} vert{'s' if done > 1 else ''}",
-                     "sub": f"{c.padoa_env} · {c.status}", "href": cockpit.card_url(d.slug, "suivi", last.watch_id) if last else "/agents", "ticket": bool(last)})
+                     "sub": f"{c.padoa_env} · {c.status}" + (", suite non lancée" if c.abandoned else ""), "href": cockpit.card_url(d.slug, "suivi", last.watch_id) if last else "/agents", "ticket": bool(last)})
     return sorted(rows, key=lambda r: r["at"], reverse=True)[:HISTORY_ROWS]
 
 
@@ -2402,6 +2402,15 @@ def chain_resume(request: Request, chain_id: int):
     if not dag_chains.get(chain_id):
         raise HTTPException(404, f"Enchaînement #{chain_id} inconnu")
     ok, message = dag_chains.resume(chain_id)
+    return _result(request, ActionResult(ok, message, simulated=False))
+
+
+@app.post("/agents/chaines/{chain_id}/abandonner", response_class=HTMLResponse)
+def chain_abandon(request: Request, chain_id: int):
+    """« Ne pas continuer » un enchaînement arrêté : sa suite n'est pas lancée, il passe dans l'historique."""
+    if not dag_chains.get(chain_id):
+        raise HTTPException(404, f"Enchaînement #{chain_id} inconnu")
+    ok, message = dag_chains.abandon(chain_id)
     return _result(request, ActionResult(ok, message, simulated=False))
 
 

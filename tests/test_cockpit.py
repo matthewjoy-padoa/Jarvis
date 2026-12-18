@@ -328,6 +328,11 @@ def test_agents_and_dag_watches_have_their_row_their_card_and_their_place_in_the
     monkeypatch.setattr(main.dag_chains, "resume", lambda chain_id: resumed.append(chain_id) or (True, "Enchaînement #4 repris sur integration : dag_e → dag_f."))
     assert "repris sur integration : dag_e → dag_f" in c.post("/agents/chaines/4/continuer").text and resumed == [4]
     assert c.post("/agents/chaines/99/continuer").status_code == 404
+    assert 'hx-post="/agents/chaines/4/abandonner"' in paused and ">Ne pas continuer<" in paused
+    assert "non continué : dag_e, dag_f ne sont pas lancés" in c.post("/agents/chaines/4/abandonner").text  # le vrai abandon
+    left, _, history = c.get(f"{FICHE}/en-cours").text.partition('class="ck-subhead"')
+    assert "Enchaînement #4" not in left and "arrêtée à l'étape 1, suite non lancée" in history.replace("&#39;", "'")
+    assert c.post("/agents/chaines/99/abandonner").status_code == 404
     monkeypatch.setattr(main.dag_chains, "chains", [])
     monkeypatch.setattr(main.dag_watch, "watches", [watch(7, 0, "suivi en cours", slug="client-demo", clears=2)])
     waiting, answered, watched = card(c, "agent", 1).text, card(c, "agent", 3).text, card(c, "suivi", 7).text

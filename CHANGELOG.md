@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.14.9] · 2026-12-18
+
+- Enchaînement arrêté sur un DAG vert dont une tâche a échoué : à côté de « Continuer », **« Ne pas continuer »**. La suite ne part pas et l'enchaînement quitte la tête de « En cours » pour l'historique (« suite non lancée ») ; la carte du suivi du DAG permet encore de le continuer.
+
 ## [0.14.8] · 2026-12-18
 
 - Colonne **« En cours »** : sous chaque DAG suivi (et sous l'étape en cours d'un enchaînement), son avancement, relevé à chaque passage du suivi (toutes les minutes par défaut) : une barre et « 14/23 tâches », les tâches en cours et depuis quand, celles en attente, la vague de lots en cours, et les échecs (relancés automatiquement, avec leur nombre de relances, ou « à regarder » quand le suivi ne les relance pas). `air.py` l'envoie sur une ligne `[etat]` (une adaptation « Jarvis » de plus), sans appel de plus à Airflow et sans valeur client ; le dernier relevé reste avec le suivi au redémarrage. Les DAGs lancés hors de Jarvis n'ont pas de suivi, donc pas d'avancement.
