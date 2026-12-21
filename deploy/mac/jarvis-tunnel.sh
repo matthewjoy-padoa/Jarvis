@@ -3,6 +3,8 @@
 # Chaque port local est transféré vers le même port de la VM. Un port déjà servi sur le poste (transfert de VS Code,
 # autre tunnel) est laissé tel quel, et repris dès qu'il se libère. Lancé par Jarvis.app (deploy/mac/Jarvis.swift),
 # arrêté quand on la quitte.
+# Port de Jarvis déjà servi par autre chose que Jarvis (l'aperçu d'un autre projet sur le même port) : l'écran nomme le
+# programme, et l'app n'ouvre pas sa page (Jarvis.swift attend la réponse de Jarvis, pas une réponse quelconque).
 # Bases des clients : en plus des ports donnés, le tunnel transfère ceux que Jarvis annonce (/jarvis/ports : le port
 # saisi pour la base de chaque client). Relus toutes les 5 s et ajoutés à la connexion ouverte, sans la couper.
 # Reprise : à chaque connexion (ouverture de l'app, coupure, veille, VM éteinte puis rallumée), la même séquence est
@@ -99,9 +101,18 @@ REMOTE
     return $code
 }
 jarvis_port=$1
-answers() { curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$jarvis_port/jarvis/demarrage"; }  # toute réponse HTTP
+boot() { curl -s --max-time 2 "http://127.0.0.1:$jarvis_port/jarvis/demarrage"; }  # ce qui répond sur son port
+answers() { boot >/dev/null; }  # toute réponse HTTP
+# Une réponse qui n'est pas celle de Jarvis. Pas de réponse du tout (un transfert vers un Jarvis qui redémarre) : rien à dire.
+not_jarvis() { body=$(boot) && case $body in *'"boot"'*) false ;; esac; }
 
 free() { ! lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }  # sans s'y connecter
+# Le programme qui sert le port $1 du poste : « Python (PID 4242) », ou « un autre programme » si lsof ne le dit pas.
+holder() {
+    lsof -nP -iTCP:"$1" -sTCP:LISTEN -Fpc 2>/dev/null |
+        awk '/^p/ { pid = substr($0, 2) } /^c/ { print substr($0, 2) " (PID " pid ")"; found = 1; exit }
+             END { if (!found) print "un autre programme" }'
+}
 
 # Ports des bases des clients, annoncés par Jarvis : chacun est ajouté à la connexion ouverte dès qu'un client le reçoit,
 # et retiré quand plus aucun ne l'a. Comme pour les autres, un port déjà servi sur le poste est laissé, puis pris quand
@@ -152,6 +163,12 @@ while :; do
     # Tous les ports déjà servis : la connexion reste utile, elle porte l'agent SSH.
     echo "$(date '+%F %T') connexion à $host :${forwards:- aucun port à transférer}${taken:+ (déjà servis :$taken)}"
     echo "» … Ouverture du tunnel"
+    other=  # le programme qui sert le port de Jarvis à sa place, s'il y en a un (voir l'en-tête)
+    case " $taken " in *" $jarvis_port "*) not_jarvis && other=$(holder "$jarvis_port") ;; esac
+    if [ -n "$other" ]; then
+        echo "$(date '+%F %T') port $jarvis_port du poste servi par $other, pas par Jarvis"
+        echo "» ✗ Port $jarvis_port de ce Mac : c'est $other qui y répond, pas Jarvis. Arrête ce programme, Jarvis s'ouvrira tout seul"
+    fi
     rm -f "$sock"
     opened=  # ports de bases ajoutés à cette connexion
     # shellcheck disable=SC2086  # $forwards : une option -L par port, à découper
@@ -165,7 +182,8 @@ while :; do
         # séquence repart du début, sans toucher à un Jarvis en train de redémarrer. L'app demande un essai (réveil du
         # Mac) : un contrôle manqué de moins suffit. Sans JARVIS_VM_DIR, rien ne serait relancé : le tunnel reste.
         pause 5 || { [ $silent -lt 1 ] && silent=1; }
-        if answers; then silent=0; client_ports; else silent=$((silent + 1)); fi
+        # Les ports des bases ne sont pas lus sur le serveur d'un autre programme : les nombres de sa page seraient pris pour des ports.
+        if answers; then silent=0; [ -n "$other" ] || client_ports; else silent=$((silent + 1)); fi
         [ $silent -ge 3 ] && [ -n "${JARVIS_VM_DIR:-}" ] && kill "$child" 2>/dev/null
         for port in $taken; do
             free "$port" && { kill "$child" 2>/dev/null; break; }

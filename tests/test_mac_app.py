@@ -16,7 +16,8 @@ MAC = PROJECT_ROOT / "deploy" / "mac"
 
 # Faux programmes mis devant le PATH de jarvis-tunnel.sh. L'état de la « VM » tient en fichiers dans $FAKE : vm_up (elle
 # répond), jarvis_up (Jarvis y tourne), ssh_error (le message de ssh quand elle ne répond pas), ports (ce que Jarvis
-# annonce sur /jarvis/ports : les ports des bases des clients), taken_<port> (port déjà servi sur le poste).
+# annonce sur /jarvis/ports : les ports des bases des clients), taken_<port> (port déjà servi sur le poste), other_server
+# (ce qui répond sur le port de Jarvis du poste n'est pas Jarvis : le serveur d'un autre programme).
 FAKES = {
     "ssh": """#!/bin/sh
 echo "ssh $*" >> "$FAKE/calls"
@@ -39,12 +40,23 @@ case " $* " in
 esac
 """,
     "curl": """#!/bin/sh
+echo "curl $*" >> "$FAKE/calls"
+# Le serveur d'un autre programme : il répond à tout, VM allumée ou non, par sa page (une page qui contient des nombres).
+if [ -e "$FAKE/other_server" ]; then
+    case " $* " in *" -o /dev/null "*) ;; *) echo "<h1>Error response</h1><p>Error code: 404, port 15555</p>" ;; esac
+    exit 0
+fi
 [ -e "$FAKE/vm_up" ] && [ -e "$FAKE/jarvis_up" ] || exit 7  # Jarvis répond par le tunnel
-case "$*" in */jarvis/ports*) cat "$FAKE/ports" 2>/dev/null || exit 22 ;; esac  # sans le fichier : un Jarvis d'avant (404)
+case "$*" in
+    */jarvis/ports*) cat "$FAKE/ports" 2>/dev/null || exit 22 ;;  # sans le fichier : un Jarvis d'avant (404)
+    */jarvis/demarrage*) echo '{"boot":"1"}' ;;
+esac
 exit 0
 """,
     "lsof": """#!/bin/sh
-for arg; do case $arg in -iTCP:*) [ -e "$FAKE/taken_${arg#-iTCP:}" ] && exit 0 ;; esac; done
+for arg; do
+    case $arg in -iTCP:*) [ -e "$FAKE/taken_${arg#-iTCP:}" ] && { case " $* " in *" -Fpc "*) printf 'p4242\ncPython\nf7\n' ;; esac; exit 0; } ;; esac
+done
 exit 1
 """,
     "sleep": '#!/bin/sh\nexec /bin/sleep "${FAKE_SLEEP:-0.02}"\n',  # les attentes du script, en accéléré
@@ -211,6 +223,40 @@ def test_the_port_of_each_client_database_is_added_to_the_open_tunnel_without_cu
     (t.state / "ports").unlink()  # Jarvis ne répond plus à cette adresse : rien n'est retiré
     time.sleep(0.3)
     assert len(t.calls("-O cancel")) == 1 and len(t.calls("ForwardAgent=yes")) == 1  # et la connexion n'a jamais été refaite
+
+
+def test_a_jarvis_port_held_by_another_program_is_named_and_taken_back_when_it_is_freed(tunnel):
+    """Le port de Jarvis du poste est déjà servi, et ce n'est pas Jarvis qui y répond (l'aperçu d'un autre projet,
+    « python -m http.server 8765 ») : l'écran nomme le programme au lieu d'ouvrir sa page, rien de ce qu'il répond n'est
+    pris pour les ports des bases, et le port est repris dès qu'il se libère."""
+    t = tunnel()
+    t.vm(up=True, jarvis=True)
+    (t.state / "taken_8765").touch()
+    (t.state / "other_server").touch()
+    shown = steps(t.until("pas Jarvis"))
+    assert shown[-2:] == ["» … Ouverture du tunnel", "» ✗ Port 8765 de ce Mac : c'est Python (PID 4242) qui y répond, pas Jarvis. "
+                          "Arrête ce programme, Jarvis s'ouvrira tout seul"]
+    opened = t.wait_for_call("ForwardAgent=yes")
+    assert "8765" not in opened and "-L 127.0.0.1:8888:localhost:8888" in opened  # les autres ports sont ouverts
+    time.sleep(0.5)  # plusieurs tours de surveillance : la page de l'autre serveur n'est pas lue comme une liste de ports
+    assert not t.calls("-O forward") and not t.calls("/jarvis/ports")
+
+    (t.state / "other_server").unlink()  # le programme est arrêté : son port se libère
+    (t.state / "taken_8765").unlink()
+    again = steps(t.until("Ouverture du tunnel"))
+    assert again[-4:] == ["»» … Connexion à ma-vm", "» ✓ Connecté à la VM", "» ✓ Jarvis tourne déjà", "» … Ouverture du tunnel"]
+    assert "ForwardAgent=yes" in t.wait_for_call("-L 127.0.0.1:8765:localhost:8765")  # le tunnel le transfère de nouveau
+
+
+def test_a_jarvis_port_forwarded_by_something_else_is_left_alone_when_jarvis_answers_there(tunnel):
+    """Le port de Jarvis déjà transféré par VS Code : c'est bien Jarvis qui y répond, rien n'est signalé."""
+    t = tunnel()
+    t.vm(up=True, jarvis=True)
+    (t.state / "taken_8765").touch()
+    (t.state / "ports").write_text("15439\n", encoding="utf-8")
+    assert not any("pas Jarvis" in line for line in t.until("Ouverture du tunnel"))
+    assert "15439:localhost:15439" in t.wait_for_call("-O forward")  # et les ports des bases suivent, comme d'habitude
+    assert not any("pas Jarvis" in line for line in t.seen)
 
 
 def test_the_waiting_screen_and_the_app_follow_what_the_tunnel_script_writes():
