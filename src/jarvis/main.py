@@ -1516,6 +1516,9 @@ def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "",
         request, "cockpit.html", f"/deploiements/{slug}", d=d, stages=cockpit.STAGES, shown=shown, real=real,
         marks=report.milestones(d, date.today()), setup=cockpit.setup_steps(d), open_first=cockpit.open_first,
         page_env=_page_stack(request, d), page_envs=_test_stacks(), stage_env=cockpit.airflow_env(cockpit.STAGES[real]),
+        # Partie « Groupes » de la colonne « Injections » : les groupes de ressources de l'orchestrator, une ligne chacun.
+        resource_groups=lambda pairs: cockpit.resource_groups(pairs, dag_catalogue.groups_for(d.orchestrator)),
+        group_risks=lambda group: cockpit.group_risks(d, group, dag_catalogue.dependencies()),
         **_running(d),
         mappings=cockpit.missing_mappings([w for w in dag_watch.watches if w.slug == d.slug], dag_watch.report)
         if "mappings" in cockpit.STAGES[shown].columns else [],  # les rapports ne sont lus que pour l'écran qui les montre
@@ -2480,6 +2483,11 @@ def dag_preview(dag_id: str = Form(...), padoa_env: str = Form(...)):
     return {"ok": result.ok, "text": result.message}
 
 
+def _dag_resources(d: Deployment, dag_id: str) -> set[str]:
+    """Les ressources que traite ce DAG d'après le catalogue (toutes celles de son groupe pour un DAG de groupe)."""
+    return next((set(c.resources) for c in dag_catalogue.dags_for(d.orchestrator) if c.dag_id == dag_id), set())
+
+
 @app.post("/actions/injection/{slug}", response_class=HTMLResponse)
 def trigger_injection(request: Request, slug: str, dag_id: str = Form(...), padoa_env: str = Form(...), card: str = Form("")):
     """Lance le DAG choisi pour une carte d'injection, sur la stack choisie (padoa_env)."""
@@ -2489,6 +2497,14 @@ def trigger_injection(request: Request, slug: str, dag_id: str = Form(...), pado
     typed_prod = request.headers.get("HX-Prompt", "").strip() == CONFIRM_PROD
     if padoa_env == "prod" and "prod" in PADOA_ENVS and not typed_prod:
         return _result(request, ActionResult(False, f"Lancement en prod annulé : tape {CONFIRM_PROD} pour confirmer.", simulated=False))
+    # Deux DAGs ne chargent pas la même ressource en même temps sur le même environnement : un DAG de groupe et l'ETL d'une
+    # de ses ressources, ou deux groupes qui se recouvrent. Le même DAG relancé pendant son run est déjà refusé par l'aperçu.
+    treated = _dag_resources(d, dag_id)
+    for w in dag_watch.watches:
+        shared = sorted(treated & _dag_resources(d, w.dag_id)) if w.running and w.slug == d.slug and w.padoa_env == padoa_env and w.dag_id != dag_id else []
+        if shared:
+            return _result(request, ActionResult(False, f"{w.dag_id} tourne déjà sur {padoa_env} et traite aussi {', '.join(shared)} : attends sa fin (suivi #{w.id}) "
+                                                        "avant de lancer celui-ci.", simulated=False))
     return _result(request, _launch(dag_id, padoa_env, d, card, prod_authorized=padoa_env == "prod" and typed_prod))
 
 

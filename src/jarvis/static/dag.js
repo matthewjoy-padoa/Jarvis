@@ -25,12 +25,14 @@ document.addEventListener("htmx:confirm", async (e) => {
     window.alert(`Jarvis : ${dag} ne peut pas être lancé sur ${env}.\n\n${preview.text}`);
     return;
   }
+  // Ce que la page a relevé d'inhabituel pour ce lancement (data-dag-warn : un DAG de groupe traite toutes ses ressources).
+  const warn = form.dataset.dagWarn ? `\n\nÀ vérifier avant de lancer :\n- ${form.dataset.dagWarn.split(" | ").join("\n- ")}` : "";
   if (env === "prod") {
-    const typed = window.prompt(`Jarvis : lancement sur la PROD.\n\n${preview.text}\n\nTape PROD pour confirmer.`);
+    const typed = window.prompt(`Jarvis : lancement sur la PROD.\n\n${preview.text}${warn}\n\nTape PROD pour confirmer.`);
     if (typed === null) return;
     form.setAttribute("hx-headers", JSON.stringify({ "HX-Prompt": typed }));
   } else {
-    if (!window.confirm(`Jarvis : je lance ce DAG ?\n\n${preview.text}`)) return;
+    if (!window.confirm(`Jarvis : je lance ce DAG ?\n\n${preview.text}${warn}`)) return;
     form.removeAttribute("hx-headers");
   }
   e.detail.issueRequest(true);

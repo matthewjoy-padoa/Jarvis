@@ -11,6 +11,13 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.15.2] · 2026-12-22
+
+- Colonne « Injections » : une partie **« Groupes »** sous la liste des ressources. Une ligne par groupe de ressources de l'orchestrator, comme un DAG : son nom, où en sont ses ressources, et son **« Lancer »** (l'ETL du groupe, sur l'environnement de l'écran, avec l'aperçu et la confirmation habituels). Les lignes des ressources ne changent pas.
+- **Avant de lancer un groupe**, Jarvis regarde chacune de ses ressources, y compris celles sans ligne à l'écran, et compte ce qu'il faut vérifier sur sa ligne (détail au survol, et dans la confirmation) : ressource « Non concerné » pour ce client, sans carte d'injection, déjà terminée, d'un jalon plus tardif, ou qui a besoin d'une ressource hors du groupe pas encore terminée ; groupe sans ETL.
+- Un lancement est **refusé** si un DAG suivi par Jarvis tourne déjà sur le même environnement et traite une des mêmes ressources (un groupe et l'ETL d'une de ses ressources, deux groupes qui se recouvrent).
+- « Tous les DAGs » : si tu coches un DAG de groupe et le DAG d'une ressource qu'il traite déjà, le panneau de l'enchaînement le signale et propose **« Retirer les doublons »**.
+
 ## [0.15.1] · 2026-12-22
 
 - Bouton **« Branche »**, à côté d'« Environnement » sur l'écran d'un client et sur « Tous les DAGs » : il affiche la branche où se trouve le clone de l'orchestrator, et son menu permet d'en rejoindre une autre ou d'en créer une (à partir de l'actuelle ; les modifications en cours suivent, rien n'est commité ni poussé). C'est sur cette branche que les DAGs sont créés et que la réparation automatique committe ; c'est elle que l'Airflow local exécute. Une seule branche pour toute la machine, pas un choix par client.

@@ -341,6 +341,9 @@ class Deployment:
     regles: list[Regle] = field(default_factory=list)
     remontees: list[Remontee] = field(default_factory=list)
     pending: bool = False  # client configuré, pas encore synchronisé : fiche vide en attendant la première synchro
+    # Ressources dont toutes les cartes d'injection sont « Non concerné » dans Notion : leurs cartes ne sont pas chargées, mais
+    # un DAG de groupe les injecterait quand même (cockpit.group_risks le signale).
+    not_concerned: list[str] = field(default_factory=list)
     configured: bool = False  # a un yaml de configuration (sinon : fiche seule, à configurer avant de pouvoir l'archiver)
     archived: bool = False  # client archivé (configuration) : hors menu, accueil, notifications et synchro
     archived_at: date | None = None

@@ -833,7 +833,7 @@ def test_a_chain_is_offered_the_order_that_follows_the_resource_dependencies(dem
     page = in_cockpit().get(f"{FICHE}/dags").text
     shown = dict(re.findall(r'data-dag="([a-z_]+)" data-rank="(\d+)"', page))  # la liste reste par nom ; chaque ligne porte son rang conseillé
     assert shown == {"demo_etl_firm": "0", "demo_etl_employee": "1", "demo_etl_visit_histo": "2"}
-    assert "data-dg-advice hidden" in page and "data-dg-advised hidden>Remettre dans l'ordre conseillé</button>" in page and "dags.js?v=3" in page
+    assert "data-dg-advice hidden" in page and "data-dg-advised hidden>Remettre dans l'ordre conseillé</button>" in page and "dags.js?v=4" in page
     assert "Dès deux DAGs cochés, Jarvis dit l'ordre conseillé." in page
 
     # les dépendances viennent du catalogue généré depuis le clone ; un catalogue qui ne les a pas n'en conseille aucun
@@ -1449,3 +1449,118 @@ def test_the_stage_bar_no_longer_links_to_the_injections_tab(demo_today):
     for key in ("construction", "mise-en-production"):
         bar = in_cockpit().get(f"{FICHE}?etape={key}").text.split('<section class="ck-stage"', 1)[1].split("</section>", 1)[0]
         assert 'class="ck-stage-link" href="/deploiements/client-demo/injections"' not in bar and "ck-stage-link" in bar
+
+
+# ------------------------------------------------------------ Groupes de ressources de l'orchestrator
+def test_the_injections_column_has_a_groups_part_with_one_plain_line_and_one_launch_per_group(demo_today, monkeypatch):
+    """Partie « Groupes » sous la liste des injections : une ligne par groupe de ressources de l'orchestrator, comme un DAG,
+    avec son « Lancer » (l'ETL du groupe, sur l'environnement de l'écran). Les lignes des ressources ne changent pas."""
+    demo = main.fiches.get_deployment("client-demo")
+    d = replace(demo, orchestrator=["demo"], actions=demo.actions + [replace(a) for a in INJECTIONS])
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
+    choices = [DagChoice("demo_etl_firm", "demo", "etl", "", ("firm",)),
+               DagChoice("demo_tl_group_medical", "demo", "transform_and_load-group", "medical", ("visit_histo", "vaccine_injection", "exposure")),
+               DagChoice("demo_etl_group_medical", "demo", "etl_group", "medical", ("visit_histo", "vaccine_injection", "exposure")),
+               DagChoice("demo_etl_group_tout", "demo", "etl_group", "tout", ("firm", "visit_histo", "vaccine_injection", "exposure", "note_academic", "med_tag")),
+               DagChoice("demo_etl_group_ailleurs", "demo", "etl_group", "ailleurs", ("site", "zone"))]
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [c for c in choices if resources is None or set(c.resources) & set(resources)])
+    lines = cockpit.injection_lines(d, {}, "")
+    found = cockpit.resource_groups(lines, main.dag_catalogue.groups_for(["demo"]))
+    assert [g.name for g in found] == ["medical", "tout"]  # ceux qui traitent une ressource de ces lignes ; « ailleurs » n'en traite aucune
+    medical = found[0]
+    assert {b["label"] for b, _ in medical.lines} == {"visit_histo", "vaccine_injection"} and medical.dag.dag_id == "demo_etl_group_medical"  # son ETL, pas son transform & load
+    assert medical.elsewhere == ["exposure"] and medical.group == "in_progress" and medical.counts["in_progress"] == 2
+    assert {b["label"] for b, _ in found[1].lines} >= {"firm", "visit_histo", "med_tag"}  # une ressource peut être dans plusieurs groupes
+
+    c = in_cockpit()
+    shown = column(c.get(FICHE).text, "injections")
+    assert "cockpit.injections" not in shown  # pas de bascule : les lignes des ressources restent, les groupes viennent dessous
+    assert '<p class="ck-subhead">Groupes <span class="muted">· 2 ·' in shown and shown.count('class="ck-row ck-group"') == 2
+    assert shown.index("/carte/ressource/visit_histo") < shown.index('<p class="ck-subhead">Groupes') < shown.index(">medical</span>")
+    form = shown.split(">medical</span>", 1)[1].split('class="dag-out"', 1)[0]
+    assert "3 ressources · 2 en cours" in form and 'hx-post="/actions/injection/client-demo"' in form and 'name="dag_id" value="demo_etl_group_medical"' in form
+    assert 'name="padoa_env" value="recette"' in form and 'name="card" value="groupe medical"' in form and "data-dag-form" in form and "Lancer</button>" in form
+    monkeypatch.setattr(main.dag_watch, "watches", [replace(watch(1, 0, "suivi en cours", slug="client-demo"), dag_id="demo_etl_group_medical")])
+    busy = column(c.get(FICHE).text, "injections").split(">medical</span>", 1)[1].split('class="dag-out"', 1)[0]
+    # son DAG tourne : « En cours » à la place du bouton, pour tout le groupe (cockpit.js le rebascule à la fin, sans recharger)
+    assert re.search(r'class="ck-go ck-running ck-group-busy" data-ck-line="visit_histo vaccine_injection exposure" title', busy)
+    assert re.search(r'class="dag-form ck-group-run" data-ck-line="visit_histo vaccine_injection exposure" hidden', busy)
+    many = choices + [DagChoice(f"demo_etl_group_g{i}", "demo", "etl_group", f"g{i}", ("firm",)) for i in range(8)]  # dix groupes : sept lignes, et le reste est dit
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [c for c in many if resources is None or set(c.resources) & set(resources)])
+    crowded = column(c.get(FICHE).text, "injections")
+    assert crowded.count('class="ck-row ck-group"') == 7 and "+ 3 autres groupes, dans « Tous les DAGs »" in crowded
+    d_alone = replace(d, orchestrator=[])  # client inconnu de l'orchestrator : pas de partie « Groupes »
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d_alone)
+    assert "ck-subhead\">Groupes" not in column(c.get(FICHE).text, "injections")
+
+
+def test_the_chain_panel_can_tell_a_dag_already_covered_by_a_checked_group(demo_today, monkeypatch):
+    d = replace(main.fiches.get_deployment("client-demo"), orchestrator=["demo"])
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
+    choices = [DagChoice("demo_etl_firm", "demo", "etl", "", ("firm",)), DagChoice("demo_etl_group_base", "demo", "etl_group", "base", ("firm", "firm_status"))]
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: choices)
+    monkeypatch.setattr(main.dag_catalogue, "ced_for", lambda customers, path=None: [])
+    monkeypatch.setattr(main.airflow, "last_runs", lambda dag_ids: None)
+    page = in_cockpit().get(f"{FICHE}/dags").text
+    # chaque ligne dit ses ressources : dags.js y voit qu'un groupe coché traite déjà celles d'un autre DAG coché
+    assert 'data-dag="demo_etl_firm"' in page and 'data-resources="firm"' in page and 'data-resources="firm firm_status"' in page
+    assert "data-dg-dups hidden" in page and "Retirer les doublons" in page and "dags.js?v=4" in page
+    script = (main.settings.static_dir if hasattr(main.settings, "static_dir") else __import__("pathlib").Path(main.__file__).parent / "static") / "dags.js"
+    code = script.read_text(encoding="utf-8")
+    assert 'kind === "etl_group" ? ["etl", "transform_and_load"]' in code and "data-dg-undup" in code
+
+
+def test_a_group_dag_runs_all_its_resources_so_each_one_is_checked_before_launching(demo_today, monkeypatch):
+    """Un DAG de groupe traite toutes ses ressources, pas seulement celles dont on voit la ligne : avant de le lancer, Jarvis
+    dit ce qui cloche pour chacune (Non concerné, sans carte, déjà terminée, d'un jalon plus tardif, dépendance pas prête)
+    et le rappelle dans la confirmation. Un lancement qui chevauche un run en cours est refusé."""
+    demo = main.fiches.get_deployment("client-demo")
+    cards = [injection("Adhérents", 0xD01, "firm", "Terminé", J1), injection("Contrats", 0xD02, "employment_contract", "À faire", J1),
+             injection("Visites", 0xD03, "visit_histo", "En cours", J4), injection("Documents", 0xD04, "visit_document", "À faire", J12),
+             injection("Salariés", 0xD05, "employee", "En cours", J1)]
+    d = replace(demo, orchestrator=["demo"], actions=cards, not_concerned=["vaccine"])
+    group = cockpit.GroupLines("medical", [DagChoice("demo_etl_group_medical", "demo", "etl_group", "medical", ())],
+                               ("firm", "visit_histo", "visit_document", "vaccine", "exposure"))
+    needs = {"visit_histo": {"employee", "firm"}, "visit_document": {"visit_histo"}, "exposure": {"employee"}}
+    risks = cockpit.group_risks(d, group, needs)
+    assert risks == [
+        "vaccine : marquée « Non concerné » pour ce client dans Notion, mais le groupe l'injecte quand même",
+        "exposure : aucune carte d'injection dans Notion, rien ne dit si elle est attendue",
+        "firm : déjà terminée, le groupe la réinjecte",
+        "visit_histo (jalon 4), visit_document (jalon 12) : de jalons plus tardifs que le reste du groupe (jalon 1)",
+        "employee n'est pas terminée, et visit_histo, exposure en ont besoin : des lignes risquent de ne pas se lier"]
+    # un groupe sans ETL, et un groupe sans rien à signaler
+    only_tl = cockpit.GroupLines("base", [DagChoice("demo_tl_group_base", "demo", "transform_and_load-group", "base", ())], ("employee",))
+    assert cockpit.group_risks(d, only_tl, {}) == ["ce groupe n'a pas d'ETL, seulement un transform & load : rien n'est extrait, il relit les fichiers du dernier extract"]
+    clean = cockpit.GroupLines("salaries", [DagChoice("demo_etl_group_salaries", "demo", "etl_group", "salaries", ())], ("employee", "employment_contract"))
+    assert cockpit.group_risks(d, clean, {"employment_contract": {"employee", "firm"}}) == []
+
+    # « Non concerné » : relevé à la lecture de la fiche, là où ces cartes sont écartées
+    from jarvis.sources.fiches import _not_concerned
+    data = {"actions": [{"injection": True, "status": "Non concerné", "resources": ["vaccine", "firm"]}, {"injection": True, "status": "À faire", "resources": ["firm"]},
+                        {"injection": False, "status": "Non concerné", "resources": ["site"]}]}
+    assert _not_concerned(data) == ["vaccine"]  # firm a aussi une carte attendue ; site n'est pas une injection
+
+    # à l'écran : les points sous le groupe, et dans la confirmation du lancement
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
+    choices = [DagChoice("demo_etl_group_medical", "demo", "etl_group", "medical", ("firm", "visit_histo", "visit_document", "vaccine", "exposure")),
+               DagChoice("demo_etl_visit_histo", "demo", "etl", "", ("visit_histo",)), DagChoice("demo_etl_employee", "demo", "etl", "", ("employee",))]
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [c for c in choices if resources is None or set(c.resources) & set(resources)])
+    monkeypatch.setattr(main.dag_catalogue, "known_dag", lambda customers, dag_id, path=None: True)
+    monkeypatch.setattr(main.dag_catalogue, "dependencies", lambda path=None: needs)
+    c = in_cockpit()
+    shown = column(c.get(FICHE).text, "injections")
+    assert '>5 à vérifier</span>' in shown and 'title="vaccine : marquée « Non concerné » pour ce client dans Notion' in shown  # compté sur la ligne, détaillé au survol
+    assert 'data-dag-warn="vaccine : marquée « Non concerné »' in shown and " | exposure : aucune carte" in shown
+    script = (__import__("pathlib").Path(main.__file__).parent / "static" / "dag.js").read_text(encoding="utf-8")
+    assert "form.dataset.dagWarn" in script and "À vérifier avant de lancer" in script  # la confirmation les répète
+
+    # deux DAGs ne chargent pas la même ressource en même temps sur le même environnement
+    launched = []
+    monkeypatch.setattr(main, "_launch", lambda dag_id, env, d=None, card="", prod_authorized=False: launched.append(dag_id) or main.ActionResult(True, "lancé", False))
+    monkeypatch.setattr(main.dag_watch, "watches", [replace(watch(7, 0, "suivi en cours", slug="client-demo"), dag_id="demo_etl_visit_histo", padoa_env="snap")])
+    refused = c.post("/actions/injection/client-demo", data={"dag_id": "demo_etl_group_medical", "padoa_env": "snap", "card": "groupe medical"}).text
+    assert "demo_etl_visit_histo tourne déjà sur snap et traite aussi visit_histo : attends sa fin (suivi #7)" in refused and not launched
+    c.post("/actions/injection/client-demo", data={"dag_id": "demo_etl_group_medical", "padoa_env": "recette"})  # un autre environnement : rien ne se chevauche
+    c.post("/actions/injection/client-demo", data={"dag_id": "demo_etl_employee", "padoa_env": "snap"})  # une autre ressource
+    assert launched == ["demo_etl_group_medical", "demo_etl_employee"]
