@@ -61,18 +61,24 @@ def place_on_branch(repo: Path, name: str, current: str) -> tuple[str, str]:
     return (f"sur la branche {name}, qui existait déjà" if exists else f"sur la branche {name}, créée à partir de {current}"), ""
 
 
-BRANCHES_SHOWN = 12  # branches proposées par le bouton « Branche » : les dernières sur lesquelles on a commité
+BRANCHES_SHOWN = 5  # branches proposées par le bouton « Branche » : les dernières utilisées
+CHECKOUT = re.compile(r"checkout: moving from (\S+) to (\S+)")  # ligne du journal de HEAD à chaque changement de branche
+CHECKOUTS_READ = 400  # changements de branche relus dans ce journal
 
 
-def branches(repo: Path) -> list[str]:
-    """Branches locales du clone, celle du dernier commit d'abord, sans les branches principales (on n'y travaille pas
-    d'ici). Vide si git ne répond pas."""
+def branches(repo: Path, skip: str = "") -> list[str]:
+    """Les dernières branches utilisées du clone, la plus récente d'abord : celles où l'on s'est placé en dernier (journal de
+    HEAD), complétées par celles du dernier commit si le journal est court. Sans les branches principales (on n'y
+    travaille pas d'ici) ni `skip` (celle où l'on est déjà). Vide si git ne répond pas."""
     try:
-        out = _git(repo, "for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads")
+        listed = _git(repo, "for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads")
+        moves = _git(repo, "reflog", "--format=%gs", "-n", str(CHECKOUTS_READ))
     except (OSError, subprocess.SubprocessError):
         return []
-    names = [name for name in out.stdout.splitlines() if name and name not in PROTECTED] if out.returncode == 0 else []
-    return names[:BRANCHES_SHOWN]
+    existing = [name for name in listed.stdout.splitlines() if name] if listed.returncode == 0 else []
+    used = [name for line in moves.stdout.splitlines() if (m := CHECKOUT.match(line)) for name in (m[2], m[1])] if moves.returncode == 0 else []
+    ordered = dict.fromkeys([name for name in used if name in existing] + existing)  # une branche supprimée depuis n'est pas proposée
+    return [name for name in ordered if name not in PROTECTED and name != skip][:BRANCHES_SHOWN]
 
 
 def head(repo: Path) -> str:
