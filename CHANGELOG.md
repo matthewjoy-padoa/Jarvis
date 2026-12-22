@@ -14,6 +14,8 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 ## [0.15.2] · 2026-12-22
 
 - Colonne « Injections » : bascule **« Ressources / Groupes »**. Par groupe, une ligne par groupe de ressources de l'orchestrator, avec un seul **« Lancer le groupe »** (son ETL de groupe, sur l'environnement de l'écran, avec l'aperçu et la confirmation habituels) et ses ressources dessous. Une ressource de plusieurs groupes va sous le plus petit ; celles qui n'ont pas de groupe gardent leur ligne. Le choix est gardé.
+- **Avant de lancer un groupe**, Jarvis regarde chacune de ses ressources, y compris celles sans ligne à l'écran, et liste ce qu'il faut vérifier, sous le groupe et dans la confirmation : ressource « Non concerné » pour ce client, sans carte d'injection, déjà terminée, d'un jalon plus tardif, ou qui a besoin d'une ressource hors du groupe pas encore terminée ; groupe sans ETL.
+- Un lancement est **refusé** si un DAG suivi par Jarvis tourne déjà sur le même environnement et traite une des mêmes ressources (un groupe et l'ETL d'une de ses ressources, deux groupes qui se recouvrent).
 - « Tous les DAGs » : si tu coches un DAG de groupe et le DAG d'une ressource qu'il traite déjà, le panneau de l'enchaînement le signale et propose **« Retirer les doublons »**.
 
 ## [0.15.1] · 2026-12-22

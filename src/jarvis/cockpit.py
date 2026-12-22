@@ -270,6 +270,46 @@ class GroupLines:
         return [r for r in self.resources if r not in shown]
 
 
+def _list(names: list[str]) -> str:
+    return ", ".join(names)
+
+
+def group_risks(d: Deployment, group: GroupLines, needs: dict[str, set[str]]) -> list[str]:
+    """Ce qu'il faut vérifier avant de lancer le DAG d'un groupe. Il traite TOUTES les ressources du groupe, pas seulement
+    celles dont la ligne est affichée : chacune est donc regardée, d'après ses cartes d'injection de Notion et les
+    dépendances de l'orchestrator (needs : {ressource: ressources nécessaires}). Vide : rien à signaler."""
+    cards = {r: [a for a in d.injection_cards if r in a.resources] for r in group.resources}
+    risks = []
+
+    def say(names: list[str], one: str, many: str) -> None:
+        if names:
+            risks.append(f"{_list(names)} : {one if len(names) == 1 else many}")
+
+    say([r for r in group.resources if r in d.not_concerned],
+        "marquée « Non concerné » pour ce client dans Notion, mais le groupe l'injecte quand même",
+        "marquées « Non concerné » pour ce client dans Notion, mais le groupe les injecte quand même")
+    say([r for r in group.resources if not cards[r] and r not in d.not_concerned],
+        "aucune carte d'injection dans Notion, rien ne dit si elle est attendue", "aucune carte d'injection dans Notion, rien ne dit si elles sont attendues")
+    say([r for r in group.resources if cards[r] and all(a.group == DONE for a in cards[r])],
+        "déjà terminée, le groupe la réinjecte", "déjà terminées, le groupe les réinjecte")
+    numbers = {r: min((n for a in cards[r] if (n := milestone_number(a.milestone)) is not None), default=None) for r in group.resources}
+    known = [n for n in numbers.values() if n is not None]
+    if known:
+        later = [f"{r} (jalon {n})" for r, n in numbers.items() if n is not None and n > min(known)]
+        say(later, f"d'un jalon plus tardif que le reste du groupe (jalon {min(known)})", f"de jalons plus tardifs que le reste du groupe (jalon {min(known)})")
+    outside: dict[str, list[str]] = {}
+    for r in group.resources:
+        for x in sorted(needs.get(r, ())):
+            waiting = [a for a in d.injection_cards if x in a.resources]
+            if x not in group.resources and waiting and any(a.group != DONE for a in waiting):
+                outside.setdefault(x, []).append(r)
+    for x, users in outside.items():
+        risks.append(f"{x} n'est pas terminée, et {_list(users)} en {'a' if len(users) == 1 else 'ont'} besoin : des lignes risquent de ne pas se lier")
+    if not any(c.type == "etl_group" for c in group.dags):
+        risks.append("ce groupe n'a pas d'ETL, seulement un transform & load : rien n'est extrait, il relit les fichiers du dernier extract")
+    return risks
+
+
 def by_resource_group(pairs: list, groups: list[dict]) -> tuple[list[GroupLines], list]:
     """Les lignes d'injection rangées par groupe de ressources (sources/dags.groups_for) : (groupes, lignes sans groupe).
     Une ressource qui est dans plusieurs groupes (« firm_base » et le groupe « firm » qui l'englobe) va sous le plus

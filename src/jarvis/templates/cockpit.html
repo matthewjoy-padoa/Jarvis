@@ -89,9 +89,19 @@
   <span class="ck-row-text">
     <span>Groupe <code>{{ g.name }}</code></span>
     <small>{{ g.dag.short }} · {{ n(g.resources | length, "ressource") }}{% if g.elsewhere %} · dont {{ g.elsewhere | join(", ") }}, sans ligne ici{% endif %}</small>
+    {# Le groupe traite toutes ses ressources, pas seulement celles affichées : ce qu'il faut regarder avant de le lancer
+       (cockpit.group_risks), rappelé dans la confirmation (data-dag-warn, dag.js). #}
+    {% set risks = group_risks(g) %}
+    {% if risks %}
+    <details class="ck-group-risks">
+      <summary>{{ n(risks | length, "point") }} à vérifier avant de lancer</summary>
+      <ul>{% for r in risks %}<li>{{ r }}</li>{% endfor %}</ul>
+    </details>
+    {% endif %}
   </span>
   <span class="ck-go ck-running" data-ck-line="{{ g.resources | join(' ') }}"{{ " hidden" if not busy }} title="Un DAG d'une ressource de ce groupe tourne en ce moment dans Airflow">En cours</span>
-  <form class="dag-form ck-group-run" data-ck-line="{{ g.resources | join(' ') }}"{{ " hidden" if busy }} hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" data-dag-form>
+  <form class="dag-form ck-group-run" data-ck-line="{{ g.resources | join(' ') }}"{{ " hidden" if busy }} hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" data-dag-form
+        data-dag-warn="{{ risks | join(' | ') }}">
     <input type="hidden" name="dag_id" value="{{ g.dag.dag_id }}"><input type="hidden" name="padoa_env" value="{{ page_env }}"><input type="hidden" name="card" value="groupe {{ g.name }}">
     <button type="submit" class="ck-go ck-run" title="Lancer {{ g.dag.dag_id }} sur {{ page_env }} : ses {{ g.resources | length }} ressources, dans l'ordre de leurs dépendances. Jarvis montre d'abord ce qui va partir">{{ ic.icon("play") }}Lancer le groupe</button>
   </form>

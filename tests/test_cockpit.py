@@ -1480,7 +1480,7 @@ def test_the_injections_column_can_be_arranged_by_resource_group_with_one_launch
     by_group = column(c.get(f"{FICHE}?injections=groupes").text, "injections")
     assert 'class="active" data-view="cockpit.injections:groupes"' in by_group and by_group.count('class="ck-row ck-group"') == 2
     assert "Groupe <code>medical</code>" in by_group and "ETL groupe medical · 3 ressources · dont exposure, sans ligne ici" in by_group
-    form = by_group.split("Groupe <code>medical</code>", 1)[1].split("</li>", 1)[0]
+    form = by_group.split("Groupe <code>medical</code>", 1)[1].split('class="dag-out"', 1)[0]
     assert 'hx-post="/actions/injection/client-demo"' in form and 'name="dag_id" value="demo_etl_group_medical"' in form and "Lancer le groupe" in form
     assert 'name="padoa_env" value="recette"' in form and 'name="card" value="groupe medical"' in form and "data-dag-form" in form  # l'environnement de l'écran
     assert by_group.count('class="ck-row ck-group-member"') == 5 and '/carte/ressource/manual_reminder"' in by_group
@@ -1488,7 +1488,7 @@ def test_the_injections_column_can_be_arranged_by_resource_group_with_one_launch
     c.cookies.set(main.VIEWS_COOKIE, "cockpit.injections:groupes")  # gardé : la prochaine visite s'ouvre par groupe
     assert 'class="ck-row ck-group"' in column(c.get(FICHE).text, "injections")
     monkeypatch.setattr(main.dag_watch, "watches", [replace(watch(1, 0, "suivi en cours", slug="client-demo"), dag_id="demo_etl_group_medical")])
-    busy = column(c.get(FICHE).text, "injections").split("Groupe <code>medical</code>", 1)[1].split("</li>", 1)[0]
+    busy = column(c.get(FICHE).text, "injections").split("Groupe <code>medical</code>", 1)[1].split('class="dag-out"', 1)[0]
     # son DAG tourne : « En cours » à la place du bouton, pour tout le groupe (cockpit.js le rebascule à la fin, sans recharger)
     assert re.search(r'class="ck-go ck-running" data-ck-line="visit_histo vaccine_injection exposure" title', busy)
     assert re.search(r'class="dag-form ck-group-run" data-ck-line="visit_histo vaccine_injection exposure" hidden', busy)
@@ -1508,3 +1508,59 @@ def test_the_chain_panel_can_tell_a_dag_already_covered_by_a_checked_group(demo_
     script = (main.settings.static_dir if hasattr(main.settings, "static_dir") else __import__("pathlib").Path(main.__file__).parent / "static") / "dags.js"
     code = script.read_text(encoding="utf-8")
     assert 'kind === "etl_group" ? ["etl", "transform_and_load"]' in code and "data-dg-undup" in code
+
+
+def test_a_group_dag_runs_all_its_resources_so_each_one_is_checked_before_launching(demo_today, monkeypatch):
+    """Un DAG de groupe traite toutes ses ressources, pas seulement celles dont on voit la ligne : avant de le lancer, Jarvis
+    dit ce qui cloche pour chacune (Non concerné, sans carte, déjà terminée, d'un jalon plus tardif, dépendance pas prête)
+    et le rappelle dans la confirmation. Un lancement qui chevauche un run en cours est refusé."""
+    demo = main.fiches.get_deployment("client-demo")
+    cards = [injection("Adhérents", 0xD01, "firm", "Terminé", J1), injection("Contrats", 0xD02, "employment_contract", "À faire", J1),
+             injection("Visites", 0xD03, "visit_histo", "En cours", J4), injection("Documents", 0xD04, "visit_document", "À faire", J12),
+             injection("Salariés", 0xD05, "employee", "En cours", J1)]
+    d = replace(demo, orchestrator=["demo"], actions=cards, not_concerned=["vaccine"])
+    group = cockpit.GroupLines("medical", [DagChoice("demo_etl_group_medical", "demo", "etl_group", "medical", ())],
+                               ("firm", "visit_histo", "visit_document", "vaccine", "exposure"))
+    needs = {"visit_histo": {"employee", "firm"}, "visit_document": {"visit_histo"}, "exposure": {"employee"}}
+    risks = cockpit.group_risks(d, group, needs)
+    assert risks == [
+        "vaccine : marquée « Non concerné » pour ce client dans Notion, mais le groupe l'injecte quand même",
+        "exposure : aucune carte d'injection dans Notion, rien ne dit si elle est attendue",
+        "firm : déjà terminée, le groupe la réinjecte",
+        "visit_histo (jalon 4), visit_document (jalon 12) : de jalons plus tardifs que le reste du groupe (jalon 1)",
+        "employee n'est pas terminée, et visit_histo, exposure en ont besoin : des lignes risquent de ne pas se lier"]
+    # un groupe sans ETL, et un groupe sans rien à signaler
+    only_tl = cockpit.GroupLines("base", [DagChoice("demo_tl_group_base", "demo", "transform_and_load-group", "base", ())], ("employee",))
+    assert cockpit.group_risks(d, only_tl, {}) == ["ce groupe n'a pas d'ETL, seulement un transform & load : rien n'est extrait, il relit les fichiers du dernier extract"]
+    clean = cockpit.GroupLines("salaries", [DagChoice("demo_etl_group_salaries", "demo", "etl_group", "salaries", ())], ("employee", "employment_contract"))
+    assert cockpit.group_risks(d, clean, {"employment_contract": {"employee", "firm"}}) == []
+
+    # « Non concerné » : relevé à la lecture de la fiche, là où ces cartes sont écartées
+    from jarvis.sources.fiches import _not_concerned
+    data = {"actions": [{"injection": True, "status": "Non concerné", "resources": ["vaccine", "firm"]}, {"injection": True, "status": "À faire", "resources": ["firm"]},
+                        {"injection": False, "status": "Non concerné", "resources": ["site"]}]}
+    assert _not_concerned(data) == ["vaccine"]  # firm a aussi une carte attendue ; site n'est pas une injection
+
+    # à l'écran : les points sous le groupe, et dans la confirmation du lancement
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
+    choices = [DagChoice("demo_etl_group_medical", "demo", "etl_group", "medical", ("firm", "visit_histo", "visit_document", "vaccine", "exposure")),
+               DagChoice("demo_etl_visit_histo", "demo", "etl", "", ("visit_histo",)), DagChoice("demo_etl_employee", "demo", "etl", "", ("employee",))]
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [c for c in choices if resources is None or set(c.resources) & set(resources)])
+    monkeypatch.setattr(main.dag_catalogue, "known_dag", lambda customers, dag_id, path=None: True)
+    monkeypatch.setattr(main.dag_catalogue, "dependencies", lambda path=None: needs)
+    c = in_cockpit()
+    shown = column(c.get(f"{FICHE}?injections=groupes").text, "injections")
+    assert "5 points à vérifier avant de lancer" in shown and "vaccine : marquée « Non concerné » pour ce client dans Notion" in shown
+    assert 'data-dag-warn="vaccine : marquée « Non concerné »' in shown and " | exposure : aucune carte" in shown
+    script = (__import__("pathlib").Path(main.__file__).parent / "static" / "dag.js").read_text(encoding="utf-8")
+    assert "form.dataset.dagWarn" in script and "À vérifier avant de lancer" in script  # la confirmation les répète
+
+    # deux DAGs ne chargent pas la même ressource en même temps sur le même environnement
+    launched = []
+    monkeypatch.setattr(main, "_launch", lambda dag_id, env, d=None, card="", prod_authorized=False: launched.append(dag_id) or main.ActionResult(True, "lancé", False))
+    monkeypatch.setattr(main.dag_watch, "watches", [replace(watch(7, 0, "suivi en cours", slug="client-demo"), dag_id="demo_etl_visit_histo", padoa_env="snap")])
+    refused = c.post("/actions/injection/client-demo", data={"dag_id": "demo_etl_group_medical", "padoa_env": "snap", "card": "groupe medical"}).text
+    assert "demo_etl_visit_histo tourne déjà sur snap et traite aussi visit_histo : attends sa fin (suivi #7)" in refused and not launched
+    c.post("/actions/injection/client-demo", data={"dag_id": "demo_etl_group_medical", "padoa_env": "recette"})  # un autre environnement : rien ne se chevauche
+    c.post("/actions/injection/client-demo", data={"dag_id": "demo_etl_employee", "padoa_env": "snap"})  # une autre ressource
+    assert launched == ["demo_etl_group_medical", "demo_etl_employee"]
