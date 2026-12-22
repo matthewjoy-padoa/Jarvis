@@ -21,6 +21,32 @@
        lance les DAGs restants, sans relancer celui-là (POST /agents/chaines/<n>/continuer) ; « Ne pas continuer » y renonce
        (…/abandonner) : la suite ne part pas, l'enchaînement passe dans l'historique. La ligne devient la réponse, puis la
        relecture suivante montre l'enchaînement reparti, ou dans l'historique. #}
+    {# Enchaînement lancé avec « Réparer seul », arrêté sur une réparation que Jarvis n'a pas pu conclure seul (code partagé
+       touché, question, rien de commité) : ce qu'il faut regarder, puis « Relancer et continuer » (…/relancer : le DAG
+       arrêté repart, la suite après lui) ou passer outre. #}
+    {% for c in to_validate %}
+    {% set stopped = c.stopped_step %}
+    <li class="ck-row ck-paused">
+      <span class="ck-dot key g-todo" aria-hidden="true"></span>
+      <span class="ck-row-text">
+        {% if stopped.repair_run %}<a data-ticket href="{{ card_url(d.slug, 'agent', stopped.repair_run) }}">Enchaînement #{{ c.id }} · réparation de {{ stopped.dag_id }} à valider</a>
+        {% else %}<span>Enchaînement #{{ c.id }} · réparation de {{ stopped.dag_id }} à valider</span>{% endif %}
+        <small>{{ stopped.message }}{% if c.left %} · reste : {{ c.left | join(", ") }}{% endif %}</small>
+      </span>
+      <div class="ck-paused-actions">
+        {% if c.left %}
+        <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/continuer" hx-target="closest li" hx-swap="innerHTML"
+              hx-confirm="Continuer l'enchaînement #{{ c.id }} sans relancer {{ stopped.dag_id }} ? Les DAGs restants partent dans l'ordre : {{ c.left | join(', ') }}.">
+          <button type="submit" class="ck-paused-skip" title="Passer outre : lancer la suite sans relancer {{ stopped.dag_id }}">Passer outre</button>
+        </form>
+        {% endif %}
+        <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/relancer" hx-target="closest li" hx-swap="innerHTML"
+              hx-confirm="Relancer {{ stopped.dag_id }} sur {{ c.padoa_env }}, puis continuer l'enchaînement #{{ c.id }} ? Le clone de l'orchestrator est exécuté tel qu'il est.">
+          <button type="submit" class="ck-run" title="Relancer {{ stopped.dag_id }}, puis la suite">Relancer et continuer</button>
+        </form>
+      </div>
+    </li>
+    {% endfor %}
     {% for c in paused %}
     {% set stopped = c.stopped_step %}
     <li class="ck-row ck-paused">
@@ -47,21 +73,27 @@
     {% set done = c.steps | selectattr("group", "equalto", "done") | list | length %}
     {% set current = c.steps | selectattr("status", "equalto", "en cours") | first %}
     {# le rang de l'étape en cours dans la chaîne (une étape sur laquelle on est passé outre compte aussi) #}
-    {% set rank = namespace(n=done) %}{% for s in c.steps if s.status == "en cours" %}{% set rank.n = c.steps.index(s) + 1 %}{% endfor %}
+    {% set fixing = c.repairing %}{# l'étape confiée à un agent de réparation (« Réparer seul ») : la chaîne attend sa fin #}
+    {% set rank = namespace(n=done) %}{% for s in c.steps if s.status in ("en cours", "en réparation") %}{% set rank.n = c.steps.index(s) + 1 %}{% endfor %}
     {% set waiting = c.steps | selectattr("status", "equalto", "en attente") | map(attribute="dag_id") | list %}
     {% set current_watch = watches | selectattr("id", "equalto", current.watch_id) | first if current else none %}
     <li class="ck-row ck-chain">
       <span class="ck-dot key g-in_progress" aria-hidden="true"></span>
       <details class="ck-row-text" data-keep-open="chaine-{{ c.id }}">
         <summary>
-          <span class="ck-chain-title">Enchaînement #{{ c.id }} · {{ rank.n }}/{{ c.steps | length }}{{ " · " ~ current.dag_id if current }}</span>
-          <small>{{ c.padoa_env }} · lancé {{ c.started_at | quand }}{{ " · ensuite : " ~ waiting | join(", ") if waiting else " · dernière étape" }}</small>
+          <span class="ck-chain-title">Enchaînement #{{ c.id }} · {{ rank.n }}/{{ c.steps | length }}{{ " · " ~ current.dag_id if current }}{{ " · " ~ fixing.dag_id ~ " en réparation" if fixing }}</span>
+          {% if fixing %}<small class="ck-chain-repair">Réparation automatique{{ " d'une erreur non bloquante (" ~ fixing.message ~ ")" if fixing.soft }}, tentative {{ fixing.repairs }} sur {{ max_repairs }} · {{ fixing.repair_note }}</small>{% endif %}
+          <small>{{ c.padoa_env }} · lancé {{ c.started_at | quand }}{{ " · répare seul" if c.repair }}{{ " · ensuite : " ~ waiting | join(", ") if waiting else " · dernière étape" }}</small>
           {{ bits.dag_progress(current_watch.progress if current_watch) }}
         </summary>
         <ol class="ck-chain-steps">
           {% for step in c.steps %}
-          {{ bits.row(step.group, step.dag_id, loop.index ~ ". " ~ step.status ~ (" · " ~ step.message if step.message else ""), "",
-                      card_url(d.slug, "suivi", step.watch_id) if step.watch_id else "", ticket=step.watch_id is not none) }}
+          {% set repair_card = step.status == "en réparation" and step.repair_run %}
+          {{ bits.row(step.group, step.dag_id, loop.index ~ ". " ~ step.status ~ (" · " ~ step.message if step.message else "")
+                      ~ (" · " ~ step.repairs ~ " réparation" ~ ("s" if step.repairs > 1) if step.repairs and step.status != "en réparation" else "")
+                      ~ (" · " ~ step.repair_note if step.status == "vert" and step.soft and step.repair_note else ""), "",
+                      card_url(d.slug, "agent", step.repair_run) if repair_card else card_url(d.slug, "suivi", step.watch_id) if step.watch_id else "",
+                      ticket=(repair_card or step.watch_id is not none)) }}
           {% endfor %}
         </ol>
       </details>
