@@ -240,6 +240,55 @@ class MilestoneGroup:
         return all(a.group == DONE for a in self.cards)
 
 
+@dataclass
+class GroupLines:
+    """Un groupe de ressources de l'orchestrator dans la colonne « Injections » rangée par groupe : son DAG, et les
+    lignes d'injection affichées de ses ressources."""
+    name: str
+    dags: list  # DagChoice du groupe : son ETL d'abord, puis son transform & load
+    resources: tuple[str, ...]  # toutes les ressources du groupe, dans l'ordre de l'orchestrator
+    lines: list = field(default_factory=list)  # (ligne, retours inté ↔ delivery) de celles qui sont affichées
+
+    @property
+    def dag(self):
+        """Le DAG que lance « Lancer le groupe » : son ETL de groupe s'il existe, sinon son transform & load."""
+        return next((c for c in self.dags if c.type == "etl_group"), self.dags[0])
+
+    @property
+    def group(self) -> str:
+        """L'état le plus en retard de ses lignes."""
+        return min((b["cards"][0].group for b, _ in self.lines), key=GROUP_RANK.get)
+
+    @property
+    def counts(self) -> dict[str, int]:
+        return {g: sum(b["counts"].get(g, 0) for b, _ in self.lines) for g in GROUP_RANK}
+
+    @property
+    def elsewhere(self) -> list[str]:
+        """Ressources du groupe sans ligne affichée ici (aucune carte d'injection, ou filtrées) : le DAG les traite aussi."""
+        shown = {r for b, _ in self.lines for r in b["resources"]}
+        return [r for r in self.resources if r not in shown]
+
+
+def by_resource_group(pairs: list, groups: list[dict]) -> tuple[list[GroupLines], list]:
+    """Les lignes d'injection rangées par groupe de ressources (sources/dags.groups_for) : (groupes, lignes sans groupe).
+    Une ressource qui est dans plusieurs groupes (« firm_base » et le groupe « firm » qui l'englobe) va sous le plus
+    petit : c'est celui qui la lance au plus juste ; les autres restent dans « Tous les DAGs »."""
+    owner: dict[str, dict] = {}
+    for g in sorted(groups, key=lambda g: (len(g["resources"]), g["groupe"])):
+        for r in g["resources"]:
+            owner.setdefault(r, g)
+    found: dict[str, GroupLines] = {}
+    alone = []
+    for pair in pairs:
+        g = owner.get((pair[0]["resources"] or [""])[0])
+        if g:
+            found.setdefault(g["groupe"], GroupLines(g["groupe"], g["dags"], tuple(g["resources"]))).lines.append(pair)
+        else:
+            alone.append(pair)
+    return list(found.values()), alone
+
+
 def injection_milestones(d: Deployment, by_ticket: dict[str, list], me: str = "") -> list[MilestoneGroup]:
     """Les cartes d'injection rangées par jalon inté, dans l'ordre des numéros ; les cartes sans jalon à la fin. Chaque jalon
     porte ses lignes d'injection (une par ressource), réduites à ses cartes. me : seulement les lignes qui m'attendent."""

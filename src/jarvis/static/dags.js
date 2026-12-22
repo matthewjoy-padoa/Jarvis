@@ -69,6 +69,18 @@
   // donne l'ordre qui respecte les dépendances entre ressources. Absent : le catalogue ne les connaît pas, rien n'est proposé.
   const advice = form.querySelector("[data-dg-advice]"), adviceText = form.querySelector("[data-dg-advice-text]"), toAdvised = form.querySelector("[data-dg-advised]");
   const advisedOrder = () => [...order].sort((a, b) => Number(byDag.get(a).dataset.rank) - Number(byDag.get(b).dataset.rank));
+  // Doublons : un DAG de groupe coché traite déjà toutes les ressources d'un autre DAG coché (l'ETL d'un groupe couvre l'ETL
+  // et le transform & load de ses ressources ; le transform & load d'un groupe, leur transform & load). Lancés tous les
+  // deux, la ressource tournerait deux fois.
+  const dups = form.querySelector("[data-dg-dups]"), dupsText = form.querySelector("[data-dg-dups-text]");
+  const resourcesOf = (dag) => (byDag.get(dag).dataset.resources || "").split(" ").filter(Boolean);
+  const covers = (group, other) => {
+    const kind = byDag.get(group).dataset.kind, otherKind = byDag.get(other).dataset.kind;
+    const reach = kind === "etl_group" ? ["etl", "transform_and_load"] : kind === "transform_and_load-group" ? ["transform_and_load"] : [];
+    const mine = new Set(resourcesOf(group)), theirs = resourcesOf(other);
+    return reach.includes(otherKind) && theirs.length > 0 && theirs.every((r) => mine.has(r));
+  };
+  const duplicates = () => order.filter((dag) => order.some((group) => group !== dag && covers(group, dag)));
   let order = [];
   try { order = JSON.parse(sessionStorage.getItem(memory) || "[]").filter((dag) => byDag.has(dag)); } catch { order = []; }
 
@@ -92,6 +104,12 @@
       item.append(rank, name, kind, drop);
       return item;
     }));
+    const twice = duplicates();
+    dups.hidden = !twice.length;
+    if (twice.length) {
+      const group = order.find((g) => twice.some((dag) => covers(g, dag)));
+      dupsText.textContent = `${twice.map((dag) => byDag.get(dag).dataset.name).join(", ")} ${twice.length > 1 ? "sont déjà traités" : "est déjà traité"} par ${byDag.get(group).dataset.name} : lancés tous les deux, ${twice.length > 1 ? "ils tourneraient" : "il tournerait"} deux fois.`;
+    }
     if (advice) {
       const advised = advisedOrder(), same = advised.every((dag, i) => dag === order[i]);
       advice.hidden = order.length < 2;
@@ -119,6 +137,7 @@
     if (drop) order = order.filter((dag) => dag !== drop.dataset.dgRemove);
     else if (e.target.closest("[data-dg-clear]")) order = [];
     else if (e.target.closest("[data-dg-advised]")) order = advisedOrder();
+    else if (e.target.closest("[data-dg-undup]")) { const twice = new Set(duplicates()); order = order.filter((dag) => !twice.has(dag)); }
     else return;
     render();
   });

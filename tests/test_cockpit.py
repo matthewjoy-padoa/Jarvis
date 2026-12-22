@@ -833,7 +833,7 @@ def test_a_chain_is_offered_the_order_that_follows_the_resource_dependencies(dem
     page = in_cockpit().get(f"{FICHE}/dags").text
     shown = dict(re.findall(r'data-dag="([a-z_]+)" data-rank="(\d+)"', page))  # la liste reste par nom ; chaque ligne porte son rang conseillé
     assert shown == {"demo_etl_firm": "0", "demo_etl_employee": "1", "demo_etl_visit_histo": "2"}
-    assert "data-dg-advice hidden" in page and "data-dg-advised hidden>Remettre dans l'ordre conseillé</button>" in page and "dags.js?v=3" in page
+    assert "data-dg-advice hidden" in page and "data-dg-advised hidden>Remettre dans l'ordre conseillé</button>" in page and "dags.js?v=4" in page
     assert "Dès deux DAGs cochés, Jarvis dit l'ordre conseillé." in page
 
     # les dépendances viennent du catalogue généré depuis le clone ; un catalogue qui ne les a pas n'en conseille aucun
@@ -1449,3 +1449,62 @@ def test_the_stage_bar_no_longer_links_to_the_injections_tab(demo_today):
     for key in ("construction", "mise-en-production"):
         bar = in_cockpit().get(f"{FICHE}?etape={key}").text.split('<section class="ck-stage"', 1)[1].split("</section>", 1)[0]
         assert 'class="ck-stage-link" href="/deploiements/client-demo/injections"' not in bar and "ck-stage-link" in bar
+
+
+# ------------------------------------------------------------ Groupes de ressources de l'orchestrator
+def test_the_injections_column_can_be_arranged_by_resource_group_with_one_launch_per_group(demo_today, monkeypatch):
+    """Colonne « Injections » rangée par groupe : une ligne par groupe de l'orchestrator avec un seul « Lancer le groupe »
+    (son ETL de groupe, sur l'environnement de l'écran), ses ressources dessous ; les ressources sans groupe gardent leur
+    ligne. Le choix est gardé par le navigateur."""
+    demo = main.fiches.get_deployment("client-demo")
+    d = replace(demo, orchestrator=["demo"], actions=demo.actions + [replace(a) for a in INJECTIONS])
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
+    choices = [DagChoice("demo_etl_firm", "demo", "etl", "", ("firm",)),
+               DagChoice("demo_tl_group_medical", "demo", "transform_and_load-group", "medical", ("visit_histo", "vaccine_injection", "exposure")),
+               DagChoice("demo_etl_group_medical", "demo", "etl_group", "medical", ("visit_histo", "vaccine_injection", "exposure")),
+               DagChoice("demo_etl_group_tout", "demo", "etl_group", "tout", ("firm", "visit_histo", "vaccine_injection", "exposure", "note_academic", "med_tag"))]
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [c for c in choices if resources is None or set(c.resources) & set(resources)])
+    groups = main.dag_catalogue.groups_for(["demo"])
+    lines = cockpit.injection_lines(d, {}, "")
+    grouped, alone = cockpit.by_resource_group(lines, groups)
+    medical = next(g for g in grouped if g.name == "medical")
+    # une ressource de deux groupes va sous le plus petit ; l'ETL du groupe est son DAG ; ce qu'il traite sans ligne ici est dit
+    assert {b["label"] for b, _ in medical.lines} == {"visit_histo", "vaccine_injection"} and medical.dag.dag_id == "demo_etl_group_medical"
+    assert medical.elsewhere == ["exposure"] and medical.group == "in_progress" and medical.counts["in_progress"] == 2
+    assert {g.name: {b["label"] for b, _ in g.lines} for g in grouped}["tout"] == {"firm", "med_tag", "note_academic"}
+    assert [b["label"] for b, _ in alone] == ["manual_reminder"]  # dans aucun groupe : sa ligne habituelle
+
+    c = in_cockpit()
+    plain = column(c.get(FICHE).text, "injections")  # par défaut : par ressource, et la bascule
+    assert "ck-group" not in plain.replace("ck-group-", "") and 'data-view="cockpit.injections:groupes"' in plain
+    by_group = column(c.get(f"{FICHE}?injections=groupes").text, "injections")
+    assert 'class="active" data-view="cockpit.injections:groupes"' in by_group and by_group.count('class="ck-row ck-group"') == 2
+    assert "Groupe <code>medical</code>" in by_group and "ETL groupe medical · 3 ressources · dont exposure, sans ligne ici" in by_group
+    form = by_group.split("Groupe <code>medical</code>", 1)[1].split("</li>", 1)[0]
+    assert 'hx-post="/actions/injection/client-demo"' in form and 'name="dag_id" value="demo_etl_group_medical"' in form and "Lancer le groupe" in form
+    assert 'name="padoa_env" value="recette"' in form and 'name="card" value="groupe medical"' in form and "data-dag-form" in form  # l'environnement de l'écran
+    assert by_group.count('class="ck-row ck-group-member"') == 5 and '/carte/ressource/manual_reminder"' in by_group
+    assert by_group.index("Groupe <code>medical</code>") < by_group.index("/carte/ressource/vaccine_injection") < by_group.index("/carte/ressource/manual_reminder")
+    c.cookies.set(main.VIEWS_COOKIE, "cockpit.injections:groupes")  # gardé : la prochaine visite s'ouvre par groupe
+    assert 'class="ck-row ck-group"' in column(c.get(FICHE).text, "injections")
+    monkeypatch.setattr(main.dag_watch, "watches", [replace(watch(1, 0, "suivi en cours", slug="client-demo"), dag_id="demo_etl_group_medical")])
+    busy = column(c.get(FICHE).text, "injections").split("Groupe <code>medical</code>", 1)[1].split("</li>", 1)[0]
+    # son DAG tourne : « En cours » à la place du bouton, pour tout le groupe (cockpit.js le rebascule à la fin, sans recharger)
+    assert re.search(r'class="ck-go ck-running" data-ck-line="visit_histo vaccine_injection exposure" title', busy)
+    assert re.search(r'class="dag-form ck-group-run" data-ck-line="visit_histo vaccine_injection exposure" hidden', busy)
+
+
+def test_the_chain_panel_can_tell_a_dag_already_covered_by_a_checked_group(demo_today, monkeypatch):
+    d = replace(main.fiches.get_deployment("client-demo"), orchestrator=["demo"])
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
+    choices = [DagChoice("demo_etl_firm", "demo", "etl", "", ("firm",)), DagChoice("demo_etl_group_base", "demo", "etl_group", "base", ("firm", "firm_status"))]
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: choices)
+    monkeypatch.setattr(main.dag_catalogue, "ced_for", lambda customers, path=None: [])
+    monkeypatch.setattr(main.airflow, "last_runs", lambda dag_ids: None)
+    page = in_cockpit().get(f"{FICHE}/dags").text
+    # chaque ligne dit ses ressources : dags.js y voit qu'un groupe coché traite déjà celles d'un autre DAG coché
+    assert 'data-dag="demo_etl_firm"' in page and 'data-resources="firm"' in page and 'data-resources="firm firm_status"' in page
+    assert "data-dg-dups hidden" in page and "Retirer les doublons" in page and "dags.js?v=4" in page
+    script = (main.settings.static_dir if hasattr(main.settings, "static_dir") else __import__("pathlib").Path(main.__file__).parent / "static") / "dags.js"
+    code = script.read_text(encoding="utf-8")
+    assert 'kind === "etl_group" ? ["etl", "transform_and_load"]' in code and "data-dg-undup" in code

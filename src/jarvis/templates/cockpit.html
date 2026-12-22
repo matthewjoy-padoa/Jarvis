@@ -77,6 +77,35 @@
 {% endfor %}
 {% endmacro %}
 
+{# Colonne « Injections » rangée par groupe de ressources (cockpit.by_resource_group) : une ligne par groupe, avec un seul
+   « Lancer le groupe » (son ETL de groupe, sur l'environnement de l'écran ; aperçu et confirmation de dag.js comme tout
+   lancement), puis ses ressources dessous. Les ressources sans groupe gardent leur ligne habituelle. #}
+{% macro group_rows(pairs) %}
+{% set grouped, alone = group_lines(pairs) %}
+{% for g in grouped %}
+{% set busy = g.resources | select("in", running_resources) | list | length > 0 %}
+<li class="ck-row ck-group">
+  <span class="ck-dot key g-{{ g.group }}" aria-hidden="true"></span>
+  <span class="ck-row-text">
+    <span>Groupe <code>{{ g.name }}</code></span>
+    <small>{{ g.dag.short }} · {{ n(g.resources | length, "ressource") }}{% if g.elsewhere %} · dont {{ g.elsewhere | join(", ") }}, sans ligne ici{% endif %}</small>
+  </span>
+  <span class="ck-go ck-running" data-ck-line="{{ g.resources | join(' ') }}"{{ " hidden" if not busy }} title="Un DAG d'une ressource de ce groupe tourne en ce moment dans Airflow">En cours</span>
+  <form class="dag-form ck-group-run" data-ck-line="{{ g.resources | join(' ') }}"{{ " hidden" if busy }} hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" data-dag-form>
+    <input type="hidden" name="dag_id" value="{{ g.dag.dag_id }}"><input type="hidden" name="padoa_env" value="{{ page_env }}"><input type="hidden" name="card" value="groupe {{ g.name }}">
+    <button type="submit" class="ck-go ck-run" title="Lancer {{ g.dag.dag_id }} sur {{ page_env }} : ses {{ g.resources | length }} ressources, dans l'ordre de leurs dépendances. Jarvis montre d'abord ce qui va partir">{{ ic.icon("play") }}Lancer le groupe</button>
+  </form>
+  <div class="dag-out"></div>
+</li>
+{% for b, exchanges in g.lines %}
+{% set card = card_url(d.slug, "ressource", (b.resources or [b.id])[0]) %}
+{{ bits.row(b.cards[0].group, b.label, tally(b.counts), "", card, ticket=true, cls="ck-group-member") }}
+{{ exchange_rows(exchanges) }}
+{% endfor %}
+{% endfor %}
+{{ line_rows(alone) }}
+{% endmacro %}
+
 {% macro action_rows(actions) %}
 {% for a in actions %}
 {{ bits.row(a.group, a.title, [a.status, a.owner] | select | join(" · "), a.due.strftime("%d/%m") if a.due else "",
@@ -235,6 +264,15 @@
       </div>
     </details>
     {% endif %}
+    {% if cards_read and d.orchestrator %}
+    {# Ranger les lignes par ressource (une ligne, un DAG à choisir dans sa carte) ou par groupe de l'orchestrator (un seul
+       lancement pour tout le groupe). Choix gardé (data-view, filters.js). #}
+    <span class="segmented ck-seg ck-lines-by" role="group" aria-label="Ranger les injections">
+      {% set here = fiche ~ "?" ~ stage_query ~ who_query ~ ("jalon=" ~ picked.ref ~ "&" if picked else "") %}
+      <a href="{{ here }}injections=ressources" class="{{ 'active' if not by_group }}" data-view="cockpit.injections:ressources" title="Une ligne par ressource">Ressources</a>
+      <a href="{{ here }}injections=groupes" class="{{ 'active' if by_group }}" data-view="cockpit.injections:groupes" title="Une ligne par groupe de ressources de l'orchestrator : un seul lancement pour le groupe">Groupes</a>
+    </span>
+    {% endif %}
     <span class="ck-col-tools-buttons">
     {% set clone = dag_source_status() %}
     {% if missing_dags | length > 1 and clone.local and clone.label %}<a data-ticket class="ck-go ck-create-many" href="{{ card_url(d.slug, 'creer-dags', picked.ref if picked else 'tous') }}" title="{{ missing_dags | length }} ressources n'ont pas de DAG : en cocher plusieurs et créer leurs DAGs d'un coup, dans une seule discussion{{ ' (celles de ' ~ picked.label ~ ' sont cochées d\'avance)' if picked }}">Créer des DAGs</a>{% endif %}
@@ -242,7 +280,8 @@
     </span>
   </div>
   <ul>
-    {{ line_rows(shown_lines[:milestone_rows if picked else shown_rows]) }}
+    {% set visible = shown_lines[:milestone_rows if picked else shown_rows] %}
+    {% if by_group and cards_read %}{{ group_rows(visible) }}{% else %}{{ line_rows(visible) }}{% endif %}
     {% if picked %}
     {% set more = shown_lines | length - milestone_rows %}
     <li class="ck-more"><a data-ticket href="{{ card_url(d.slug, 'jalon-inte', picked.ref) }}">{% if more > 0 %}+ {{ more }} autre{{ "s" if more > 1 }} ligne{{ "s" if more > 1 }} · {% endif %}Tout le jalon : {{ n(picked.cards | length, "carte") }}</a></li>
