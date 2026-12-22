@@ -11,6 +11,13 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.15.0] · 2026-12-22
+
+- **Réparation automatique d'un enchaînement** : case « Réparer seul » dans « Tous les DAGs ». Un DAG en échec n'arrête plus l'enchaînement tout de suite : un agent lit sa fiche d'erreur masquée et le code, corrige dans les fichiers du client, lance les tests et committe sur la branche du clone ; Jarvis relance le DAG et la suite continue. Deux tentatives par DAG.
+- Jarvis ne croit pas l'agent sur parole : il ne relance que s'il y a un commit, et seulement dans des fichiers propres au client. Code partagé touché, question métier, rien de commité, agent en erreur : l'enchaînement s'arrête sur « réparation à valider », mis en avant dans « En cours » avec **« Relancer et continuer »** (le DAG arrêté repart, puis la suite) ou « Passer outre ». Jamais sur une branche principale, jamais en prod, rien n'est poussé.
+- **Masquage des logs** (`log_mask.py`) : ce qu'un agent lit d'un run passe par une liste blanche. Seuls passent les mots du code de l'orchestrator (identifiants, texte de ses messages, clés) et un petit vocabulaire technique ; toute autre valeur devient une étiquette qui n'en garde que la forme (« ⟨texte#3·9⟩ »), la même pour une même valeur. Les secrets (mot de passe, jeton, identifiants d'une adresse) sont toujours masqués. Les libellés des mappings ne passent qu'entiers et entre guillemets ; les chaînes des jeux d'essai du dépôt ne passent pas.
+- Les fichiers masqués vont dans `data/airflow/masque/`, seul dossier ouvert aux agents. **L'agent d'analyse du rapport des DAGs** lisait les rapports de fin bruts, qui recopient des morceaux de log (blocs du cleaner, valeurs de mapping) : il n'en lit plus que la version masquée.
+
 ## [0.14.13] · 2026-12-22
 
 - Page « Tous les DAGs » : **ordre conseillé** pour un enchaînement. Dès deux DAGs cochés, le panneau « À lancer à la suite » dit si les coches suivent l'ordre conseillé ; sinon il l'affiche (« firm → employee → visit_histo ») avec un bouton **« Remettre dans l'ordre conseillé »**. L'ordre des coches reste libre.

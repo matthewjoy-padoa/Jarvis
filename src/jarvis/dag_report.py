@@ -111,21 +111,24 @@ def title(d: Deployment, stack: str) -> str:
 
 
 def read_grants(folder: Path) -> tuple[str, ...]:
-    """Outils permis d'avance à l'agent : lire les rapports de fin de Jarvis, rangés hors du clone où il travaille."""
+    """Outils permis d'avance à l'agent : lire les fichiers masqués de Jarvis (dag_errors.MASKED), rangés hors du clone où
+    il travaille. Jamais le dossier des rapports de fin bruts."""
     return (f"Read(/{folder}/**)",)
 
 
 def brief(d: Deployment, stack: str, problems: list[Line], report_path) -> str:
-    """Ce que l'agent reçoit : les DAGs à regarder, où lire leur rapport de fin, quoi rendre, et ce qu'il ne fait pas."""
+    """Ce que l'agent reçoit : les DAGs à regarder, où lire leur rapport de fin masqué (report_path(suivi) : son chemin,
+    None s'il n'y en a pas), quoi rendre, et ce qu'il ne fait pas."""
     listed = "\n".join(
         f"- {l.entry.dag_id} ({l.entry.name}) · {l.state_label.lower()} · {' ; '.join(l.notes) or 'sans détail'}\n"
-        f"  rapport de fin : {report_path(l.watch)}" for l in problems)
+        f"  rapport de fin masqué : {report_path(l.watch) or 'aucun (pas de rapport de fin pour ce run)'}" for l in problems)
     return f"""Analyse des DAGs de {d.client} sur {stack} : {len(problems)} DAG(s) à regarder, d'après leur dernier run suivi par Jarvis.
 
 {listed}
 
-Pour chacun : lis son rapport de fin (écrit par Jarvis à la fin du run : tâches en échec, volumes du loader, compare,
-cleaner, mappings manquants), puis le code de ce dépôt qui le concerne (le client, son logiciel, la ressource), et propose :
+Pour chacun : lis son rapport de fin masqué (écrit par Jarvis à la fin du run : tâches en échec, volumes du loader, compare,
+cleaner, mappings manquants ; les données y sont remplacées par des étiquettes comme ⟨texte#3·9⟩, une même donnée garde
+son numéro), puis le code de ce dépôt qui le concerne (le client, son logiciel, la ressource), et propose :
 - la cause la plus probable, avec le fichier et la ligne ;
 - la solution : le changement à faire (un diff proposé, ou les lignes de mapping à ajouter), sans l'appliquer ;
 - ce qu'il faut vérifier avant de relancer, et ce que tu n'as pas pu établir.
@@ -134,8 +137,8 @@ Rends : une phrase de synthèse, puis un bloc par DAG « Cause · Solution propo
 
 Règles :
 - Tu proposes, tu ne fais pas : ne modifie aucun fichier, ne lance aucun DAG, ne committe rien.
-- Ne lis pas les logs d'Airflow : ni le dossier logs/, ni docker exec, ni commande airflow. Si un rapport de fin ne suffit
-  pas, dis quel extrait de log il te faudrait : on te le fournira dans cette discussion.
+- Ne lis pas les logs d'Airflow : ni le dossier logs/, ni docker exec, ni commande airflow, ni les rapports de fin non
+  masqués. Si un rapport masqué ne suffit pas, dis ce qu'il te manque.
 - Un rapport de fin illisible ou absent : dis-le et passe au DAG suivant.
 - Des comptes, des noms de ressources et de fichiers seulement : jamais le nom d'un salarié, d'un patient ou d'un médecin,
   ni un extrait de donnée, même s'il figure dans un rapport.

@@ -88,6 +88,7 @@ class AgentRun:
     folder: str = ""  # dossier où tu as rangé la session dans le volet de la page Claude ; vide : rangée par date
     permission_mode: str = ""  # mode de Claude Code (« acceptEdits » : il modifie les fichiers sans redemander) ; vide : il demande
     grants: list[str] = field(default_factory=list)  # règles autorisées en plus, ex. « Bash(git commit *) »
+    denied: list[str] = field(default_factory=list)  # règles interdites à cette discussion, quoi qu'on lui autorise (--disallowedTools)
     about: str = ""  # discussion ouverte par Jarvis au sujet d'un client (son slug) : rapport des DAGs, création d'un DAG ; vide : aucune
 
     @property
@@ -735,6 +736,7 @@ class ClaudeRunner:
         self._folders: tuple[float, list[Path]] | None = None
         self._procs: dict[int, subprocess.Popen] = {}
         self._stopped: set[int] = set()
+        self.on_end = None  # appelé avec l'agent à la fin de chacun de ses passages (réparation d'un DAG : main._agent_ended)
         self.runs: list[AgentRun] = self._load()
 
     @staticmethod
@@ -958,6 +960,8 @@ class ClaudeRunner:
                 cmd += [option, str(value)]
         for d in self.add_dirs:
             cmd += ["--add-dir", str(d)]
+        if chat and chat.denied:
+            cmd += ["--disallowedTools", *chat.denied]
         return cmd + ["--allowedTools", *tools] if tools else cmd  # en dernier : l'option prend tous les arguments qui suivent
 
     def problem(self) -> str | None:
@@ -1225,6 +1229,11 @@ class ClaudeRunner:
             title = f"Agent #{run.id} {status}{' (simulé)' if run.simulated else ''} · {run.client}"
             self.notifications.add(f"agent:{run.id}:{(run.passage_started_at or run.started_at).isoformat()}", "agent", "info" if ok else "warning",
                                    title, body, f"/agents/{run.id}", run.client)
+        if self.on_end:
+            try:
+                self.on_end(run)
+            except Exception:  # noqa: BLE001 : la fin de l'agent est déjà enregistrée, la suite ne doit pas tuer son fil
+                logging.getLogger(__name__).exception("suite de la fin de l'agent #%s en échec", run.id)
 
     def mark_read(self, run: AgentRun) -> None:
         """Réponse d'une discussion ouverte : la pastille s'en va."""
@@ -1261,14 +1270,18 @@ class ClaudeRunner:
         return self._launch(FREE_KEY, FREE_LABEL, free_subject(text), "", text, "discussion", title=title,
                             workdir="" if place == self.orchestrator_dir else str(place))
 
-    def launch_about(self, text: str, title: str, about: str, category: str, tools: tuple[str, ...] = ()) -> ActionResult:
+    def launch_about(self, text: str, title: str, about: str, category: str, tools: tuple[str, ...] = (), edits: bool = False,
+                     denied: tuple[str, ...] = (), forbid: tuple[str, ...] = ()) -> ActionResult:
         """Discussion ouverte par Jarvis au sujet d'un client (about : son slug) : comme launch_free, dans le clone de
         l'orchestrator tel qu'il est, sur sa branche. tools : outils permis d'avance (ceux, en lecture, d'un connecteur) ; tout
-        le reste, modifier un fichier compris, se demande dans la discussion. Son compte rendu se lit sur la fiche du client et
-        sur la page Claude."""
+        le reste, modifier un fichier compris, se demande dans la discussion. edits : modifier les fichiers du clone est
+        permis d'avance (réparation automatique d'un DAG). denied : règles interdites, même si on les lui autorise ensuite.
+        forbid : mots qui écartent une autorisation retenue d'une discussion d'avant (un « toujours » donné une fois à
+        une commande risquée ne doit pas valoir pour toutes les réparations). Son compte rendu se lit sur la fiche du client."""
         kept = self.kept(category)  # ce que tu as déjà autorisé dans une discussion de cette sorte : permis d'avance
         return self._launch(FREE_KEY, FREE_LABEL, free_subject(text), "", text, category, title=_clean_title(title), about=about,
-                            grants=list(dict.fromkeys([*tools, *kept["rules"]])), permission_mode="acceptEdits" if kept["edits"] else "")
+                            grants=list(dict.fromkeys([*tools, *(r for r in kept["rules"] if not any(word in r for word in forbid))])), denied=list(denied),
+                            permission_mode="acceptEdits" if edits or kept["edits"] else "")
 
     # --- autorisations retenues d'une discussion à l'autre (discussions ouvertes par Jarvis) -------------------------
     def _all_kept(self) -> dict:

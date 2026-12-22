@@ -211,3 +211,117 @@ def test_a_paused_chain_can_be_left_there_and_still_continued_later(tmp_path):
     assert ChainRunner(tmp_path / "chaines.json", launch).get(chain.id).abandoned  # gardé sur le disque
     assert runner.abandon(chain.id)[0] is False and runner.abandon(99) == (False, "Enchaînement #99 inconnu.")
     assert runner.resume(chain.id)[0] and not chain.abandoned and launch.launched == DAGS[:2]
+
+
+# ------------------------------------------------------------ « Réparer seul »
+FAILED = "en échec ou incomplet"
+
+
+def test_a_chain_launched_with_repair_hands_a_failed_dag_to_an_agent_then_reruns_it(tmp_path):
+    launch, notes = FakeLaunch(), NotificationStore(tmp_path / "notifications.json")
+    asked = []
+    runner = ChainRunner(tmp_path / "chaines.json", launch, notes, repairer=lambda chain, step, watch: (asked.append(step.dag_id) or 40 + len(asked), "abc123", ""))
+    chain = runner.start("acme", "Acme", "snap", DAGS, repair=True)
+    end(runner, 1, FAILED, "Tâche transform en échec.")
+    first = chain.steps[0]  # en échec : pas d'arrêt, un agent de réparation, la chaîne attend
+    assert chain.running and chain.repairing is first and (first.status, first.repairs, first.repair_run, first.repair_base) == ("en réparation", 1, 41, "abc123")
+    assert launch.launched == ["acme-etl-firm"] and not notes.all()
+    assert not runner.repair_ended(99, True, "")  # un autre agent : rien
+    assert runner.repair_ended(41, True, "clé absente du mapping du client")  # correctif sûr : le DAG repart, pas le suivant
+    assert launch.launched == ["acme-etl-firm", "acme-etl-firm"] and (first.status, first.watch_id, first.repair_note) == ("en cours", 2, "clé absente du mapping du client")
+    end(runner, 2, "vert")
+    assert first.status == "vert" and launch.launched[-1] == "acme-etl-employee"
+    # l'état survit à un redémarrage
+    kept = ChainRunner(tmp_path / "chaines.json", launch).get(chain.id)
+    assert kept.repair and kept.steps[0].repairs == 1 and kept.steps[0].repair_base == "abc123"
+
+    # second DAG : l'agent finit sans correctif sûr (code partagé) : arrêt, à valider, puis « Relancer et continuer »
+    end(runner, 3, FAILED, "Tâche load en échec.")
+    assert runner.repair_ended(42, False, "code partagé touché : src/lib/steps/load.py")
+    second = chain.steps[1]
+    assert not chain.running and chain.to_validate and second.status == "réparation à valider" and chain.steps[2].status == "non lancé"
+    assert "réparation à valider" in notes.all()[0].detail and "code partagé touché" in notes.all()[0].detail
+    assert not chain.paused  # pas la pause du « vert mais incomplet » : ici on relance, on ne passe pas outre
+    done, said = runner.rerun(chain.id)
+    assert done and "acme-etl-employee relancé" in said and chain.running and launch.launched[-1] == "acme-etl-employee" and second.status == "en cours"
+    assert runner.rerun(chain.id) == (False, f"Enchaînement #{chain.id} : il tourne déjà.") and runner.rerun(99)[0] is False
+
+    # deux réparations au plus par DAG : au troisième échec du même DAG, la chaîne s'arrête comme avant
+    end(runner, 4, FAILED)  # deuxième réparation de employee
+    assert second.repairs == 2 and runner.repair_ended(43, True, "second correctif")
+    end(runner, 5, FAILED, "Toujours en échec.")
+    assert not chain.running and second.status == FAILED and asked == ["acme-etl-firm", "acme-etl-employee", "acme-etl-employee"]
+
+
+def test_without_the_option_or_when_repair_cannot_start_the_chain_stops_as_before(tmp_path):
+    launch = FakeLaunch()
+    runner = ChainRunner(tmp_path / "a.json", launch, repairer=lambda chain, step, watch: (1, "abc", ""))
+    plain = runner.start("acme", "Acme", "snap", DAGS)  # sans « Réparer seul »
+    end(runner, 1, FAILED)
+    assert not plain.running and plain.steps[0].status == FAILED and plain.steps[0].repairs == 0
+
+    launch = FakeLaunch()
+    runner = ChainRunner(tmp_path / "b.json", launch, repairer=lambda chain, step, watch: (None, "", "le clone est sur main"))
+    chain = runner.start("acme", "Acme", "snap", DAGS, repair=True)
+    end(runner, 1, FAILED, "Tâche transform en échec.")
+    assert not chain.running and chain.steps[0].status == FAILED  # pas de réparation possible : arrêt, et la raison
+    assert chain.steps[0].message == "Tâche transform en échec. Pas de réparation automatique : le clone est sur main."
+    assert chain.steps[0].repairs == 0  # aucun agent n'est parti : ce n'est pas une tentative
+
+    def boom(chain, step, watch):
+        raise RuntimeError("clone illisible")
+    runner = ChainRunner(tmp_path / "c.json", FakeLaunch(), repairer=boom)
+    chain = runner.start("acme", "Acme", "snap", DAGS, repair=True)
+    end(runner, 1, FAILED)
+    assert not chain.running and "Pas de réparation automatique : RuntimeError." in chain.steps[0].message
+
+
+def test_a_chain_stopped_by_hand_or_a_lost_repair_does_not_restart_alone(tmp_path):
+    launch = FakeLaunch()
+    runner = ChainRunner(tmp_path / "chaines.json", launch, repairer=lambda chain, step, watch: (7, "abc", ""))
+    chain = runner.start("acme", "Acme", "snap", DAGS, repair=True)
+    end(runner, 1, FAILED)
+    assert runner.repairing() == [(chain, chain.steps[0])]
+    assert runner.stop(chain.id) and chain.steps[0].status == "réparation abandonnée"
+    assert not runner.repair_ended(7, True, "corrigé") and launch.launched == ["acme-etl-firm"]  # l'agent finit : rien ne repart
+
+    other = runner.start("acme", "Acme", "snap", DAGS, repair=True)
+    end(runner, 2, FAILED)
+    runner.interrupt_repair(other, other.steps[0], "Jarvis a été relancé pendant la réparation")
+    assert not other.running and other.to_validate and other.steps[0].message == "Jarvis a été relancé pendant la réparation"
+
+
+def test_a_chain_that_moved_on_after_a_repair_to_validate_does_not_go_back(tmp_path):
+    """« Relancer et continuer » ne vaut que tant que rien n'est parti après le DAG arrêté : une chaîne continuée en passant
+    outre, puis finie ou arrêtée plus loin, n'est plus « à valider » et ne relance pas une étape passée."""
+    launch = FakeLaunch()
+    runner = ChainRunner(tmp_path / "chaines.json", launch, repairer=lambda chain, step, watch: (7, "abc", ""))
+    chain = runner.start("acme", "Acme", "snap", DAGS, repair=True)
+    end(runner, 1, FAILED)
+    runner.repair_ended(7, False, "question : quelle valeur ?")
+    assert chain.to_validate and chain.rerunnable
+    assert runner.resume(chain.id)[0]  # « Passer outre » : la suite part
+    end(runner, 2, "vert")
+    end(runner, 3, "vert")
+    assert chain.status == "terminée" and not chain.to_validate and not chain.rerunnable
+    assert runner.rerun(chain.id)[0] is False and launch.launched == DAGS  # rien ne repart
+
+    launch = FakeLaunch()
+    runner = ChainRunner(tmp_path / "autre.json", launch, repairer=lambda chain, step, watch: (8, "abc", ""))
+    chain = runner.start("acme", "Acme", "snap", DAGS, repair=True)
+    end(runner, 1, FAILED)
+    runner.repair_ended(8, False, "question")
+    runner.resume(chain.id)
+    runner.stop(chain.id)  # arrêtée à la main pendant l'étape 2, qui tourne encore
+    done, said = runner.rerun(chain.id)
+    assert not done and "d'autres DAGs sont partis après acme-etl-firm" in said and launch.launched == DAGS[:2]
+
+
+def test_an_agent_that_ends_before_its_number_is_recorded_is_caught_and_a_sheet_being_written_is_known(tmp_path):
+    seen, preparing = [], []
+    runner = ChainRunner(tmp_path / "chaines.json", FakeLaunch())
+    runner.repairer = lambda chain, step, watch: (preparing.append(runner.is_preparing(step)) or (9, "abc", ""))
+    runner.repair_started = seen.append
+    chain = runner.start("acme", "Acme", "snap", DAGS, repair=True)
+    end(runner, 1, FAILED)
+    assert seen == [9] and preparing == [True] and not runner.is_preparing(chain.steps[0])  # noté, puis signalé : main rejoue une fin déjà passée
