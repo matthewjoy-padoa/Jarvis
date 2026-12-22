@@ -1507,7 +1507,7 @@ def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "",
     request.state.current = d  # la fiche ouverte devient le client en cours
     shown, real = cockpit.pick_stage(d, etape)
     me = _me()
-    views = _views(request, "cockpit", "qui", "jalon", "injections")
+    views = _views(request, "cockpit", "qui", "jalon")
     mine_only = views["qui"] == "moi" and bool(me)
     who = me if mine_only else ""  # filtre « Moi » : mon nom ; « Tous » : personne en particulier
     by_ticket = cockpit.exchanges_by_ticket(d, who)
@@ -1516,9 +1516,8 @@ def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "",
         request, "cockpit.html", f"/deploiements/{slug}", d=d, stages=cockpit.STAGES, shown=shown, real=real,
         marks=report.milestones(d, date.today()), setup=cockpit.setup_steps(d), open_first=cockpit.open_first,
         page_env=_page_stack(request, d), page_envs=_test_stacks(), stage_env=cockpit.airflow_env(cockpit.STAGES[real]),
-        # Colonne « Injections » rangée par groupe de ressources de l'orchestrator (pastille gardée cockpit.injections).
-        by_group=views["injections"] == "groupes",
-        group_lines=lambda pairs: cockpit.by_resource_group(pairs, dag_catalogue.groups_for(d.orchestrator)),
+        # Partie « Groupes » de la colonne « Injections » : les groupes de ressources de l'orchestrator, une ligne chacun.
+        resource_groups=lambda pairs: cockpit.resource_groups(pairs, dag_catalogue.groups_for(d.orchestrator)),
         group_risks=lambda group: cockpit.group_risks(d, group, dag_catalogue.dependencies()),
         **_running(d),
         mappings=cockpit.missing_mappings([w for w in dag_watch.watches if w.slug == d.slug], dag_watch.report)

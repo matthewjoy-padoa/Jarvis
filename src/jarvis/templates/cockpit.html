@@ -77,43 +77,29 @@
 {% endfor %}
 {% endmacro %}
 
-{# Colonne « Injections » rangée par groupe de ressources (cockpit.by_resource_group) : une ligne par groupe, avec un seul
-   « Lancer le groupe » (son ETL de groupe, sur l'environnement de l'écran ; aperçu et confirmation de dag.js comme tout
-   lancement), puis ses ressources dessous. Les ressources sans groupe gardent leur ligne habituelle. #}
-{% macro group_rows(pairs) %}
-{% set grouped, alone = group_lines(pairs) %}
-{% for g in grouped %}
+{# Partie « Groupes » de la colonne « Injections » (cockpit.resource_groups) : une ligne par groupe de ressources de
+   l'orchestrator, comme un DAG : son nom, où en sont ses ressources, et « Lancer » (son ETL de groupe, sur l'environnement
+   de l'écran ; aperçu et confirmation de dag.js comme tout lancement). Ce qu'il faut vérifier avant (cockpit.group_risks :
+   le groupe traite toutes ses ressources) est compté sur la ligne, détaillé au survol et répété dans la confirmation. #}
+{% macro group_rows(found) %}
+{% for g in found %}
 {% set busy = g.resources | select("in", running_resources) | list | length > 0 %}
+{% set risks = group_risks(g) %}
 <li class="ck-row ck-group">
   <span class="ck-dot key g-{{ g.group }}" aria-hidden="true"></span>
   <span class="ck-row-text">
-    <span>Groupe <code>{{ g.name }}</code></span>
-    <small>{{ g.dag.short }} · {{ n(g.resources | length, "ressource") }}{% if g.elsewhere %} · dont {{ g.elsewhere | join(", ") }}, sans ligne ici{% endif %}</small>
-    {# Le groupe traite toutes ses ressources, pas seulement celles affichées : ce qu'il faut regarder avant de le lancer
-       (cockpit.group_risks), rappelé dans la confirmation (data-dag-warn, dag.js). #}
-    {% set risks = group_risks(g) %}
-    {% if risks %}
-    <details class="ck-group-risks">
-      <summary>{{ n(risks | length, "point") }} à vérifier avant de lancer</summary>
-      <ul>{% for r in risks %}<li>{{ r }}</li>{% endfor %}</ul>
-    </details>
-    {% endif %}
+    <span title="{{ g.dag.dag_id }} : {{ g.resources | join(', ') }}">{{ g.name }}</span>
+    <small>{{ n(g.resources | length, "ressource") }} · {{ tally(g.counts) }}{% if risks %} · <span class="ck-group-check" title="{{ risks | join(' · ') }}">{{ risks | length }} à vérifier</span>{% endif %}</small>
   </span>
-  <span class="ck-go ck-running" data-ck-line="{{ g.resources | join(' ') }}"{{ " hidden" if not busy }} title="Un DAG d'une ressource de ce groupe tourne en ce moment dans Airflow">En cours</span>
+  <span class="ck-go ck-running ck-group-busy" data-ck-line="{{ g.resources | join(' ') }}"{{ " hidden" if not busy }} title="Un DAG d'une ressource de ce groupe tourne en ce moment dans Airflow">En cours</span>
   <form class="dag-form ck-group-run" data-ck-line="{{ g.resources | join(' ') }}"{{ " hidden" if busy }} hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" data-dag-form
         data-dag-warn="{{ risks | join(' | ') }}">
     <input type="hidden" name="dag_id" value="{{ g.dag.dag_id }}"><input type="hidden" name="padoa_env" value="{{ page_env }}"><input type="hidden" name="card" value="groupe {{ g.name }}">
-    <button type="submit" class="ck-go ck-run" title="Lancer {{ g.dag.dag_id }} sur {{ page_env }} : ses {{ g.resources | length }} ressources, dans l'ordre de leurs dépendances. Jarvis montre d'abord ce qui va partir">{{ ic.icon("play") }}Lancer le groupe</button>
+    <button type="submit" class="ck-go ck-run" title="Lancer {{ g.dag.dag_id }} sur {{ page_env }} : ses {{ g.resources | length }} ressources, dans l'ordre de leurs dépendances. Jarvis montre d'abord ce qui va partir">{{ ic.icon("play") }}Lancer</button>
   </form>
   <div class="dag-out"></div>
 </li>
-{% for b, exchanges in g.lines %}
-{% set card = card_url(d.slug, "ressource", (b.resources or [b.id])[0]) %}
-{{ bits.row(b.cards[0].group, b.label, tally(b.counts), "", card, ticket=true, cls="ck-group-member") }}
-{{ exchange_rows(exchanges) }}
 {% endfor %}
-{% endfor %}
-{{ line_rows(alone) }}
 {% endmacro %}
 
 {% macro action_rows(actions) %}
@@ -274,15 +260,6 @@
       </div>
     </details>
     {% endif %}
-    {% if cards_read and d.orchestrator %}
-    {# Ranger les lignes par ressource (une ligne, un DAG à choisir dans sa carte) ou par groupe de l'orchestrator (un seul
-       lancement pour tout le groupe). Choix gardé (data-view, filters.js). #}
-    <span class="segmented ck-seg ck-lines-by" role="group" aria-label="Ranger les injections">
-      {% set here = fiche ~ "?" ~ stage_query ~ who_query ~ ("jalon=" ~ picked.ref ~ "&" if picked else "") %}
-      <a href="{{ here }}injections=ressources" class="{{ 'active' if not by_group }}" data-view="cockpit.injections:ressources" title="Une ligne par ressource">Ressources</a>
-      <a href="{{ here }}injections=groupes" class="{{ 'active' if by_group }}" data-view="cockpit.injections:groupes" title="Une ligne par groupe de ressources de l'orchestrator : un seul lancement pour le groupe">Groupes</a>
-    </span>
-    {% endif %}
     <span class="ck-col-tools-buttons">
     {% set clone = dag_source_status() %}
     {% if missing_dags | length > 1 and clone.local and clone.label %}<a data-ticket class="ck-go ck-create-many" href="{{ card_url(d.slug, 'creer-dags', picked.ref if picked else 'tous') }}" title="{{ missing_dags | length }} ressources n'ont pas de DAG : en cocher plusieurs et créer leurs DAGs d'un coup, dans une seule discussion{{ ' (celles de ' ~ picked.label ~ ' sont cochées d\'avance)' if picked }}">Créer des DAGs</a>{% endif %}
@@ -290,8 +267,7 @@
     </span>
   </div>
   <ul>
-    {% set visible = shown_lines[:milestone_rows if picked else shown_rows] %}
-    {% if by_group and cards_read %}{{ group_rows(visible) }}{% else %}{{ line_rows(visible) }}{% endif %}
+    {{ line_rows(shown_lines[:milestone_rows if picked else shown_rows]) }}
     {% if picked %}
     {% set more = shown_lines | length - milestone_rows %}
     <li class="ck-more"><a data-ticket href="{{ card_url(d.slug, 'jalon-inte', picked.ref) }}">{% if more > 0 %}+ {{ more }} autre{{ "s" if more > 1 }} ligne{{ "s" if more > 1 }} · {% endif %}Tout le jalon : {{ n(picked.cards | length, "carte") }}</a></li>
@@ -300,6 +276,14 @@
     {{ bits.row(r.group, r.name, r.status, line_action(card, r.dag_id or dags_for(d.orchestrator, [r.name]), [r.name]), card, ticket=true) }}
     {% endfor %}{% endif %}
   </ul>
+  {# Les groupes de ressources de l'orchestrator, à part des lignes : ceux des lignes affichées (le jalon choisi, ou tout). #}
+  {% set found_groups = resource_groups(shown_lines) if cards_read and d.orchestrator else [] %}
+  {% if found_groups %}
+  <p class="ck-subhead">Groupes <span class="muted">· {{ found_groups | length }} · un seul lancement pour toutes leurs ressources</span></p>
+  <ul class="ck-groups">{{ group_rows(found_groups[:shown_rows]) }}
+    {% if found_groups | length > shown_rows %}{% set rest = found_groups | length - shown_rows %}<li class="ck-more-rows muted">+ {{ rest }} autre{{ "s" if rest > 1 }} groupe{{ "s" if rest > 1 }}, dans « Tous les DAGs »</li>{% endif %}
+  </ul>
+  {% endif %}
   {% if cards_read and not milestones | selectattr("name") | list %}<p class="ck-empty muted">Aucun jalon lu dans Notion pour ces cartes : il arrive à la prochaine synchro. Avec un jeton Notion, la base des jalons doit être partagée avec l'intégration.</p>{% endif %}
 {% endcall %}
 

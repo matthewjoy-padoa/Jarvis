@@ -1452,46 +1452,46 @@ def test_the_stage_bar_no_longer_links_to_the_injections_tab(demo_today):
 
 
 # ------------------------------------------------------------ Groupes de ressources de l'orchestrator
-def test_the_injections_column_can_be_arranged_by_resource_group_with_one_launch_per_group(demo_today, monkeypatch):
-    """Colonne « Injections » rangée par groupe : une ligne par groupe de l'orchestrator avec un seul « Lancer le groupe »
-    (son ETL de groupe, sur l'environnement de l'écran), ses ressources dessous ; les ressources sans groupe gardent leur
-    ligne. Le choix est gardé par le navigateur."""
+def test_the_injections_column_has_a_groups_part_with_one_plain_line_and_one_launch_per_group(demo_today, monkeypatch):
+    """Partie « Groupes » sous la liste des injections : une ligne par groupe de ressources de l'orchestrator, comme un DAG,
+    avec son « Lancer » (l'ETL du groupe, sur l'environnement de l'écran). Les lignes des ressources ne changent pas."""
     demo = main.fiches.get_deployment("client-demo")
     d = replace(demo, orchestrator=["demo"], actions=demo.actions + [replace(a) for a in INJECTIONS])
     monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
     choices = [DagChoice("demo_etl_firm", "demo", "etl", "", ("firm",)),
                DagChoice("demo_tl_group_medical", "demo", "transform_and_load-group", "medical", ("visit_histo", "vaccine_injection", "exposure")),
                DagChoice("demo_etl_group_medical", "demo", "etl_group", "medical", ("visit_histo", "vaccine_injection", "exposure")),
-               DagChoice("demo_etl_group_tout", "demo", "etl_group", "tout", ("firm", "visit_histo", "vaccine_injection", "exposure", "note_academic", "med_tag"))]
+               DagChoice("demo_etl_group_tout", "demo", "etl_group", "tout", ("firm", "visit_histo", "vaccine_injection", "exposure", "note_academic", "med_tag")),
+               DagChoice("demo_etl_group_ailleurs", "demo", "etl_group", "ailleurs", ("site", "zone"))]
     monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [c for c in choices if resources is None or set(c.resources) & set(resources)])
-    groups = main.dag_catalogue.groups_for(["demo"])
     lines = cockpit.injection_lines(d, {}, "")
-    grouped, alone = cockpit.by_resource_group(lines, groups)
-    medical = next(g for g in grouped if g.name == "medical")
-    # une ressource de deux groupes va sous le plus petit ; l'ETL du groupe est son DAG ; ce qu'il traite sans ligne ici est dit
-    assert {b["label"] for b, _ in medical.lines} == {"visit_histo", "vaccine_injection"} and medical.dag.dag_id == "demo_etl_group_medical"
+    found = cockpit.resource_groups(lines, main.dag_catalogue.groups_for(["demo"]))
+    assert [g.name for g in found] == ["medical", "tout"]  # ceux qui traitent une ressource de ces lignes ; « ailleurs » n'en traite aucune
+    medical = found[0]
+    assert {b["label"] for b, _ in medical.lines} == {"visit_histo", "vaccine_injection"} and medical.dag.dag_id == "demo_etl_group_medical"  # son ETL, pas son transform & load
     assert medical.elsewhere == ["exposure"] and medical.group == "in_progress" and medical.counts["in_progress"] == 2
-    assert {g.name: {b["label"] for b, _ in g.lines} for g in grouped}["tout"] == {"firm", "med_tag", "note_academic"}
-    assert [b["label"] for b, _ in alone] == ["manual_reminder"]  # dans aucun groupe : sa ligne habituelle
+    assert {b["label"] for b, _ in found[1].lines} >= {"firm", "visit_histo", "med_tag"}  # une ressource peut être dans plusieurs groupes
 
     c = in_cockpit()
-    plain = column(c.get(FICHE).text, "injections")  # par défaut : par ressource, et la bascule
-    assert "ck-group" not in plain.replace("ck-group-", "") and 'data-view="cockpit.injections:groupes"' in plain
-    by_group = column(c.get(f"{FICHE}?injections=groupes").text, "injections")
-    assert 'class="active" data-view="cockpit.injections:groupes"' in by_group and by_group.count('class="ck-row ck-group"') == 2
-    assert "Groupe <code>medical</code>" in by_group and "ETL groupe medical · 3 ressources · dont exposure, sans ligne ici" in by_group
-    form = by_group.split("Groupe <code>medical</code>", 1)[1].split('class="dag-out"', 1)[0]
-    assert 'hx-post="/actions/injection/client-demo"' in form and 'name="dag_id" value="demo_etl_group_medical"' in form and "Lancer le groupe" in form
-    assert 'name="padoa_env" value="recette"' in form and 'name="card" value="groupe medical"' in form and "data-dag-form" in form  # l'environnement de l'écran
-    assert by_group.count('class="ck-row ck-group-member"') == 5 and '/carte/ressource/manual_reminder"' in by_group
-    assert by_group.index("Groupe <code>medical</code>") < by_group.index("/carte/ressource/vaccine_injection") < by_group.index("/carte/ressource/manual_reminder")
-    c.cookies.set(main.VIEWS_COOKIE, "cockpit.injections:groupes")  # gardé : la prochaine visite s'ouvre par groupe
-    assert 'class="ck-row ck-group"' in column(c.get(FICHE).text, "injections")
+    shown = column(c.get(FICHE).text, "injections")
+    assert "cockpit.injections" not in shown  # pas de bascule : les lignes des ressources restent, les groupes viennent dessous
+    assert '<p class="ck-subhead">Groupes <span class="muted">· 2 ·' in shown and shown.count('class="ck-row ck-group"') == 2
+    assert shown.index("/carte/ressource/visit_histo") < shown.index('<p class="ck-subhead">Groupes') < shown.index(">medical</span>")
+    form = shown.split(">medical</span>", 1)[1].split('class="dag-out"', 1)[0]
+    assert "3 ressources · 2 en cours" in form and 'hx-post="/actions/injection/client-demo"' in form and 'name="dag_id" value="demo_etl_group_medical"' in form
+    assert 'name="padoa_env" value="recette"' in form and 'name="card" value="groupe medical"' in form and "data-dag-form" in form and "Lancer</button>" in form
     monkeypatch.setattr(main.dag_watch, "watches", [replace(watch(1, 0, "suivi en cours", slug="client-demo"), dag_id="demo_etl_group_medical")])
-    busy = column(c.get(FICHE).text, "injections").split("Groupe <code>medical</code>", 1)[1].split('class="dag-out"', 1)[0]
+    busy = column(c.get(FICHE).text, "injections").split(">medical</span>", 1)[1].split('class="dag-out"', 1)[0]
     # son DAG tourne : « En cours » à la place du bouton, pour tout le groupe (cockpit.js le rebascule à la fin, sans recharger)
-    assert re.search(r'class="ck-go ck-running" data-ck-line="visit_histo vaccine_injection exposure" title', busy)
+    assert re.search(r'class="ck-go ck-running ck-group-busy" data-ck-line="visit_histo vaccine_injection exposure" title', busy)
     assert re.search(r'class="dag-form ck-group-run" data-ck-line="visit_histo vaccine_injection exposure" hidden', busy)
+    many = choices + [DagChoice(f"demo_etl_group_g{i}", "demo", "etl_group", f"g{i}", ("firm",)) for i in range(8)]  # dix groupes : sept lignes, et le reste est dit
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [c for c in many if resources is None or set(c.resources) & set(resources)])
+    crowded = column(c.get(FICHE).text, "injections")
+    assert crowded.count('class="ck-row ck-group"') == 7 and "+ 3 autres groupes, dans « Tous les DAGs »" in crowded
+    d_alone = replace(d, orchestrator=[])  # client inconnu de l'orchestrator : pas de partie « Groupes »
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d_alone)
+    assert "ck-subhead\">Groupes" not in column(c.get(FICHE).text, "injections")
 
 
 def test_the_chain_panel_can_tell_a_dag_already_covered_by_a_checked_group(demo_today, monkeypatch):
@@ -1549,8 +1549,8 @@ def test_a_group_dag_runs_all_its_resources_so_each_one_is_checked_before_launch
     monkeypatch.setattr(main.dag_catalogue, "known_dag", lambda customers, dag_id, path=None: True)
     monkeypatch.setattr(main.dag_catalogue, "dependencies", lambda path=None: needs)
     c = in_cockpit()
-    shown = column(c.get(f"{FICHE}?injections=groupes").text, "injections")
-    assert "5 points à vérifier avant de lancer" in shown and "vaccine : marquée « Non concerné » pour ce client dans Notion" in shown
+    shown = column(c.get(FICHE).text, "injections")
+    assert '>5 à vérifier</span>' in shown and 'title="vaccine : marquée « Non concerné » pour ce client dans Notion' in shown  # compté sur la ligne, détaillé au survol
     assert 'data-dag-warn="vaccine : marquée « Non concerné »' in shown and " | exposure : aucune carte" in shown
     script = (__import__("pathlib").Path(main.__file__).parent / "static" / "dag.js").read_text(encoding="utf-8")
     assert "form.dataset.dagWarn" in script and "À vérifier avant de lancer" in script  # la confirmation les répète

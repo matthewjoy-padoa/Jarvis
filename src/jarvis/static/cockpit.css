@@ -167,21 +167,13 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 .ck-row-text small { overflow: hidden; color: var(--muted); font-size: 12px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
 .ck-row-side { flex: none; color: var(--muted); font-size: 12px; line-height: 20px; font-variant-numeric: tabular-nums; }
 .ck-row-side.is-late { color: var(--st-ko); font-weight: 600; }
-/* Colonne « Injections » rangée par groupe : la ligne du groupe porte son lancement, ses ressources sont en retrait dessous. */
-.ck-group { flex-wrap: wrap; align-items: center; background: color-mix(in srgb, var(--accent) 6%, transparent); }
-.ck-group .ck-row-text code { font-weight: 600; }
-.ck-group .ck-row-text > span, .ck-group .ck-row-text > small { white-space: normal; overflow: visible; text-overflow: clip; }  /* le nom du groupe et ses ressources se lisent en entier */
-.ck-group .ck-row-text { flex: 1 1 calc(100% - 30px); }  /* le nom et les ressources sur toute la largeur, le lancement sur la ligne d'après */
-.ck-group-run, .ck-group > .ck-running { flex: none; margin: 0 0 0 auto; }
+/* Partie « Groupes » de la colonne « Injections » : des lignes comme les autres, avec leur lancement au bout. */
+.ck-group { flex-wrap: wrap; }
+.ck-group-run { flex: none; margin: 0; }
 .ck-group-run button { cursor: pointer; }
 .ck-group .dag-out { flex-basis: 100%; }
 .ck-group .dag-out:empty { display: none; }
-.ck-group-member { padding-left: 44px; }
-.ck-group-risks { margin-top: 4px; font-size: 12px; line-height: 17px; }
-.ck-group-risks summary { color: var(--st-todo); font-weight: 600; cursor: pointer; }
-.ck-group-risks ul { margin: 4px 0 0; padding-left: 16px; color: var(--text); }
-.ck-group-risks li { margin: 2px 0; white-space: normal; }
-.ck-lines-by { margin: 0; }
+.ck-group-check { color: var(--st-todo); font-weight: 600; cursor: help; }
 /* Agent qui attend une autorisation ou une réponse : en tête de « En cours », en couleur, avec ce qu'il attend en bouton. */
 .ck-needs { background: color-mix(in srgb, var(--st-todo) 12%, transparent); }
 .ck-needs .ck-row-side { padding: 1px 10px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-weight: 600; }

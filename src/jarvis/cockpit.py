@@ -242,12 +242,12 @@ class MilestoneGroup:
 
 @dataclass
 class GroupLines:
-    """Un groupe de ressources de l'orchestrator dans la colonne « Injections » rangée par groupe : son DAG, et les
-    lignes d'injection affichées de ses ressources."""
+    """Un groupe de ressources de l'orchestrator dans la partie « Groupes » de la colonne « Injections » : son DAG, et les
+    lignes d'injection de ses ressources."""
     name: str
     dags: list  # DagChoice du groupe : son ETL d'abord, puis son transform & load
     resources: tuple[str, ...]  # toutes les ressources du groupe, dans l'ordre de l'orchestrator
-    lines: list = field(default_factory=list)  # (ligne, retours inté ↔ delivery) de celles qui sont affichées
+    lines: list = field(default_factory=list)  # (ligne, retours inté ↔ delivery) de celles qui ont des cartes d'injection
 
     @property
     def dag(self):
@@ -265,7 +265,7 @@ class GroupLines:
 
     @property
     def elsewhere(self) -> list[str]:
-        """Ressources du groupe sans ligne affichée ici (aucune carte d'injection, ou filtrées) : le DAG les traite aussi."""
+        """Ressources du groupe sans ligne d'injection (aucune carte) : le DAG les traite aussi."""
         shown = {r for b, _ in self.lines for r in b["resources"]}
         return [r for r in self.resources if r not in shown]
 
@@ -310,23 +310,16 @@ def group_risks(d: Deployment, group: GroupLines, needs: dict[str, set[str]]) ->
     return risks
 
 
-def by_resource_group(pairs: list, groups: list[dict]) -> tuple[list[GroupLines], list]:
-    """Les lignes d'injection rangées par groupe de ressources (sources/dags.groups_for) : (groupes, lignes sans groupe).
-    Une ressource qui est dans plusieurs groupes (« firm_base » et le groupe « firm » qui l'englobe) va sous le plus
-    petit : c'est celui qui la lance au plus juste ; les autres restent dans « Tous les DAGs »."""
-    owner: dict[str, dict] = {}
-    for g in sorted(groups, key=lambda g: (len(g["resources"]), g["groupe"])):
-        for r in g["resources"]:
-            owner.setdefault(r, g)
-    found: dict[str, GroupLines] = {}
-    alone = []
-    for pair in pairs:
-        g = owner.get((pair[0]["resources"] or [""])[0])
-        if g:
-            found.setdefault(g["groupe"], GroupLines(g["groupe"], g["dags"], tuple(g["resources"]))).lines.append(pair)
-        else:
-            alone.append(pair)
-    return list(found.values()), alone
+def resource_groups(pairs: list, groups: list[dict]) -> list[GroupLines]:
+    """Les groupes de ressources du client (sources/dags.groups_for) qui traitent au moins une ressource de ces lignes
+    d'injection, chacun avec les lignes de ses ressources : la partie « Groupes » de la colonne « Injections ». Une
+    ressource peut être dans plusieurs groupes ; chacun est une ligne à part, comme un DAG. Ce qui coince d'abord."""
+    found = []
+    for g in groups:
+        lines = [pair for pair in pairs if set(pair[0]["resources"]) & set(g["resources"])]
+        if lines:
+            found.append(GroupLines(g["groupe"], g["dags"], tuple(g["resources"]), lines))
+    return sorted(found, key=lambda g: (GROUP_RANK[g.group], g.name))
 
 
 def injection_milestones(d: Deployment, by_ticket: dict[str, list], me: str = "") -> list[MilestoneGroup]:
