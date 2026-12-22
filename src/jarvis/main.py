@@ -1718,6 +1718,7 @@ def all_dags(request: Request, slug: str):
     found = dag_page.entries(d, dag_watch.watches, airflow.last_runs)
     page = _render(request, "dags.html", f"/deploiements/{slug}", d=d, entries=found, facets=dag_page.facets(found), stacks=_test_stacks(),
                    ranks=dag_page.advised_ranks(found, dag_catalogue.dependencies()),
+                   protected_branches=dag_creation.PROTECTED,
                    stack=_page_stack(request, d), source=dag_source.status(dag_catalogue.CATALOGUE),
                    max_steps=MAX_STEPS, airflow_read=any(e.airflow is not None for e in found))
     return page if d.archived else _remember(page, slug)
@@ -2077,6 +2078,56 @@ def _airflow_local(state: airflow_local.State | None = None) -> dict:
     repo, url = claude.orchestrator_dir, airflow.base_url
     return {"af": state or local_airflow.state(url), "af_problem": local_airflow.problem(repo, url), "af_url": url,
             "af_port": airflow_local.port(url), "now": datetime.now}
+
+
+def _branch_busy() -> str:
+    """Ce qui empêche de changer la branche du clone maintenant ("" : rien). L'Airflow local et les agents travaillent dans
+    ce clone tel qu'il est : on ne le déplace pas sous leurs pieds."""
+    if any(c.running for c in dag_chains.chains):
+        return "un enchaînement est en cours"
+    if any(w.running for w in dag_watch.watches):
+        return "un DAG suivi tourne encore"
+    if any(r.running and r.chat for r in claude.runs):
+        return "un agent travaille dans le clone"
+    return "le catalogue des DAGs est en cours de lecture" if dag_source.running else ""
+
+
+def _branch_pick(request: Request, retour: str, result: ActionResult | None = None) -> HTMLResponse:
+    """Bouton « Branche » (_branch_pick.html) : la branche où se trouve le clone de l'orchestrator, et de quoi en changer."""
+    checkout = dag_source.current()
+    current = checkout.label if checkout else ""
+    return templates.TemplateResponse(request, "_branch_pick.html", {
+        "current": current, "protected": current in dag_creation.PROTECTED, "missing": checkout is None, "busy": _branch_busy(),
+        "branches": [b for b in dag_creation.branches(claude.orchestrator_dir) if b != current], "result": result,
+        "retour": retour if retour.startswith("/") and not retour.startswith("//") else "/"})
+
+
+@app.get("/dags/branche", response_class=HTMLResponse)
+def branch_pick(request: Request, retour: str = "/"):
+    """Bouton « Branche » de l'écran d'un client et de « Tous les DAGs », chargé à part : il interroge git."""
+    return _branch_pick(request, retour)
+
+
+@app.post("/dags/branche", response_class=HTMLResponse)
+def branch_change(request: Request, branche: str = Form(""), retour: str = Form("/")):
+    """Place le clone de l'orchestrator sur une branche (existante ou nouvelle, créée à partir de l'actuelle) : c'est là que
+    les DAGs sont créés, que la réparation automatique committe, et c'est ce clone que l'Airflow local exécute. Refusé
+    pendant qu'un DAG, un enchaînement ou un agent s'en sert, et pour une branche principale. Rien n'est commité ni poussé."""
+    name = branche.strip()
+    checkout = dag_source.current()
+    problem = ("Clone de l'orchestrator introuvable." if checkout is None
+               else "Donne un nom de branche." if not name
+               else f"Jarvis ne place pas le clone sur {name} : on n'y travaille pas directement." if name in dag_creation.PROTECTED
+               else f"Pas maintenant : {busy}." if (busy := _branch_busy()) else "")
+    if problem:
+        return _branch_pick(request, retour, ActionResult(False, problem, simulated=False))
+    done, problem = dag_creation.place_on_branch(claude.orchestrator_dir, name, checkout.label)
+    if problem:
+        return _branch_pick(request, retour, ActionResult(False, problem, simulated=False))
+    dag_source.refresh()  # les DAGs de la page sont ceux de la branche : le catalogue est relu
+    response = _branch_pick(request, retour, ActionResult(True, f"Clone {done}.", simulated=False))
+    response.headers["HX-Refresh"] = "true"  # tout l'écran dépend de la branche (DAGs, boutons « Créer le DAG »)
+    return response
 
 
 @app.get("/airflow/local", response_class=HTMLResponse)

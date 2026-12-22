@@ -110,6 +110,17 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 .ck-env-pick > summary strong { color: var(--accent); }
 .ck-env-pick > .ck-menu { left: 0; right: auto; min-width: 200px; }
 .ck-env-pick > .ck-menu a.active { font-weight: 600; }
+/* Bouton « Branche » : même forme que « Environnement » ; son menu porte des boutons (un par branche) et un champ. */
+.ck-branch-pick > summary strong { display: inline-block; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.ck-branch-pick > summary strong.is-off { color: var(--st-ko); }
+.ck-branch-pick > .ck-menu { min-width: 260px; max-height: 420px; overflow: auto; }
+.ck-branch-pick .result { margin: 0 0 6px; font-size: 12.5px; }
+.ck-branch-note { margin: 6px 8px 2px; font-size: 12px; line-height: 17px; white-space: normal; }
+.ck-branch-new { gap: 6px; margin-top: 6px; padding: 0 4px; }
+.ck-branch-new input { flex: 1; min-width: 0; height: 30px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; }
+.ck-menu .ck-branch-create { width: auto; flex: none; padding: 4px 12px; border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.dg-head .ck-branch-pick { margin-left: auto; }
+.dg-repair-branch { margin: -4px 0 10px; font-size: 12px; line-height: 17px; }
 
 /* Trois colonnes, choisies par l'étape ; elles passent l'une sous l'autre sur un écran étroit. */
 /* Autorisations que Claude attend au sujet du client (_cockpit_asks.html) : un bandeau au-dessus des colonnes, ou dans une

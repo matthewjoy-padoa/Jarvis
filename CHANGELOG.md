@@ -11,6 +11,12 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.15.1] · 2026-12-22
+
+- Bouton **« Branche »**, à côté d'« Environnement » sur l'écran d'un client et sur « Tous les DAGs » : il affiche la branche où se trouve le clone de l'orchestrator, et son menu permet d'en rejoindre une autre ou d'en créer une (à partir de l'actuelle ; les modifications en cours suivent, rien n'est commité ni poussé). C'est sur cette branche que les DAGs sont créés et que la réparation automatique committe ; c'est elle que l'Airflow local exécute. Une seule branche pour toute la machine, pas un choix par client.
+- Le changement est refusé pendant qu'un DAG suivi, un enchaînement ou un agent se sert du clone, et vers une branche principale. Sur `main`, le bouton passe en rouge.
+- Le formulaire d'enchaînement dit, sous « Réparer seul », sur quelle branche iront les correctifs ; sur une branche principale, il prévient qu'aucune réparation ne partira.
+
 ## [0.15.0] · 2026-12-22
 
 - **Réparation automatique d'un enchaînement** : case « Réparer seul » dans « Tous les DAGs ». Un DAG en échec n'arrête plus l'enchaînement tout de suite : un agent lit sa fiche d'erreur masquée et le code, corrige dans les fichiers du client, lance les tests et committe sur la branche du clone ; Jarvis relance le DAG et la suite continue. Deux tentatives par DAG.
