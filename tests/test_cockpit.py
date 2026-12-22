@@ -1364,7 +1364,7 @@ def test_the_branch_button_shows_the_clone_branch_and_moves_it_only_when_nothing
     assert 'hx-get="/dags/branche?retour=/deploiements/client-demo" hx-trigger="load"' in c.get(FICHE).text  # chargé à part : il interroge git
     monkeypatch.setattr(main.dag_source, "current", lambda: SimpleNamespace(label="demo-jalon-3", version="abc"))
     monkeypatch.setattr(main.dag_source, "running", "")
-    monkeypatch.setattr(main.dag_creation, "branches", lambda repo: ["demo-jalon-3", "demo-jalon-2", "autre-sujet"])
+    monkeypatch.setattr(main.dag_creation, "branches", lambda repo, skip="": [b for b in ["demo-jalon-3", "demo-jalon-2", "autre-sujet"] if b != skip])
     monkeypatch.setattr(main.dag_chains, "chains", [])
     monkeypatch.setattr(main.dag_watch, "watches", [])
     monkeypatch.setattr(main.claude, "runs", [])
@@ -1424,16 +1424,28 @@ def test_the_chain_form_says_on_which_branch_the_fixes_go_and_the_branches_come_
     monkeypatch.setattr(main.dag_source, "status", lambda versioned: {**status, "local": True, "label": "main"})
     assert "Le clone est sur main : aucune réparation ne partira." in c.get(f"{FICHE}/dags").text
 
-    # les branches proposées : celles du clone, la dernière commitée d'abord, sans les branches principales
+    # les branches proposées : les 5 dernières utilisées du clone (où l'on s'est placé en dernier), sans les branches principales
     git = lambda *args: subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True)
     git("init", "-q", "-b", "main")
     (tmp_path / "a.txt").write_text("a", encoding="utf-8")
     git("add", "-A")
     git("commit", "-qm", "init")
-    for name in ("demo-jalon-2", "demo-jalon-3"):
-        git("switch", "-qc", name)
-    (tmp_path / "a.txt").write_text("b", encoding="utf-8")
-    git("-c", "user.name=t", "commit", "-qam", "suite", "--date", "2030-01-01T00:00:00")
-    found = dag_creation.branches(tmp_path)
-    assert set(found) == {"demo-jalon-2", "demo-jalon-3"} and "main" not in found
+    for n in range(1, 9):  # huit branches créées l'une après l'autre : sujet-8 est la dernière utilisée
+        git("switch", "-qc", f"sujet-{n}")
+    git("branch", "jamais-utilisee")
+    git("switch", "-q", "sujet-2")  # on revient sur une ancienne : elle repasse en tête
+    git("switch", "-q", "main")
+    git("branch", "-D", "sujet-7")  # supprimée depuis : plus proposée
+    assert dag_creation.branches(tmp_path) == ["sujet-2", "sujet-8", "sujet-6", "sujet-5", "sujet-4"]
+    assert dag_creation.branches(tmp_path, skip="sujet-2") == ["sujet-8", "sujet-6", "sujet-5", "sujet-4", "sujet-3"]  # sans celle où l'on est : cinq autres
+    assert "main" not in dag_creation.branches(tmp_path) and len(dag_creation.branches(tmp_path)) == dag_creation.BRANCHES_SHOWN == 5
     assert dag_creation.branches(tmp_path / "absent") == []
+
+
+def test_the_stage_bar_no_longer_links_to_the_injections_tab(demo_today):
+    """Bouton « Injections » de la barre de l'étape retiré (demande du 2026-12-22) : la colonne « Injections » et la page
+    « Tous les DAGs » suffisent."""
+    assert all(label != "Injections" for stage in cockpit.STAGES for label, _ in stage.links)
+    for key in ("construction", "mise-en-production"):
+        bar = in_cockpit().get(f"{FICHE}?etape={key}").text.split('<section class="ck-stage"', 1)[1].split("</section>", 1)[0]
+        assert 'class="ck-stage-link" href="/deploiements/client-demo/injections"' not in bar and "ck-stage-link" in bar

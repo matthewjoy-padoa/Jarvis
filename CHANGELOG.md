@@ -14,6 +14,8 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 ## [0.15.1] · 2026-12-22
 
 - Bouton **« Branche »**, à côté d'« Environnement » sur l'écran d'un client et sur « Tous les DAGs » : il affiche la branche où se trouve le clone de l'orchestrator, et son menu permet d'en rejoindre une autre ou d'en créer une (à partir de l'actuelle ; les modifications en cours suivent, rien n'est commité ni poussé). C'est sur cette branche que les DAGs sont créés et que la réparation automatique committe ; c'est elle que l'Airflow local exécute. Une seule branche pour toute la machine, pas un choix par client.
+- Barre de l'étape : le bouton « Injections » est retiré (étapes Construction et Mise en production). La colonne « Injections » et la page « Tous les DAGs » font le travail.
+- Le menu du bouton « Branche » ne propose que les **5 dernières branches utilisées** (celles où le clone s'est placé en dernier), au lieu de 12 classées par dernier commit.
 - Le changement est refusé pendant qu'un DAG suivi, un enchaînement ou un agent se sert du clone, et vers une branche principale. Sur `main`, le bouton passe en rouge.
 - Le formulaire d'enchaînement dit, sous « Réparer seul », sur quelle branche iront les correctifs ; sur une branche principale, il prévient qu'aucune réparation ne partira.
 

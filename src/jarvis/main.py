@@ -2098,7 +2098,7 @@ def _branch_pick(request: Request, retour: str, result: ActionResult | None = No
     current = checkout.label if checkout else ""
     return templates.TemplateResponse(request, "_branch_pick.html", {
         "current": current, "protected": current in dag_creation.PROTECTED, "missing": checkout is None, "busy": _branch_busy(),
-        "branches": [b for b in dag_creation.branches(claude.orchestrator_dir) if b != current], "result": result,
+        "branches": dag_creation.branches(claude.orchestrator_dir, current), "result": result,
         "retour": retour if retour.startswith("/") and not retour.startswith("//") else "/"})
 
 
