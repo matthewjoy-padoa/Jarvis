@@ -25,6 +25,8 @@ from jarvis.safe_write import write_json
 from jarvis.config import PROJECT_ROOT, child_environment
 from jarvis.sources import dags as dag_catalogue
 
+# Ce que le générateur écrit a changé : un catalogue d'un autre format est régénéré, même pour la même version du clone.
+FORMAT = 2  # 2 : dépendances entre ressources (« dependances »), pour l'ordre conseillé d'un enchaînement
 GENERATOR = PROJECT_ROOT / "sync" / "dags" / "generer_catalogue.py"  # Python et paquets : son en-tête « /// script »
 GENERATE_TIMEOUT_S = 15 * 60  # premier passage : uv télécharge Python 3.12 et les paquets
 
@@ -94,7 +96,8 @@ class DagSource:
 
     def _ready(self, checkout: Checkout) -> bool:
         """Rien à générer : version déjà générée, ou déjà en échec (seul « Régénérer » la retente)."""
-        return checkout.version in self._failed or _meta(self.target).get("commit_orchestrator") == checkout.version
+        meta = _meta(self.target)
+        return checkout.version in self._failed or (meta.get("commit_orchestrator") == checkout.version and meta.get("format") == FORMAT)
 
     def refresh(self, force: bool = False) -> None:
         """Relève le clone et génère le catalogue en tâche de fond s'il date d'une autre version.
@@ -136,7 +139,7 @@ class DagSource:
                     raise RuntimeError(lines[-1][:300] if lines else f"code de sortie {run.returncode}")
                 # Jarvis note lui-même la version : le générateur ne voit que le commit, pas les modifications.
                 catalogue = {**json.loads(partial.read_text(encoding="utf-8")), "commit_orchestrator": checkout.version,
-                             "branche": checkout.label}
+                             "branche": checkout.label, "format": FORMAT}
                 write_json(self.target, catalogue)  # un lecteur voit l'ancien catalogue ou le nouveau
                 self._failed.pop(checkout.version, None)
         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as e:

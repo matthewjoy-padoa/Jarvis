@@ -45,7 +45,7 @@
       </div>
       <ul class="dg-rows">
         {% for e in entries %}
-        <li class="dg-row" data-dg-row data-dag="{{ e.dag_id }}" data-kind="{{ e.kind }}" data-state="{{ e.state }}" data-milestone="{{ e.milestone }}"
+        <li class="dg-row" data-dg-row data-dag="{{ e.dag_id }}" data-rank="{{ ranks.get(e.dag_id, '') }}" data-kind="{{ e.kind }}" data-state="{{ e.state }}" data-milestone="{{ e.milestone }}"
             data-text="{{ e.search }}" data-name="{{ e.name }}" data-kind-label="{{ e.kind_label }}">
           <label class="dg-check" title="Ajouter à l'enchaînement"><input type="checkbox" name="dag_id" value="{{ e.dag_id }}" form="dg-chain" aria-label="Enchaîner {{ e.kind_label }} {{ e.name }}"><span class="dg-rank" aria-hidden="true"></span></label>
           <span class="ck-dot key g-{{ dots[e.state] }}" data-dg-dot title="{{ e.state_note }}"></span>
@@ -65,7 +65,16 @@
         <input type="hidden" name="ordre" value=""><input type="hidden" name="padoa_env" value="{{ stack }}">
         <header><strong>À lancer à la suite</strong><span class="muted" data-dg-count>aucun DAG coché</span><button type="button" class="btn-link" data-dg-clear hidden>Tout décocher</button></header>
         <ol class="dg-steps" data-dg-steps></ol>
-        <p class="dg-hint muted" data-dg-hint>Coche des DAGs dans la liste : ils partent dans l'ordre des coches, le suivant seulement si le précédent finit vert. Jamais en prod.</p>
+        {# Ordre conseillé (ranks, dag_page.advised_ranks) : un DAG après ceux dont ses ressources ont besoin, d'après les
+           dépendances que l'orchestrator déclare. dags.js compare l'ordre des coches à cet ordre et propose de s'y remettre.
+           Rien sans dépendances connues (catalogue du dépôt Jarvis, ou clone qui ne les déclare pas). #}
+        {% if ranks %}
+        <p class="dg-advice" data-dg-advice hidden title="D'après les dépendances entre ressources déclarées dans l'orchestrator : un DAG passe après ceux qui chargent ce dont ses ressources ont besoin. À besoin égal : l'ordre des jalons.">
+          <span data-dg-advice-text></span>
+          <button type="button" class="btn-link" data-dg-advised hidden>Remettre dans l'ordre conseillé</button>
+        </p>
+        {% endif %}
+        <p class="dg-hint muted" data-dg-hint>Coche des DAGs dans la liste : ils partent dans l'ordre des coches, le suivant seulement si le précédent finit vert.{% if ranks %} Dès deux DAGs cochés, Jarvis dit l'ordre conseillé.{% endif %} Jamais en prod.</p>
         <button type="submit" class="ck-run dg-go" data-dg-go disabled>{{ ic.icon("play") }}<span data-dg-go-label>Lancer à la suite sur {{ stack }}</span></button>
       </form>
       <div id="dg-out" class="dag-out"></div>
@@ -74,5 +83,5 @@
   </div>
   {% endif %}
 </div>
-<script src="/static/dags.js?v=2" defer></script>
+<script src="/static/dags.js?v=3" defer></script>
 {% endblock %}

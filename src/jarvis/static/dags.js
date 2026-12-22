@@ -65,6 +65,10 @@
   const label = form.querySelector("[data-dg-go-label]"), counter = form.querySelector("[data-dg-count]"), clear = form.querySelector("[data-dg-clear]");
   const hint = form.querySelector("[data-dg-hint]"), max = Number(root.dataset.max) || 20, memory = `jarvis.dags.chaine.${root.dataset.slug}`;
   const byDag = new Map(rows.map((row) => [row.dataset.dag, row]));
+  // Ordre conseillé : chaque ligne porte son rang (data-rank, dag_page.advised_ranks) ; trier les DAGs cochés par ce rang
+  // donne l'ordre qui respecte les dépendances entre ressources. Absent : le catalogue ne les connaît pas, rien n'est proposé.
+  const advice = form.querySelector("[data-dg-advice]"), adviceText = form.querySelector("[data-dg-advice-text]"), toAdvised = form.querySelector("[data-dg-advised]");
+  const advisedOrder = () => [...order].sort((a, b) => Number(byDag.get(a).dataset.rank) - Number(byDag.get(b).dataset.rank));
   let order = [];
   try { order = JSON.parse(sessionStorage.getItem(memory) || "[]").filter((dag) => byDag.has(dag)); } catch { order = []; }
 
@@ -88,6 +92,13 @@
       item.append(rank, name, kind, drop);
       return item;
     }));
+    if (advice) {
+      const advised = advisedOrder(), same = advised.every((dag, i) => dag === order[i]);
+      advice.hidden = order.length < 2;
+      advice.classList.toggle("is-off", !same);
+      adviceText.textContent = same ? "Dans l'ordre conseillé." : `Ordre conseillé : ${advised.map((dag) => byDag.get(dag).dataset.name).join(" → ")}`;
+      toAdvised.hidden = same;
+    }
     form.elements.ordre.value = order.join(",");
     counter.textContent = order.length ? `${order.length} DAG${order.length > 1 ? "s" : ""} coché${order.length > 1 ? "s" : ""}` : "aucun DAG coché";
     clear.hidden = !order.length;
@@ -107,6 +118,7 @@
     const drop = e.target.closest("[data-dg-remove]");
     if (drop) order = order.filter((dag) => dag !== drop.dataset.dgRemove);
     else if (e.target.closest("[data-dg-clear]")) order = [];
+    else if (e.target.closest("[data-dg-advised]")) order = advisedOrder();
     else return;
     render();
   });

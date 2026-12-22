@@ -793,6 +793,51 @@ def test_the_clone_is_placed_on_the_chosen_branch_without_losing_work_in_progres
     assert dag_creation.proposed_branch(Deployment(slug="acme-sst", client="Acme", software="L", orchestrator=["Acme 2"]), "amt_task") == "acme_2_amt_task_dag"
 
 
+def test_a_chain_is_offered_the_order_that_follows_the_resource_dependencies(demo_today, monkeypatch, tmp_path):
+    """Ordre conseillé d'un enchaînement : un DAG passe après ceux qui traitent une ressource dont les siennes ont besoin,
+    directement ou non, d'après les dépendances que l'orchestrator déclare (catalogue, « dependances »)."""
+    from jarvis import dag_page
+    from jarvis.sources.dags import DagChoice
+    needs = {"employee": {"firm", "center"}, "visit_histo": {"employee"}, "vaccine_injection": {"employee", "visit_histo"},
+             "firm_contact": {"firm"}, "loop_a": {"loop_b"}, "loop_b": {"loop_a"}}
+    entry = lambda dag, *resources: dag_page.DagEntry(dag, "demo", "etl", ", ".join(resources), tuple(resources))
+    listed = [entry("vaccine", "vaccine_injection"), entry("visits", "visit_histo"), entry("contacts", "firm_contact"), entry("tl_visits", "visit_histo"),
+              entry("site", "site"), entry("firm", "firm"), entry("loop_a", "loop_a"), entry("loop_b", "loop_b"), entry("group", "employee", "visit_histo")]
+    ranks = dag_page.advised_ranks(listed, needs)
+    order = sorted(ranks, key=ranks.get)
+    before = lambda a, b: order.index(a) < order.index(b)
+    # firm avant tout ce qui en a besoin, même sans le DAG des salariés entre les deux ; les visites avant les vaccins
+    assert before("firm", "contacts") and before("firm", "visits") and before("firm", "group") and before("visits", "vaccine") and before("group", "vaccine")
+    assert before("visits", "tl_visits")  # même ressource, aucun besoin entre eux : l'ordre de la liste
+    assert before("loop_a", "loop_b") and before("site", "firm")  # besoin réciproque, ou aucun lien : l'ordre de la liste aussi
+    assert sorted(ranks.values()) == list(range(len(listed))) and dag_page.advised_ranks(listed, {}) == {}  # un rang chacun ; rien sans dépendances
+
+    d = replace(main.fiches.get_deployment("client-demo"), orchestrator=["demo"])
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
+    choices = [DagChoice("demo_etl_visit_histo", "demo", "etl", "", ("visit_histo",)), DagChoice("demo_etl_firm", "demo", "etl", "", ("firm",)),
+               DagChoice("demo_etl_employee", "demo", "etl", "", ("employee",))]
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: choices)
+    monkeypatch.setattr(main.dag_catalogue, "ced_for", lambda customers, path=None: [])
+    read_dependencies = main.dag_catalogue.dependencies  # la vraie lecture du catalogue, vérifiée plus bas
+    monkeypatch.setattr(main.dag_catalogue, "dependencies", lambda path=None: needs)
+    monkeypatch.setattr(main.airflow, "last_runs", lambda dag_ids: None)
+    page = in_cockpit().get(f"{FICHE}/dags").text
+    shown = dict(re.findall(r'data-dag="([a-z_]+)" data-rank="(\d+)"', page))  # la liste reste par nom ; chaque ligne porte son rang conseillé
+    assert shown == {"demo_etl_firm": "0", "demo_etl_employee": "1", "demo_etl_visit_histo": "2"}
+    assert "data-dg-advice hidden" in page and "data-dg-advised hidden>Remettre dans l'ordre conseillé</button>" in page and "dags.js?v=3" in page
+    assert "Dès deux DAGs cochés, Jarvis dit l'ordre conseillé." in page
+
+    # les dépendances viennent du catalogue généré depuis le clone ; un catalogue qui ne les a pas n'en conseille aucun
+    import json
+    import os
+    path = tmp_path / "catalogue.json"
+    path.write_text(json.dumps({"clients": {}, "dependances": {"employee": ["center", "firm"]}}), encoding="utf-8")
+    assert read_dependencies(path) == {"employee": {"center", "firm"}}
+    path.write_text(json.dumps({"clients": {}}), encoding="utf-8")
+    os.utime(path, (1, 1))  # autre date : le cache du catalogue le relit
+    assert read_dependencies(path) == {}
+
+
 def test_all_dags_page_lists_every_dag_to_filter_launch_and_chain(demo_today, monkeypatch):
     from jarvis import dag_page
     from jarvis.sources.dags import DagChoice
@@ -823,7 +868,8 @@ def test_all_dags_page_lists_every_dag_to_filter_launch_and_chain(demo_today, mo
     assert f'href="{FICHE}/dags">Tous les DAGs : voir, lancer, enchaîner' in column(c.get(FICHE).text, "injections")
     page = c.get(f"{FICHE}/dags").text  # sans choix : la stack de l'étape (recette), pour tous les lancements de la page
     assert f'href="{FICHE}/dags?stack=recette" class="active" data-view="dags.stack:recette"' in page and "prod" not in re.findall(r'dags\?stack=([a-z]+)"', page)
-    rows = re.findall(r'<li class="dg-row" data-dg-row data-dag="([a-z_]+)" data-kind="([a-z_&-]+)" data-state="([a-z]+)" data-milestone="([^"]*)"', page)
+    rows = re.findall(r'<li class="dg-row" data-dg-row data-dag="([a-z_]+)" data-rank="" data-kind="([a-z_&-]+)" data-state="([a-z]+)" data-milestone="([^"]*)"', page)
+    assert "data-dg-advice" not in page  # catalogue sans dépendances entre ressources : aucun ordre conseillé (test suivant)
     assert [r[0] for r in rows] == [e.dag_id for e in found] and rows[3] == ("demo_tl_visit_histo", "transform_and_load", "ko", J4)
     assert page.count('name="dag_id" value="demo_tl_visit_histo" form="dg-chain"') == 1  # sa case : enchaînement, dans l'ordre des coches
     assert page.count(f'hx-post="/actions/injection/client-demo" hx-target="#dg-out" data-dag-form') == 6 and page.count('name="padoa_env" value="recette"') == 7

@@ -1706,6 +1706,7 @@ def all_dags(request: Request, slug: str):
     request.state.current = d
     found = dag_page.entries(d, dag_watch.watches, airflow.last_runs)
     page = _render(request, "dags.html", f"/deploiements/{slug}", d=d, entries=found, facets=dag_page.facets(found), stacks=_test_stacks(),
+                   ranks=dag_page.advised_ranks(found, dag_catalogue.dependencies()),
                    stack=_page_stack(request, d), source=dag_source.status(dag_catalogue.CATALOGUE),
                    max_steps=MAX_STEPS, airflow_read=any(e.airflow is not None for e in found))
     return page if d.archived else _remember(page, slug)

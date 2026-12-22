@@ -11,6 +11,11 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.14.13] · 2026-12-22
+
+- Page « Tous les DAGs » : **ordre conseillé** pour un enchaînement. Dès deux DAGs cochés, le panneau « À lancer à la suite » dit si les coches suivent l'ordre conseillé ; sinon il l'affiche (« firm → employee → visit_histo ») avec un bouton **« Remettre dans l'ordre conseillé »**. L'ordre des coches reste libre.
+- Cet ordre vient des dépendances entre ressources que l'orchestrator déclare pour construire ses DAGs : un DAG passe après ceux qui traitent une ressource dont les siennes ont besoin, directement ou non ; à besoin égal, l'ordre des jalons. Le catalogue généré depuis le clone les porte désormais (« dependances ») et est refait une fois après la mise à jour. Sans clone, pas d'ordre conseillé.
+
 ## [0.14.12] · 2026-12-18
 
 - **Rapport des DAGs** refait à partir des runs suivis par Jarvis : pour l'environnement de l'écran, le dernier run suivi de chaque DAG du client et ce qu'il faut y regarder (tâches en échec, mappings à compléter, lignes non liées, relances), en comptes seulement. Il s'affiche tout de suite, sans discussion Claude ; les pastilles de la carte changent d'environnement. Un run lancé ailleurs que dans Jarvis n'y figure pas.

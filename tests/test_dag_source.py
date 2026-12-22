@@ -2,6 +2,7 @@
 vrai dépôt git temporaire, faux générateur."""
 
 import json
+import os
 import subprocess
 import sys
 import textwrap
@@ -87,6 +88,23 @@ def test_the_clone_is_read_as_on_disk(source, repo):
     assert generated(source) == ["acme-uegar-etl-employee", "acme-uegar-etl-firm"]
     assert "+ modifs" in json.loads(source.target.read_text())["commit_orchestrator"]
     assert git(repo, "branch", "--show-current") == "main" and git(repo, "status", "--porcelain") == "M dags.txt"
+
+
+def test_a_catalogue_of_an_older_format_is_generated_again_for_the_same_clone(source, repo):
+    """Le générateur écrit autre chose qu'avant (les dépendances entre ressources) : un catalogue d'un autre format est
+    refait sans attendre que le clone change."""
+    from jarvis.sources.dag_source import FORMAT
+    generated(source)
+    first = json.loads(source.target.read_text())
+    assert first["format"] == FORMAT
+    source.target.write_text(json.dumps({**{k: v for k, v in first.items() if k != "format"}, "genere_le": "ancien"}))  # même version du clone, sans format
+    os.utime(source.target, (1, 1))
+    generated(source)
+    again = json.loads(source.target.read_text())
+    assert again["format"] == FORMAT and again["genere_le"] != "ancien"
+    stamp = source.target.stat().st_mtime_ns
+    generated(source)  # au bon format et à la bonne version : rien à refaire
+    assert source.target.stat().st_mtime_ns == stamp
 
 
 def test_switching_branch_in_the_clone_switches_the_dags(source, repo):

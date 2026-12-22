@@ -353,6 +353,10 @@ button.ck-todo-open[aria-expanded="true"] { color: var(--accent); }
 .dg-steps small { margin-left: auto; color: var(--muted); font-size: 11px; white-space: nowrap; }
 .dg-steps button { flex: none; width: 22px; min-height: 0; height: 22px; padding: 0; border: 0; border-radius: 6px; background: var(--bg); color: var(--muted); box-shadow: none; }
 .dg-hint { margin: 10px 0; font-size: 12px; line-height: 18px; }
+/* Ordre conseillé d'un enchaînement : discret quand les coches le suivent, en couleur avec son bouton quand elles s'en écartent. */
+.dg-advice { margin: 10px 0; color: var(--muted); font-size: 12px; line-height: 18px; }
+.dg-advice.is-off { padding: 8px 10px; border-radius: 9px; background: color-mix(in srgb, var(--st-todo) 12%, transparent); color: var(--text); }
+.dg-advice .btn-link { display: block; margin-top: 4px; padding: 0; font-size: 12px; font-weight: 600; }
 .dg button.ck-run { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 36px; border: 1px solid var(--accent); border-radius: 9px; background: var(--accent);
   color: var(--on-accent); font-size: 13px; font-weight: 700; }
 .dg button.ck-run:disabled { border-color: var(--border); background: var(--bg); color: var(--muted); }
