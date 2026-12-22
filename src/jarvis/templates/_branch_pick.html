@@ -1,0 +1,28 @@
+{# Bouton « Branche » : la branche du clone de l'orchestrator (celle où les DAGs sont créés, où la réparation automatique
+   committe, et que l'Airflow local exécute), et de quoi en changer. Une seule branche pour toute la machine : ce n'est
+   pas un choix par client, ni gardé dans le navigateur ; c'est l'état du clone. Chargé à part (GET /dags/branche), il
+   se remplace lui-même ; un changement réussi recharge l'écran (HX-Refresh). Attend : current, protected, missing, busy,
+   branches, retour, result. #}
+<details class="ck-stage-pick ck-env-pick ck-branch-pick" data-ck-menu{{ " open" if result and not result.ok }}>
+  <summary title="{% if missing %}Clone de l'orchestrator introuvable{% elif protected %}Le clone est sur {{ current }} : rien n'y est créé ni corrigé d'ici. Choisis une branche à toi{% else %}Branche du clone de l'orchestrator : les DAGs y sont créés, la réparation automatique y committe, l'Airflow local l'exécute{% endif %}">Branche <strong class="{{ 'is-off' if protected or missing }}">{{ current or "aucune" }}</strong></summary>
+  <div class="ck-menu">
+    {% if result %}<p class="result {{ 'ok' if result.ok else 'ko' }}">{{ result.message }}</p>{% endif %}
+    {% if missing %}
+    <a href="/reglages#ORCHESTRATOR_DIR">Régler le clone de l'orchestrator</a>
+    {% else %}
+    {% if busy %}<p class="muted ck-branch-note">Pas de changement maintenant : {{ busy }}.</p>{% endif %}
+    {% for b in branches %}
+    <form hx-post="/dags/branche" hx-target="closest .ck-branch-pick" hx-swap="outerHTML">
+      <input type="hidden" name="branche" value="{{ b }}"><input type="hidden" name="retour" value="{{ retour }}">
+      <button type="submit"{{ " disabled" if busy }}>{{ b }}</button>
+    </form>
+    {% endfor %}
+    <form class="ck-branch-new" hx-post="/dags/branche" hx-target="closest .ck-branch-pick" hx-swap="outerHTML">
+      <input type="hidden" name="retour" value="{{ retour }}">
+      <input type="text" name="branche" required spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="nouvelle-branche" aria-label="Nom d'une nouvelle branche"{{ " disabled" if busy }}>
+      <button type="submit" class="ck-branch-create"{{ " disabled" if busy }}>Créer</button>
+    </form>
+    <p class="muted ck-branch-note">Une nouvelle branche part de {{ current or "la branche actuelle" }} ; tes modifications en cours suivent. Rien n'est commité ni poussé.</p>
+    {% endif %}
+  </div>
+</details>

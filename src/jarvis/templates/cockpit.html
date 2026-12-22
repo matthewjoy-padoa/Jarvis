@@ -161,6 +161,8 @@
     </div>
   </details>
   {% endif %}
+  {# La branche du clone de l'orchestrator (_branch_pick.html) : chargée à part, elle interroge git. #}
+  {% if not d.archived %}<div hx-get="/dags/branche?retour={{ request.url.path | urlencode }}" hx-trigger="load" hx-swap="outerHTML"></div>{% endif %}
   {# L'Airflow local de l'orchestrator : le même pour tous les clients, démarré d'ici comme on ouvre la base. Dans la barre
      de l'étape, où il reste de la place : le bandeau du client garde sa hauteur. #}
   {% if not d.archived %}<div hx-get="/airflow/local" hx-trigger="load" hx-swap="outerHTML"></div>{% endif %}

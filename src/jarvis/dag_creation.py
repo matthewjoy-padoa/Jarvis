@@ -61,6 +61,20 @@ def place_on_branch(repo: Path, name: str, current: str) -> tuple[str, str]:
     return (f"sur la branche {name}, qui existait déjà" if exists else f"sur la branche {name}, créée à partir de {current}"), ""
 
 
+BRANCHES_SHOWN = 12  # branches proposées par le bouton « Branche » : les dernières sur lesquelles on a commité
+
+
+def branches(repo: Path) -> list[str]:
+    """Branches locales du clone, celle du dernier commit d'abord, sans les branches principales (on n'y travaille pas
+    d'ici). Vide si git ne répond pas."""
+    try:
+        out = _git(repo, "for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads")
+    except (OSError, subprocess.SubprocessError):
+        return []
+    names = [name for name in out.stdout.splitlines() if name and name not in PROTECTED] if out.returncode == 0 else []
+    return names[:BRANCHES_SHOWN]
+
+
 def head(repo: Path) -> str:
     """Commit où se trouve le clone (abrégé) ; vide si git ne répond pas."""
     try:

@@ -1355,3 +1355,85 @@ def test_the_report_of_a_green_dag_is_read_for_non_blocking_errors_the_agent_can
     main._repair_starts[71] = ("demo-jalon-3", {})
     main._agent_ended(replace(agent, status="terminé", summary="RÉPARATION : à valider — renommer la clé dans src/lib/steps/load.py"))
     assert not running.running and running.to_validate and launched == ["demo_etl_visit_histo", "demo_etl_site"]
+
+
+# ------------------------------------------------------------ Bouton « Branche » : la branche du clone de l'orchestrator
+def test_the_branch_button_shows_the_clone_branch_and_moves_it_only_when_nothing_uses_the_clone(demo_today, monkeypatch):
+    from jarvis.sources import ActionResult  # noqa: F401
+    c = in_cockpit()
+    assert 'hx-get="/dags/branche?retour=/deploiements/client-demo" hx-trigger="load"' in c.get(FICHE).text  # chargé à part : il interroge git
+    monkeypatch.setattr(main.dag_source, "current", lambda: SimpleNamespace(label="demo-jalon-3", version="abc"))
+    monkeypatch.setattr(main.dag_source, "running", "")
+    monkeypatch.setattr(main.dag_creation, "branches", lambda repo: ["demo-jalon-3", "demo-jalon-2", "autre-sujet"])
+    monkeypatch.setattr(main.dag_chains, "chains", [])
+    monkeypatch.setattr(main.dag_watch, "watches", [])
+    monkeypatch.setattr(main.claude, "runs", [])
+    shown = c.get(f"/dags/branche?retour={FICHE}").text
+    assert 'Branche <strong class="">demo-jalon-3</strong>' in shown and "l'Airflow local l'exécute" in shown
+    assert re.findall(r'name="branche" value="([^"]+)"', shown) == ["demo-jalon-2", "autre-sujet"]  # les autres branches ; pas celle où l'on est
+    assert 'placeholder="nouvelle-branche"' in shown and f'name="retour" value="{FICHE}"' in shown and "Rien n'est commité ni poussé." in shown
+    assert 'name="retour" value="/"' in c.get("/dags/branche?retour=//ailleurs.exemple").text  # jamais une adresse hors de Jarvis
+
+    moved = []
+    monkeypatch.setattr(main.dag_creation, "place_on_branch", lambda repo, name, current: moved.append((name, current)) or (f"sur la branche {name}, qui existait déjà", ""))
+    monkeypatch.setattr(main.dag_source, "refresh", lambda force=False: moved.append("catalogue relu"))
+    # le clone sert : on ne le déplace pas sous un DAG, un enchaînement ou un agent
+    monkeypatch.setattr(main.dag_watch, "watches", [watch(1, 0, "suivi en cours", slug="client-demo")])
+    refused = c.post("/dags/branche", data={"branche": "demo-jalon-2", "retour": FICHE})
+    assert "Pas maintenant : un DAG suivi tourne encore." in refused.text and not moved and "HX-Refresh" not in refused.headers
+    assert "data-ck-menu open" in refused.text and refused.text.count(" disabled") == 4  # le menu reste ouvert sur la raison, boutons éteints
+    monkeypatch.setattr(main.dag_watch, "watches", [])
+    agent = AgentRun(id=5, slug="_libre", client="Libre", subject="x", branch="", prompt="", started_at=datetime(2026, 11, 12, 9, 0), status="en cours")
+    monkeypatch.setattr(main.claude, "runs", [agent])
+    assert "Pas maintenant : un agent travaille dans le clone." in c.post("/dags/branche", data={"branche": "demo-jalon-2"}).text
+    monkeypatch.setattr(main.claude, "runs", [])
+    assert "Jarvis ne place pas le clone sur main" in c.post("/dags/branche", data={"branche": "main"}).text
+    assert "Donne un nom de branche." in c.post("/dags/branche", data={"branche": "  "}).text and not moved
+
+    done = c.post("/dags/branche", data={"branche": " demo-jalon-2 ", "retour": FICHE})  # rien ne s'en sert : le clone change, l'écran se recharge
+    assert moved == [("demo-jalon-2", "demo-jalon-3"), "catalogue relu"] and done.headers["HX-Refresh"] == "true"
+    assert "Clone sur la branche demo-jalon-2, qui existait déjà." in done.text
+    monkeypatch.setattr(main.dag_creation, "place_on_branch", lambda repo, name, current: ("", "Impossible de créer la branche x y : nom invalide"))
+    failed = c.post("/dags/branche", data={"branche": "x y"})
+    assert "Impossible de créer la branche x y" in failed.text and "HX-Refresh" not in failed.headers
+
+    monkeypatch.setattr(main.dag_source, "current", lambda: SimpleNamespace(label="main", version="abc"))  # sur une branche principale : signalé
+    on_main = c.get("/dags/branche").text
+    assert 'Branche <strong class="is-off">main</strong>' in on_main and "rien n'y est créé ni corrigé d'ici" in on_main
+    monkeypatch.setattr(main.dag_source, "current", lambda: None)  # pas de clone : on dit où le régler
+    missing = c.get("/dags/branche").text
+    assert 'class="is-off">aucune</strong>' in missing and 'href="/reglages#ORCHESTRATOR_DIR"' in missing and 'name="branche"' not in missing
+    assert "Clone de l&#39;orchestrator introuvable." in c.post("/dags/branche", data={"branche": "x"}).text
+
+
+def test_the_chain_form_says_on_which_branch_the_fixes_go_and_the_branches_come_from_the_clone(demo_today, monkeypatch, tmp_path):
+    import subprocess
+
+    from jarvis import dag_creation
+    d = replace(main.fiches.get_deployment("client-demo"), orchestrator=["demo"])
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [DagChoice("demo_etl_firm", "demo", "etl", "", ("firm",))])
+    monkeypatch.setattr(main.dag_catalogue, "ced_for", lambda customers, path=None: [])
+    monkeypatch.setattr(main.airflow, "last_runs", lambda dag_ids: None)
+    status = main.dag_source.status(main.dag_catalogue.CATALOGUE)
+    monkeypatch.setattr(main.dag_source, "status", lambda versioned: {**status, "local": True, "label": "demo-jalon-3"})
+    c = in_cockpit()
+    page = c.get(f"{FICHE}/dags").text
+    assert "Les correctifs sont commités sur <code>demo-jalon-3</code>, la branche du clone" in page
+    assert 'hx-get="/dags/branche?retour=/deploiements/client-demo/dags"' in page  # le bouton « Branche » est aussi sur cette page
+    monkeypatch.setattr(main.dag_source, "status", lambda versioned: {**status, "local": True, "label": "main"})
+    assert "Le clone est sur main : aucune réparation ne partira." in c.get(f"{FICHE}/dags").text
+
+    # les branches proposées : celles du clone, la dernière commitée d'abord, sans les branches principales
+    git = lambda *args: subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True)
+    git("init", "-q", "-b", "main")
+    (tmp_path / "a.txt").write_text("a", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-qm", "init")
+    for name in ("demo-jalon-2", "demo-jalon-3"):
+        git("switch", "-qc", name)
+    (tmp_path / "a.txt").write_text("b", encoding="utf-8")
+    git("-c", "user.name=t", "commit", "-qam", "suite", "--date", "2030-01-01T00:00:00")
+    found = dag_creation.branches(tmp_path)
+    assert set(found) == {"demo-jalon-2", "demo-jalon-3"} and "main" not in found
+    assert dag_creation.branches(tmp_path / "absent") == []
