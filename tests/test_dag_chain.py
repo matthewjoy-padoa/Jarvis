@@ -325,3 +325,71 @@ def test_an_agent_that_ends_before_its_number_is_recorded_is_caught_and_a_sheet_
     chain = runner.start("acme", "Acme", "snap", DAGS, repair=True)
     end(runner, 1, FAILED)
     assert seen == [9] and preparing == [True] and not runner.is_preparing(chain.steps[0])  # noté, puis signalé : main rejoue une fin déjà passée
+
+
+def test_a_green_dag_with_non_blocking_errors_goes_to_the_agent_and_never_blocks_the_chain_for_nothing(tmp_path):
+    """« Réparer seul » lit aussi le compte rendu d'un DAG vert (reviewer) : des lignes non liées par un lien obligatoire le
+    confient à l'agent avant la suite. Réparé : il est relancé. Pas réparé et rien touché : la chaîne continue, c'était
+    non bloquant. Clone touché sans correctif sûr : elle s'arrête, comme pour un échec."""
+    launch, issues, asked = FakeLaunch(), {"v": "12 lignes non liées par un lien obligatoire"}, []
+    runner = ChainRunner(tmp_path / "chaines.json", launch, repairer=lambda chain, step, watch: (asked.append((step.dag_id, step.soft)) or 50 + len(asked), "abc", ""))
+    runner.reviewer = lambda watch: issues["v"]
+    chain = runner.start("acme", "Acme", "snap", DAGS, repair=True)
+    end(runner, 1, "vert")
+    first = chain.steps[0]
+    assert (first.status, first.soft, first.message, first.repair_run) == ("en réparation", True, issues["v"], 51) and launch.launched == DAGS[:1]
+    assert asked == [("acme-etl-firm", True)]
+    assert runner.repair_ended(51, True, "clé de rattachement corrigée")  # corrigé : le même DAG repart
+    assert launch.launched == ["acme-etl-firm", "acme-etl-firm"]
+    issues["v"] = ""
+    end(runner, 2, "vert")  # plus rien à réparer : la suite
+    assert first.status == "vert" and launch.launched[-1] == "acme-etl-employee"
+
+    issues["v"] = "3 lignes non liées par un lien obligatoire"
+    end(runner, 3, "vert")
+    second = chain.steps[1]
+    assert second.status == "en réparation" and second.soft
+    assert runner.repair_ended(52, False, "non réparé, l'enchaînement continue · question : quelle clé ?", proceed=True)  # rien touché : on continue
+    assert (second.status, second.repair_note) == ("vert", "non réparé, l'enchaînement continue · question : quelle clé ?")
+    assert chain.running and launch.launched[-1] == "acme-etl-visit"
+
+    end(runner, 4, "vert")
+    assert runner.repair_ended(53, False, "code partagé touché, à valider avant de relancer : src/lib/steps/load.py")  # clone touché : arrêt
+    assert not chain.running and chain.to_validate and chain.steps[2].status == "réparation à valider"
+
+
+def test_a_green_dag_is_only_reviewed_with_the_option_and_goes_on_when_no_agent_can_start_or_after_two_tries(tmp_path):
+    launch = FakeLaunch()
+    runner = ChainRunner(tmp_path / "a.json", launch, repairer=lambda chain, step, watch: (1, "abc", ""))
+    runner.reviewer = lambda watch: "12 lignes non liées par un lien obligatoire"
+    plain = runner.start("acme", "Acme", "snap", DAGS)  # sans « Réparer seul » : le compte rendu n'est pas regardé
+    end(runner, 1, "vert")
+    assert plain.steps[0].status == "vert" and launch.launched == DAGS[:2]
+
+    launch = FakeLaunch()  # aucun agent ne peut partir (clone sur une branche principale) : le DAG était vert, la chaîne continue
+    runner = ChainRunner(tmp_path / "b.json", launch, repairer=lambda chain, step, watch: (None, "", "le clone est sur main"))
+    runner.reviewer = lambda watch: "12 lignes non liées par un lien obligatoire"
+    chain = runner.start("acme", "Acme", "snap", DAGS, repair=True)
+    end(runner, 1, "vert")
+    first = chain.steps[0]
+    assert (first.status, first.repairs, first.repair_note) == ("vert", 0, "pas de réparation automatique : le clone est sur main")
+    assert chain.running and launch.launched == DAGS[:2]
+
+    launch = FakeLaunch()  # deux réparations, toujours des lignes non liées : la troisième fois, on continue
+    runner = ChainRunner(tmp_path / "c.json", launch, repairer=lambda chain, step, watch: (9, "abc", ""))
+    runner.reviewer = lambda watch: "12 lignes non liées par un lien obligatoire"
+    chain = runner.start("acme", "Acme", "snap", DAGS, repair=True)
+    for watch_id in (1, 2):
+        end(runner, watch_id, "vert")
+        assert runner.repair_ended(9, True, "correctif")
+    end(runner, 3, "vert")
+    assert chain.steps[0].status == "vert" and chain.steps[0].repairs == 2 and launch.launched == ["acme-etl-firm"] * 3 + ["acme-etl-employee"]
+
+    def unreadable(watch):
+        raise OSError("rapport illisible")
+    launch = FakeLaunch()  # compte rendu illisible : un DAG vert ne s'arrête pas pour ça
+    runner = ChainRunner(tmp_path / "d.json", launch, repairer=lambda chain, step, watch: (1, "abc", ""))
+    runner.reviewer = unreadable
+    chain = runner.start("acme", "Acme", "snap", DAGS, repair=True)
+    end(runner, 1, "vert")
+    assert chain.steps[0].status == "vert" and launch.launched == DAGS[:2]

@@ -75,17 +75,24 @@ def prepare(dag_id: str, run_id: str, repo: Path, state_dir: Path, airflow_env: 
     return (sheet if sheet.is_file() else None, report if report.is_file() else None)
 
 
-def brief(d: Deployment, dag_id: str, padoa_env: str, branch: str, attempt: int, sheet: Path, report: Path | None, chain_id: int) -> str:
-    """Ce que l'agent reçoit : quoi lire, quoi faire, où s'arrêter, et comment conclure."""
+def brief(d: Deployment, dag_id: str, padoa_env: str, branch: str, attempt: int, sheet: Path | None, report: Path | None, chain_id: int,
+          issues: str = "") -> str:
+    """Ce que l'agent reçoit : quoi lire, quoi faire, où s'arrêter, et comment conclure. issues : le DAG a fini vert, mais
+    son compte rendu relève ces erreurs non bloquantes (lignes non liées par un lien obligatoire) ; sinon il est en échec."""
     customers = ", ".join(d.orchestrator) or d.slug
-    files = f"- la fiche d'erreur du run : {sheet}" + (f"\n- son rapport de fin : {report}" if report else "")
-    return f"""Répare le DAG {dag_id} de {d.client}, en échec sur {padoa_env} (enchaînement #{chain_id}, tentative {attempt} sur {MAX_REPAIRS}).
+    files = "\n".join(line for line in (f"- la fiche d'erreur du run : {sheet}" if sheet else "", f"- son rapport de fin : {report}" if report else "") if line)
+    what = (f"Le DAG {dag_id} de {d.client} a fini vert sur {padoa_env}, mais son compte rendu relève des erreurs non bloquantes : {issues}. Répare ce qui peut l'être"
+            if issues else f"Répare le DAG {dag_id} de {d.client}, en échec sur {padoa_env}")
+    find = ("Trouve dans le code de ce dépôt pourquoi ces lignes ne se lient pas (clé de rattachement, ordre des étapes, transformation du client), à partir du rapport de fin : "
+            "le tableau du compare dit quelle ressource est touchée et combien de lignes." if issues
+            else "Trouve la cause dans le code de ce dépôt, à partir de la pile d'appels et du message.")
+    return f"""{what} (enchaînement #{chain_id}, tentative {attempt} sur {MAX_REPAIRS}).
 
 À lire, masqués par Jarvis (les données y sont remplacées par des étiquettes comme ⟨texte#3·9⟩ ; une même donnée garde son numéro) :
 {files}
 
 Ce que tu fais :
-1. Trouve la cause dans le code de ce dépôt, à partir de la pile d'appels et du message.
+1. {find}
 2. Corrige-la dans les fichiers propres au client ({customers}) : ceux dont le chemin porte son nom (mappings, composant, tests du client).
 3. Lance les tests du composant concerné ; ne conclus « corrigé » que s'ils passent.
 4. Committe sur la branche {branch} où tu te trouves, en un seul commit, avec un message qui dit la cause. Ne pousse rien.

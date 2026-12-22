@@ -82,7 +82,7 @@
       <details class="ck-row-text" data-keep-open="chaine-{{ c.id }}">
         <summary>
           <span class="ck-chain-title">Enchaînement #{{ c.id }} · {{ rank.n }}/{{ c.steps | length }}{{ " · " ~ current.dag_id if current }}{{ " · " ~ fixing.dag_id ~ " en réparation" if fixing }}</span>
-          {% if fixing %}<small class="ck-chain-repair">Réparation automatique, tentative {{ fixing.repairs }} sur {{ max_repairs }} · {{ fixing.repair_note }}</small>{% endif %}
+          {% if fixing %}<small class="ck-chain-repair">Réparation automatique{{ " d'une erreur non bloquante (" ~ fixing.message ~ ")" if fixing.soft }}, tentative {{ fixing.repairs }} sur {{ max_repairs }} · {{ fixing.repair_note }}</small>{% endif %}
           <small>{{ c.padoa_env }} · lancé {{ c.started_at | quand }}{{ " · répare seul" if c.repair }}{{ " · ensuite : " ~ waiting | join(", ") if waiting else " · dernière étape" }}</small>
           {{ bits.dag_progress(current_watch.progress if current_watch) }}
         </summary>
@@ -90,7 +90,8 @@
           {% for step in c.steps %}
           {% set repair_card = step.status == "en réparation" and step.repair_run %}
           {{ bits.row(step.group, step.dag_id, loop.index ~ ". " ~ step.status ~ (" · " ~ step.message if step.message else "")
-                      ~ (" · " ~ step.repairs ~ " réparation" ~ ("s" if step.repairs > 1) if step.repairs and step.status != "en réparation" else ""), "",
+                      ~ (" · " ~ step.repairs ~ " réparation" ~ ("s" if step.repairs > 1) if step.repairs and step.status != "en réparation" else "")
+                      ~ (" · " ~ step.repair_note if step.status == "vert" and step.soft and step.repair_note else ""), "",
                       card_url(d.slug, "agent", step.repair_run) if repair_card else card_url(d.slug, "suivi", step.watch_id) if step.watch_id else "",
                       ticket=(repair_card or step.watch_id is not none)) }}
           {% endfor %}

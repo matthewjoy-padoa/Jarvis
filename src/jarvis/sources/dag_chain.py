@@ -48,6 +48,7 @@ class Step:
     repair_run: int | None = None  # agent de la réparation en cours ou de la dernière (None : fiche d'erreur en préparation)
     repair_base: str = ""  # commit où était le clone au début de cette réparation : ce que l'agent a changé se compte depuis
     repair_note: str = ""  # où en est la réparation, ou ce qu'elle a conclu
+    soft: bool = False  # réparation d'un DAG fini vert (erreurs non bloquantes de son compte rendu) : sans correctif, la chaîne continue
 
     @property
     def group(self) -> str:
@@ -125,6 +126,8 @@ class ChainRunner:
         self.launch = launch
         self.repairer = repairer
         self.repair_started = None  # appelé avec le numéro de l'agent une fois la réparation notée (main : un agent déjà fini)
+        # reviewer(suivi) → ce que le compte rendu d'un run vert relève de réparable ("" : rien) : main._soft_issues
+        self.reviewer = None
         self._preparing: set[int] = set()  # id() des étapes dont la fiche d'erreur est en préparation, dans ce processus
         self.notifications = notifications
         self._lock = threading.RLock()
@@ -182,11 +185,15 @@ class ChainRunner:
                 n, step = next(((n, s) for n, s in enumerate(chain.steps, 1) if s.status == RUNNING and s.watch_id == watch.id), (0, None))
                 if not step or not chain.running:
                     continue
-                if watch.status == GREEN:
+                can_repair = chain.repair and self.repairer and step.repairs < MAX_REPAIRS
+                issues = self._review(watch) if can_repair and watch.status == GREEN else ""
+                if watch.status == GREEN and not issues:
                     step.status = GREEN
                     self._advance(chain)
-                elif chain.repair and self.repairer and step.repairs < MAX_REPAIRS:
-                    step.status, step.message, step.repairs = REPAIRING, watch.summary or watch.status, step.repairs + 1
+                elif can_repair:
+                    # en échec, ou vert avec des erreurs non bloquantes dans son compte rendu (soft) : un agent avant la suite
+                    step.status, step.soft, step.repairs = REPAIRING, watch.status == GREEN, step.repairs + 1
+                    step.message = issues or watch.summary or watch.status
                     step.repair_run, step.repair_base, step.repair_note = None, "", "fiche d'erreur en préparation"
                     to_repair = (chain, n, step)
                     self._save()
@@ -213,7 +220,10 @@ class ChainRunner:
                 step.repair_run, step.repair_base, step.repair_note = run_id, base, "un agent cherche la cause"
             else:
                 step.repairs -= 1  # aucun agent n'est parti : ce n'est pas une tentative
-                self._stop_at(chain, n, step, watch.status, f"{watch.summary} Pas de réparation automatique : {why}.".strip())
+                if step.soft:  # le DAG était vert : la chaîne continue, l'erreur non bloquante reste notée
+                    self._keep_green(chain, step, f"pas de réparation automatique : {why}")
+                else:
+                    self._stop_at(chain, n, step, watch.status, f"{watch.summary} Pas de réparation automatique : {why}.".strip())
             self._save()
         if run_id and self.repair_started:  # hors du verrou : l'agent a pu finir avant que son numéro soit noté
             self.repair_started(run_id)
@@ -222,9 +232,22 @@ class ChainRunner:
         """La fiche d'erreur de cette étape est en cours de préparation, ici et maintenant (pas un reste d'avant un redémarrage)."""
         return id(step) in self._preparing
 
-    def repair_ended(self, run_id: int, relaunch: bool, note: str) -> bool:
+    def _review(self, watch) -> str:
+        try:
+            return self.reviewer(watch) if self.reviewer else ""
+        except Exception:  # noqa: BLE001 : un compte rendu illisible ne doit pas arrêter une chaîne dont le DAG est vert
+            log.exception("compte rendu du suivi #%s illisible", getattr(watch, "id", "?"))
+            return ""
+
+    def _keep_green(self, chain: DagChain, step: Step, note: str) -> None:
+        """Une étape verte dont l'erreur non bloquante n'a pas été réparée : elle reste verte, la suite part."""
+        step.status, step.repair_note = GREEN, note
+        self._advance(chain)
+
+    def repair_ended(self, run_id: int, relaunch: bool, note: str, proceed: bool = False) -> bool:
         """Fin de l'agent de réparation run_id. relaunch : le correctif est sûr (ou relancer suffit), le DAG repart et la
-        chaîne continue ; sinon elle s'arrête sur « réparation à valider », avec ce qu'il faut regarder (note)."""
+        chaîne continue ; sinon elle s'arrête sur « réparation à valider », avec ce qu'il faut regarder (note). proceed :
+        pour un DAG qui était vert (soft) et dont l'agent n'a rien touché, la chaîne continue sans relance, l'erreur notée."""
         with self._lock:
             for chain in self.chains:
                 n, step = next(((n, s) for n, s in enumerate(chain.steps, 1) if s.status == REPAIRING and s.repair_run == run_id), (0, None))
@@ -234,6 +257,8 @@ class ChainRunner:
                 if relaunch:
                     step.status, step.watch_id = WAITING, None
                     self._advance(chain)
+                elif step.soft and proceed:
+                    self._keep_green(chain, step, note)
                 else:
                     self._stop_at(chain, n, step, TO_VALIDATE, note)
                     self._save()

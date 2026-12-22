@@ -77,8 +77,8 @@
         <p class="dg-hint muted" data-dg-hint>Coche des DAGs dans la liste : ils partent dans l'ordre des coches, le suivant seulement si le précédent finit vert.{% if ranks %} Dès deux DAGs cochés, Jarvis dit l'ordre conseillé.{% endif %} Jamais en prod.</p>
         {# « Réparer seul » : un DAG en échec est confié à un agent (fiche d'erreur masquée, correctif commité sur la branche
            du clone, tests), puis relancé ; sans la case, l'enchaînement s'arrête au premier échec, comme avant. #}
-        <label class="dg-repair" title="Un DAG en échec est confié à un agent : il lit la fiche d'erreur masquée, corrige dans les fichiers du client, lance les tests et committe sur la branche de ton clone ; Jarvis relance ensuite le DAG. Deux tentatives par DAG. Code partagé ou question métier : l'enchaînement s'arrête et te le dit.">
-          <input type="checkbox" name="reparer" value="true"> Réparer seul <small class="muted">un DAG en échec est corrigé par un agent, puis relancé</small></label>
+        <label class="dg-repair" title="Un DAG en échec est confié à un agent : il lit la fiche d'erreur masquée, corrige dans les fichiers du client, lance les tests et committe sur la branche de ton clone ; Jarvis relance ensuite le DAG. Deux tentatives par DAG. Code partagé ou question métier : l'enchaînement s'arrête et te le dit. Un DAG vert dont le compte rendu relève des lignes non liées par un lien obligatoire passe aussi par l'agent ; s'il ne peut rien corriger, l'enchaînement continue.">
+          <input type="checkbox" name="reparer" value="true"> Réparer seul <small class="muted">un DAG en échec, ou vert avec des lignes non liées, est corrigé par un agent, puis relancé</small></label>
         <button type="submit" class="ck-run dg-go" data-dg-go disabled>{{ ic.icon("play") }}<span data-dg-go-label>Lancer à la suite sur {{ stack }}</span></button>
       </form>
       <div id="dg-out" class="dag-out"></div>

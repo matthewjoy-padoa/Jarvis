@@ -43,6 +43,15 @@ def _s(n: int) -> str:
     return "s" if n > 1 else ""
 
 
+def unlinked_mandatory(text: str) -> int:
+    """Lignes non liées par un lien obligatoire d'après le tableau du compare d'un rapport de fin (0 sans tableau). Le run
+    peut être vert : c'est une erreur non bloquante, que la réparation automatique d'un enchaînement prend en charge."""
+    if not (m := COMPARE.search(text)):
+        return 0
+    rows = [[c.strip() for c in row.strip("|").split("|")] for row in m["rows"].splitlines()[2:]]  # sans l'en-tête ni son trait
+    return sum(_count(r[NOT_LINKED_MANDATORY]) for r in rows if len(r) > NOT_LINKED_MANDATORY)
+
+
 def notes(watch, text: str) -> tuple[list[str], bool]:
     """Ce qu'il faut regarder dans un run fini, d'après son suivi et son rapport de fin : des comptes, jamais une valeur.
     Avec les remarques, s'il y a une incohérence (mappings manquants, lignes non liées) : un run vert est alors à regarder."""
@@ -56,12 +65,9 @@ def notes(watch, text: str) -> tuple[list[str], bool]:
     if mappings:
         incoherent = True
         found.append(f"{len(mappings)} mapping{_s(len(mappings))} à compléter ({sum(mappings)} valeur{_s(sum(mappings))})")
-    if (m := COMPARE.search(text)):
-        rows = [[c.strip() for c in row.strip("|").split("|")] for row in m["rows"].splitlines()[2:]]  # sans l'en-tête ni son trait
-        unlinked = sum(_count(r[NOT_LINKED_MANDATORY]) for r in rows if len(r) > NOT_LINKED_MANDATORY)
-        if unlinked:
-            incoherent = True
-            found.append(f"{unlinked} ligne{_s(unlinked)} non liée{_s(unlinked)} (lien obligatoire)")
+    if (unlinked := unlinked_mandatory(text)):
+        incoherent = True
+        found.append(f"{unlinked} ligne{_s(unlinked)} non liée{_s(unlinked)} (lien obligatoire)")
     if LOST_LOGS in text:
         found.append("rapport incomplet : logs introuvables")
     if watch.clears:

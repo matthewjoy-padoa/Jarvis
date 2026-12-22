@@ -79,6 +79,7 @@ dag_chains = ChainRunner(data_dir() / "airflow" / "chaines.json",
 dag_watch.on_end = dag_chains.watch_ended
 claude.on_end = lambda run: _agent_ended(run)  # fin d'un agent de réparation : le DAG repart, ou l'enchaînement s'arrête
 dag_chains.repair_started = lambda run_id: _repair_recheck(run_id)
+dag_chains.reviewer = lambda watch: _soft_issues(watch)  # un DAG vert dont le compte rendu relève des erreurs non bloquantes
 # État du clone au début de chaque réparation en cours, par numéro d'agent : sa branche et ce qui n'y était pas commité.
 # En mémoire seulement : après un redémarrage de Jarvis, le verdict ne sait plus ce qui était là avant et demande à valider.
 _repair_starts: dict[int, tuple[str, dict[str, str]]] = {}
@@ -2481,14 +2482,25 @@ def chain_rerun(request: Request, chain_id: int):
     return _result(request, ActionResult(ok, message, simulated=False))
 
 
+def _soft_issues(watch) -> str:
+    """Ce que le compte rendu d'un run vert relève de réparable (ChainRunner.reviewer) : ses lignes non liées par un lien
+    obligatoire, d'après le tableau du compare de son rapport de fin. "" : rien, l'enchaînement continue sans agent. Des
+    mappings manquants seuls ne lancent pas d'agent : choisir une valeur est un choix métier, ils restent dans le rapport
+    des DAGs."""
+    n = dag_report.unlinked_mandatory(dag_watch.report(watch))
+    return f"{n} ligne{'s' if n > 1 else ''} non liée{'s' if n > 1 else ''} par un lien obligatoire" if n else ""
+
+
 def _start_repair(chain, step, watch) -> tuple[int | None, str, str]:
-    """Réparation automatique d'un DAG en échec d'un enchaînement (ChainRunner.repairer) : fait écrire la fiche d'erreur
-    masquée du run, puis lance l'agent dans le clone. Renvoie (numéro de l'agent, commit du clone au départ, "") ou
-    (None, "", ce qui empêche de réparer). Appelé hors de toute requête, par le fil du suivi qui vient de finir."""
+    """Réparation automatique d'un DAG d'un enchaînement (ChainRunner.repairer) : en échec, ou vert avec des erreurs non
+    bloquantes dans son compte rendu (step.soft). Fait écrire les fichiers masqués du run (fiche d'erreur, rapport de fin),
+    puis lance l'agent dans le clone. Renvoie (numéro de l'agent, commit du clone au départ, "") ou (None, "", ce qui
+    empêche de réparer). Appelé hors de toute requête, par le fil du suivi qui vient de finir."""
     d = fiches.get_deployment(chain.slug)
     if not d:
         return None, "", "fiche du client introuvable"
-    if watch.status != "en échec ou incomplet":
+    soft = bool(getattr(step, "soft", False))
+    if watch.status != ("vert" if soft else "en échec ou incomplet"):
         return None, "", f"le suivi a fini « {watch.status} », pas sur un échec du DAG"
     if (problem := claude.problem()):
         return None, "", problem
@@ -2498,13 +2510,15 @@ def _start_repair(chain, step, watch) -> tuple[int | None, str, str]:
         return None, "", why
     repo = claude.orchestrator_dir
     sheet, report = dag_repair.prepare(watch.dag_id, watch.run_id, repo, dag_watch.state_dir, dag_watch.airflow_env)
-    if not sheet:
+    if soft and not report:
+        return None, "", "pas de rapport de fin masqué pour ce run"
+    if not soft and not sheet:
         return None, "", "pas de fiche d'erreur (aucune tâche en échec lisible, ou Airflow n'a pas répondu)"
     if not getattr(chain, "running", True) or getattr(step, "status", REPAIRING) != REPAIRING:
         return None, "", "l'enchaînement a été arrêté pendant la préparation"  # écrire la fiche prend du temps : pas d'agent pour une chaîne arrêtée
     base, before = dag_repair.head(repo), dag_repair.dirty_state(repo)
-    result = claude.launch_about(dag_repair.brief(d, watch.dag_id, chain.padoa_env, branch, step.repairs, sheet, report, chain.id),
-                                 dag_repair.title(d, watch.dag_id), d.slug, dag_repair.CATEGORY, dag_repair.grants(dag_watch.state_dir), edits=True,
+    brief = dag_repair.brief(d, watch.dag_id, chain.padoa_env, branch, step.repairs, sheet, report, chain.id, issues=step.message if soft else "")
+    result = claude.launch_about(brief, dag_repair.title(d, watch.dag_id), d.slug, dag_repair.CATEGORY, dag_repair.grants(dag_watch.state_dir), edits=True,
                                  denied=dag_repair.DENIED, forbid=dag_repair.NOT_KEPT)
     if not result.ok or not result.run_id:
         return None, "", result.message
@@ -2553,8 +2567,19 @@ def _agent_ended(run) -> None:
     chain, step = found
     d = fiches.get_deployment(chain.slug)
     relaunch, note = _repair_verdict(run, step, d.orchestrator if d else [])
-    if dag_chains.repair_ended(run.id, relaunch, note):
+    # Un DAG qui était vert (erreur non bloquante) et que l'agent n'a pas su réparer sans rien toucher : la chaîne continue.
+    proceed = bool(getattr(step, "soft", False)) and not relaunch and _repair_untouched(run, step)
+    if dag_chains.repair_ended(run.id, relaunch, f"non réparé, l'enchaînement continue · {note}" if proceed else note, proceed):
         _repair_starts.pop(run.id, None)
+
+
+def _repair_untouched(run, step) -> bool:
+    """L'agent de réparation n'a rien changé dans le clone : ni commit, ni modification, ni branche. Faux dans le doute
+    (Jarvis relancé entre-temps)."""
+    branch, before = _repair_starts.get(run.id, ("", None))
+    repo = claude.orchestrator_dir
+    return (before is not None and dag_repair.branch(repo) == branch
+            and not dag_repair.committed_files(repo, step.repair_base) and not dag_repair.uncommitted_changes(repo, before))
 
 
 def _repair_recheck(run_id: int) -> None:
