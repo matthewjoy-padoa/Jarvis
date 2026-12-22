@@ -224,6 +224,17 @@ def mappings(repo: Path, customer: str, resources: list[str]) -> dict:
             "declares": {by_title.get(str(title), str(title)): bool(content) for title, content in declared.items()}, "ressources": out}
 
 
+def _dependencies() -> dict[str, list[str]]:
+    """Ce dont chaque ressource a besoin pour être fonctionnelle, tel que l'orchestrator le déclare pour construire ses DAGs
+    (src/dag_builder_reference/dependencies/default_resource_relationship_dependencies.py) : {ressource: [ressources]}.
+    Vide si le dépôt ne les déclare pas ainsi : Jarvis ne conseille alors aucun ordre."""
+    try:
+        from src.dag_builder_reference.dependencies.default_resource_relationship_dependencies import ALL_RESOURCES_DEPENDENCIES_BY_RESOURCE
+    except Exception:  # dépôt plus ancien, ou module déplacé : le catalogue reste utilisable
+        return {}
+    return {str(resource): sorted(str(r) for r in dependency.needs_resources) for resource, dependency in ALL_RESOURCES_DEPENDENCIES_BY_RESOURCE.items()}
+
+
 def main(repo: Path) -> dict:
     _open(repo)
     from dags.config_deployment import CONFIG_DEPLOYMENT
@@ -256,7 +267,8 @@ def main(repo: Path) -> dict:
             clients[str(customer)] = entry
 
     commit = subprocess.run(["git", "-C", str(repo), "log", "-1", "--format=%h %cs"], capture_output=True, text=True, check=False).stdout.strip()
-    return {"genere_le": datetime.now().strftime("%Y-%m-%d %H:%M"), "commit_orchestrator": commit, "clients": clients}
+    return {"genere_le": datetime.now().strftime("%Y-%m-%d %H:%M"), "commit_orchestrator": commit, "clients": clients,
+            "dependances": _dependencies()}
 
 
 if __name__ == "__main__":

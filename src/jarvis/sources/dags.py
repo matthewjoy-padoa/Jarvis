@@ -56,6 +56,13 @@ def catalogue(path: Path | None = None) -> dict:
     return {"clients": {}}
 
 
+def dependencies(path: Path | None = None) -> dict[str, set[str]]:
+    """Ce dont chaque ressource a besoin directement, d'après l'orchestrator ({ressource: ressources}). Vide si le catalogue
+    ne le dit pas (catalogue versionné, ou généré avant cette information)."""
+    found = catalogue(path).get("dependances")
+    return {r: set(needs) for r, needs in found.items()} if isinstance(found, dict) else {}
+
+
 def dags_for(customers: list[str], resources: list[str] | None = None, path: Path | None = None) -> list[DagChoice]:
     """DAGs des clients orchestrator donnés qui traitent au moins une des ressources de la carte.
     Sans liste de ressources (None) : tous leurs DAGs, pour la commande « >dag » de la palette."""
