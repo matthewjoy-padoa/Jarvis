@@ -76,6 +76,8 @@ def _agents_finish_at_once(monkeypatch):
     monkeypatch.setattr(main.claude, "folders", lambda: [main.claude.orchestrator_dir])  # pas de recherche dans le vrai dossier personnel
     # Jamais de « git fetch » du dossier de Jarvis quand un test fait tourner la boucle de fond : rien de publié.
     monkeypatch.setattr(main.running_code, "published", main.running_code.Published)
+    # Aucun test ne pousse ni n'ouvre de PR : la PR d'une branche s'essaie avec un dépôt et un faux gh (test_branch_pr.py).
+    monkeypatch.setattr(main.branch_prs, "update_later", lambda *args: None)
 
 
 @dataclass

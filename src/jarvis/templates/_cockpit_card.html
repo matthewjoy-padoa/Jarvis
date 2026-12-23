@@ -112,7 +112,7 @@
     <datalist id="ck-branch-names"><option value="{{ source.label }}"><option value="{{ proposed_branch }}"></datalist>
     <button type="submit" class="ck-run">Créer les DAGs cochés</button>
     <button type="button" class="secondary" onclick="const boxes = this.form.querySelectorAll('input[name=ressource]'); const all = [...boxes].every(b => b.checked); boxes.forEach(b => b.checked = !all); boxes[0]?.dispatchEvent(new Event('change', {bubbles: true}));">Tout cocher ou décocher</button>
-    <small class="muted ck-launch-hint">Une seule discussion, sur une seule branche : par défaut celle de ton clone ; un autre nom (par exemple <code>{{ proposed_branch }}</code>), et Jarvis crée cette branche à partir d'elle. Les mappings, c'est Jarvis qui les copie de la feuille inversée, pas Claude. Rien n'est commité.</small>
+    <small class="muted ck-launch-hint">Une seule discussion, sur une seule branche : par défaut celle de ton clone ; un autre nom (par exemple <code>{{ proposed_branch }}</code>), et Jarvis crée cette branche à partir d'elle. Les mappings, c'est Jarvis qui les copie de la feuille inversée, pas Claude. À la fin, le tout part en commit sur la PR de la branche, sans tes modifications en cours.</small>
   </form>
   <div class="dag-out"></div>
   {% include "_cockpit_asks.html" %}
@@ -243,7 +243,7 @@
              pattern="[A-Za-z0-9][A-Za-z0-9._\/\-]*" title="Nom de branche git : lettres, chiffres, . _ / -" aria-describedby="ck-branch-hint"></label>
     <datalist id="ck-branch-names"><option value="{{ source.label }}"><option value="{{ proposed_branch }}"></datalist>
     <button type="submit" class="ck-run">Créer le DAG</button>
-    <small class="muted ck-launch-hint" id="ck-branch-hint">{% if default_branch == source.label %}Par défaut <code>{{ source.label }}</code>, la branche où se trouve ton clone : rien ne bouge. Écris un autre nom (par exemple <code>{{ proposed_branch }}</code>) pour que Jarvis crée cette branche à partir d'elle{% else %}Ton clone est sur <code>{{ source.label }}</code>, où on ne crée pas de DAG directement : Jarvis crée cette branche à partir d'elle{% endif %} ; si elle existe déjà, le clone s'y place. Claude y travaille sans committer ; ce que tu lui autorises une fois reste permis, pour cette discussion et pour les prochaines créations.</small>
+    <small class="muted ck-launch-hint" id="ck-branch-hint">{% if default_branch == source.label %}Par défaut <code>{{ source.label }}</code>, la branche où se trouve ton clone : rien ne bouge. Écris un autre nom (par exemple <code>{{ proposed_branch }}</code>) pour que Jarvis crée cette branche à partir d'elle{% else %}Ton clone est sur <code>{{ source.label }}</code>, où on ne crée pas de DAG directement : Jarvis crée cette branche à partir d'elle{% endif %} ; si elle existe déjà, le clone s'y place. À la fin, le DAG part en commit sur la PR de la branche, sans tes modifications en cours. Ce que tu lui autorises une fois reste permis, pour cette discussion et pour les prochaines créations.</small>
   </form>
   {% endif %}
   {{ kept_line() }}

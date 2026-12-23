@@ -1,6 +1,6 @@
 {# Ce qui tourne pour ce client, en direct : la liste de la colonne « En cours » de son écran, relue toutes les 5 secondes
    (GET /deploiements/<client>/en-cours). Enchaînements de DAGs (leur étape en cours et la suite), DAGs suivis, DAGs lancés
-   hors de Jarvis (d'après Airflow), agents, PR ouvertes par un agent. Contexte : d, agents, agent_prs, watches, chains,
+   hors de Jarvis (d'après Airflow), agents, PR de la branche, PR ouvertes par un agent. Contexte : d, agents, agent_prs, branch_pr, watches, chains,
    dags_running, running_resources (ressources dont un DAG tourne : cockpit.js y lit quelles lignes d'injection passent à
    « En cours » ou reviennent à « Lancer »), running_extra (tickets avec retour montrés au-dessus : ils comptent dans
    « rien en cours »), running_oob (réponse à une relecture : l'en-tête de la colonne est mis à jour avec). #}
@@ -109,11 +109,17 @@
     {% for r in agents if r.id not in agent_needs %}
     {{ bits.row("in_progress", "Agent #" ~ r.id ~ " · " ~ r.name, "Travaille depuis " ~ (r.duration | duree), "", card_url(d.slug, "agent", r.id), ticket=true) }}
     {% endfor %}
+    {# La PR unique de la branche du clone, où Jarvis envoie les réparations et les DAGs créés (branch_pr.py). #}
+    {% if branch_pr %}
+    {{ bits.row("ko" if branch_pr.problem else "done", "PR de la branche " ~ branch_pr.branch,
+                "Pas à jour : " ~ branch_pr.problem if branch_pr.problem else "À jour " ~ (branch_pr.at | quand) ~ ", à relire sur GitHub",
+                "↗" if branch_pr.url else "", branch_pr.url, new_tab=true) }}
+    {% endif %}
     {% for r in agent_prs %}
     {{ bits.row("done", "PR ouverte · " ~ r.name, "Agent #" ~ r.id ~ ", à relire sur GitHub", "↗", r.pr_url, new_tab=true) }}
     {% endfor %}
   </ul>
-  {% if not (agents or agent_prs or dag_count or running_extra or paused) %}<p class="ck-empty muted">Ni agent ni DAG en cours pour {{ d.client }}.</p>{% endif %}
+  {% if not (agents or agent_prs or branch_pr or dag_count or running_extra or paused) %}<p class="ck-empty muted">Ni agent ni DAG en cours pour {{ d.client }}.</p>{% endif %}
   {# Historique : les derniers DAGs et enchaînements finis (history, main._run_history). Relu avec la liste : un run qui
      finit y descend sans recharger. #}
   {% if history %}

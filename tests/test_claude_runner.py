@@ -50,6 +50,8 @@ if mode == "question":
 if mode == "fail":
     say({"type": "result", "subtype": "error_during_execution", "result": "", "num_turns": 2})
     sys.exit(1)
+say({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "pr", "name": "Bash", "input": {"command": "gh pr create --draft"}}]}})
+say({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "pr", "content": "https://github.com/padoa/integration-orchestrator/pull/4242"}]}})
 say({"type": "result", "subtype": "success", "num_turns": 3, "total_cost_usd": 0.42,
      "result": "Cause : mapping.py:12. PR : https://github.com/padoa/integration-orchestrator/pull/4242"})
 '''
@@ -136,7 +138,7 @@ def test_real_agent_runs_in_its_own_worktree_and_finds_the_pr(repo, fake_claude,
     assert (repo / "a.txt").read_text() == "modif locale\n"
 
     kinds = [k for k, _ in read_log(runner.log_path(run))]
-    assert kinds == ["texte", "outil", "refus", "fin"]
+    assert kinds == ["texte", "outil", "refus", "outil", "fin"]  # le second : gh pr create
     notif = runner.notifications.all()[0]
     assert "terminé" in notif.title and notif.link == "/agents/1"
 
@@ -208,16 +210,38 @@ def test_max_running_agents(repo, fake_claude, tmp_path):
     assert not result.ok and "Déjà 0 agent(s)" in result.message and runner.runs == []
 
 
-def test_find_pr_keeps_the_last_link():
-    assert find_pr("voir https://github.com/a/b/pull/1 puis https://github.com/a/b/pull/22.") == "https://github.com/a/b/pull/22"
-    assert find_pr("pas de PR") == ""
+def _bash(command: str, output: str, ref: str = "t1", error: bool = False) -> str:
+    """Une commande de l'agent et sa réponse, comme dans son journal."""
+    return "\n".join(json.dumps(e) for e in (
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": ref, "name": "Bash", "input": {"command": command}}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": ref, "content": output, "is_error": error}]}}))
 
 
-def test_find_pr_ignores_links_injected_by_hooks():
-    hook = json.dumps({"type": "system", "subtype": "hook_response", "output": "voir https://github.com/a/b/pull/9"})
-    shell = json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": "https://github.com/a/b/pull/12"}]}})
-    assert find_pr(hook) == ""
-    assert find_pr(f"{shell}\n{hook}") == "https://github.com/a/b/pull/12"
+def test_an_old_run_loses_a_pr_it_only_read_and_its_log_is_read_once(tmp_path):
+    first = ClaudeRunner(tmp_path, tmp_path)
+    old = {"slug": "x", "client": "X", "subject": "s", "branch": "", "prompt": "", "started_at": "2026-12-22T10:00:00", "ended_at": "2026-12-22T10:05:00", "status": "terminé",
+           "pr_url": "https://github.com/a/b/pull/9"}
+    first.state_file.write_text(json.dumps([{**old, "id": 1}, {**old, "id": 2}]), encoding="utf-8")
+    log = tmp_path / "1.jsonl"
+    log.write_text(_bash("git log", old["pr_url"]), encoding="utf-8")
+    runs = ClaudeRunner(tmp_path, tmp_path).runs
+    assert [r.pr_url for r in runs] == ["", old["pr_url"]]  # le second n'a plus de journal : on ne peut pas trancher, il reste
+    log.write_text(_bash("gh pr create", old["pr_url"]), encoding="utf-8")
+    assert [r.pr_url for r in ClaudeRunner(tmp_path, tmp_path).runs][0] == ""  # déjà corrigé : journal pas relu
+
+
+def test_find_pr_keeps_only_a_pr_the_agent_made():
+    link = "https://github.com/a/b/pull/{}".format
+    report = lambda text: json.dumps({"type": "result", "result": text})
+    assert find_pr(_bash("cd x && gh pr create --draft", f"Creating…\n{link(22)}\n")) == link(22)
+    assert find_pr(_bash("gh pr create", link(1)) + "\n" + _bash("gh pr create", link(2), "t2") + "\n" + _bash("git log", link(9), "t3")) == link(2)
+    # lue ou citée, elle n'est pas à lui : historique git, liste, note, hook, phrase de l'agent, création refusée
+    assert find_pr(_bash("git log --oneline", link(12)) + "\n" + report(f"Voir aussi {link(12)}")) == ""
+    assert find_pr(_bash("gh pr create", f"existe déjà : {link(3)}", error=True)) == ""
+    assert find_pr(json.dumps({"type": "system", "subtype": "hook_response", "output": link(9)})) == "" and find_pr("voir " + link(1)) == "" and find_pr("") == ""
+    # il a poussé sur une PR qui existait et la cite dans son compte rendu : c'est bien la sienne
+    assert find_pr(_bash("git -C /x push origin sujet", "ok") + "\n" + report(f"Ajouté à {link(93)}.")) == link(93)
+    assert find_pr(_bash("git stash list", "push") + "\n" + report(f"Comme {link(93)}.")) == ""
 
 
 def test_bad_branch_corrupt_history_and_orphan_dir(repo, fake_claude, tmp_path):

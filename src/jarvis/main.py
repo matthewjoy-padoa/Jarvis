@@ -25,7 +25,7 @@ from jarvis import client_config
 from jarvis.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
 from jarvis.models import (ACTION_STATUSES, DONE, INJECTION_STATUSES, KO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
                                actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
-from jarvis import bau, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, duplicates, env_file, first_launch, history, launch_checks, log_mask, next_steps, report, shell, sync_notion
+from jarvis import bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, duplicates, env_file, first_launch, history, launch_checks, log_mask, next_steps, report, shell, sync_notion
 from jarvis.search import Index, christmas
 from jarvis.sources import ActionResult
 from jarvis.sources import brochures
@@ -84,6 +84,9 @@ dag_chains.reviewer = lambda watch: _soft_issues(watch)  # un DAG vert dont le c
 # État du clone au début de chaque réparation en cours, par numéro d'agent : sa branche et ce qui n'y était pas commité.
 # En mémoire seulement : après un redémarrage de Jarvis, le verdict ne sait plus ce qui était là avant et demande à valider.
 _repair_starts: dict[int, tuple[str, dict[str, str]]] = {}
+# La PR unique de chaque branche de travail : les réparations réussies et les DAGs créés y sont commités et poussés.
+branch_prs = branch_pr.BranchPr(data_dir() / "github" / "pr-des-branches.json", lambda: claude.orchestrator_dir)
+_creation_starts: dict[int, "_Creation"] = {}  # créations de DAG en cours, par numéro d'agent ; en mémoire, comme les réparations
 # InteCG (jeu de cartes de l'équipe, dépôt à part) : un DAG ou un agent lancé ici a une chance de rapporter un booster,
 # gardé ici jusqu'à ce que le lien InteCG le porte au jeu.
 boosters = intecg.Boosters(notifications)
@@ -1604,6 +1607,17 @@ def _client_chains(d: Deployment) -> dict[str, list]:
             "to_validate": [c for c in waiting if c.to_validate]}
 
 
+def _branch_pr(branch: str, slug: str = "") -> dict:
+    """La PR de cette branche, sans celle qui est fusionnée ou fermée ; slug : seulement si Jarvis y a envoyé quelque chose
+    pour ce client. Un envoi qui a échoué reste dit, même sans PR ouverte."""
+    found = branch_prs.get(branch)
+    if not found or (slug and slug not in found["clients"]):
+        return {}
+    at = datetime.fromisoformat(found["at"])
+    url = "" if found["url"] and pulls.ended(found["url"], at) else found["url"]
+    return {**found, "branch": branch, "at": at, "url": url} if url or found["problem"] else {}
+
+
 def _running(d: Deployment) -> dict:
     """Ce qui tourne pour un client (colonne « En cours », _cockpit_running.html) : ses agents qui travaillent ou attendent
     une réponse, les PR qu'ils ont ouvertes, ses DAGs suivis, ses enchaînements en cours, et ses DAGs en cours d'après
@@ -1614,7 +1628,8 @@ def _running(d: Deployment) -> dict:
     # ces derniers en tête : la colonne les met en avant.
     needs = {r.id: need for r in mine if (need := _agent_need(r))}
     busy = sorted((r for r in mine if r.running or r.id in needs), key=lambda r: r.id not in needs)
-    return {"agents": busy, "agent_needs": needs, "agent_prs": [r for r in mine if r.pr_url and r not in busy][:3],
+    return {"agents": busy, "agent_needs": needs, "agent_prs": [r for r in mine if r.pr_url and r not in busy and not pulls.ended(r.pr_url, r.ended_at)][:3],
+            "branch_pr": _branch_pr(dag_source.status(dag_catalogue.CATALOGUE).get("label", ""), d.slug),
             "watches": [w for w in dag_watch.watches if w.slug == d.slug and w.running],
             **_client_chains(d),
             "max_repairs": dag_repair.MAX_REPAIRS,
@@ -2040,11 +2055,50 @@ def dag_mappings_write(request: Request, slug: str, ressource: list[str] = Form(
     return _result(request, ActionResult(not problem, problem or f"Mappings écrits sur la branche {branch} de ton clone orchestrator : {done}. Rien n'est commité.", simulated=False))
 
 
+@dataclasses.dataclass
+class _Creation:
+    """Une création de DAG en cours : sa branche, le client, ses ressources, les fichiers tels qu'ils étaient avant que
+    Jarvis y touche, et les mappings tels qu'il vient de les écrire (une retouche faite ensuite n'est pas de lui)."""
+    branch: str
+    d: Deployment
+    resources: list[str]
+    before: dict[str, "bytes | None"]
+    written: dict[str, "bytes | None"]
+
+
+def _customer(d: Deployment) -> str:
+    """Nom du client dans l'orchestrator, pour les titres de commit et de PR."""
+    return (d.orchestrator or [d.slug])[0]
+
+
+def _own_mappings(repo: Path, d: Deployment) -> list[str]:
+    """Les fichiers de mappings propres au client dans le clone : là où Jarvis écrit ceux d'un DAG qu'il crée."""
+    return [f for f in branch_pr.listed(repo, "src/mappings") if not dag_repair.shared([f], d.orchestrator)]
+
+
+def _creation_ended(run) -> None:
+    """Fin d'une création de DAG : sa déclaration et ses mappings sont commités sur la PR de la branche, sans ce que la
+    personne a en cours dans les mêmes fichiers. Un agent arrêté ou en échec n'envoie rien. Tant que la déclaration n'a pas
+    changé (Claude a posé une question), le relevé est gardé pour le passage suivant de la discussion."""
+    start = _creation_starts.get(run.id)
+    if not start or run.group == KO:
+        return
+    after = {**start.written, **branch_pr.read(claude.orchestrator_dir, [dag_creation.DECLARATIONS])}
+    if after[dag_creation.DECLARATIONS] == start.before[dag_creation.DECLARATIONS]:
+        return  # pas de DAG ajouté : des mappings seuls ne partent pas
+    if not _creation_starts.pop(run.id, None):
+        return  # la même fin, vue deux fois
+    message = f"[FEAT]({_customer(start.d)}) DAG : {', '.join(start.resources)}"
+    branch_prs.update_later(start.branch, start.d.slug, _customer(start.d),
+                            lambda repo: bool(branch_pr.commit_part(repo, start.branch, start.before, after, message)))
+
+
 def _create_dags(request: Request, d: Deployment, resources: list[str], branche: str, mappings: bool = False,
                  mapping: "list[str] | None" = None) -> HTMLResponse:
     """Ouvre une seule discussion Claude qui ajoute les DAGs manquants de ces ressources, dans le clone de l'orchestrator, sur
     la branche choisie dans la carte : Jarvis la crée à partir de celle où se trouve le clone, ou s'y place si elle existe ;
-    vide, ou le nom de la branche actuelle : le clone reste où il est. Claude ne committe pas. mappings : Jarvis écrit
+    vide, ou le nom de la branche actuelle : le clone reste où il est. Claude ne committe pas : à sa fin, Jarvis envoie le
+    DAG sur la PR de la branche (_creation_ended). mappings : Jarvis écrit
     d'abord, sur cette branche, les mappings cochés (mapping) de ces ressources ; un échec est dit, sans empêcher les DAGs."""
     source, known = dag_source.status(dag_catalogue.CATALOGUE), dag_report.resources(d)
     resources = list(dict.fromkeys(resources))
@@ -2057,9 +2111,16 @@ def _create_dags(request: Request, d: Deployment, resources: list[str], branche:
     if problem:
         return _result(request, ActionResult(False, problem, simulated=False))
     commit = source["commit"] if branch == source["label"] else dag_creation.head(repo) or source["commit"]  # une branche rejointe a le sien
-    done, trouble = _write_mappings(d, resources, mapping or []) if mappings and mapping else ("", "")
+    writing = bool(mappings and mapping)
+    before = branch_pr.read(repo, [dag_creation.DECLARATIONS, *(_own_mappings(repo, d) if writing else [])])
+    done, trouble = _write_mappings(d, resources, mapping or []) if writing else ("", "")
+    written = branch_pr.read(repo, _own_mappings(repo, d)) if done else {}
     wrote = f" Mappings : {done}." if done else f" Mappings non écrits : {trouble}" if trouble else ""
     result = claude.launch_about(dag_creation.brief(d, resources, branch, commit, bool(done)), dag_creation.title(d, resources), d.slug, dag_creation.CATEGORY)
+    if result.ok and result.run_id:
+        _creation_starts[int(result.run_id)] = _Creation(branch, d, resources, before, {f: c for f, c in written.items() if c != before.get(f)})
+        if (run := claude.get(int(result.run_id))) and not run.running:  # déjà fini : sa fin est passée avant cette ligne
+            _creation_ended(run)
     what = f"le DAG de {resources[0]}" if len(resources) == 1 else f"les {len(resources)} DAGs ({', '.join(resources)})"
     if result.ok:
         result = ActionResult(True, f"Discussion ouverte : Claude ajoute {what} {where}.{wrote} "
@@ -2244,6 +2305,10 @@ def _airflow_local(state: airflow_local.State | None = None) -> dict:
             "af_port": airflow_local.port(url), "now": datetime.now}
 
 
+def _agent_in_clone() -> bool:
+    return any(r.running and r.chat for r in claude.runs)
+
+
 def _branch_busy() -> str:
     """Ce qui empêche de changer la branche du clone maintenant ("" : rien). L'Airflow local et les agents travaillent dans
     ce clone tel qu'il est : on ne le déplace pas sous leurs pieds."""
@@ -2251,7 +2316,7 @@ def _branch_busy() -> str:
         return "un enchaînement est en cours"
     if any(w.running for w in dag_watch.watches):
         return "un DAG suivi tourne encore"
-    if any(r.running and r.chat for r in claude.runs):
+    if _agent_in_clone():
         return "un agent travaille dans le clone"
     return "le catalogue des DAGs est en cours de lecture" if dag_source.running else ""
 
@@ -2260,9 +2325,13 @@ def _branch_pick(request: Request, retour: str, result: ActionResult | None = No
     """Bouton « Branche » (_branch_pick.html) : la branche où se trouve le clone de l'orchestrator, et de quoi en changer."""
     checkout = dag_source.current()
     current = checkout.label if checkout else ""
+    mine, repo = not dag_repair.blocked(current), claude.orchestrator_dir
+    known, new = branch_pr.dirty(repo) if mine else ([], [])
     return templates.TemplateResponse(request, "_branch_pick.html", {
         "current": current, "protected": current in dag_creation.PROTECTED, "missing": checkout is None, "busy": _branch_busy(),
         "branches": dag_creation.branches(claude.orchestrator_dir, current), "result": result,
+        "can_send": mine, "pr": _branch_pr(current), "changed": known, "new_files": new, "unpushed": branch_pr.unpushed(repo, current) if mine else 0,
+        "agent_busy": _agent_in_clone(),
         "retour": retour if retour.startswith("/") and not retour.startswith("//") else "/"})
 
 
@@ -2292,6 +2361,24 @@ def branch_change(request: Request, branche: str = Form(""), retour: str = Form(
     response = _branch_pick(request, retour, ActionResult(True, f"Clone {done}.", simulated=False))
     response.headers["HX-Refresh"] = "true"  # tout l'écran dépend de la branche (DAGs, boutons « Créer le DAG »)
     return response
+
+
+@app.post("/dags/branche/pr", response_class=HTMLResponse)
+def branch_send(request: Request, fichier: list[str] = Form(default=[]), message: str = Form(""), retour: str = Form("/")):
+    """« Mettre à jour la PR » : committe les fichiers cochés, tels qu'ils sont dans le clone, pousse la branche et ouvre sa
+    PR en brouillon si elle n'en a pas. Sans fichier coché : pousse ce qui est déjà commité."""
+    branch, message = dag_repair.branch(claude.orchestrator_dir), message.strip()
+    problem = (f"Rien n'est poussé : {blocked}." if (blocked := dag_repair.blocked(branch))
+               else "Pas maintenant : un agent travaille dans le clone." if _agent_in_clone()
+               else "Écris le message du commit." if fichier and not message else "")
+    if problem:
+        return _branch_pick(request, retour, ActionResult(False, problem, simulated=False))
+    page = re.match(r"/deploiements/([^/?#]+)", retour)
+    d = fiches.get_deployment(page[1]) if page else None
+    commit = (lambda repo: branch_pr.commit_files(repo, branch, fichier, message)) if fichier else None
+    _, problem = branch_prs.update(branch, *((d.slug, _customer(d)) if d else ("", "")), commit)
+    dag_source.refresh()  # la version du clone a changé avec le commit
+    return _branch_pick(request, retour, ActionResult(not problem, f"Pas à jour : {problem}." if problem else "PR à jour.", simulated=False))
 
 
 @app.get("/airflow/local", response_class=HTMLResponse)
@@ -2793,7 +2880,10 @@ def _repair_verdict(run, step, customers: list[str]) -> tuple[bool, str]:
 
 def _agent_ended(run) -> None:
     """Fin d'un passage d'agent (ClaudeRunner.on_end). Pour un agent de réparation dont l'enchaînement attend : le DAG
-    repart si le correctif est sûr, sinon l'enchaînement s'arrête sur « réparation à valider »."""
+    repart si le correctif est sûr, et celui-ci part sur la PR de la branche ; sinon l'enchaînement s'arrête sur
+    « réparation à valider ». Pour une création de DAG : voir _creation_ended."""
+    if run.category == dag_creation.CATEGORY:
+        return _creation_ended(run)
     if run.category != dag_repair.CATEGORY:
         return
     found = next(((c, s) for c, s in dag_chains.repairing() if s.repair_run == run.id), None)
@@ -2805,7 +2895,9 @@ def _agent_ended(run) -> None:
     # Un DAG qui était vert (erreur non bloquante) et que l'agent n'a pas su réparer sans rien toucher : la chaîne continue.
     proceed = bool(getattr(step, "soft", False)) and not relaunch and _repair_untouched(run, step)
     if dag_chains.repair_ended(run.id, relaunch, f"non réparé, l'enchaînement continue · {note}" if proceed else note, proceed):
-        _repair_starts.pop(run.id, None)
+        branch, _ = _repair_starts.pop(run.id, ("", None))
+        if relaunch and branch and d and dag_repair.outcome(run.summary)[0] == dag_repair.FIXED:  # le correctif est déjà commité par l'agent
+            branch_prs.update_later(branch, d.slug, _customer(d))
 
 
 def _repair_untouched(run, step) -> bool:
