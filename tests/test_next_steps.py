@@ -75,6 +75,11 @@ def rows(html: str) -> list[tuple[str, str]]:
     return re.findall(r'aria-label="([^":]+) : ([^"]+)"', html.split('id="ck-next-', 1)[1].split('id="ck-running"', 1)[0])
 
 
+def injections(html: str) -> list[tuple[str, str]]:
+    """Les lignes de la colonne « Injections » : toutes, sauf les tickets."""
+    return [r for r in rows(html) if r[0] != "Ouvrir"]
+
+
 def test_the_list_puts_what_blocks_first_with_one_button_per_line(client):
     page = client.get(EVERY).text
     assert rows(page) == [("Ouvrir", "Relancer le client"), ("Ouvrir", "Préparer la recette"), ("Voir l&#39;erreur", "visit_histo"),
@@ -110,9 +115,8 @@ def test_my_replies_are_mine_or_free(client, monkeypatch):
 
 
 def test_the_current_milestone_is_shown_without_a_choice(client):
-    injections = lambda page: [r for r in rows(page) if r[0] != "Ouvrir"]
-    page = client.get(PAGE).text  # jalon 1 : le premier où il reste à faire ; un échec d'un autre jalon reste en vue
-    assert injections(page) == [("Voir l&#39;erreur", "visit_histo"), ("Lancer", "contract"), ("Vérifier", "employee")] and f"<strong>{J1}</strong>" in page
+    page = client.get(PAGE).text  # jalon 1 : le premier où il reste à faire
+    assert injections(page) == [("Lancer", "contract"), ("Vérifier", "employee")] and f"<strong>{J1}</strong>" in page
     refresh = re.search(r'id="ck-next-injections" class="ck-next" hx-get="([^"]+)"', page)[1]
     assert "jalon=1" in refresh and injections(client.get(refresh.replace("&amp;", "&")).text) == injections(page)
     client.cookies.set(main.VIEWS_COOKIE, "dags.stack:snap|cockpit.jalon:tous")  # gardé du temps où tout était montré d'office
@@ -129,7 +133,18 @@ def test_the_chosen_milestone_narrows_the_dags_and_the_refresh_keeps_the_choice(
     assert ("Lancer", "vaccine") not in rows(page) and ("Lancer", "contract") in rows(page)
     refresh = re.search(r'id="ck-next-injections" class="ck-next" hx-get="([^"]+)"', page)[1].replace("&amp;", "&")
     again = client.get(refresh)
-    assert again.status_code == 200 and rows(again.text) == [r for r in rows(page) if r[0] != "Ouvrir"] and 'hx-swap-oob="true">1 terminée sur 6<' in again.text
+    assert again.status_code == 200 and rows(again.text) == injections(page) and 'hx-swap-oob="true">1 terminée sur 6<' in again.text
+
+
+def test_a_dag_to_look_at_stays_in_its_milestone(client, monkeypatch):
+    monkeypatch.setattr(main.dag_watch, "report", lambda w: "**MAPPING_X** · 3 valeurs · volumétrie 7\n" if w.id == 2 else "")  # employee : vert, à vérifier
+    shown = lambda jalon: injections(client.get(f"{PAGE}?jalon={jalon}").text)
+    failed, to_check = ("Voir l&#39;erreur", "visit_histo"), ("Vérifier", "employee")
+    assert shown(1) == [to_check, ("Lancer", "contract")]
+    assert shown(2) == [failed, ("Lancer", "vaccine"), ("Créer le DAG", "med_tag")]
+    assert shown("toutes")[:2] == [failed, to_check]
+    client.d.actions = [replace(a, status="Terminé") if a.resources == ["visit_histo"] else a for a in ACTIONS]
+    assert failed in shown(2)  # terminé dans Notion, mais son DAG a échoué : son jalon le montre encore
 
 
 def test_columns_stay_one_click_away_and_the_choice_is_kept(client):
@@ -476,7 +491,7 @@ def test_the_refresh_keeps_the_list_whatever_view_the_cookie_says(client):
     client.cookies.set(main.VIEWS_COOKIE, "cockpit.vue:colonnes")
     page = client.get(f"{PAGE}?vue=a-faire").text  # retour en arrière, lien direct : l'adresse et le cookie se contredisent
     refresh = client.get(re.search(r'id="ck-next-injections" class="ck-next" hx-get="([^"]+)"', page)[1].replace("&amp;", "&"))
-    assert "HX-Refresh" not in refresh.headers and rows(refresh.text) == [r for r in rows(page) if r[0] != "Ouvrir"]
+    assert "HX-Refresh" not in refresh.headers and rows(refresh.text) == injections(page)
 
 
 def test_no_more_dags_are_checked_than_a_chain_takes():

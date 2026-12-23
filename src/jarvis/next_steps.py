@@ -133,14 +133,14 @@ def _with_replies(d: Deployment, exchanges_of, loose, card_step, opens, today: d
 
 
 def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours, states, report_lines, busy: set[str], stack: str,
-             can_create: bool, ticket_url, mine_only: bool = False, today: date | None = None) -> list[Section]:
+             can_create: bool, ticket_url, narrowed: bool = False, today: date | None = None) -> list[Section]:
     """Les lignes des deux colonnes, sorte par sorte, dans l'ordre où les traiter ; une sorte sans ligne n'y est pas.
 
     tickets, exchanges_of (retours inté ↔ delivery par carte), loose (ceux sans carte), milestones (jalons inté) et retours (de recette) : déjà
     réduits à ce qui m'attend quand le filtre « Moi » est actif. states : dag_states. report_lines : dag_report.lines.
     busy : DAGs dont un enchaînement s'occupe. can_create : Jarvis peut créer un DAG sur la branche du clone.
-    ticket_url(client, sorte, référence) : l'adresse d'un ticket (main.ticket_url). mine_only : filtre « Moi » ; un DAG n'est à
-    personne, seuls ceux de mes lignes d'injection restent."""
+    ticket_url(client, sorte, référence) : l'adresse d'un ticket (main.ticket_url). narrowed : milestones est réduit
+    (un seul jalon, ou filtre « Moi ») ; seuls les DAGs de ses ressources restent, échecs compris."""
     today = today or date.today()
     late, later = [], []
     # une carte sans référence Notion n'a pas de fenêtre à ouvrir : la page des actions
@@ -159,7 +159,7 @@ def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours
     fixes = [Step(r.ligne or r.data_type or "Type de données non précisé", " · ".join(filter(None, (r.id, r.resource, r.status))), "Traiter",
                   ticket_url(d.slug, "retour", r.id), r.group, **_due(r, today)) for r in retours]
 
-    if mine_only:
+    if narrowed:
         own = {r for group in milestones for line, _ in group.lines for r in line["resources"]}
         states = {k: e for k, e in states.items() if own & set(e.resources)}
         report_lines = [line for line in report_lines if line.entry.dag_id in states]

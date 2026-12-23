@@ -13,7 +13,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 ## [0.16.2] · 2026-12-23
 
-- « Injections » (cockpit) : la liste montre d'office **le jalon en cours**, avec toutes ses ressources qui restent, sans « + autres » à déplier : « Lancer », ou « Créer le DAG » quand il manque. Le menu « Jalon » montre un autre jalon, ou tous. Un DAG en échec reste affiché, quel que soit son jalon.
+- « Injections » (cockpit) : la liste montre d'office **le jalon en cours**, avec toutes ses ressources qui restent, sans « + autres » à déplier : « Lancer », ou « Créer le DAG » quand il manque. Le menu « Jalon » montre un autre jalon, ou tous. Les DAGs en échec ou à vérifier suivent le même jalon ; « Tous les jalons » les montre tous.
 
 ## [0.16.1] · 2026-12-23
 
