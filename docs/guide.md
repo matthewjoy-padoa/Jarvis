@@ -72,8 +72,8 @@ Jarvis ne réécrit pas le script : il lance `tools/connect_db.sh` du clone `int
 Sur l'écran d'un client (cockpit), dans la barre de l'étape, **« Lancer Airflow »** démarre l'Airflow local de l'orchestrator, comme tu le ferais dans un terminal.
 
 - **Arrêté** : un clic lance la commande de démarrage de l'équipe dans le clone de l'orchestrator (`docker compose -f docker/docker-compose.local.yaml up -d --build`, avec `docker-compose.linux.yaml` sous Linux). Une autre commande se donne dans **Réglages → Airflow** (`AIRFLOW_START`). Le bouton affiche « Airflow démarre… » ; la première construction de l'image peut prendre plusieurs minutes.
-- **Lancé** : le bouton devient un lien, « ● Airflow · 8888 ↗ », qui ouvre son interface. Rien n'est relancé s'il répond déjà, et Jarvis ne l'arrête jamais : des DAGs peuvent y tourner.
-- **Port** : celui de l'adresse d'Airflow des Réglages. Jarvis.app le transfère sur ton Mac (8888 est dans ses ports ; un autre port est ajouté tout seul).
+- **Lancé** : le bouton devient un lien, « ● Airflow · 8080 ↗ », qui ouvre son interface. Rien n'est relancé s'il répond déjà, et Jarvis ne l'arrête jamais : des DAGs peuvent y tourner.
+- **Port** : celui de l'adresse d'Airflow des Réglages. Jarvis.app le transfère sur ton Mac (8080 est dans ses ports ; un autre port est ajouté tout seul).
 - Si le démarrage échoue, le bouton en donne la dernière ligne ; Jarvis ne garde pas le reste et ne lit jamais les logs d'Airflow.
 
 ## Synchroniser avec Notion

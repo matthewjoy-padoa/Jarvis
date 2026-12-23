@@ -47,7 +47,7 @@ ENGINE, LIMITS, RIGHTS = "Moteur", "Limites", "Permissions et dossiers"
 
 
 FIELDS = (
-    Field("AIRFLOW_BASE_URL", "Adresse d'Airflow", "url", "Vue depuis la machine de Jarvis : sur la VM, http://localhost:8888"),
+    Field("AIRFLOW_BASE_URL", "Adresse d'Airflow", "url", "Vue depuis la machine de Jarvis : sur la VM, http://localhost:8080"),
     Field("AIRFLOW_USER", "Utilisateur Airflow", "secret"),
     Field("AIRFLOW_PASSWORD", "Mot de passe Airflow", "secret"),
     Field("AIRFLOW_START", "Commande de démarrage d'Airflow", "text",

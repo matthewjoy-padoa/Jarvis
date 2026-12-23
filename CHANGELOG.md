@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.15.3] · 2026-12-23
+
+- **Airflow 3** : Jarvis parle à l'Airflow de l'orchestrator depuis sa migration (3.3.1, API v2, port 8080). Lancement, suivi, relances, rapport, dernier état des DAGs et skill `/air` passent tous par la nouvelle API ; Airflow 2 n'est plus pris en charge. À régler : **Réglages → Adresse d'Airflow** → `http://localhost:8080` ; le bouton Airflow suit ce port. L'historique des runs de l'ancien Airflow n'est pas dans le nouveau.
+
 ## [0.15.2] · 2026-12-22
 
 - Colonne « Injections » : une partie **« Groupes »** sous la liste des ressources. Une ligne par groupe de ressources de l'orchestrator, comme un DAG : son nom, où en sont ses ressources, et son **« Lancer »** (l'ETL du groupe, sur l'environnement de l'écran, avec l'aperçu et la confirmation habituels). Les lignes des ressources ne changent pas.

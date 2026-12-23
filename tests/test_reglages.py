@@ -49,7 +49,7 @@ def test_an_old_reference_left_in_the_env_file_counts_as_unset_and_is_flagged(en
 
 
 def test_saving_keeps_other_lines_and_untyped_secrets_and_restricts_the_file(env):
-    form = {"AIRFLOW_BASE_URL": "http://localhost:8888", "AIRFLOW_USER": "utilisateur-airflow", "AIRFLOW_PASSWORD": ""}
+    form = {"AIRFLOW_BASE_URL": "http://localhost:8080", "AIRFLOW_USER": "utilisateur-airflow", "AIRFLOW_PASSWORD": ""}
     r = TestClient(main.app).post("/reglages", data=form, headers=SAME)
     assert r.status_code == 200 and "Enregistré dans .env : AIRFLOW_BASE_URL, AIRFLOW_USER" in r.text
     text = env.read_text()
@@ -57,7 +57,7 @@ def test_saving_keeps_other_lines_and_untyped_secrets_and_restricts_the_file(env
     assert "AIRFLOW_PASSWORD=mdp-en-clair" in text  # secret laissé vide : inchangé
     assert "AIRFLOW_USER=utilisateur-airflow" in text
     assert stat.S_IMODE(env.stat().st_mode) == 0o600
-    assert os.environ["AIRFLOW_BASE_URL"] == "http://localhost:8888"
+    assert os.environ["AIRFLOW_BASE_URL"] == "http://localhost:8080"
 
 
 def test_a_secret_can_be_erased(env):
@@ -66,7 +66,7 @@ def test_a_secret_can_be_erased(env):
 
 
 @pytest.mark.parametrize(("key", "value", "why"), [
-    ("AIRFLOW_BASE_URL", "localhost:8888", "http://"),
+    ("AIRFLOW_BASE_URL", "localhost:8080", "http://"),
     ("NOTION_TOKEN", "ntn_x\nAIRFLOW_USER=pirate", "une seule ligne"),
 ])
 def test_invalid_values_write_nothing(env, key, value, why):
@@ -76,9 +76,9 @@ def test_invalid_values_write_nothing(env, key, value, why):
 
 
 def test_saving_reloads_airflow_without_restart(env):
-    form = {"AIRFLOW_BASE_URL": "http://localhost:8888", "AIRFLOW_USER": "jarvis", "AIRFLOW_PASSWORD": "mdp"}
+    form = {"AIRFLOW_BASE_URL": "http://localhost:8080", "AIRFLOW_USER": "jarvis", "AIRFLOW_PASSWORD": "mdp"}
     TestClient(main.app).post("/reglages", data=form, headers=SAME)
-    assert main.airflow.live and main.airflow.base_url == "http://localhost:8888"
+    assert main.airflow.live and main.airflow.base_url == "http://localhost:8080"
     assert main.dag_watch.airflow_env["AIRFLOW_USER"] == "jarvis"
 
 
@@ -112,7 +112,7 @@ def test_a_value_also_set_outside_env_is_flagged(env, monkeypatch):
     monkeypatch.setattr(env_file, "PROCESS_KEYS", config.PROCESS_KEYS)
     monkeypatch.setattr(main, "PROCESS_KEYS", config.PROCESS_KEYS)
     assert "définie hors .env" in TestClient(main.app).get("/reglages").text
-    r = TestClient(main.app).post("/reglages", data={"AIRFLOW_BASE_URL": "http://localhost:8888"}, headers=SAME)
+    r = TestClient(main.app).post("/reglages", data={"AIRFLOW_BASE_URL": "http://localhost:8080"}, headers=SAME)
     assert "AIRFLOW_BASE_URL est aussi défini hors .env" in r.text
 
 

@@ -50,7 +50,7 @@ def test_each_stack_reaches_airflow_and_the_watch(live, entry, stack):
     url, data = ENTRY_POINTS[entry]
     page = app.post(url, data={**data, "padoa_env": stack})
     assert f"lancé sur {stack}" in page.text
-    assert server.posted_runs(DAG) == [{"conf": {"padoa_env": stack}}]  # exactement un run, sur cette stack
+    assert server.posted_runs(DAG) == [{"logical_date": None, "conf": {"padoa_env": stack}}]  # exactement un run, sur cette stack
     assert main.dag_watch.watches[0].padoa_env == stack and main.airflow.runs[0].padoa_env == stack
 
 

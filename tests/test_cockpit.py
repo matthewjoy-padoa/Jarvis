@@ -1080,6 +1080,8 @@ def test_the_last_run_of_every_dag_is_read_from_airflow_in_batches_and_kept_a_fe
     calls = []
 
     def api(request):
+        if request.url.path == "/auth/token":
+            return httpx.Response(201, json={"access_token": "jeton"})
         body = __import__("json").loads(request.content)
         calls.append(body)
         runs = [{"dag_id": "a", "dag_run_id": "a2", "state": "success", "conf": {"padoa_env": "snap"}},
@@ -1090,7 +1092,7 @@ def test_the_last_run_of_every_dag_is_read_from_airflow_in_batches_and_kept_a_fe
     source = AirflowSource("http://airflow.test", "u", "p", transport=httpx.MockTransport(api))
     found = source.last_runs(["b", "a", "c"])
     assert found == {"a": {"state": "success", "run_id": "a2", "env": "snap"}, "b": {"state": "running", "run_id": "b1", "env": ""}}  # le plus récent de chacun
-    assert calls[0]["dag_ids"] == ["a", "b", "c"] and calls[0]["order_by"] == "-execution_date" and calls[0]["page_limit"] == airflow_source.RUNS_PAGE
+    assert calls[0]["dag_ids"] == ["a", "b", "c"] and calls[0]["order_by"] == "-run_after" and calls[0]["page_limit"] == airflow_source.RUNS_PAGE
     assert source.last_runs(["a", "b", "c"]) is found and len(calls) == 1  # gardé quelques secondes : pas de nouvel appel
     assert AirflowSource("", "", "").last_runs(["a"]) is None and source.last_runs([]) is None  # non configuré, ou rien à lire
     down = AirflowSource("http://airflow.test", "u", "p", transport=httpx.MockTransport(lambda r: httpx.Response(503)))

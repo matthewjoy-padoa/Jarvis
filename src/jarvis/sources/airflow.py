@@ -1,4 +1,4 @@
-"""Airflow de l'orchestrator (par défaut celui de la VM), via l'API REST v1.
+"""Airflow de l'orchestrator (par défaut celui de la VM), via l'API REST v2 (Airflow 3).
 
 Lancement d'un DAG : par air.py (le script du skill /air, jarvis/air.py), comme /air :
 - aperçu (`air.py run DAG STACK`) : DAG, stack, ressources, avertissements (run déjà en cours…), montré dans la confirmation ;
@@ -56,6 +56,34 @@ class DagRun:
     run_id: str = ""  # run créé par un lancement réel : il a alors son suivi (sources/dag_watch.py)
 
 
+class TokenAuth(httpx.Auth):
+    """Accès à Airflow 3 : un jeton demandé à /auth/token avec les identifiants, gardé, et redemandé une fois s'il est refusé
+    (Airflow répond 403 à un jeton expiré). Sans jeton, la requête part sans : c'est la réponse d'Airflow qui dit pourquoi."""
+    requires_response_body = True
+
+    def __init__(self, base_url: str, user: str, password: str):
+        self.url, self.login, self.token = f"{base_url}/auth/token", {"username": user, "password": password}, ""
+
+    def _ask(self, request: httpx.Request):
+        answer = yield httpx.Request("POST", self.url, json=self.login, extensions=request.extensions)  # même délai que la requête
+        try:
+            self.token = answer.json()["access_token"] if answer.is_success else ""
+        except (ValueError, KeyError, TypeError):
+            self.token = ""
+
+    def auth_flow(self, request: httpx.Request):
+        fresh = not self.token
+        if fresh:
+            yield from self._ask(request)
+        for last in (fresh, True):
+            if self.token:
+                request.headers["Authorization"] = f"Bearer {self.token}"
+            response = yield request
+            if last or response.status_code not in (401, 403):
+                return
+            yield from self._ask(request)
+
+
 class AirflowSource:
     def __init__(self, base_url: str, user: str = "", password: str = "", transport: httpx.BaseTransport | None = None):
         self.base_url = base_url.rstrip("/")
@@ -63,7 +91,7 @@ class AirflowSource:
         self.user, self.password = user, password  # transmis à air.py par l'environnement, jamais affichés
         self.runs: list[DagRun] = []
         self._last_runs: dict[tuple, tuple[float, dict]] = {}  # dernier relevé des runs (last_runs), gardé quelques secondes
-        self.http = httpx.Client(base_url=f"{self.base_url}/api/v1", auth=(user, password), timeout=20, transport=transport) if self.live else None
+        self.http = httpx.Client(base_url=f"{self.base_url}/api/v2", auth=TokenAuth(self.base_url, user, password), timeout=20, transport=transport) if self.live else None
 
     @classmethod
     def from_env(cls) -> "AirflowSource":
@@ -112,7 +140,7 @@ class AirflowSource:
         if re.search(r"HTTP 40[13] PATCH", text):
             return (f"{dag_id} est en pause et Airflow refuse de l'en sortir : il faut le droit de modifier les DAGs, "
                     "ou le sortir de pause dans l'interface.")
-        if f"HTTP 404 GET /api/v1/dags/{dag_id}" in text:
+        if f"HTTP 404 GET /api/v2/dags/{dag_id}" in text:
             return f"{dag_id} absent de cet Airflow (client inactif ou erreur d'import ?)"
         if text.startswith("🔌"):
             return f"Airflow injoignable ({self.base_url}) : vérifie le tunnel, les VPN et qu'Airflow tourne."
@@ -156,7 +184,7 @@ class AirflowSource:
         try:
             for page in range(RUNS_PAGES):
                 r = self.http.post("/dags/~/dagRuns/list", timeout=RUNS_TIMEOUT, json={
-                    "dag_ids": list(key), "order_by": "-execution_date", "page_limit": RUNS_PAGE, "page_offset": page * RUNS_PAGE})
+                    "dag_ids": list(key), "order_by": "-run_after", "page_limit": RUNS_PAGE, "page_offset": page * RUNS_PAGE})
                 r.raise_for_status()
                 runs = r.json().get("dag_runs") or []
                 for run in runs:
@@ -173,7 +201,7 @@ class AirflowSource:
         if not self.live:
             return "—"
         try:
-            r = self.http.get(f"/dags/{dag_id}/dagRuns", params={"order_by": "-execution_date", "limit": 1})
+            r = self.http.get(f"/dags/{dag_id}/dagRuns", params={"order_by": "-run_after", "limit": 1})
             r.raise_for_status()
             runs = r.json().get("dag_runs") or []
             return runs[0]["state"] if runs else "jamais lancé"
