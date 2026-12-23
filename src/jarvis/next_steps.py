@@ -33,6 +33,15 @@ class Step:
     ticket: bool = True  # s'ouvre dans la fenêtre des cartes ; sinon, une page
 
 
+@dataclass(frozen=True)
+class Live:
+    """Où en est un DAG lancé, ou prévu dans un enchaînement (main._live_dags)."""
+    text: str
+    href: str  # la carte de son suivi ou de son agent ; vide : celle de la ressource
+    group: str
+    rank: int  # ce qui tourne d'abord, puis ce qui se répare, puis ce qui attend
+
+
 @dataclass
 class Section:
     """Les lignes d'une même sorte, dans l'ordre où les traiter."""
@@ -133,12 +142,12 @@ def _with_replies(d: Deployment, exchanges_of, loose, card_step, opens, today: d
 
 
 def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours, states, report_lines, busy: set[str], stack: str,
-             can_create: bool, ticket_url, narrowed: bool = False, today: date | None = None) -> list[Section]:
+             can_create: bool, ticket_url, live: dict[str, Live] | None = None, narrowed: bool = False, today: date | None = None) -> list[Section]:
     """Les lignes des deux colonnes, sorte par sorte, dans l'ordre où les traiter ; une sorte sans ligne n'y est pas.
 
     tickets, exchanges_of (retours inté ↔ delivery par carte), loose (ceux sans carte), milestones (jalons inté) et retours (de recette) : déjà
     réduits à ce qui m'attend quand le filtre « Moi » est actif. states : dag_states. report_lines : dag_report.lines.
-    busy : DAGs dont un enchaînement s'occupe. can_create : Jarvis peut créer un DAG sur la branche du clone.
+    busy : DAGs dont un enchaînement s'occupe. live : où en sont les DAGs lancés, qui gardent leur ligne. can_create : Jarvis peut créer un DAG sur la branche du clone.
     ticket_url(client, sorte, référence) : l'adresse d'un ticket (main.ticket_url). narrowed : milestones est réduit
     (un seul jalon, ou filtre « Moi ») ; seuls les DAGs de ses ressources restent, échecs compris."""
     today = today or date.today()
@@ -164,8 +173,13 @@ def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours
         states = {k: e for k, e in states.items() if own & set(e.resources)}
         report_lines = [line for line in report_lines if line.entry.dag_id in states]
     failures, told = _failures(d, states, report_lines, busy, stack)
-    launch, create, close = [], [], []
+    launch, create, close, following = [], [], [], []
     dags = [e for e in states.values() if e.kind != dag_page.CED]  # le DAG des documents n'injecte pas la ressource
+    live = {k: x for k, x in (live or {}).items() if k in states}
+    for e in dags:
+        if e.state == "run" and e.dag_id not in live:
+            live[e.dag_id] = Live("en cours, lancé hors de Jarvis", "", IN_PROGRESS, 0)
+    shown: set[str] = set()  # DAGs lancés dont une ressource à faire a dit où ils en sont
     own_dag = {r.name for r in d.resources if r.dag_id}  # DAG nommé dans la fiche, sans être au catalogue
     for resource, label in _resources_to_do(d, milestones).items():
         card, of = cockpit.card_url(d.slug, "ressource", resource), [e for e in dags if resource in e.resources]
@@ -173,16 +187,24 @@ def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours
         if not of and resource not in own_dag:
             if can_create:
                 create.append(Step(resource, f"{label} · pas encore de DAG", "Créer le DAG", card))
-        elif resource in told or runs & {"run", "ko", "warn"} or any(e.dag_id in busy for e in of):
-            continue  # déjà dans « En cours », ou plus haut avec son erreur
+        elif lives := [e.dag_id for e in of if e.dag_id in live]:
+            shown.update(lives)
+            x = min((live[dag_id] for dag_id in lives), key=lambda x: x.rank)
+            following.append((x.rank, Step(resource, f"{x.text} · {label}", "Suivre", x.href or card, x.group)))
+        elif resource in told or runs & {"ko", "warn"}:
+            continue  # plus haut avec son erreur
         elif "ok" in runs:
             close.append(Step(resource, f"{label} · vert sur {stack}, pas encore terminé dans Notion", "Vérifier", card, IN_PROGRESS))
         else:
             launch.append(Step(resource, f"{label} · pas encore lancé sur {stack}", "Lancer", card))
+    for dag_id in live.keys() - shown:  # lancé sur une ressource déjà terminée dans Notion : il garde aussi sa ligne
+        x, e = live[dag_id], states[dag_id]
+        following.append((x.rank, Step(e.name, f"{x.text} · {e.kind_label}", "Suivre", x.href or f"/deploiements/{d.slug}/dags", x.group, ticket=bool(x.href))))
     found = [Section("erreurs", INJECTIONS, "", failures),
              Section("retours-cdp", ACTIONS, "autres cartes avec un retour", asked, shown=5),
              Section("tickets", ACTIONS, "autres actions", late + later, shown=7),  # les retards en tête
              Section("recette", ACTIONS, "autres retours de recette", fixes),
+             Section("suivre", INJECTIONS, "", [s for _, s in sorted(following, key=lambda x: (x[0], x[1].title))]),  # lancés : ils restent à l'écran
              Section("lancer", INJECTIONS, "", launch),  # colonne « Injections » : tout est montré, elle défile
              Section("verifier", INJECTIONS, "", close),
              Section("creer", INJECTIONS, "", create)]

@@ -159,15 +159,39 @@ def test_the_production_stage_keeps_its_columns():
     assert [s.key for s in cockpit.STAGES if s.listed] == ["construction", "recette"]  # ses points de vigilance ne sont pas dans la liste
 
 
-def test_a_stopped_chain_stays_in_the_running_column_and_its_dags_are_not_repeated(client):
+def test_a_stopped_chain_stays_in_the_running_column_and_its_dags_say_where_they_are(client):
     stopped = DagChain(4, "acme", "Acme", "snap", [Step("etl-visit_histo", "en échec", 3, "vert mais incomplet : 1 tâche en échec"), Step("etl-vaccine", SKIPPED)],
                        YESTERDAY, status="arrêtée", ended_at=datetime.now() - timedelta(hours=1))
     main.dag_chains.chains.append(stopped)
     assert stopped.paused
     page = client.get(PAGE).text
     assert page.count("Enchaînement #4 arrêté") == 1 and page.index("Enchaînement #4 arrêté") > page.index('id="ck-running"')
-    titles = [title for _, title in rows(page)]
-    assert "visit_histo" not in titles and "vaccine" not in titles  # l'enchaînement s'en occupe : pas une seconde ligne
+    everything = client.get(EVERY).text
+    assert [r for r in injections(everything) if r[1] in ("visit_histo", "vaccine")] == [("Suivre", "visit_histo"), ("Suivre", "vaccine")]  # une ligne chacun
+    again = replace(run(12, "visit_histo", "suivi en cours"), started_at=datetime.now())  # relancé seul après l'arrêt : c'est ce run qui compte
+    main.dag_watch.watches.insert(0, again)
+    page = client.get(EVERY).text
+    assert ("Suivre", "visit_histo") in injections(page) and "en cours sur snap · Jalon 2" in page and "en échec sur snap · étape 1/2" not in page
+    again.status = "vert"
+    assert ("Vérifier", "visit_histo") in injections(client.get(EVERY).text)
+    assert "en échec sur snap · étape 1/2 de l&#39;enchaînement #4" in everything and "pas lancé, l&#39;enchaînement est arrêté · étape 2/2" in everything
+
+
+def test_a_launched_dag_keeps_its_line_with_its_state(client):
+    first = run(9, "employee", "suivi en cours", progress={"total": 24, "finies": 15})
+    main.dag_watch.watches.insert(0, first)
+    main.dag_chains.chains.append(DagChain(7, "acme", "Acme", "snap", [Step("etl-firm", "vert", 1), Step("etl-employee", "en cours", 9), Step("etl-contract"),
+                                                                      Step("etl-visit_histo", "en réparation", 3, repairs=1, repair_run=61)], datetime.now()))
+    page = client.get(EVERY).text
+    lines = [r for r in injections(page) if r[0] == "Suivre"]
+    assert lines == [("Suivre", "employee"), ("Suivre", "visit_histo"), ("Suivre", "contract")]  # ce qui tourne, ce qui se répare, ce qui attend
+    assert "en cours sur snap · 15/24 tâches · étape 2/4 de l&#39;enchaînement #7" in page and "en attente · étape 3/4" in page and "en réparation, tentative 1 sur 2" in page
+    assert f'href="{PAGE}/carte/suivi/9"' in page and f'href="{PAGE}/carte/agent/61"' in page
+    main.dag_chains.chains.clear()
+    client.d.actions = [replace(a, status="Terminé") if a.resources == ["employee"] else a for a in ACTIONS]
+    assert ("Suivre", "employee") in injections(client.get(EVERY).text)  # relancé seul, sur une injection déjà terminée dans Notion : visible aussi
+    first.status, first.ended_at = "vert", datetime.now()
+    assert ("Suivre", "employee") not in injections(client.get(EVERY).text)
 
 
 def test_a_newer_run_seen_in_airflow_replaces_an_old_failure(client, monkeypatch):
@@ -185,7 +209,7 @@ def test_a_run_cleared_in_airflow_is_no_longer_a_failure(client, monkeypatch):
     monkeypatch.setattr(main.airflow, "last_runs", lambda dag_ids: seen)
     assert [b for b, title in rows(client.get(EVERY).text) if title == "visit_histo"] == ["Vérifier"]
     seen["etl-visit_histo"]["state"] = "running"
-    assert "visit_histo" not in [title for _, title in rows(client.get(EVERY).text)]  # il est dans « En cours »
+    assert [b for b, title in rows(client.get(EVERY).text) if title == "visit_histo"] == ["Suivre"]  # relancé : sa ligne reste, avec son état
 
 
 def test_a_green_run_with_missing_mappings_has_one_line(client, monkeypatch):

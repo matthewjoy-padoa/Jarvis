@@ -738,6 +738,7 @@ class ClaudeRunner:
         self._procs: dict[int, subprocess.Popen] = {}
         self._stopped: set[int] = set()
         self.on_end = None  # appelé avec l'agent à la fin de chacun de ses passages (réparation d'un DAG : main._agent_ended)
+        self.on_resume = None  # appelé avec l'agent juste avant qu'il reparte sur la même fiche (main._agent_resumed)
         self.runs: list[AgentRun] = self._load()
 
     @staticmethod
@@ -1439,6 +1440,8 @@ class ClaudeRunner:
             run.stdin, run.resume, run.status = stdin, resume, "préparation"
             run.passage_started_at, run.ended_at, run.summary = datetime.now(), None, ""
         self._save()
+        if self.on_resume:
+            self.on_resume(run)
         self._start(run)
         what = f"reprend avec {PASSAGES[why][1]}" if why in PASSAGES else "relancé"
         return ActionResult(True, f"Agent #{run.id} {what}{f', branche {run.branch}' if run.branch else ''}. Suivi sur sa page.", False, str(run.id))
