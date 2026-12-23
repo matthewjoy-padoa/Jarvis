@@ -10,8 +10,13 @@ transfère depuis le Mac) et le script reprend seul.
 
 La sortie du script n'est jamais gardée ni montrée : elle contient les identifiants de la base. Jarvis n'y lit que le lien
 de connexion à Vault et quelques phrases connues (MARKS) qui disent comment il a fini.
+
+Une vérification du rapport des réparations (ask) passe par ce tunnel, à la demande de la personne et d'elle seule : une
+lecture, dont le résultat va à son navigateur. Il n'est ni enregistré, ni journalisé, ni donné à un agent.
 """
 
+import csv
+import io
 import os
 import re
 import signal
@@ -41,6 +46,39 @@ ERRORS = {
     "port_taken": "Le port local est déjà pris par un autre conteneur : choisis-en un autre dans la configuration du client, ou coupe l'autre tunnel.",
     "unreachable": "Le tunnel est lancé mais la base ne répond pas : vérifie son nom dans la configuration du client.",
 }
+
+
+ROWS_MAX, QUERY_TIMEOUT_S = 50, 30  # une vérification compte des lignes, elle ne les exporte pas
+# Le script de l'équipe donne les identifiants à ce shell ; les fonctions l'empêchent de relancer le tunnel déjà ouvert et
+# d'attendre une connexion à Vault. Sa sortie, qui porte les identifiants, est jetée.
+ASK = """docker() { :; }; pg_isready() { :; }; sleep() { :; }
+vault() { [ "$1" = login ] && exit 3; command vault "$@"; }
+source "$1" "$2" >/dev/null 2>&1
+[ -n "$PGPASSWORD" ] && [ "$PGPASSWORD" != null ] || exit 4
+export PGDATABASE="$3"
+exec psql -X -q -w --csv -c "$4"
+"""
+
+
+@dataclass(frozen=True)
+class Answer:
+    """Ce que rend une vérification : ses colonnes et ses lignes, ou ce qui l'a empêchée."""
+    error: str = ""
+    columns: tuple[str, ...] = ()
+    rows: tuple[tuple[str, ...], ...] = ()
+    database: str = ""
+    more: bool = False  # il y avait plus de ROWS_MAX lignes
+
+
+def read_only(sql: str) -> str:
+    """La requête, prise comme sous-requête d'un SELECT : Postgres refuse alors tout ce qui n'est pas une lecture. ValueError si
+    elle contient plusieurs instructions."""
+    sql = sql.strip().rstrip(";").strip()
+    if not re.match(r"(?:--[^\n]*\n|\s)*(select|with)\b", sql, re.I):
+        raise ValueError("Une vérification est une seule requête, qui commence par SELECT ou WITH.")
+    if ";" in sql:
+        raise ValueError("Une seule requête à la fois : retire le « ; ».")
+    return f"SELECT * FROM (\n{sql}\n) AS verification LIMIT {ROWS_MAX + 1}"
 
 
 def script() -> Path | None:
@@ -119,6 +157,39 @@ class ClientDatabases:
             run = self._runs[config.slug] = State("ouverture")
         threading.Thread(target=self._work, args=(config.slug, config.db_name, config.db_port, run), name=f"base-{config.slug}", daemon=True).start()
         return run
+
+    def ask(self, config, database_of, sql: str) -> Answer:
+        """Lance une vérification sur cette base du client, tunnel ouvert : une seule requête, dans une transaction en lecture
+        seule. database_of() → sa base source, demandée une fois le reste en ordre. Rien n'est gardé de ce qu'elle rend."""
+        try:
+            query = read_only(sql)
+        except ValueError as e:
+            return Answer(str(e))
+        if (problem := self.problem(config)):
+            return Answer(problem)
+        if self.state(config).status != "ouvert":
+            return Answer("La base n'est pas ouverte : « Ouvrir la base », sur l'écran du client, puis relance.")
+        if not (database := database_of()):
+            return Answer("Airflow ne donne pas la base source de ce client : vérifie qu'il répond.")
+        env = {**child_environment(), "LOCAL_PORT": str(config.db_port), "PGCONNECT_TIMEOUT": "10",
+               "PGOPTIONS": f"-c default_transaction_read_only=on -c statement_timeout={QUERY_TIMEOUT_S * 1000}"}
+        try:
+            proc = subprocess.Popen(["bash", "-c", ASK, "verification", str(script()), config.db_name, database, query], stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", env=env, start_new_session=True)
+        except OSError as e:
+            return Answer(f"Impossible de lancer la requête ({e.strerror or e}).")
+        try:
+            out, err = proc.communicate(timeout=QUERY_TIMEOUT_S + 20)
+        except subprocess.TimeoutExpired:
+            _kill(proc)
+            proc.communicate()
+            return Answer("La base n'a pas répondu à temps.")
+        if proc.returncode in (3, 4):
+            return Answer("Vault ne donne plus les identifiants de cette base : « Relancer » la base, sur l'écran du client, puis réessaie.")
+        if proc.returncode:
+            return Answer(err.strip()[:600] or f"psql s'est arrêté (code {proc.returncode}).")
+        head, *rows = list(csv.reader(io.StringIO(out))) or [[]]
+        return Answer("", tuple(head), tuple(map(tuple, rows[:ROWS_MAX])), database, len(rows) > ROWS_MAX)
 
     def _command(self, name: str) -> list[str]:
         # « source » : le script finit par « return », et exporte les identifiants dans son shell, qui meurt avec lui

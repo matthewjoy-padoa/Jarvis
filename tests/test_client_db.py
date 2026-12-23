@@ -189,3 +189,54 @@ def test_the_first_click_asks_for_the_base_then_remembers_it(app, builder, monke
     app.post("/clients/acme/base", data={"action": "enregistrer", "db_name": "base-acme-2", "db_port": str(other)})
     assert len(removed) == 1  # rien de changé : rien de coupé
     assert "indique le nom" in app.post("/clients/acme/base", data={"action": "enregistrer", "db_name": "", "db_port": str(other)}).text
+
+
+# --- vérification SQL du rapport des réparations
+
+ENV_SCRIPT = r'''
+echo "+ export PGPASSWORD=motdepasse-secret"; set -x
+if [ "$FAKE_DB" = expire ]; then vault login -method=oidc; fi
+docker rm -f tunnel
+export PGUSER=lecteur PGPORT="$LOCAL_PORT" PGPASSWORD=motdepasse-secret
+set +x
+'''
+PSQL = r'''#!/bin/bash
+printf '%s\n' "$PGDATABASE|$PGPORT|$PGUSER|$PGOPTIONS" "${@: -1}" > "$FAKE_OUT.psql"
+if [ "$FAKE_DB" = refus ]; then echo 'ERROR:  relation "x" does not exist' >&2; exit 1; fi
+printf 'total,"avec virgule"\n'; for i in $(seq 60); do echo "$i,\"a,b\""; done
+'''
+
+
+@pytest.fixture
+def asked(builder, monkeypatch):
+    (builder / "builder" / "tools" / "connect_db.sh").write_text(ENV_SCRIPT)
+    (builder / "bin").mkdir()
+    for name, text in {"psql": PSQL, "docker": '#!/bin/bash\ntouch "$FAKE_OUT.docker"\n', "vault": '#!/bin/bash\ntouch "$FAKE_OUT.vault"\n'}.items():
+        (builder / "bin" / name).write_text(text)
+        (builder / "bin" / name).chmod(0o755)
+    import os
+    monkeypatch.setenv("PATH", f"{builder / 'bin'}:{os.environ['PATH']}")
+    monkeypatch.setattr(ClientDatabases, "state", lambda self, config: State("ouvert"))
+    return builder
+
+
+def test_a_check_reads_through_the_open_tunnel_and_nothing_else(asked):
+    config = _config(15432)
+    answer = ClientDatabases().ask(config, lambda: "acme_2026", "SELECT count(*) AS total FROM t -- note\n;")
+    assert (answer.error, answer.columns, len(answer.rows), answer.more) == ("", ("total", "avec virgule"), 50, True) and answer.rows[0] == ("1", "a,b")
+    seen = (asked / "vu.psql").read_text()
+    assert seen.startswith("acme_2026|15432|lecteur|-c default_transaction_read_only=on") and "SELECT * FROM (\nSELECT count(*)" in seen and "LIMIT 51" in seen
+    assert not (asked / "vu.docker").exists()  # le tunnel ouvert n'est pas relancé
+
+
+def test_a_check_that_cannot_run_says_why(asked, monkeypatch):
+    config, bases = _config(15432), ClientDatabases()
+    for sql in ("DELETE FROM t", "SELECT 1; DROP TABLE t", "", r"\! ls"):
+        assert "requête" in bases.ask(config, lambda: "b", sql).error
+    assert not (asked / "vu.psql").exists()
+    monkeypatch.setenv("FAKE_DB", "refus")
+    assert "does not exist" in bases.ask(config, lambda: "b", "WITH a AS (SELECT 1) SELECT * FROM a").error
+    monkeypatch.setenv("FAKE_DB", "expire")
+    assert "Vault" in bases.ask(config, lambda: "b", "SELECT 1").error and not (asked / "vu.vault").exists()
+    monkeypatch.setattr(ClientDatabases, "state", lambda self, config: State("fermé"))
+    assert "pas ouverte" in bases.ask(config, lambda: "b", "SELECT 1").error

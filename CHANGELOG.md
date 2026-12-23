@@ -11,6 +11,12 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.19.0] · 2026-12-23
+
+- **Rapport des réparations : vérifier, puis trancher**. L'agent joint à sa conclusion des requêtes SQL qui prouvent ou écartent sa cause ; pour une réparation déjà faite, « Demander les requêtes à l'agent ». Tu les lances d'un clic sur la base source du client, en lecture seule. **Toi seul les lances et vois leur résultat** : il n'est ni enregistré, ni journalisé, ni donné à un agent. `psql`, `vault` et `curl` sont refusés aux agents de réparation ; n'autorise pas à un agent un script qui interrogerait la base ou Jarvis
+- **« Valider la correction »** : l'agent l'applique et la committe si ce n'est pas fait, puis Jarvis l'envoie sur la PR de la branche et relance le DAG
+- **« Remonter dans Notion »** : ton texte part en commentaire sur la carte d'injection, en ton nom, puis les commits que tu laisses cochés sont retirés du clone par des commits inverses. Rien n'est retiré tant que Notion n'a pas confirmé
+
 ## [0.18.0] · 2026-12-23
 
 - « Injections » (cockpit) : **un DAG lancé garde sa ligne**, avec son état : en cours (tâches finies), en attente et son étape dans l'enchaînement, en réparation, pas lancé parce que l'enchaînement s'est arrêté. « Suivre » ouvre son suivi ou son agent. Avant, la ligne disparaissait dès le lancement
