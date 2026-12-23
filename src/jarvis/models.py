@@ -139,6 +139,11 @@ def milestone_number(name: str) -> int | None:
     return int(found.group(1)) if found else None
 
 
+def first_milestone(cards) -> int | None:
+    """Numéro du premier jalon inté de ces cartes. None : aucune n'est rattachée à un jalon numéroté."""
+    return min((n for a in cards if (n := milestone_number(a.milestone)) is not None), default=None)
+
+
 def status_group(status: str, statuses: dict[str, str], unknown: str = TODO) -> str:
     return statuses.get(status, unknown)
 
