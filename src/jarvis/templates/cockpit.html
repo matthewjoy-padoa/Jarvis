@@ -149,7 +149,7 @@
   <details class="ck-jalon-pick" data-ck-menu>
     <summary title="Choisir le jalon dont voir les injections à faire">{% if not picked %}<span>Jalon</span>{% endif %}<strong>{{ picked.label if picked else "Tous" }}</strong></summary>
     <div class="ck-menu">
-      <a href="{{ fiche }}?{{ stage_query }}{{ who_query }}jalon=tous" class="{{ 'active' if not picked }}" data-view="cockpit.jalon:tous">Tous les jalons <small>par ressource</small></a>
+      <a href="{{ fiche }}?{{ stage_query }}{{ who_query }}jalon={{ all_milestones }}" class="{{ 'active' if not picked }}" data-view="cockpit.jalon:{{ all_milestones }}">Tous les jalons <small>par ressource</small></a>
       {% for g in milestones %}
       <a href="{{ fiche }}?{{ stage_query }}{{ who_query }}jalon={{ g.ref }}" class="{{ 'active' if picked and g.ref == picked.ref }}" data-view="cockpit.jalon:{{ g.ref }}">{{ g.label }} <small>{{ "terminé" if g.done else (g.todo | length) ~ " à faire" }}</small></a>
       {% endfor %}
@@ -164,7 +164,7 @@
 {% macro injection_links() %}
 <div class="ck-col-links">
   {% set clone = dag_source_status() %}
-  {% if missing_dags | length > 1 and clone.local and clone.label %}<a data-ticket class="ck-go ck-create-many" href="{{ card_url(d.slug, 'creer-dags', picked.ref if picked else 'tous') }}" title="{{ missing_dags | length }} ressources n'ont pas de DAG : en cocher plusieurs et créer leurs DAGs d'un coup, dans une seule discussion{{ ' (celles de ' ~ picked.label ~ ' sont cochées d\'avance)' if picked }}">Créer des DAGs</a>{% endif %}
+  {% if missing_dags | length > 1 and clone.local and clone.label %}<a data-ticket class="ck-go ck-create-many" href="{{ card_url(d.slug, 'creer-dags', milestone.ref if milestone else 'tous') }}" title="{{ missing_dags | length }} ressources n'ont pas de DAG : en cocher plusieurs et créer leurs DAGs d'un coup, dans une seule discussion{{ ' (celles de ' ~ milestone.label ~ ' sont cochées d\'avance)' if milestone }}">Créer des DAGs</a>{% endif %}
   <a data-ticket class="ck-go ck-report-open" href="{{ card_url(d.slug, 'rapport-dags', 'nouveau') }}" title="Dernier run suivi de chaque DAG sur l'environnement de l'écran, ce qu'il faut y regarder, et un agent à lancer dessus">Rapport des DAGs</a>
 </div>
 {% endmacro %}
@@ -272,7 +272,7 @@
   {# L'Airflow local de l'orchestrator : le même pour tous les clients, démarré d'ici comme on ouvre la base. Dans la barre
      de l'étape, où il reste de la place : le bandeau du client garde sa hauteur. #}
   {% if not d.archived %}<div hx-get="/airflow/local" hx-trigger="load" hx-swap="outerHTML"></div>{% endif %}
-  {% set jalon_query = ("&jalon=" ~ milestone.ref) if milestone else "" %}
+  {% set jalon_query = "&jalon=" ~ jalon if milestone or steps is not none else "" %}{# affichage d'avant : sans jalon, c'est déjà « tous » #}
   <span class="segmented ck-seg" role="group" aria-label="Ce que montre l'écran">
     {% if me %}<a href="{{ fiche }}?{{ stage_query }}qui=moi{{ jalon_query }}" class="{{ 'active' if mine_only }}" data-view="cockpit.qui:moi" title="{{ "Aucune personne lue dans Notion ne s'appelle « " ~ me ~ " » : vérifie ton nom dans Réglages" if me_unknown else "Ce qui m'est attribué, et les retours inté ↔ delivery que personne n'a pris" }}">Moi</a>
     {% else %}<a href="/reglages#JARVIS_NOTION_ME" title="Dis d'abord à Jarvis ton nom dans Notion (Réglages)">Moi</a>{% endif %}
@@ -293,7 +293,8 @@
 {% call column("injections", "Injections", next_notes.injections, "", fiche ~ "/dags", "Tous les DAGs : voir, lancer, enchaîner") %}
   {{ injection_segments() }}
   {{ milestone_tools(milestone, d.injection_cards | length > 0) }}
-  {% with next_column = "injections" %}{% include "_cockpit_next.html" %}{% endwith %}
+  {# défile dans la colonne : un client peut avoir plus de cent ressources. Hors du bloc relu toutes les 10 s, pour garder sa place #}
+  <div class="ck-next-scroll" tabindex="0" role="region" aria-label="Ressources à injecter">{% with next_column = "injections" %}{% include "_cockpit_next.html" %}{% endwith %}</div>
   {{ groups_part(milestone.todo if milestone else lines) }}
   {{ injection_links() }}
 {% endcall %}

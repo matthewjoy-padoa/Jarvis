@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.16.2] · 2026-12-23
+
+- « Injections » (cockpit) : la liste montre d'office **le jalon en cours**, avec toutes ses ressources qui restent, sans « + autres » à déplier : « Lancer », ou « Créer le DAG » quand il manque. Le menu « Jalon » montre un autre jalon, ou tous. Un DAG en échec reste affiché, quel que soit son jalon.
+
 ## [0.16.1] · 2026-12-23
 
 - « Actions à faire » (cockpit) : les **retours inté ↔ delivery** sont sous la carte Notion où ils ont été faits, carte d'injection comprise, avec leur type, leur état et qui s'en occupe. Les retours sans carte, qui n'apparaissaient pas, y sont aussi. Le titre de la colonne dit combien de retours attendent.

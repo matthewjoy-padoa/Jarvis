@@ -14,7 +14,7 @@ from jarvis.models import DONE, IN_PROGRESS, KO, TODO, Deployment
 from jarvis.sources import dags as dag_catalogue
 
 ACTIONS, INJECTIONS = "actions", "injections"  # les colonnes
-SHOWN = 3  # lignes montrées par sorte ; le reste se déplie, pour qu'une sorte nombreuse ne cache pas les suivantes
+SHOWN = 3  # lignes montrées par sorte dans « Actions à faire » ; le reste se déplie, pour qu'une sorte nombreuse ne cache pas les suivantes
 
 
 @dataclass(frozen=True)
@@ -38,17 +38,17 @@ class Section:
     """Les lignes d'une même sorte, dans l'ordre où les traiter."""
     key: str
     column: str  # la colonne où elle se range
-    more: str  # « autres DAGs à lancer » : ce que dit la ligne qui déplie le reste
+    more: str  # « autres actions » : ce que dit la ligne qui déplie le reste ; vide : tout est montré, sans repli
     steps: list[Step] = field(default_factory=list)
     shown: int = SHOWN
 
     @property
     def first(self) -> list[Step]:
-        return self.steps[:self.shown]
+        return self.steps[:self.shown] if self.more else self.steps
 
     @property
     def rest(self) -> list[Step]:
-        return self.steps[self.shown:]
+        return self.steps[self.shown:] if self.more else []
 
 
 def dag_states(d: Deployment, watches, last_runs, stack: str) -> dict[str, dag_page.DagEntry]:
@@ -179,13 +179,13 @@ def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours
             close.append(Step(resource, f"{label} · vert sur {stack}, pas encore terminé dans Notion", "Vérifier", card, IN_PROGRESS))
         else:
             launch.append(Step(resource, f"{label} · pas encore lancé sur {stack}", "Lancer", card))
-    found = [Section("erreurs", INJECTIONS, "autres DAGs à regarder", failures),
+    found = [Section("erreurs", INJECTIONS, "", failures),
              Section("retours-cdp", ACTIONS, "autres cartes avec un retour", asked, shown=5),
              Section("tickets", ACTIONS, "autres actions", late + later, shown=7),  # les retards en tête
              Section("recette", ACTIONS, "autres retours de recette", fixes),
-             Section("lancer", INJECTIONS, "autres DAGs à lancer", launch),
-             Section("creer", INJECTIONS, "autres DAGs à créer", create),
-             Section("verifier", INJECTIONS, "autres injections à vérifier", close)]
+             Section("lancer", INJECTIONS, "", launch),  # colonne « Injections » : tout est montré, elle défile
+             Section("verifier", INJECTIONS, "", close),
+             Section("creer", INJECTIONS, "", create)]
     return [s for s in found if s.steps]
 
 

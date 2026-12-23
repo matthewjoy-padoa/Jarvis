@@ -20,6 +20,7 @@ from jarvis.sources.dags import DagChoice
 
 J1, J2 = "Jalon 1 : Salariés", "Jalon 2 : Visites"
 PAGE = "/deploiements/acme"
+EVERY = f"{PAGE}?jalon=toutes"  # tous les jalons, choisi dans le menu ; sans choix, le jalon en cours
 YESTERDAY = datetime.now() - timedelta(days=1)
 
 
@@ -75,9 +76,9 @@ def rows(html: str) -> list[tuple[str, str]]:
 
 
 def test_the_list_puts_what_blocks_first_with_one_button_per_line(client):
-    page = client.get(PAGE).text
+    page = client.get(EVERY).text
     assert rows(page) == [("Ouvrir", "Relancer le client"), ("Ouvrir", "Préparer la recette"), ("Voir l&#39;erreur", "visit_histo"),
-                          ("Lancer", "contract"), ("Lancer", "vaccine"), ("Créer le DAG", "med_tag"), ("Vérifier", "employee")]
+                          ("Lancer", "contract"), ("Lancer", "vaccine"), ("Vérifier", "employee"), ("Créer le DAG", "med_tag")]
     assert re.findall(r'<h2 id="ck-([a-z_]+)">', page) == ["actions", "injections", "en_cours"]  # trois colonnes côte à côte
     assert "2 à faire" in page and "1 terminée sur 6" in page and "firm" not in dict(map(reversed, rows(page)))  # une injection terminée n'attend rien
     assert f'href="{PAGE}/carte/suivi/3"' in page and "Lancer le jalon 1" in page
@@ -106,6 +107,21 @@ def test_my_replies_are_mine_or_free(client, monkeypatch):
     monkeypatch.setattr(main, "_me", lambda: "Matthew")
     client.d.actions = ACTIONS + [retour(20, "À moi", 8, owners=["Matthew"]), retour(21, "À Alex", 8, owners=["Alex"]), retour(23, "Libre"), retour(24, "Pris", owners=["Alex"])]
     assert [t for b, t in rows(client.get(f"{PAGE}?qui=moi").text) if b == "Répondre"] == ["À moi", "Libre"]
+
+
+def test_the_current_milestone_is_shown_without_a_choice(client):
+    injections = lambda page: [r for r in rows(page) if r[0] != "Ouvrir"]
+    page = client.get(PAGE).text  # jalon 1 : le premier où il reste à faire ; un échec d'un autre jalon reste en vue
+    assert injections(page) == [("Voir l&#39;erreur", "visit_histo"), ("Lancer", "contract"), ("Vérifier", "employee")] and f"<strong>{J1}</strong>" in page
+    refresh = re.search(r'id="ck-next-injections" class="ck-next" hx-get="([^"]+)"', page)[1]
+    assert "jalon=1" in refresh and injections(client.get(refresh.replace("&amp;", "&")).text) == injections(page)
+    client.cookies.set(main.VIEWS_COOKIE, "dags.stack:snap|cockpit.jalon:tous")  # gardé du temps où tout était montré d'office
+    assert f"<strong>{J1}</strong>" in client.get(PAGE).text
+    everything = client.get(f"{PAGE}?qui=tous&jalon=toutes").text
+    assert "<strong>Tous</strong>" in everything and ("Créer le DAG", "med_tag") in rows(everything) and "qui=tous&amp;jalon=toutes" in everything
+    client.d.actions = [replace(a, status="Terminé") if a.milestone == J1 else a for a in ACTIONS]
+    client.cookies.set(main.VIEWS_COOKIE, "dags.stack:snap|cockpit.jalon:1")  # le jalon gardé est fini : le suivant
+    assert f"<strong>{J2}</strong>" in client.get(PAGE).text and f"<strong>{J1}</strong>" in client.get(f"{PAGE}?jalon=1").text
 
 
 def test_the_chosen_milestone_narrows_the_dags_and_the_refresh_keeps_the_choice(client):
@@ -142,19 +158,19 @@ def test_a_stopped_chain_stays_in_the_running_column_and_its_dags_are_not_repeat
 def test_a_newer_run_seen_in_airflow_replaces_an_old_failure(client, monkeypatch):
     seen = {"etl-visit_histo": {"state": "success", "run_id": "manual__plus_recent", "env": "snap"}}
     monkeypatch.setattr(main.airflow, "last_runs", lambda dag_ids: seen)
-    assert ("Vérifier", "visit_histo") in rows(client.get(PAGE).text)
+    assert ("Vérifier", "visit_histo") in rows(client.get(EVERY).text)
     seen["etl-visit_histo"]["env"] = "recette"  # un run vert ailleurs ne dit rien de snap
-    assert ("Voir l&#39;erreur", "visit_histo") in rows(client.get(PAGE).text)
+    assert ("Voir l&#39;erreur", "visit_histo") in rows(client.get(EVERY).text)
     seen["etl-visit_histo"] = {"state": "failed", "run_id": "manual__plus_recent", "env": "snap"}  # échoué hors de Jarvis : pas de suivi à ouvrir
-    assert ("Voir", "visit_histo") in rows(client.get(PAGE).text)
+    assert ("Voir", "visit_histo") in rows(client.get(EVERY).text)
 
 
 def test_a_run_cleared_in_airflow_is_no_longer_a_failure(client, monkeypatch):
     seen = {"etl-visit_histo": {"state": "success", "run_id": "r3", "env": "snap"}}  # le run même du suivi, repris puis fini vert
     monkeypatch.setattr(main.airflow, "last_runs", lambda dag_ids: seen)
-    assert [b for b, title in rows(client.get(PAGE).text) if title == "visit_histo"] == ["Vérifier"]
+    assert [b for b, title in rows(client.get(EVERY).text) if title == "visit_histo"] == ["Vérifier"]
     seen["etl-visit_histo"]["state"] = "running"
-    assert "visit_histo" not in [title for _, title in rows(client.get(PAGE).text)]  # il est dans « En cours »
+    assert "visit_histo" not in [title for _, title in rows(client.get(EVERY).text)]  # il est dans « En cours »
 
 
 def test_a_green_run_with_missing_mappings_has_one_line(client, monkeypatch):
@@ -186,8 +202,18 @@ def test_a_finished_milestone_is_not_offered_for_launch(client):
     assert "/carte/lancer-jalon/" not in client.get(f"{PAGE}?jalon=1").text and "/carte/lancer-jalon/2" in client.get(PAGE).text
 
 
+def test_every_remaining_resource_is_listed_with_its_button(client, monkeypatch):
+    ready, missing = [f"ready_{i}" for i in range(6)], [f"missing_{i}" for i in range(6)]
+    client.d.actions = [injection(i, r, J1) for i, r in enumerate([*ready, *missing], 1)]
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [
+        DagChoice(f"etl-{r}", "acme", "etl", "", (r,)) for r in ready if resources is None or r in resources])
+    page = client.get(PAGE).text
+    assert rows(page) == [("Lancer", r) for r in ready] + [("Créer le DAG", r) for r in missing]
+    assert "ck-next-more" not in page  # rien à déplier
+
+
 def test_a_long_kind_folds_so_the_next_ones_stay_in_sight():
-    section = next_steps.Section("lancer", next_steps.INJECTIONS, "autres DAGs à lancer", [next_steps.Step(str(i), "", "Lancer", "/") for i in range(5)])
+    section = next_steps.Section("recette", next_steps.ACTIONS, "autres retours de recette", [next_steps.Step(str(i), "", "Traiter", "/") for i in range(5)])
     assert [s.title for s in section.first] == ["0", "1", "2"] and [s.title for s in section.rest] == ["3", "4"]
 
 
@@ -443,7 +469,7 @@ def test_two_dags_never_load_the_same_resource_at_once():
 
 def test_a_resource_only_in_the_documents_dag_still_needs_its_own(client, monkeypatch):
     monkeypatch.setattr(main.dag_catalogue, "ced_for", lambda customers, path=None: [{"customer": "acme", "dag_id": "acme-ced", "ressources": {"med_tag": []}}])
-    assert ("Créer le DAG", "med_tag") in rows(client.get(PAGE).text)
+    assert ("Créer le DAG", "med_tag") in rows(client.get(EVERY).text)
 
 
 def test_the_refresh_keeps_the_list_whatever_view_the_cookie_says(client):
