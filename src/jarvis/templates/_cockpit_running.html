@@ -80,7 +80,7 @@
     <li class="ck-row ck-chain">
       <span class="ck-dot key g-in_progress" aria-hidden="true"></span>
       <details class="ck-row-text" data-keep-open="chaine-{{ c.id }}">
-        <summary>
+        <summary class="unfold">
           <span class="ck-chain-title">Enchaînement #{{ c.id }} · {{ rank.n }}/{{ c.steps | length }}{{ " · " ~ current.dag_id if current }}{{ " · " ~ fixing.dag_id ~ " en réparation" if fixing }}</span>
           {% if fixing %}<small class="ck-chain-repair">Réparation automatique{{ " d'une erreur non bloquante (" ~ fixing.message ~ ")" if fixing.soft }}, tentative {{ fixing.repairs }} sur {{ max_repairs }} · {{ fixing.repair_note }}</small>{% endif %}
           <small>{{ c.padoa_env }} · lancé {{ c.started_at | quand }}{{ " · répare seul" if c.repair }}{{ " · ensuite : " ~ waiting | join(", ") if waiting else " · dernière étape" }}</small>
