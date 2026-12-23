@@ -160,6 +160,7 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 .ck-next .ck-due { font-weight: 500; }
 .ck-next .ck-due.is-late { color: var(--st-ko); font-weight: 600; }
 .ck-next .ck-row-text > a { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }  /* un titre long tient sur deux lignes plutôt que coupé */
+.ck-next-scroll { max-height: 70vh; overflow-y: auto; }
 .ck-next-more > summary { padding: 8px 20px 8px 38px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; cursor: pointer; }
 .ck-next-more > summary:hover { color: var(--accent); }
 a.ck-go.ck-fix { border-color: var(--st-ko); color: var(--st-ko); font-weight: 600; }

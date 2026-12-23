@@ -1521,7 +1521,8 @@ def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "",
         me=_me(), me_unknown=_me_unknown(), mine_only=bool(who), is_mine=cockpit.is_mine, keep=lambda items: cockpit.mine(items, who),
         tickets=tickets, exchanges_of=by_ticket, exchange_count=sum(len(by_ticket.get(a.ref, ())) for a in tickets),
         lines=cockpit.injection_lines(d, by_ticket, who),
-        milestones=scope.milestones, milestone=picked,  # le jalon choisi ; None : tous
+        milestones=scope.milestones, milestone=picked,  # le jalon montré ; None : tous
+        jalon=scope.jalon, all_milestones=ALL_MILESTONES,  # leurs valeurs dans une adresse
         launchable=next_steps.current_milestone(scope.milestones, picked) if d.orchestrator else None,
         asked_elsewhere=cockpit.asked_elsewhere(cockpit.STAGES[shown], tickets, by_ticket),
         missing_dags=_missing_dags(d) if "injections" in cockpit.STAGES[shown].columns else [],
@@ -1531,26 +1532,33 @@ def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "",
 
 
 DEFAULT_COCKPIT_VIEW = "a-faire"  # l'autre : « colonnes »
+ALL_MILESTONES = "toutes"  # « Tous les jalons », choisi dans le menu ; pas « tous », que les navigateurs ont gardé du temps où c'était le défaut
 
 
 def _cockpit_scope(request: Request, d: Deployment, etape: str) -> SimpleNamespace:
     """Ce que montre l'écran d'un client : son étape (shown ; real : celle du projet), et ce que gardent le filtre « Moi »
-    (who : mon nom ; vide : tout le monde) et le jalon choisi (picked ; None : tous)."""
+    (who : mon nom ; vide : tout le monde) et le jalon montré (picked ; None : tous ; jalon : sa valeur dans une adresse).
+    listed : colonnes triées (next_steps), pas « Affichage d'avant ». Là, sans choix, ou quand le jalon gardé par le
+    navigateur est fini, c'est le jalon en cours, le premier où il reste une injection à faire."""
     shown, real = cockpit.pick_stage(d, etape)
     views = _views(request, "cockpit", "qui", "jalon")
     who = _me() if views["qui"] == "moi" else ""
     by_ticket = cockpit.exchanges_by_ticket(d, who)
     milestones = cockpit.injection_milestones(d, by_ticket, who)
-    return SimpleNamespace(shown=shown, real=real, views=views, who=who, by_ticket=by_ticket, tickets=cockpit.tickets(d, by_ticket, who),
-                           milestones=milestones, picked=next((g for g in milestones if g.ref == views["jalon"]), None), stack=_page_stack(request, d))
+    picked = next((g for g in milestones if g.ref == views["jalon"]), None)
+    listed = cockpit.STAGES[shown].listed and (_views(request, "cockpit", "vue")["vue"] or DEFAULT_COCKPIT_VIEW) != "colonnes"
+    outdated = picked and picked.done and "jalon" not in request.query_params  # gardé par le navigateur, fini depuis
+    if listed and views["jalon"] != ALL_MILESTONES and (not picked or outdated):
+        picked = next_steps.current_milestone(milestones)
+    return SimpleNamespace(shown=shown, real=real, listed=listed, jalon=picked.ref if picked else ALL_MILESTONES, views=views, who=who, by_ticket=by_ticket, tickets=cockpit.tickets(d, by_ticket, who),
+                           milestones=milestones, picked=picked, stack=_page_stack(request, d))
 
 
 def _next_steps(request: Request, d: Deployment, etape: str, scope: SimpleNamespace, column: str = "") -> dict:
     """Colonnes « Actions à faire » et « Injections » d'un client (_cockpit_next.html, next_steps.py). column : la seule à
     préparer ; celle des actions ne lit ni Airflow ni les rapports. steps vaut None quand l'écran garde ses colonnes d'avant : étape non triée (Stage.listed), ou vue « colonnes » choisie (pastille « cockpit.vue »)."""
     stage = cockpit.STAGES[scope.shown]
-    vue = _views(request, "cockpit", "vue")["vue"] or DEFAULT_COCKPIT_VIEW
-    if not stage.listed or vue == "colonnes":
+    if not scope.listed:
         return {"steps": None}
     with_dags, chains = column != next_steps.ACTIONS, _client_chains(d)
     source = dag_source.status(dag_catalogue.CATALOGUE)
@@ -1569,7 +1577,7 @@ def _next_steps(request: Request, d: Deployment, etape: str, scope: SimpleNamesp
             "next_notes": {next_steps.ACTIONS: f"{todo} à faire" + (f", dont {replies} retour{'s' if replies > 1 else ''}" if replies else ""),
                            next_steps.INJECTIONS: f"{counts[DONE]} terminée{'s' if counts[DONE] > 1 else ''} sur {sum(counts.values())}"},
             "next_query": urlencode({"vue": "a-faire", "etape": etape,  # la vue affichée, quoi que dise le cookie : sinon la page se rechargerait sans fin
-                                     "qui": scope.views["qui"], "jalon": scope.views["jalon"]})}
+                                     "qui": scope.views["qui"], "jalon": scope.jalon})}  # le jalon affiché, même fini entre-temps
 
 
 @app.get("/deploiements/{slug}/a-faire/{column}", response_class=HTMLResponse)

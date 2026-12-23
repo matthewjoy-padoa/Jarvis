@@ -466,7 +466,7 @@ def test_injections_column_shows_what_is_left_to_do_in_the_chosen_milestone(demo
     c = in_cockpit()
     everything = column(c.get(FICHE).text, "injections")  # par défaut : toutes les lignes, par ressource, et le menu « Jalon : Tous »
     choices = re.findall(r'href="[^"]*jalon=([a-z0-9]+)" class="([a-z]*)" data-view="cockpit[.]jalon:[a-z0-9]+">([^<]+) <small>([^<]+)</small></a>', everything)
-    assert choices == [("tous", "active", "Tous les jalons", "par ressource"), ("1", "", J1, "terminé"), ("4", "", J4, "4 à faire"), ("12", "", J12, "1 à faire"),
+    assert choices == [("toutes", "active", "Tous les jalons", "par ressource"), ("1", "", J1, "terminé"), ("4", "", J4, "4 à faire"), ("12", "", J12, "1 à faire"),
                        ("sans", "", "Sans jalon", "1 à faire")]
     assert "<span>Jalon</span><strong>Tous</strong>" in everything
     page = c.get(f"{FICHE}?jalon=4")
