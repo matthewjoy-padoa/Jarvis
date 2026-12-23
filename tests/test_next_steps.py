@@ -1,0 +1,471 @@
+"""Colonnes triées de l'écran d'un client (cockpit), et le lancement d'un jalon entier."""
+
+import re
+from dataclasses import replace
+from datetime import date, datetime, timedelta
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from jarvis import cockpit, launch_checks, main, next_steps
+from jarvis.dag_page import DagEntry
+from jarvis.models import Action, Deployment, ResourceInjection
+from jarvis.sources import ALREADY_RUNNING, MISSING, ActionResult
+from jarvis.sources.airflow import AirflowSource, Loading
+from jarvis.sources.dag_chain import ChainRunner, DagChain, SKIPPED, Step
+from jarvis.sources.dag_watch import DagWatch
+from jarvis.sources.dags import DagChoice
+
+J1, J2 = "Jalon 1 : Salariés", "Jalon 2 : Visites"
+PAGE = "/deploiements/acme"
+YESTERDAY = datetime.now() - timedelta(days=1)
+
+
+def injection(n: int, resource: str, milestone: str, status: str = "À faire") -> Action:
+    return Action(title=f"Injecter {resource}", injection=True, status=status, resources=[resource], milestone=milestone,
+                  notion_url=f"https://www.notion.so/x-{n:032x}")
+
+
+def ticket(n: int, title: str, **more) -> Action:
+    return Action(title=title, status="À faire", teams=["INTE"], notion_url=f"https://www.notion.so/x-{n:032x}", **more)
+
+
+def run(i: int, resource: str, status: str, env: str = "snap", **more) -> DagWatch:
+    return DagWatch(id=i, slug="acme", client="Acme", customer="acme", dag_id=f"etl-{resource}", run_id=f"r{i}", padoa_env=env, card="",
+                    started_at=YESTERDAY, status=status, **more)
+
+
+ACTIONS = [injection(1, "firm", J1, "Terminé"), injection(2, "employee", J1), injection(3, "contract", J1), injection(4, "visit_histo", J2),
+           injection(5, "med_tag", J2), injection(6, "vaccine", J2),
+           ticket(7, "Relancer le client", due=date.today() - timedelta(days=2)), ticket(8, "Préparer la recette", due=date.today() + timedelta(days=5))]
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    """Un client en construction : employee vert, contract jamais lancé, visit_histo en échec, med_tag sans DAG."""
+    d = Deployment(slug="acme", client="Acme", software="Uegar", orchestrator=["acme"], configured=True, notion_url="https://notion.test/x",
+                   synced_at="01/11/2026 09:00", actions=ACTIONS, injection_counts={"Terminé": 1, "À faire": 5})
+    dags = [DagChoice(f"etl-{r}", "acme", "etl", "", (r,)) for r in ("contract", "employee", "firm", "vaccine", "visit_histo")]
+    dags.append(DagChoice("tl-employee", "acme", "transform_and_load", "", ("employee",)))
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d if slug == "acme" else None)
+    monkeypatch.setattr(main.fiches, "list_deployments", lambda: [d])
+    monkeypatch.setattr(main.dag_catalogue, "dags_for",
+                        lambda customers, resources=None, path=None: [c for c in dags if resources is None or set(c.resources) & set(resources)])
+    monkeypatch.setattr(main.dag_catalogue, "ced_for", lambda customers, path=None: [])
+    monkeypatch.setattr(main.dag_catalogue, "known_dag", lambda customers, dag_id: dag_id in {c.dag_id for c in dags})
+    monkeypatch.setattr(main.dag_catalogue, "dependencies", lambda path=None: {"contract": {"employee"}, "employee": {"firm"}})
+    monkeypatch.setattr(main.dag_source, "status", lambda *a, **k: {"local": True, "label": "acme_jalon_2", "commit": "abc", "repo": ""})
+    monkeypatch.setattr(main.dag_watch, "watches", [run(3, "visit_histo", "en échec ou incomplet"), run(2, "employee", "vert"), run(1, "firm", "vert")])
+    monkeypatch.setattr(main.dag_watch, "report", lambda w: "")
+    monkeypatch.setattr(main.airflow, "last_runs", lambda dag_ids: None)
+    monkeypatch.setattr(main.airflow, "preview", lambda dag_id, env: ActionResult(True, f"DAG   : {dag_id}\nStack : {env}", simulated=False))
+    monkeypatch.setattr(main, "dag_chains", ChainRunner(tmp_path / "chaines.json", main.dag_chains.launch))
+    c = TestClient(main.app)
+    c.cookies.set(main.INTERFACE_COOKIE, "cockpit")
+    c.cookies.set(main.VIEWS_COOKIE, "dags.stack:snap")
+    c.d = d
+    return c
+
+
+def rows(html: str) -> list[tuple[str, str]]:
+    """(bouton, titre) de chaque ligne de la liste, dans l'ordre."""
+    return re.findall(r'aria-label="([^":]+) : ([^"]+)"', html.split('id="ck-next-', 1)[1].split('id="ck-running"', 1)[0])
+
+
+def test_the_list_puts_what_blocks_first_with_one_button_per_line(client):
+    page = client.get(PAGE).text
+    assert rows(page) == [("Ouvrir", "Relancer le client"), ("Ouvrir", "Préparer la recette"), ("Voir l&#39;erreur", "visit_histo"),
+                          ("Lancer", "contract"), ("Lancer", "vaccine"), ("Créer le DAG", "med_tag"), ("Vérifier", "employee")]
+    assert re.findall(r'<h2 id="ck-([a-z_]+)">', page) == ["actions", "injections", "en_cours"]  # trois colonnes côte à côte
+    assert "2 à faire" in page and "1 terminée sur 6" in page and "firm" not in dict(map(reversed, rows(page)))  # une injection terminée n'attend rien
+    assert f'href="{PAGE}/carte/suivi/3"' in page and "Lancer le jalon 1" in page
+    for href in set(re.findall(r'data-ticket (?:class="[^"]*" )?href="([^"]+)"', page.split('id="ck-next-injections"', 1)[1])):
+        assert client.get(href, headers={"HX-Request": "true"}).status_code == 200, href  # chaque bouton mène quelque part
+
+
+def test_the_chosen_milestone_narrows_the_dags_and_the_refresh_keeps_the_choice(client):
+    page = client.get(f"{PAGE}?jalon=1").text
+    assert ("Lancer", "vaccine") not in rows(page) and ("Lancer", "contract") in rows(page)
+    refresh = re.search(r'id="ck-next-injections" class="ck-next" hx-get="([^"]+)"', page)[1].replace("&amp;", "&")
+    again = client.get(refresh)
+    assert again.status_code == 200 and rows(again.text) == [r for r in rows(page) if r[0] != "Ouvrir"] and 'hx-swap-oob="true">1 terminée sur 6<' in again.text
+
+
+def test_columns_stay_one_click_away_and_the_choice_is_kept(client):
+    assert 'data-view="cockpit.vue:colonnes"' in client.get(PAGE).text
+    client.cookies.set(main.VIEWS_COOKIE, "cockpit.vue:colonnes")
+    page = client.get(PAGE).text
+    assert 'id="ck-next-injections"' not in page and 'id="ck-injections"' in page and 'data-view="cockpit.vue:a-faire"' in page
+    assert client.get(f"{PAGE}/a-faire/actions").headers["HX-Refresh"] == "true"
+
+
+def test_the_production_stage_keeps_its_columns():
+    assert [s.key for s in cockpit.STAGES if s.listed] == ["construction", "recette"]  # ses points de vigilance ne sont pas dans la liste
+
+
+def test_a_stopped_chain_stays_in_the_running_column_and_its_dags_are_not_repeated(client):
+    stopped = DagChain(4, "acme", "Acme", "snap", [Step("etl-visit_histo", "en échec", 3, "vert mais incomplet : 1 tâche en échec"), Step("etl-vaccine", SKIPPED)],
+                       YESTERDAY, status="arrêtée", ended_at=datetime.now() - timedelta(hours=1))
+    main.dag_chains.chains.append(stopped)
+    assert stopped.paused
+    page = client.get(PAGE).text
+    assert page.count("Enchaînement #4 arrêté") == 1 and page.index("Enchaînement #4 arrêté") > page.index('id="ck-running"')
+    titles = [title for _, title in rows(page)]
+    assert "visit_histo" not in titles and "vaccine" not in titles  # l'enchaînement s'en occupe : pas une seconde ligne
+
+
+def test_a_newer_run_seen_in_airflow_replaces_an_old_failure(client, monkeypatch):
+    seen = {"etl-visit_histo": {"state": "success", "run_id": "manual__plus_recent", "env": "snap"}}
+    monkeypatch.setattr(main.airflow, "last_runs", lambda dag_ids: seen)
+    assert ("Vérifier", "visit_histo") in rows(client.get(PAGE).text)
+    seen["etl-visit_histo"]["env"] = "recette"  # un run vert ailleurs ne dit rien de snap
+    assert ("Voir l&#39;erreur", "visit_histo") in rows(client.get(PAGE).text)
+    seen["etl-visit_histo"] = {"state": "failed", "run_id": "manual__plus_recent", "env": "snap"}  # échoué hors de Jarvis : pas de suivi à ouvrir
+    assert ("Voir", "visit_histo") in rows(client.get(PAGE).text)
+
+
+def test_a_run_cleared_in_airflow_is_no_longer_a_failure(client, monkeypatch):
+    seen = {"etl-visit_histo": {"state": "success", "run_id": "r3", "env": "snap"}}  # le run même du suivi, repris puis fini vert
+    monkeypatch.setattr(main.airflow, "last_runs", lambda dag_ids: seen)
+    assert [b for b, title in rows(client.get(PAGE).text) if title == "visit_histo"] == ["Vérifier"]
+    seen["etl-visit_histo"]["state"] = "running"
+    assert "visit_histo" not in [title for _, title in rows(client.get(PAGE).text)]  # il est dans « En cours »
+
+
+def test_a_green_run_with_missing_mappings_has_one_line(client, monkeypatch):
+    monkeypatch.setattr(main.dag_watch, "report", lambda w: "**MAPPING_X** · 3 valeurs · volumétrie 7\n" if w.id == 2 else "")
+    page = client.get(PAGE).text
+    assert [title for _, title in rows(page)].count("employee") == 1 and "1 mapping à compléter (3 valeurs)" in page
+
+
+def test_me_keeps_only_the_dags_of_my_injections(client, monkeypatch):
+    monkeypatch.setenv("JARVIS_NOTION_ME", "Camille")
+    assert "visit_histo" not in dict(map(reversed, rows(client.get(f"{PAGE}?qui=moi").text)))
+    client.d.actions = [replace(a, owners=["Camille"]) if a.resources == ["visit_histo"] else a for a in ACTIONS]
+    assert rows(client.get(f"{PAGE}?qui=moi").text) == [("Voir l&#39;erreur", "visit_histo")]
+
+
+def test_without_injection_cards_the_resources_of_the_client_are_listed(client):
+    client.d.actions, client.d.resources = [], [ResourceInjection(name="contract"), ResourceInjection(name="med_tag")]
+    assert [r for r in rows(client.get(PAGE).text) if r[1] != "visit_histo"] == [("Lancer", "contract"), ("Créer le DAG", "med_tag")]
+
+
+def test_a_ticket_without_notion_reference_stays_in_the_list(client):
+    client.d.actions = [ticket(9, "Sans adresse", due=date.today())]
+    client.d.actions[0].notion_url = ""
+    assert ("Ouvrir", "Sans adresse") in rows(client.get(PAGE).text)
+
+
+def test_a_finished_milestone_is_not_offered_for_launch(client):
+    client.d.actions = [replace(a, status="Terminé") if a.milestone == J1 else a for a in ACTIONS]
+    assert "/carte/lancer-jalon/" not in client.get(f"{PAGE}?jalon=1").text and "/carte/lancer-jalon/2" in client.get(PAGE).text
+
+
+def test_a_long_kind_folds_so_the_next_ones_stay_in_sight():
+    section = next_steps.Section("lancer", next_steps.INJECTIONS, "autres DAGs à lancer", [next_steps.Step(str(i), "", "Lancer", "/") for i in range(5)])
+    assert [s.title for s in section.first] == ["0", "1", "2"] and [s.title for s in section.rest] == ["3", "4"]
+
+
+def verdicts(client, ref: int = 1, stack: str = "snap", more: str = "") -> dict[str, tuple[str, bool, bool, list[tuple[str, str]]]]:
+    """{DAG: (verdict, coché, cochable, [(problème, bouton qui le règle)])}, dans l'ordre de la carte une fois les vérifications faites."""
+    html = client.get(f"{PAGE}/jalon/{ref}/verifications?stack={stack}{more}").text
+    found = {}
+    for part in html.split('name="dag_id" value="')[1:]:
+        dag, attrs = re.match(r'([^"]+)"([^>]*)>', part).groups()
+        notes = [(re.search(r"<span>([^<]+)</span>", li)[1].replace("&#39;", "'"), (re.findall(r'class="ck-go"[^>]*>([^<]+)</', li) or [""])[0].replace("&#39;", "'"))
+                 for li in re.findall(r'<li class="is-\w+">.*?</li>', part.split("</ol>", 1)[0], re.S)]
+        found[dag] = (re.search(r'class="badge [^"]+">([^<]+)<', part)[1], "checked" in attrs, "disabled" not in attrs, notes)
+    return found
+
+
+def test_the_milestone_card_opens_at_once_then_checks_its_dags_in_the_advised_order(client, monkeypatch):
+    asked = []
+    ok = main.airflow.preview
+    monkeypatch.setattr(main.airflow, "preview", lambda dag_id, env: asked.append((dag_id, env)) or ok(dag_id, env))
+    card = client.get(f"{PAGE}/carte/lancer-jalon/1", headers={"HX-Request": "true"}).text
+    assert re.findall(r"<code>([^<]+)</code>", card) == ["etl-employee", "etl-contract"]  # l'ETL, pas le transform & load ; contract a besoin d'employee
+    assert f'hx-get="{PAGE}/jalon/1/verifications?stack=snap" hx-trigger="load"' in card and "ck-run" not in card and not asked  # rien à lancer avant le verdict
+    assert verdicts(client) == {"etl-employee": ("Déjà vert", False, True, []), "etl-contract": ("Prêt", True, True, [])}
+    assert sorted(asked) == [("etl-contract", "snap"), ("etl-employee", "snap")]
+    checked = client.get(f"{PAGE}/jalon/1/verifications?stack=snap").text
+    assert "Lancer les DAGs cochés sur snap" in checked and "Réparer seul" in checked and "ordre conseillé par" in checked and "1 prêt<" in checked
+    second = client.get(f"{PAGE}/carte/lancer-jalon/2", headers={"HX-Request": "true"}).text
+    assert "med_tag" in second and f"{PAGE}/carte/creer-dags/2" in second  # sans DAG : dit, avec de quoi le créer
+    assert client.get(f"{PAGE}/carte/lancer-jalon/99").status_code == client.get(f"{PAGE}/jalon/99/verifications?stack=snap").status_code == 404
+    assert client.get(f"{PAGE}/jalon/1/verifications?stack=prod").status_code == 404
+    assert "stack=recette\" hx-trigger" in client.get(f"{PAGE}/carte/lancer-jalon/1?stack=recette", headers={"HX-Request": "true"}).text
+    assert not main.dag_chains.chains  # vérifier ne lance rien
+
+
+ABSENT = "absent de cet Airflow (client inactif ou erreur d'import ?)"
+
+
+@pytest.mark.parametrize("loading, text, button", [
+    (Loading(False, []), "pas chargé dans Airflow : acme n'est pas dans ses clients actifs", "Activer le client"),
+    (Loading(True, ["acme/etl.py"]), "pas chargé dans Airflow, qui a des fichiers en erreur d'import : acme/etl.py", "Chercher la cause"),
+    (Loading(None, []), f"etl-vaccine {ABSENT}", "Chercher la cause")])
+def test_a_dag_airflow_does_not_know_comes_with_its_cause_and_a_way_out(client, monkeypatch, loading, text, button):
+    ok, asked = main.airflow.preview, []
+    monkeypatch.setattr(main.airflow, "preview", lambda dag_id, env: ActionResult(False, f"{dag_id} {ABSENT}", kind=MISSING) if dag_id == "etl-vaccine" else ok(dag_id, env))
+    monkeypatch.setattr(main.airflow, "loading", lambda customer: asked.append(customer) or loading)
+    found = verdicts(client, 2)
+    assert found["etl-vaccine"] == ("Bloqué", False, False, [(text, button)]) and asked == ["acme"]
+    assert found["etl-visit_histo"][1:3] == (True, True)  # les autres partent quand même
+
+
+def test_the_ways_out_do_what_they_say(client, monkeypatch):
+    done = []
+    monkeypatch.setattr(main.airflow, "activate", lambda customer: done.append(customer) or ActionResult(True, "fait", simulated=False))
+    monkeypatch.setattr(main.airflow, "loading", lambda customer: Loading(True, ["acme/etl.py"]))
+    monkeypatch.setattr(main.claude, "launch_about", lambda text, title, about, category, *a, **k: done.append((title, about, category, text)) or ActionResult(False, "pas ici", simulated=True))
+    assert "fait" in client.post(f"{PAGE}/activer-client", data={"client": "acme"}).text and done == ["acme"]
+    assert "pas un client orchestrator" in client.post(f"{PAGE}/activer-client", data={"client": "autre"}).text and done == ["acme"]
+    client.post(f"{PAGE}/debloquer-dag", data={"dag_id": "etl-vaccine", "padoa_env": "snap"})
+    title, about, category, text = done[1]
+    assert (about, category) == ("acme", launch_checks.CATEGORY) and "etl-vaccine" in title and "acme/etl.py" in text and "attends mon accord" in text and "aucun log" in text
+    assert "inconnu" in client.post(f"{PAGE}/debloquer-dag", data={"dag_id": "etl-autre", "padoa_env": "snap"}).text and len(done) == 2
+
+
+def test_an_airflow_that_does_not_answer_is_said_once_and_can_be_started_from_there(client, monkeypatch):
+    asked = []
+    monkeypatch.setattr(main.airflow, "preview", lambda dag_id, env: asked.append(dag_id) or ActionResult(False, "Airflow injoignable (http://x)", simulated=False))
+    html = client.get(f"{PAGE}/jalon/1/verifications?stack=snap").text
+    assert len(asked) == 1 and html.count("Airflow injoignable") == 1 and "Rien ne peut partir" in html and 'class="ck-run"' not in html
+    assert 'hx-get="/airflow/local"' in html and "/reglages#AIRFLOW_BASE_URL" in html
+    assert {v[:3] for v in verdicts(client).values()} == {("Non vérifié", False, False)}
+
+
+@pytest.fixture
+def chain(monkeypatch):
+    """Un enchaînement qui note ses lancements ; chaque DAG lancé a un suivi en cours."""
+    launched = []
+
+    def launch(dag_id, env, slug, card):
+        launched.append(dag_id)
+        w = run(100 + len(launched), dag_id.removeprefix("etl-"), "suivi en cours", env)
+        main.dag_watch.watches.insert(0, w)
+        return ActionResult(True, "ok", simulated=False), w
+    monkeypatch.setattr(main.dag_chains, "launch", launch)
+    monkeypatch.setattr(main.dag_chains, "get_watch", main.dag_watch.get)
+    return launched
+
+
+def test_a_running_dag_is_waited_for_not_refused(client, chain):
+    running = main.dag_watch.watches[1] = run(9, "employee", "suivi en cours")
+    found = verdicts(client)
+    assert found["etl-employee"] == ("En cours", True, True, [("tourne déjà sur snap : l'enchaînement attend sa fin, puis continue", "")])
+    assert found["etl-contract"] == ("Prêt", True, True, [("partira après la fin de etl-employee, en cours (employee)", "")])
+    # employee décoché : contract en a besoin, sa fin est attendue quand même
+    said = client.post("/actions/chaine/acme", data={"padoa_env": "snap", "jalon": "1", "dag_id": ["etl-contract"]}).text
+    made = main.dag_chains.chains[0]
+    assert "fin de etl-employee → etl-contract" in said.replace("&#39;", "'") and not chain
+    assert [(s.dag_id, s.status, s.watch_id, s.adopted) for s in made.steps] == [("etl-employee", "en cours", 9, True), ("etl-contract", "en attente", None, False)]
+    running.status = "vert"
+    main.dag_chains.watch_ended(running)
+    assert chain == ["etl-contract"] and made.steps[0].status == "vert"
+
+
+def test_a_waited_run_that_fails_stops_the_chain_without_repairing_it(client, chain, monkeypatch):
+    repaired = []
+    monkeypatch.setattr(main.dag_chains, "repairer", lambda *a: repaired.append(a) or (None, "", "non"))
+    running = main.dag_watch.watches[1] = run(9, "employee", "suivi en cours")
+    client.post("/actions/chaine/acme", data={"padoa_env": "snap", "jalon": "1", "dag_id": ["etl-employee", "etl-contract"], "reparer": "true"})
+    made = main.dag_chains.chains[0]
+    assert [s.dag_id for s in made.steps] == ["etl-employee", "etl-contract"]  # attendu une fois, pas relancé
+    running.status = "en échec ou incomplet"
+    main.dag_chains.watch_ended(running)
+    assert not chain and not repaired and made.group == "ko" and made.steps[1].status == SKIPPED
+
+
+def test_a_run_waited_for_only_to_avoid_overlap_does_not_stop_the_rest(client, chain):
+    # le même DAG, sur un autre environnement : son échec là-bas ne dit rien d'ici
+    running = main.dag_watch.watches[1] = run(9, "contract", "suivi en cours", "integration")
+    states = lambda ids: {"etl-contract": {"state": "running", "run_id": running.run_id, "env": "integration"}}
+    main.airflow.last_runs, before = states, main.airflow.last_runs
+    try:
+        client.post("/actions/chaine/acme", data={"padoa_env": "snap", "jalon": "1", "dag_id": ["etl-contract"]})
+    finally:
+        main.airflow.last_runs = before
+    made = main.dag_chains.chains[0]
+    assert [(s.watch_id, s.needed) for s in made.steps] == [(9, False), (None, True)] and not chain
+    running.status = "en échec ou incomplet"
+    main.dag_chains.watch_ended(running)
+    assert chain == ["etl-contract"] and made.running
+
+
+def test_a_dag_launched_a_few_seconds_ago_is_not_launched_twice(client, chain, monkeypatch):
+    main.dag_watch.watches[:] = [run(9, "employee", "suivi en cours")]
+    monkeypatch.setattr(main.airflow, "last_runs", lambda ids: {"etl-employee": {"state": "success", "run_id": "ancien", "env": "snap"}})  # relevé d'avant
+    client.post("/actions/chaine/acme", data={"padoa_env": "snap", "jalon": "1", "dag_id": ["etl-employee"]})
+    assert [(s.watch_id, s.adopted) for s in main.dag_chains.chains[0].steps] == [(9, True)] and not chain
+
+
+def test_the_card_of_a_run_shows_the_chain_that_launched_it(client, chain):
+    owner = main.dag_chains.start("acme", "Acme", "snap", ["etl-employee", "etl-contract"])
+    watch = owner.steps[0].watch_id
+    main.dag_chains.start("acme", "Acme", "snap", [Step("etl-employee", watch_id=watch, adopted=True), "etl-vaccine"])
+    ended = main.dag_watch.get(watch)
+    ended.status = "en échec ou incomplet"
+    main.dag_chains.watch_ended(ended)
+    assert main._watch_card(client.d, str(watch))["chain"] is owner
+
+
+def test_an_airflow_too_slow_for_one_dag_does_not_make_it_missing(client, monkeypatch):
+    ok = main.airflow.preview
+    monkeypatch.setattr(main.airflow, "preview", lambda dag_id, env: ActionResult(False, "Airflow ne répond pas (http://x) après 20 s.", simulated=False) if dag_id == "etl-visit_histo" else ok(dag_id, env))
+    monkeypatch.setattr(main.airflow, "loading", lambda customer: Loading(True, ["autre/etl.py"]))
+    verdict, checked, possible, notes = verdicts(client, 2)["etl-visit_histo"]
+    assert (verdict, checked, possible) == ("Non vérifié", False, True) and "ne répond pas" in notes[0][0]
+
+
+def test_an_activation_airflow_refuses_says_which_right_is_missing(monkeypatch):
+    source = AirflowSource("http://airflow.test", "u", "p")
+    refused = SimpleNamespace(returncode=1, stdout="", stderr="HTTP 403 PATCH /api/v2/variables/active_clients: non")
+    monkeypatch.setattr("jarvis.sources.airflow.subprocess.run", lambda *a, **k: refused)
+    said = source.activate("acme")
+    assert not said.ok and "active_clients" in said.message and "pause" not in said.message
+
+
+def test_two_chains_can_wait_for_the_same_run(client, chain):
+    running = main.dag_watch.watches[1] = run(9, "employee", "suivi en cours")
+    for dag_id in ("etl-contract", "etl-vaccine"):
+        main.dag_chains.start("acme", "Acme", "snap", [Step("etl-employee", watch_id=9, adopted=True), dag_id])
+    running.status = "vert"
+    main.dag_chains.watch_ended(running)
+    assert sorted(chain) == ["etl-contract", "etl-vaccine"]
+
+
+def test_a_run_finished_before_its_turn_does_not_hold_the_chain(client, chain):
+    main.dag_chains.start("acme", "Acme", "snap", [Step("etl-employee", watch_id=2, adopted=True), "etl-contract"])  # le suivi 2 est déjà vert
+    assert chain == ["etl-contract"]
+
+
+def test_a_run_started_outside_jarvis_is_followed_then_waited_for(client, chain, monkeypatch):
+    main.dag_watch.watches[:] = []
+    monkeypatch.setattr(main.airflow, "last_runs", lambda ids: {"etl-employee": {"state": "running", "run_id": "ailleurs", "env": "snap"}})
+
+    def follow(slug, name, customer, dag_id, run_id, env, card):
+        w = replace(run(50, "employee", "suivi en cours", env), run_id=run_id)
+        main.dag_watch.watches.insert(0, w)
+        return w
+    monkeypatch.setattr(main.dag_watch, "start", follow)
+    client.post("/actions/chaine/acme", data={"padoa_env": "snap", "jalon": "1", "dag_id": ["etl-employee", "etl-contract"]})
+    assert [(s.dag_id, s.watch_id) for s in main.dag_chains.chains[0].steps] == [("etl-employee", 50), ("etl-contract", None)] and not chain
+
+
+def test_a_run_that_cannot_be_followed_does_not_drop_its_dag(client, chain, monkeypatch):
+    main.dag_watch.watches[:] = []
+    monkeypatch.setattr(main.airflow, "last_runs", lambda ids: {"etl-employee": {"state": "running", "run_id": "", "env": "snap"}})
+    client.post("/actions/chaine/acme", data={"padoa_env": "snap", "jalon": "1", "dag_id": ["etl-employee"]})
+    assert chain == ["etl-employee"]
+
+
+def test_nothing_is_launched_without_a_confirmation(client):
+    form = re.search(r'<form class="dag-form ck-launch"[^>]*>', client.get(f"{PAGE}/jalon/1/verifications?stack=snap").text)[0]
+    assert 'hx-confirm="Lancer les DAGs cochés sur snap' in form and 'hx-disinherit="hx-confirm"' in form  # ses autres boutons ont la leur, ou aucune
+
+
+def test_a_missing_need_can_be_launched_before(client):
+    main.dag_watch.watches[:] = []
+    client.d.actions = [replace(a, status="À faire") if a.resources == ["firm"] else replace(a, milestone=J2) if a.resources == ["contract"] else a for a in ACTIONS]
+    # contract est au jalon 2 : employee et firm, au jalon 1, ne sont ni verts ni terminés
+    assert verdicts(client, 2)["etl-contract"] == ("À vérifier", True, True, [
+        ("il lui faut employee, firm, pas encore terminées : sinon des lignes risquent de ne pas se lier", "Lancer les 2 avant")])
+    html = client.get(f"{PAGE}/jalon/2/verifications?stack=snap").text
+    more = re.search(r"verifications\?stack=snap(&(?:amp;)?avec=etl-employee&(?:amp;)?avec=etl-firm)", html)[1].replace("&amp;", "&")
+    found = verdicts(client, 2, more=more)
+    order = [x for x in found if x in ("etl-firm", "etl-employee", "etl-contract")]
+    assert order == ["etl-firm", "etl-employee", "etl-contract"] and found["etl-contract"] == ("Prêt", True, True, [])  # à leur place, avant lui
+
+
+def test_a_dag_whose_need_is_blocked_can_still_be_launched_on_purpose(client, monkeypatch):
+    main.dag_watch.watches[:] = []
+    client.d.actions = [replace(a, status="À faire") if a.resources == ["firm"] else a for a in ACTIONS]
+    ok = main.airflow.preview
+    monkeypatch.setattr(main.airflow, "preview", lambda dag_id, env: ActionResult(False, f"etl-firm {ABSENT}", kind=MISSING) if dag_id == "etl-firm" else ok(dag_id, env))
+    monkeypatch.setattr(main.airflow, "loading", lambda customer: Loading(True, []))
+    found = verdicts(client)
+    assert found["etl-firm"][0] == "Bloqué"
+    assert found["etl-employee"] == ("À vérifier", False, True, [("il lui faut firm, et etl-firm est bloqué : règle-le d'abord, ou coche pour lancer quand même", "")])
+
+
+def test_a_need_without_a_dag_leads_to_creating_it(client, monkeypatch):
+    monkeypatch.setattr(main.dag_catalogue, "dependencies", lambda path=None: {"contract": {"med_tag"}})
+    assert verdicts(client)["etl-contract"][3] == [("il lui faut med_tag, qui n'a pas de DAG : sinon des lignes risquent de ne pas se lier", "Créer son DAG")]
+
+
+def test_the_last_run_is_part_of_the_checks(client, monkeypatch):
+    monkeypatch.setattr(main.cockpit, "missing_mappings", lambda watches, report: [cockpit.MissingMapping(n, 2, "", watches[0]) for n in ("a", "b", "c", "d")])
+    assert verdicts(client, 2)["etl-visit_histo"] == ("À vérifier", True, True, [
+        ("dernier run en échec sur snap : s'il échoue encore, « Réparer seul » le confie à un agent", "Voir l'erreur"),
+        ("mappings à compléter, vus au dernier run : a, b, c et 1 de plus", "Voir les mappings")])
+
+
+def test_a_run_jarvis_cannot_follow_is_left_to_the_person(client, monkeypatch):
+    monkeypatch.setattr(main.airflow, "preview", lambda dag_id, env: ActionResult(True, "⚠️ 1 run(s) déjà en cours pour ce DAG.", kind=ALREADY_RUNNING))
+    verdict, checked, possible, notes = verdicts(client)["etl-contract"]
+    assert (verdict, checked, possible) == ("À vérifier", False, True) and "coche-le pour lancer quand même" in notes[0][0]
+
+
+def test_two_dags_never_load_the_same_resource_at_once():
+    states = {"etl-a": DagEntry("etl-a", "acme", "etl", "a", ("a",)), "etl-group": DagEntry("etl-group", "acme", "etl_group", "groupe g", ("a", "b"))}
+    states["etl-group"].airflow = {"state": "running", "run_id": "x", "env": "snap"}
+    d = Deployment(slug="acme", client="Acme", software="Uegar")
+    of = lambda stack: launch_checks.check(d, [states["etl-a"]], states, {}, stack, [], 20).lines[0]
+    assert [e.dag_id for e in of("snap").after] == ["etl-group"]
+    assert not of("recette").after  # un autre environnement : rien ne se chevauche
+
+
+def test_a_resource_only_in_the_documents_dag_still_needs_its_own(client, monkeypatch):
+    monkeypatch.setattr(main.dag_catalogue, "ced_for", lambda customers, path=None: [{"customer": "acme", "dag_id": "acme-ced", "ressources": {"med_tag": []}}])
+    assert ("Créer le DAG", "med_tag") in rows(client.get(PAGE).text)
+
+
+def test_the_refresh_keeps_the_list_whatever_view_the_cookie_says(client):
+    client.cookies.set(main.VIEWS_COOKIE, "cockpit.vue:colonnes")
+    page = client.get(f"{PAGE}?vue=a-faire").text  # retour en arrière, lien direct : l'adresse et le cookie se contredisent
+    refresh = client.get(re.search(r'id="ck-next-injections" class="ck-next" hx-get="([^"]+)"', page)[1].replace("&amp;", "&"))
+    assert "HX-Refresh" not in refresh.headers and rows(refresh.text) == [r for r in rows(page) if r[0] != "Ouvrir"]
+
+
+def test_no_more_dags_are_checked_than_a_chain_takes():
+    states = {r: DagEntry(r, "acme", "etl", r, (r,)) for r in "abc"}
+    states["a"].airflow = {"state": "running", "run_id": "x", "env": "snap"}
+    checks = launch_checks.check(Deployment(slug="acme", client="Acme", software="Uegar"), list(states.values()), states, {}, "snap", [], limit=1)
+    assert [(x.entry.dag_id, x.checked) for x in checks.lines] == [("a", True), ("b", False), ("c", False)]
+
+
+
+def test_a_milestone_with_one_dag_left_can_be_launched_but_never_in_prod(client, fake_airflow):
+    send = lambda **data: client.post("/actions/chaine/acme", data={"padoa_env": "snap", "jalon": "1", **data}).text
+    assert "Coche au moins un DAG" in send() and "jamais en prod" in send(padoa_env="prod", dag_id="etl-contract") and not main.dag_chains.chains
+    assert "Enchaînement #1 lancé sur snap" in send(dag_id="etl-contract")
+    assert [r.dag_id for r in fake_airflow.runs] == ["etl-contract"]
+
+
+@pytest.mark.parametrize("raw, active", [('["acme", "autre"]', True), ("['autre']", False), ("pas une liste", None)])
+def test_airflow_says_why_a_dag_is_missing(raw, active):
+    def answer(request):
+        if request.url.path.endswith("/variables/active_clients"):
+            return httpx.Response(200, json={"key": "active_clients", "value": raw})
+        return httpx.Response(200, json={"import_errors": [{"filename": "/opt/airflow/dags/acme/etl.py", "stack_trace": "secret"}]})
+    source = AirflowSource("http://airflow.test", "u", "p", transport=httpx.MockTransport(answer))
+    assert source.loading("acme") == Loading(active, ["acme/etl.py"])  # le nom du fichier, jamais la trace
+    down = AirflowSource("http://airflow.test", "u", "p", transport=httpx.MockTransport(lambda r: httpx.Response(500)))
+    assert down.loading("acme") == Loading(None, [])
+
+
+@pytest.mark.parametrize("code, out, kind", [
+    (0, "DAG   : etl-x\n⚠️ 1 run(s) déjà en cours pour ce DAG.\n", ALREADY_RUNNING), (0, "DAG   : etl-x\n", ""),
+    (1, "HTTP 404 GET /api/v2/dags/etl-x: {}", MISSING), (1, "⛔ etl-x n'est plus chargé par Airflow (is_stale) : le run resterait en attente.", MISSING),
+    (1, "HTTP 500 GET /api/v2/dags/etl-x: {}", ""), (1, "🔌 Airflow injoignable", "")])
+def test_a_preview_says_what_it_learned_about_the_dag(monkeypatch, code, out, kind):
+    monkeypatch.setattr("jarvis.sources.airflow.subprocess.run", lambda *a, **k: SimpleNamespace(returncode=code, stdout="" if code else out, stderr=out if code else ""))
+    assert AirflowSource("http://airflow.test", "u", "p").preview("etl-x", "snap").kind == kind
+
+
+def test_the_actions_column_does_not_read_airflow(client, monkeypatch):
+    monkeypatch.setattr(main.airflow, "last_runs", lambda ids: pytest.fail("Airflow lu pour rien"))
+    assert client.get(f"{PAGE}/a-faire/actions").status_code == 200

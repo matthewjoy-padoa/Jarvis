@@ -169,6 +169,27 @@
   {% else %}<p class="muted">Aucun agent lancé sur les DAGs de {{ d.client }}.</p>{% endfor %}
 </section>
 
+{% elif kind == "lancer-jalon" %}
+{# Lancer un jalon : les DAGs de ses injections à faire, dans l'ordre conseillé (next_steps.milestone_plan). La carte
+   s'ouvre avec leur liste, puis se remplit des vérifications de chacun et du lancement (_cockpit_launch.html). #}
+{% call head("Lancer un jalon", group.label) %}
+  <p class="segmented ck-report-envs" role="group" aria-label="Environnement du lancement">
+    {%- for e in stacks %}<a data-ticket href="{{ card_url(d.slug, 'lancer-jalon', ref) }}?stack={{ e }}" class="{{ 'active' if e == stack }}" data-view="dags.stack:{{ e }}">{{ e }}</a>{% endfor -%}
+  </p>
+{% endcall %}
+{% if plan.entries %}
+<section class="ticket-section" data-launch hx-get="/deploiements/{{ d.slug }}/jalon/{{ ref }}/verifications?stack={{ stack }}" hx-trigger="load" hx-swap="outerHTML">
+  <p class="ck-checking" role="status">Je vérifie que {{ "ce DAG peut" if plan.entries | length == 1 else "ces " ~ plan.entries | length ~ " DAGs peuvent" }} partir sur {{ stack }}…</p>
+  <ol class="ck-plan">{% for e in plan.entries %}<li><span class="ck-plan-row"><code>{{ e.dag_id }}</code><small>en attente</small></span></li>{% endfor %}</ol>
+</section>
+{% else %}<section class="ticket-section"><p class="muted">Aucun DAG à lancer dans ce jalon.</p></section>{% endif %}
+{% if plan.missing %}
+<section class="ticket-section">
+  <h3>Sans DAG <span class="muted">· {{ plan.missing | length }}</span></h3>
+  <p class="muted">{{ plan.missing | join(", ") }} : {{ "elles ne partiront pas" if plan.missing | length > 1 else "elle ne partira pas" }}. <a data-ticket href="{{ card_url(d.slug, 'creer-dags', ref) }}">Créer {{ "leurs DAGs" if plan.missing | length > 1 else "son DAG" }}</a></p>
+</section>
+{% endif %}
+
 {% elif kind == "jalon-inte" %}
 {% call head("Jalon inté", group.label) %}
   <div class="ticket-badges">{% for g, count in group.counts.items() if count %}<span class="badge g-{{ g }}">{{ count }} {{ group_words.get(g, g) }}</span>{% endfor %}</div>

@@ -119,6 +119,20 @@ def entries(d: Deployment, watches=(), last_runs=None) -> list[DagEntry]:
     return sorted(found, key=lambda e: (_milestone_order(e.milestone), e.name, kind_rank.get(e.kind, 99), e.dag_id))
 
 
+def all_needs(needs: dict[str, set[str]]):
+    """resource → tout ce dont elle a besoin, directement ou non (needs : {ressource: ressources nécessaires})."""
+    upstream: dict[str, set[str]] = {}
+
+    def of(resource: str) -> set[str]:
+        if resource not in upstream:
+            upstream[resource] = set()  # posé d'abord : une dépendance circulaire ne tourne pas en rond
+            direct = needs.get(resource, set())
+            upstream[resource] = direct | {r for d in direct for r in of(d)}
+        return upstream[resource]
+
+    return of
+
+
 def advised_ranks(found: list[DagEntry], needs: dict[str, set[str]]) -> dict[str, int]:
     """Rang conseillé de chaque DAG pour un enchaînement : un DAG passe après ceux qui traitent une ressource dont les
     siennes ont besoin, directement ou non (needs : {ressource: ressources nécessaires}, sources/dags.dependencies). À
@@ -126,17 +140,9 @@ def advised_ranks(found: list[DagEntry], needs: dict[str, set[str]]) -> dict[str
     DAGs cochés par ce rang donne leur ordre conseillé, quels qu'ils soient. Vide sans dépendances connues."""
     if not needs:
         return {}
-    upstream: dict[str, set[str]] = {}
-
-    def all_needs(resource: str) -> set[str]:
-        if resource not in upstream:
-            upstream[resource] = set()  # posé d'abord : une dépendance circulaire ne tourne pas en rond
-            direct = needs.get(resource, set())
-            upstream[resource] = direct | {r for d in direct for r in all_needs(d)}
-        return upstream[resource]
-
+    needed = all_needs(needs)
     own = {e.dag_id: set(e.resources) for e in found}
-    wanted = {e.dag_id: {r for mine in e.resources for r in all_needs(mine)} - own[e.dag_id] for e in found}
+    wanted = {e.dag_id: {r for mine in e.resources for r in needed(mine)} - own[e.dag_id] for e in found}
     # a passe avant b si b a besoin d'une ressource de a, et pas l'inverse
     after = {b: {a for a in own if a != b and own[a] & wanted[b] and not own[b] & wanted[a]} for b in own}
     ranks, left = {}, [e.dag_id for e in found]
