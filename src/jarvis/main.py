@@ -23,9 +23,9 @@ from markupsafe import Markup, escape
 
 from jarvis import client_config
 from jarvis.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
-from jarvis.models import (ACTION_STATUSES, DONE, INJECTION_STATUSES, KO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
+from jarvis.models import (ACTION_STATUSES, DONE, IN_PROGRESS, INJECTION_STATUSES, KO, TODO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
                                actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
-from jarvis import bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, duplicates, env_file, first_launch, history, launch_checks, log_mask, next_steps, report, shell, sync_notion
+from jarvis import bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, duplicates, env_file, first_launch, history, launch_checks, log_mask, next_steps, repairs, report, shell, sync_notion
 from jarvis.search import Index, christmas
 from jarvis.sources import ActionResult
 from jarvis.sources import brochures
@@ -42,7 +42,7 @@ from jarvis.sources.dag_watch import DagWatcher
 from jarvis.sources.bau_details import DescriptionReader
 from jarvis.sources.client_directory import ClientDirectory, form_of, name_key, orchestrator_keys_of, software_of
 from jarvis.sources.sync_routine import SyncRoutine
-from jarvis.sources import connections, flow_digger, notion_api, running_code
+from jarvis.sources import connections, dag_chain, flow_digger, notion_api, running_code
 from jarvis.sources.external import external_statuses
 from jarvis.sources.journal import changes_since, group_changes
 from jarvis.sources import airflow_local, client_db, intecg
@@ -76,14 +76,18 @@ dag_source = DagSource(settings.orchestrator_dir, dag_catalogue.LOCAL)
 dag_chains = ChainRunner(data_dir() / "airflow" / "chaines.json",
                          lambda dag_id, padoa_env, slug, card: _launch_watched(dag_id, padoa_env, fiches.get_deployment(slug), card), notifications,
                          repairer=lambda chain, step, watch: _start_repair(chain, step, watch))
-dag_watch.on_end = dag_chains.watch_ended
+dag_watch.on_end = lambda watch: _watch_ended(watch)
 claude.on_end = lambda run: _agent_ended(run)  # fin d'un agent de réparation : le DAG repart, ou l'enchaînement s'arrête
+claude.on_resume = lambda run: _agent_resumed(run)
 dag_chains.repair_started = lambda run_id: _repair_recheck(run_id)
 dag_chains.get_watch = lambda watch_id: dag_watch.get(watch_id)  # un run déjà parti qu'un enchaînement attend
 dag_chains.reviewer = lambda watch: _soft_issues(watch)  # un DAG vert dont le compte rendu relève des erreurs non bloquantes
 # État du clone au début de chaque réparation en cours, par numéro d'agent : sa branche et ce qui n'y était pas commité.
 # En mémoire seulement : après un redémarrage de Jarvis, le verdict ne sait plus ce qui était là avant et demande à valider.
 _repair_starts: dict[int, tuple[str, dict[str, str]]] = {}
+# Le même relevé, avec le commit du clone, quand la personne écrit à un agent de réparation qui avait fini : (branche, commit, état).
+_repair_followups: dict[int, tuple[str, str, dict[str, str]]] = {}
+repair_log = repairs.Repairs(data_dir() / "airflow" / "reparations.json")  # le rapport des réparations
 # La PR unique de chaque branche de travail : les réparations réussies et les DAGs créés y sont commités et poussés.
 branch_prs = branch_pr.BranchPr(data_dir() / "github" / "pr-des-branches.json", lambda: claude.orchestrator_dir)
 _creation_starts: dict[int, "_Creation"] = {}  # créations de DAG en cours, par numéro d'agent ; en mémoire, comme les réparations
@@ -110,6 +114,8 @@ async def lifespan(_app):
         log.info(line)
     await asyncio.to_thread(dag_chains.reconcile, lambda watch_id: dag_watch.get(watch_id))
     await asyncio.to_thread(_reconcile_repairs)
+    await asyncio.to_thread(repair_log.adopt, dag_chains.chains, claude.find,
+                            lambda step: _still_wrong(w) if (w := dag_watch.get(step.watch_id) if step.watch_id else None) else "")
     await asyncio.to_thread(dag_source.refresh)  # catalogue de la branche à jour (génération en tâche de fond)
     pusher = asyncio.create_task(_push_loop())
     yield
@@ -1557,6 +1563,42 @@ def _cockpit_scope(request: Request, d: Deployment, etape: str) -> SimpleNamespa
                            milestones=milestones, picked=picked, stack=_page_stack(request, d))
 
 
+def _watch_live(w, where: str = "") -> next_steps.Live:
+    done = f" · {w.progress['finies']}/{w.progress['total']} tâches" if w.running and w.progress.get("total") else ""
+    return next_steps.Live(f"{'en cours' if w.running else w.status} sur {w.padoa_env}{done}{where}", cockpit.card_url(w.slug, "suivi", w.id), w.group, 0)
+
+
+def _step_live(chain, n: int, step, latest) -> next_steps.Live | None:
+    """Où en est le DAG d'une étape ; None s'il est vert. latest : son dernier run suivi sur cet environnement, qui l'emporte
+    s'il est parti après l'arrêt de l'enchaînement (DAG relancé seul)."""
+    if latest and not chain.running and chain.ended_at and latest.started_at > chain.ended_at:
+        return None if latest.group == DONE else _watch_live(latest)
+    if step.group == DONE:
+        return None
+    where, watch = f" · étape {n}/{len(chain.steps)} de l'enchaînement #{chain.id}", dag_watch.get(step.watch_id) if step.watch_id else None
+    if step.status == dag_chain.RUNNING and watch:
+        return _watch_live(watch, where)
+    if step.status in (dag_chain.WAITING, dag_chain.SKIPPED):
+        return next_steps.Live(("en attente" if chain.running else "pas lancé, l'enchaînement est arrêté") + where, "", TODO, 2)
+    card = cockpit.card_url(chain.slug, "agent", step.repair_run) if step.repair_run else cockpit.card_url(chain.slug, "suivi", watch.id) if watch else ""
+    if step.status == REPAIRING:
+        return next_steps.Live(f"en réparation, tentative {step.repairs} sur {dag_repair.MAX_REPAIRS}{where}", card, IN_PROGRESS, 1)
+    return next_steps.Live(f"{step.status} sur {chain.padoa_env}{where}", card, step.group, 0)
+
+
+def _live_dags(d: Deployment, chains: dict[str, list]) -> dict[str, next_steps.Live]:
+    """Où en est chaque DAG lancé ou prévu d'un enchaînement : {dag_id: Live}. Les DAGs verts n'y sont pas : ils sont finis."""
+    latest = {}
+    for w in sorted((w for w in dag_watch.watches if w.slug == d.slug), key=lambda w: w.started_at):
+        latest[w.dag_id, w.padoa_env] = w
+    found = {}
+    for chain in [*chains["paused"], *chains["to_validate"], *chains["chains"]]:  # ceux qui tournent l'emportent
+        for n, step in enumerate(chain.steps, 1):
+            found[step.dag_id] = _step_live(chain, n, step, latest.get((step.dag_id, chain.padoa_env)))
+    alone = {w.dag_id: _watch_live(w) for w in latest.values() if w.running and not found.get(w.dag_id)}
+    return {dag_id: x for dag_id, x in (found | alone).items() if x}
+
+
 def _next_steps(request: Request, d: Deployment, etape: str, scope: SimpleNamespace, column: str = "") -> dict:
     """Colonnes « Actions à faire » et « Injections » d'un client (_cockpit_next.html, next_steps.py). column : la seule à
     préparer ; celle des actions ne lit ni Airflow ni les rapports. steps vaut None quand l'écran garde ses colonnes d'avant : étape non triée (Stage.listed), ou vue « colonnes » choisie (pastille « cockpit.vue »)."""
@@ -1571,7 +1613,7 @@ def _next_steps(request: Request, d: Deployment, etape: str, scope: SimpleNamesp
         retours=cockpit.mine(cockpit.open_first(d.open_retours), scope.who) if "retours" in stage.columns else [],
         states=next_steps.dag_states(d, dag_watch.watches, airflow.last_runs, scope.stack) if with_dags else {},
         report_lines=dag_report.lines(d, dag_watch.watches, dag_watch.report, scope.stack) if with_dags else [],
-        busy={s.dag_id for some in chains.values() for c in some for s in c.steps}, stack=scope.stack,
+        busy={s.dag_id for some in chains.values() for c in some for s in c.steps}, live=_live_dags(d, chains) if with_dags else {}, stack=scope.stack,
         can_create=bool(d.orchestrator and source.get("local") and source.get("label")), ticket_url=ticket_url,
         narrowed=bool(scope.who or scope.picked))
     counts = d.injection_groups
@@ -1633,6 +1675,8 @@ def _running(d: Deployment) -> dict:
             "watches": [w for w in dag_watch.watches if w.slug == d.slug and w.running],
             **_client_chains(d),
             "max_repairs": dag_repair.MAX_REPAIRS,
+            "outside_code": {r.agent for r in repair_log.items if r.kind == dag_repair.OUTSIDE},  # agents qui ont conclu « hors code »
+            "repair_summary": repairs.summary(_repair_rows(d.slug, days=7)),
             "dags_running": (dags_running := [e for e in dag_page.entries(d, dag_watch.watches, airflow.last_runs) if e.state == "run"]),
             "running_resources": {r for e in dags_running for r in e.resources},
             "history": _run_history(d)}
@@ -2194,11 +2238,26 @@ def _watch_card(d: Deployment, ref: str) -> dict | None:
     return {"item": watch, "chain": chain, "stopped_here": bool(chain and chain.resumable and chain.stopped_step is step)}
 
 
+def _repairs_card(d: Deployment, ref: str) -> dict | None:
+    """Carte « Rapport des réparations » : par DAG, d'où venait l'erreur, ce qui a changé et ce qu'a donné la relance."""
+    return {"repaired": repairs.by_dag(_repair_rows(d.slug)), "reports": {r.id: r.report for r in [*claude.archived(), *claude.runs] if r.category == dag_repair.CATEGORY}}
+
+
+@app.post("/deploiements/{slug}/reparations/{agent}/relancer", response_class=HTMLResponse)
+def repair_verify(request: Request, slug: str, agent: int):
+    """« Relancer pour vérifier » : le DAG d'une réparation, une fois sa cause réglée (dans le code ou ailleurs)."""
+    d, repair = _get(slug), repair_log.get(agent)
+    if not repair or repair.slug != d.slug:
+        raise HTTPException(404, f"Réparation inconnue pour {d.client} : {agent}")
+    ok, message = _verify_repair(repair)
+    return _result(request, ActionResult(ok, message, simulated=False))
+
+
 # Sortes de carte du cockpit, chacune avec ce qu'elle montre (None : la référence ne désigne rien chez ce client). Un retour
 # ou une action ont déjà leur fenêtre : le ticket.
 CARDS = {"etape": _stage_card, "jalon": _milestone_card, "jalon-inte": _injection_milestone_card,
          "lancer-jalon": _milestone_launch_card, "ressource": _resource_card,
-         "rapport-dags": _dag_report_card, "creer-dags": _dags_creation_card,
+         "rapport-dags": _dag_report_card, "reparations": _repairs_card, "creer-dags": _dags_creation_card,
          "regle": _listed_card(lambda d: d.regles),
          "remontee": _listed_card(lambda d: d.remontees), "agent": _agent_card, "suivi": _watch_card}
 
@@ -2845,6 +2904,7 @@ def _start_repair(chain, step, watch) -> tuple[int | None, str, str]:
     if not result.ok or not result.run_id:
         return None, "", result.message
     _repair_starts[int(result.run_id)] = (branch, before)
+    repair_log.add(repairs.Repair(int(result.run_id), d.slug, watch.dag_id, chain.padoa_env, datetime.now(), step.message or watch.summary))
     return int(result.run_id), base, ""
 
 
@@ -2888,16 +2948,99 @@ def _agent_ended(run) -> None:
         return
     found = next(((c, s) for c, s in dag_chains.repairing() if s.repair_run == run.id), None)
     if not found:
-        return
+        return _followup_ended(run)
     chain, step = found
     d = fiches.get_deployment(chain.slug)
     relaunch, note = _repair_verdict(run, step, d.orchestrator if d else [])
     # Un DAG qui était vert (erreur non bloquante) et que l'agent n'a pas su réparer sans rien toucher : la chaîne continue.
     proceed = bool(getattr(step, "soft", False)) and not relaunch and _repair_untouched(run, step)
+    kind, cause = dag_repair.outcome(run.summary)
+    if run.group == KO:
+        kind, cause = repairs.STOPPED, run.status
+    elif not relaunch and kind in (dag_repair.FIXED, dag_repair.TRANSIENT):  # annoncé, mais Jarvis n'a pas pu s'y fier
+        kind, cause = dag_repair.TO_VALIDATE, note
+    # noté avant la relance : le run de vérification est le premier qui part après
+    _repair_concluded(run, kind, cause, dag_repair.committed_files(claude.orchestrator_dir, step.repair_base), told=relaunch)
     if dag_chains.repair_ended(run.id, relaunch, f"non réparé, l'enchaînement continue · {note}" if proceed else note, proceed):
         branch, _ = _repair_starts.pop(run.id, ("", None))
         if relaunch and branch and d and dag_repair.outcome(run.summary)[0] == dag_repair.FIXED:  # le correctif est déjà commité par l'agent
             branch_prs.update_later(branch, d.slug, _customer(d))
+
+
+def _repair_concluded(run, kind: str, cause: str, files: list[str], told: bool = False):
+    """Note la conclusion d'une réparation dans son rapport ; told : le DAG repart, c'est la fin de ce run qui sera annoncée."""
+    repair = repair_log.conclude(run.id, kind, cause, files)
+    if repair and not told:
+        notifications.add(f"reparation:{run.id}:{repair.ended_at.isoformat()}", "dag", "warning", f"{repairs.CONCLUSIONS[kind][1]} · {repair.dag_id}",
+                          cause[:400], cockpit.card_url(repair.slug, "reparations", "toutes"), run.client)
+    return repair
+
+
+def _agent_resumed(run) -> None:
+    """La personne écrit à un agent de réparation qui avait fini : l'état du clone est relevé avant qu'il reparte."""
+    if run.category == dag_repair.CATEGORY:
+        repo = claude.orchestrator_dir
+        _repair_followups[run.id] = (dag_repair.branch(repo), dag_repair.head(repo), dag_repair.dirty_state(repo))
+
+
+def _followup_ended(run) -> None:
+    """Fin d'un agent de réparation repris par un message (« applique ta proposition »). S'il a commité, code partagé compris
+    puisque la personne l'a demandé : le commit part sur la PR de la branche et le DAG est relancé pour vérifier."""
+    start, repair = _repair_followups.pop(run.id, None), repair_log.get(run.id)
+    if not start or not repair:
+        return
+    branch, base, before = start
+    repo, d = claude.orchestrator_dir, fiches.get_deployment(repair.slug)
+    kind, cause = dag_repair.outcome(run.summary)
+    files, loose = dag_repair.committed_files(repo, base), dag_repair.uncommitted_changes(repo, before)
+    if run.group != KO and not (files or loose or dag_repair.concluded(run.summary)):
+        return  # il a seulement répondu à une question : sa conclusion, et le run qui l'a vérifiée, restent
+    if run.group == KO:
+        kind, cause = repairs.STOPPED, run.status
+    elif dag_repair.branch(repo) != branch or dag_repair.blocked(branch):
+        kind, cause, files = dag_repair.TO_VALIDATE, f"le clone n'est plus sur la branche de départ ({branch or 'aucune'}) : {cause}", []
+    elif loose:
+        kind, cause = dag_repair.TO_VALIDATE, f"des fichiers modifiés ne sont pas commités ({', '.join(loose[:4])}) : {cause}"
+    elif files:
+        repair = _repair_concluded(run, dag_repair.FIXED, cause, files, told=True)
+        if d:
+            branch_prs.update_later(branch, d.slug, _customer(d))
+        _verify_repair(repair)
+        return
+    elif kind == dag_repair.FIXED and not repair.files:
+        kind, cause = dag_repair.TO_VALIDATE, f"correctif annoncé, mais rien n'est commité : {cause}"
+    _repair_concluded(run, kind, cause, files)
+
+
+def _verify_repair(repair) -> tuple[bool, str]:
+    """Relance le DAG d'une réparation, sur le même environnement de test : l'enchaînement arrêté dessus repart, sinon le DAG
+    seul. Renvoie (relancé, ce qu'on en dit)."""
+    if repair.padoa_env not in _test_stacks():
+        ok, message = False, f"pas de relance automatique sur {repair.padoa_env}"
+    elif (chain := next((c for c in dag_chains.chains if c.to_validate and c.stopped_step.repair_run == repair.agent), None)):
+        ok, message = dag_chains.rerun(chain.id)
+    else:
+        result, _ = _launch_watched(repair.dag_id, repair.padoa_env, fiches.get_deployment(repair.slug), f"Vérification de la réparation #{repair.agent}")
+        ok, message = result.ok, result.message
+    repair_log.not_relaunched(repair, "" if ok else message)
+    return ok, message
+
+
+def _still_wrong(watch) -> str:
+    """L'erreur que montre un run fini : son échec, ou ce que son compte rendu relève s'il est vert ; "" : aucune."""
+    return _soft_issues(watch) if watch.group == DONE else (watch.summary or watch.status)
+
+
+def _repair_rows(slug: str, days: int | None = None) -> list:
+    return repair_log.rows(slug, dag_watch.watches, _still_wrong, days)
+
+
+def _watch_ended(watch) -> None:
+    """Fin d'un run suivi : l'enchaînement avance, et si ce run vérifiait une réparation, le résultat est annoncé."""
+    dag_chains.watch_ended(watch)
+    if row := next((r for r in _repair_rows(watch.slug) if r.after and r.after.id == watch.id), None):
+        notifications.add(f"verification:{row.repair.agent}:{watch.id}", "dag", "urgent" if row.still else "info", f"{row.label} · {watch.dag_id}",
+                          (row.still or row.repair.note)[:400], cockpit.card_url(watch.slug, "reparations", "toutes"), watch.client)
 
 
 def _repair_untouched(run, step) -> bool:

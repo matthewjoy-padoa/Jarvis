@@ -166,6 +166,7 @@
   {% set clone = dag_source_status() %}
   {% if missing_dags | length > 1 and clone.local and clone.label %}<a data-ticket class="ck-go ck-create-many" href="{{ card_url(d.slug, 'creer-dags', milestone.ref if milestone else 'tous') }}" title="{{ missing_dags | length }} ressources n'ont pas de DAG : en cocher plusieurs et créer leurs DAGs d'un coup, dans une seule discussion{{ ' (celles de ' ~ milestone.label ~ ' sont cochées d\'avance)' if milestone }}">Créer des DAGs</a>{% endif %}
   <a data-ticket class="ck-go ck-report-open" href="{{ card_url(d.slug, 'rapport-dags', 'nouveau') }}" title="Dernier run suivi de chaque DAG sur l'environnement de l'écran, ce qu'il faut y regarder, et un agent à lancer dessus">Rapport des DAGs</a>
+  <a data-ticket class="ck-go ck-report-open" href="{{ card_url(d.slug, 'reparations', 'toutes') }}" title="Pour chaque DAG confié à un agent : d'où venait l'erreur, ce qui a changé, ce que montre la relance">Rapport des réparations</a>
 </div>
 {% endmacro %}
 

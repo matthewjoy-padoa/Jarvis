@@ -29,8 +29,8 @@
     <li class="ck-row ck-paused">
       <span class="ck-dot key g-todo" aria-hidden="true"></span>
       <span class="ck-row-text">
-        {% if stopped.repair_run %}<a data-ticket href="{{ card_url(d.slug, 'agent', stopped.repair_run) }}">Enchaînement #{{ c.id }} · réparation de {{ stopped.dag_id }} à valider</a>
-        {% else %}<span>Enchaînement #{{ c.id }} · réparation de {{ stopped.dag_id }} à valider</span>{% endif %}
+        {% if stopped.repair_run %}<a data-ticket href="{{ card_url(d.slug, 'agent', stopped.repair_run) }}">Enchaînement #{{ c.id }} · {{ stopped.dag_id }} : {{ 'pas un problème de code' if stopped.repair_run in outside_code else 'réparation à valider' }}</a>
+        {% else %}<span>Enchaînement #{{ c.id }} · {{ stopped.dag_id }} : {{ 'pas un problème de code' if stopped.repair_run in outside_code else 'réparation à valider' }}</span>{% endif %}
         <small>{{ stopped.message }}{% if c.left %} · reste : {{ c.left | join(", ") }}{% endif %}</small>
       </span>
       <div class="ck-paused-actions">
@@ -115,11 +115,15 @@
                 "Pas à jour : " ~ branch_pr.problem if branch_pr.problem else "À jour " ~ (branch_pr.at | quand) ~ ", à relire sur GitHub",
                 "↗" if branch_pr.url else "", branch_pr.url, new_tab=true) }}
     {% endif %}
+    {# Le rapport des réparations des sept derniers jours (repairs.py) : corrigé et vérifié, à valider, pas un problème de code… #}
+    {% if repair_summary %}
+    {{ bits.row(repair_summary[0], "Rapport des réparations", repair_summary[1], "", card_url(d.slug, "reparations", "toutes"), ticket=true) }}
+    {% endif %}
     {% for r in agent_prs %}
     {{ bits.row("done", "PR ouverte · " ~ r.name, "Agent #" ~ r.id ~ ", à relire sur GitHub", "↗", r.pr_url, new_tab=true) }}
     {% endfor %}
   </ul>
-  {% if not (agents or agent_prs or branch_pr or dag_count or running_extra or paused) %}<p class="ck-empty muted">Ni agent ni DAG en cours pour {{ d.client }}.</p>{% endif %}
+  {% if not (agents or agent_prs or branch_pr or dag_count or running_extra or paused or repair_summary) %}<p class="ck-empty muted">Ni agent ni DAG en cours pour {{ d.client }}.</p>{% endif %}
   {# Historique : les derniers DAGs et enchaînements finis (history, main._run_history). Relu avec la liste : un run qui
      finit y descend sans recharger. #}
   {% if history %}

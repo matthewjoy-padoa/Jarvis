@@ -1244,7 +1244,7 @@ def test_jarvis_relaunches_a_repaired_dag_only_for_a_committed_fix_in_client_fil
     main._agent_ended(agent)
     assert not running.running and running.to_validate
     stopped = column(c.get(FICHE).text, "en_cours")
-    assert "Enchaînement #1 · réparation de demo_etl_firm à valider" in stopped and "code partagé touché" in stopped and "reste : demo_etl_site" in stopped
+    assert "Enchaînement #1 · demo_etl_firm : réparation à valider" in stopped and "code partagé touché" in stopped and "reste : demo_etl_site" in stopped
     assert 'hx-post="/agents/chaines/1/relancer"' in stopped and "Relancer et continuer" in stopped and 'hx-post="/agents/chaines/1/continuer"' in stopped and "Passer outre" in stopped
     assert "reparti sur snap : demo_etl_firm relancé" in c.post("/agents/chaines/1/relancer").text and launched[-1] == "demo_etl_firm" and running.running
     assert c.post("/agents/chaines/99/relancer").status_code == 404
