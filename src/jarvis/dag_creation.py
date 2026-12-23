@@ -3,7 +3,8 @@
 Quand aucun DAG du catalogue ne traite une ressource, le cockpit propose de le créer. La carte demande sur quelle branche :
 par défaut celle où se trouve le clone, à remplacer par le nom d'une autre. Jarvis crée alors cette branche à partir de
 l'actuelle (ou s'y place si elle existe déjà), puis ouvre une discussion Claude dans le clone.
-Claude n'y modifie rien sans qu'on l'accepte dans la discussion, ne committe pas et ne lance aucun DAG. Une fois le
+Claude n'y modifie rien sans qu'on l'accepte dans la discussion, ne committe pas et ne lance aucun DAG : à sa fin, Jarvis
+envoie le DAG sur la PR de la branche (branch_pr.py). Une fois le
 fichier changé, Jarvis régénère le catalogue (sources/dag_source.py suit la branche du clone) et le bouton « Lancer »
 remplace « Créer le DAG ».
 """

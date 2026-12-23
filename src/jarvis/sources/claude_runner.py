@@ -53,6 +53,7 @@ class AgentRun:
     ended_at: datetime | None = None
     worktree: str = ""
     pr_url: str = ""
+    pr_checked: bool = False  # pr_url établie par find_pr depuis 0.17.0 ; sinon relue une fois au chargement
     cost_usd: float | None = None
     summary: str = ""  # dernier message de l'agent (son compte rendu) ou cause de l'échec
     num_turns: int | None = None
@@ -790,7 +791,7 @@ class ClaudeRunner:
         except (OSError, ValueError):  # fichier abîmé : mis de côté, Jarvis démarre quand même
             path.replace(path.with_suffix(f".illisible-{datetime.now():%Y%m%d-%H%M%S}"))
             return []
-        runs = []
+        runs, corrected = [], False
         for item in items:
             for key in ("started_at", "ended_at", "passage_started_at", "archived_at"):  # écrites en ISO par _save
                 item[key] = datetime.fromisoformat(item[key]) if item.get(key) else None
@@ -804,7 +805,12 @@ class ClaudeRunner:
                 run.status, run.ended_at = "interrompu", run.ended_at or datetime.now()
                 self._drop_asks(run)  # une autorisation qu'il attendait encore : refusée (permission_hook.py)
                 run.summary = run.summary or "Jarvis a redémarré pendant que l'agent travaillait."
+            if run.pr_url and not run.pr_checked and self.log_path(run).is_file():  # notée avant 0.17.0 : un lien seulement lu passait pour sa PR
+                run.pr_url, run.pr_checked = find_pr(self.log_path(run).read_text(encoding="utf-8", errors="replace")), True
+                corrected = True
             runs.append(run)
+        if corrected:  # une fois pour toutes : les journaux ne sont pas relus à chaque chargement
+            write_json(path, [asdict(r) for r in runs], default=datetime.isoformat)
         return runs
 
     def _save(self) -> None:
@@ -1105,7 +1111,7 @@ class ClaudeRunner:
                 setattr(run, name, sum(before) + (getattr(run, name) or 0))
         read_context(run, text)
         run.summary = (result.get("result") or "").strip()
-        run.pr_url = find_pr(whole)  # une PR ouverte à un passage précédent reste celle de la fiche
+        run.pr_url, run.pr_checked = find_pr(whole), True  # une PR ouverte à un passage précédent reste celle de la fiche
         run.session_id = result.get("session_id") or run.session_id
         if run.chat and not run.session_id:  # tour arrêté avant sa fin : la session annoncée au démarrage se reprend au message suivant
             run.session_id = next((e["session_id"] for e in events if e.get("type") == "system" and e.get("session_id")), run.session_id)
@@ -1535,14 +1541,33 @@ def _events(text: str):
             yield event
 
 
+PR_MADE = re.compile(r"\bgh\s+pr\s+create\b")
+PUSHED = re.compile(r"\bgit\b[^|;&\n]*\spush\b")
+
+
+def _blocks(event: dict) -> list[dict]:
+    content = message_of(event).get("content")
+    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
 def find_pr(text: str) -> str:
-    """Dernier lien de PR cité par l'agent (ses messages, la sortie de ses outils, son compte rendu). Les évènements
-    « system » (démarrage, réponses des hooks) sont ignorés : un hook de la session peut y injecter les liens d'autres PR."""
-    found = []
+    """La PR de l'agent, d'après son journal : la dernière qu'il a créée (réponse de `gh pr create`), sinon celle que cite son
+    compte rendu s'il a poussé quelque chose. Un lien seulement lu ou cité (historique git, note, hook) n'est pas sa PR."""
+    creating, made, pushed, report = set(), [], False, ""
     for e in _events(text or ""):
-        if e.get("type") != "system":
-            found += PR_URL.findall(e["text"] if e.get("type") == "raw" else json.dumps(e, ensure_ascii=False))
-    return found[-1] if found else ""
+        if e.get("type") == "result":
+            report = e["result"] if isinstance(e.get("result"), str) else ""
+        for b in _blocks(e):
+            if b.get("type") == "tool_use":
+                args = b.get("input") if isinstance(b.get("input"), dict) else {}
+                command = str(args.get("command") or "")
+                pushed = pushed or bool(PUSHED.search(command))
+                if PR_MADE.search(command):
+                    creating.add(b.get("id"))
+            elif b.get("type") == "tool_result" and b.get("tool_use_id") in creating and not b.get("is_error"):
+                made += PR_URL.findall(json.dumps(b.get("content"), ensure_ascii=False))
+    cited = PR_URL.findall(report) if pushed else []
+    return made[-1] if made else cited[-1] if cited else ""
 
 
 def _tool_line(block: dict) -> str:

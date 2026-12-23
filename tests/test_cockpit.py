@@ -1196,7 +1196,7 @@ def test_jarvis_relaunches_a_repaired_dag_only_for_a_committed_fix_in_client_fil
     chain, watch = SimpleNamespace(slug="client-demo", padoa_env="snap", id=9), SimpleNamespace(dag_id="demo_etl_firm", run_id="run-1", status="en échec ou incomplet", summary="")
     monkeypatch.setattr(main.claude, "problem", lambda: None)
     monkeypatch.setattr(main.dag_source, "current", lambda: SimpleNamespace(label="main", version="x"))
-    assert main._start_repair(chain, step, watch) == (None, "", "le clone est sur main : pas de correctif automatique sur une branche principale")
+    assert main._start_repair(chain, step, watch) == (None, "", "le clone est sur main : ni correctif automatique ni envoi sur une branche principale")
     monkeypatch.setattr(main.dag_source, "current", lambda: SimpleNamespace(label="demo-jalon-3", version="x"))
     monkeypatch.setattr(main.dag_repair, "prepare", lambda *a: (None, None))
     assert "pas de fiche d'erreur" in main._start_repair(chain, step, watch)[2]
@@ -1379,7 +1379,7 @@ def test_the_branch_button_shows_the_clone_branch_and_moves_it_only_when_nothing
     shown = c.get(f"/dags/branche?retour={FICHE}").text
     assert 'Branche <strong class="">demo-jalon-3</strong>' in shown and "l'Airflow local l'exécute" in shown
     assert re.findall(r'name="branche" value="([^"]+)"', shown) == ["demo-jalon-2", "autre-sujet"]  # les autres branches ; pas celle où l'on est
-    assert 'placeholder="nouvelle-branche"' in shown and f'name="retour" value="{FICHE}"' in shown and "Rien n'est commité ni poussé." in shown
+    assert 'placeholder="nouvelle-branche"' in shown and f'name="retour" value="{FICHE}"' in shown and "tes modifications en cours suivent, non commitées." in shown
     assert 'name="retour" value="/"' in c.get("/dags/branche?retour=//ailleurs.exemple").text  # jamais une adresse hors de Jarvis
 
     moved = []
@@ -1427,7 +1427,7 @@ def test_the_chain_form_says_on_which_branch_the_fixes_go_and_the_branches_come_
     monkeypatch.setattr(main.dag_source, "status", lambda versioned: {**status, "local": True, "label": "demo-jalon-3"})
     c = in_cockpit()
     page = c.get(f"{FICHE}/dags").text
-    assert "Les correctifs sont commités sur <code>demo-jalon-3</code>, la branche du clone" in page
+    assert "Les correctifs vont sur la PR de <code>demo-jalon-3</code>, la branche du clone" in page
     assert 'hx-get="/dags/branche?retour=/deploiements/client-demo/dags"' in page  # le bouton « Branche » est aussi sur cette page
     monkeypatch.setattr(main.dag_source, "status", lambda versioned: {**status, "local": True, "label": "main"})
     assert "Le clone est sur main : aucune réparation ne partira." in c.get(f"{FICHE}/dags").text

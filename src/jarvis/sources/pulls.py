@@ -199,7 +199,7 @@ class PullRequests:
         self.ttl = ttl
         self.store = HistoryStore(store or data_dir() / "github" / "historique-pr.json")
         self.background = background
-        self._updating: set[str] = set()  # clés de l'historique en cours de complément
+        self._updating: set[str] = set()  # lectures en arrière-plan en cours : clés de l'historique, ou « ouvertes »
         self._lock = threading.Lock()
         self._open: tuple[float, list[PullRequest], str, datetime] | None = None  # PR ouvertes : (lu à, PR, erreur, heure)
         self._details: dict[int, tuple[float, dict]] = {}  # par numéro de PR : (lu à, CI et relecture)
@@ -250,6 +250,36 @@ class PullRequests:
                 self._open = known
         return known[1], known[2]
 
+    def ended(self, url: str, since: datetime | None) -> bool:
+        """Cette PR de l'orchestrator n'est plus ouverte (fusionnée ou fermée), d'après une lecture des PR ouvertes faite après
+        since. N'attend jamais GitHub : une liste absente ou périmée est relue en arrière-plan, et dans le doute c'est non."""
+        known = self._open
+        if not known or self._stale(known[0]):
+            self._in_background("ouvertes", self.all, "jarvis-pr-ouvertes")
+            known = self._open
+        if not known or known[2] or not known[1] or (since and known[3] <= since):
+            return False
+        same_repo = url.split("/pull/")[0] == known[1][0].url.split("/pull/")[0]
+        return same_repo and url not in {p.url for p in known[1]}
+
+    def _in_background(self, key: str, work, name: str):
+        """Lance work en arrière-plan, une seule fois à la fois par clé ; son résultat si background est faux, sinon None."""
+        with self._lock:
+            if key in self._updating:
+                return None
+            self._updating.add(key)
+
+        def run():
+            try:
+                return work()
+            finally:
+                with self._lock:
+                    self._updating.discard(key)
+        if not self.background:
+            return run()
+        threading.Thread(target=run, name=name, daemon=True).start()
+        return None
+
     def _known(self, query: str, since: date | None, fresh: bool) -> tuple[list[PullRequest], str, bool]:
         """PR fermées d'une recherche, gardées sur disque ; (PR, erreur, complément en cours). Lecture complète la première fois,
         tous les FULL_DAYS jours, sur « Actualiser » ou pour une date plus ancienne que celle déjà couverte ; sinon, au-delà de
@@ -272,27 +302,15 @@ class PullRequests:
     def _complete(self, query: str, entry: dict) -> dict:
         """Ajoute à l'historique gardé les PR fermées depuis la veille de sa dernière lecture (marge pour les fuseaux), en
         arrière-plan ; renvoie l'entrée à afficher (déjà complétée si background est faux)."""
-        with self._lock:
-            if query in self._updating:
-                return entry
-            self._updating.add(query)
-
         def work() -> dict:
-            try:
-                since = (datetime.fromisoformat(entry["lu"]) - timedelta(days=1)).date().isoformat()
-                raw, error = self._raw((*SEARCH, NEW_LIMIT, "--search", f"{query} closed:>={since}"))
-                if error:  # un échec garde l'historique tel quel : la prochaine ouverture réessaie
-                    return entry
-                done = _entry(raw, self.store.get(query) or entry)
-                self.store.put(query, done)
-                return done
-            finally:
-                with self._lock:
-                    self._updating.discard(query)
-        if self.background:
-            threading.Thread(target=work, name="jarvis-historique-pr", daemon=True).start()
-            return entry
-        return work()
+            since = (datetime.fromisoformat(entry["lu"]) - timedelta(days=1)).date().isoformat()
+            raw, error = self._raw((*SEARCH, NEW_LIMIT, "--search", f"{query} closed:>={since}"))
+            if error:  # un échec garde l'historique tel quel : la prochaine ouverture réessaie
+                return entry
+            done = _entry(raw, self.store.get(query) or entry)
+            self.store.put(query, done)
+            return done
+        return self._in_background(query, work, "jarvis-historique-pr") or entry
 
     def _agent_pr(self, url: str, fresh: bool) -> tuple[list[PullRequest], str, bool]:
         """PR d'un agent, lue par son lien (son titre peut ne pas porter la clé du client) ; gardée sur disque, relue toutes

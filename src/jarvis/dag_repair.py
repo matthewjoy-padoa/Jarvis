@@ -10,7 +10,8 @@ clone de l'orchestrator, sur sa branche : il lit la fiche et le code, corrige, l
 - échec passager : le DAG est relancé sans rien changer.
 
 Garde-fous : jamais sur une branche principale, jamais en prod (les enchaînements n'y vont pas), MAX_REPAIRS tentatives
-par DAG, rien n'est poussé. L'agent ne lit aucun log : seulement les fichiers masqués.
+par DAG. L'agent ne pousse rien : c'est Jarvis qui envoie un correctif réussi sur la PR de la branche (branch_pr.py). Il ne lit
+aucun log : seulement les fichiers masqués.
 """
 from __future__ import annotations
 
@@ -57,7 +58,7 @@ def blocked(branch: str) -> str:
     """Ce qui empêche de réparer sur cette branche ("" : rien)."""
     if not branch or branch == "HEAD détachée":
         return "le clone n'est sur aucune branche"
-    return f"le clone est sur {branch} : pas de correctif automatique sur une branche principale" if branch in PROTECTED else ""
+    return f"le clone est sur {branch} : ni correctif automatique ni envoi sur une branche principale" if branch in PROTECTED else ""
 
 
 def prepare(dag_id: str, run_id: str, repo: Path, state_dir: Path, airflow_env: dict[str, str], command: list[str] | None = None) -> tuple[Path | None, Path | None]:
@@ -128,7 +129,8 @@ def outcome(summary: str | None) -> tuple[str, str]:
     return found[1].lower(), found[2].strip(" .*_`—–-") or "sans précision"
 
 
-def _git(repo: Path, *args: str) -> str:
+def git(repo: Path, *args: str) -> str:
+    """Lecture du clone ; "" si git échoue ou ne répond pas."""
     try:
         out = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=60, check=False, stdin=subprocess.DEVNULL,
                              env={**child_environment(), "GIT_TERMINAL_PROMPT": "0"})
@@ -138,27 +140,30 @@ def _git(repo: Path, *args: str) -> str:
 
 
 def head(repo: Path) -> str:
-    return _git(repo, "rev-parse", "HEAD").strip()
+    return git(repo, "rev-parse", "HEAD").strip()
 
 
 def branch(repo: Path) -> str:
-    return _git(repo, "symbolic-ref", "--short", "-q", "HEAD").strip()
+    return git(repo, "symbolic-ref", "--short", "-q", "HEAD").strip()
 
 
 def committed_files(repo: Path, since: str) -> list[str]:
     """Fichiers changés par les commits faits depuis `since` (le commit où était le clone au début de la réparation). Un
     fichier renommé compte pour ses deux noms : déplacer du code partagé dans le dossier d'un client ne le cache pas."""
-    return sorted(filter(None, _git(repo, "diff", "--name-only", "--no-renames", f"{since}..HEAD").splitlines())) if since else []
+    return sorted(filter(None, git(repo, "diff", "--name-only", "--no-renames", f"{since}..HEAD").splitlines())) if since else []
+
+
+def uncommitted(repo: Path) -> list[tuple[str, str]]:
+    """Ce qui n'est pas commité dans le clone : (code de git, fichier) ; « ?? » pour un fichier nouveau."""
+    return [(e[:2], e[3:]) for e in git(repo, "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames").split("\0") if e]
 
 
 def dirty_state(repo: Path) -> dict[str, str]:
     """Ce qui n'est pas commité dans le clone : {fichier: empreinte de son contenu} pour chaque fichier modifié, nouveau ou
     supprimé (""). Relevé au début d'une réparation et à sa fin : l'Airflow local exécute le clone tel qu'il est, donc une
     modification non commitée compte autant qu'un commit."""
-    listed = _git(repo, "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames")
     state = {}
-    for entry in filter(None, listed.split("\0")):
-        name = entry[3:]
+    for _, name in uncommitted(repo):
         path = repo / name
         try:
             size = path.stat().st_size

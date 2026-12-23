@@ -11,6 +11,11 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.17.0] · 2026-12-23
+
+- **Une seule PR par branche de travail** de l'orchestrator : chaque réparation réussie et chaque DAG créé y arrive en commit, poussé par Jarvis, qui ouvre la PR en brouillon la première fois. « En cours » montre cette PR. Tes modifications en cours dans le clone ne partent jamais avec : le bouton « Branche » les liste, et « Mettre à jour la PR » envoie celles que tu coches
+- « PR ouverte » n'est plus annoncé quand un agent a seulement lu ou cité l'adresse d'une PR, et une PR fusionnée ou fermée quitte « En cours »
+
 ## [0.16.2] · 2026-12-23
 
 - « Injections » (cockpit) : la liste montre d'office **le jalon en cours**, avec toutes ses ressources qui restent, sans « + autres » à déplier : « Lancer », ou « Créer le DAG » quand il manque. Le menu « Jalon » montre un autre jalon, ou tous. Les DAGs en échec ou à vérifier suivent le même jalon ; « Tous les jalons » les montre tous.
