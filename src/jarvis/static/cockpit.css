@@ -446,3 +446,18 @@ button.ck-todo-open[aria-expanded="true"] { color: var(--accent); }
   .dg-facets button { width: auto; }
 }
 @media (max-width: 760px) { .dg-rows { columns: 1; } .dg-search span { display: none; } }
+
+/* Rapport des réparations : vérifier, puis trancher */
+.ck-repair h4 { margin: 18px 0 4px; font-size: 14px; }
+.ck-repair textarea { width: 100%; box-sizing: border-box; }
+.ck-check textarea { font-family: ui-monospace, monospace; font-size: 12.5px; white-space: pre; overflow-x: auto; }
+.ck-check form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; justify-items: start; margin-top: 8px; }
+.ck-check-out { margin: 8px 0; overflow-x: auto; }
+.ck-check-result table { width: auto; }
+.ck-check-error { color: var(--danger); white-space: pre-wrap; }
+.ck-decide { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; margin: 8px 0; }
+.ck-raise { flex: 1 1 280px; min-width: 0; }
+.ck-raise form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; justify-items: start; margin-top: 10px; }
+.ck-raise .field { width: 100%; }
+.ck-raise select { max-width: 100%; }
+.ck-revert { min-width: 0; display: grid; gap: 4px; border: 1px solid var(--border); border-radius: 8px; }

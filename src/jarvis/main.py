@@ -42,7 +42,7 @@ from jarvis.sources.dag_watch import DagWatcher
 from jarvis.sources.bau_details import DescriptionReader
 from jarvis.sources.client_directory import ClientDirectory, form_of, name_key, orchestrator_keys_of, software_of
 from jarvis.sources.sync_routine import SyncRoutine
-from jarvis.sources import connections, dag_chain, flow_digger, notion_api, running_code
+from jarvis.sources import connections, notion_comment, dag_chain, flow_digger, notion_api, running_code
 from jarvis.sources.external import external_statuses
 from jarvis.sources.journal import changes_since, group_changes
 from jarvis.sources import airflow_local, client_db, intecg
@@ -2238,19 +2238,113 @@ def _watch_card(d: Deployment, ref: str) -> dict | None:
     return {"item": watch, "chain": chain, "stopped_here": bool(chain and chain.resumable and chain.stopped_step is step)}
 
 
+def _repair_tickets(d: Deployment, dag_id: str) -> list:
+    """Les cartes d'injection de Notion des ressources de ce DAG, celles qui restent à faire d'abord."""
+    resources = _dag_resources(d, dag_id)
+    return sorted((a for a in d.injection_cards if a.notion_url and resources & set(a.resources)), key=lambda a: a.group == DONE)
+
+
+def _raise_text(repair) -> str:
+    """Le texte proposé pour la carte Notion ; la personne le relit et le change avant de l'envoyer."""
+    return "\n".join([f"Problème relevé par Jarvis sur le DAG {repair.dag_id} ({repair.padoa_env}) : {repair.issue or 'erreur à la fin du run'}.",
+                      f"Cause, d'après l'analyse : {repair.note}.", "Aucune modification du code n'est gardée pour l'instant."])
+
+
 def _repairs_card(d: Deployment, ref: str) -> dict | None:
     """Carte « Rapport des réparations » : par DAG, d'où venait l'erreur, ce qui a changé et ce qu'a donné la relance."""
-    return {"repaired": repairs.by_dag(_repair_rows(d.slug)), "reports": {r.id: r.report for r in [*claude.archived(), *claude.runs] if r.category == dag_repair.CATEGORY}}
+    return {"repaired": repairs.by_dag(_repair_rows(d.slug)), "reports": {r.id: r.report for r in [*claude.archived(), *claude.runs] if r.category == dag_repair.CATEGORY},
+            "working": {r.id for r in claude.runs if r.running}, "repair_tickets": lambda r: _repair_tickets(d, r.dag_id), "raise_text": _raise_text,
+            "commits_of": lambda r: dag_repair.titles(claude.orchestrator_dir, r.commits), "patch_of": lambda r: dag_repair.patch(claude.orchestrator_dir, r.commits)}
 
 
 @app.post("/deploiements/{slug}/reparations/{agent}/relancer", response_class=HTMLResponse)
 def repair_verify(request: Request, slug: str, agent: int):
     """« Relancer pour vérifier » : le DAG d'une réparation, une fois sa cause réglée (dans le code ou ailleurs)."""
+    _, repair = _repair_of(slug, agent)
+    return _said(request, *_verify_repair(repair))
+
+
+def _repair_of(slug: str, agent: int) -> tuple:
     d, repair = _get(slug), repair_log.get(agent)
     if not repair or repair.slug != d.slug:
         raise HTTPException(404, f"Réparation inconnue pour {d.client} : {agent}")
-    ok, message = _verify_repair(repair)
+    return d, repair
+
+
+def _clicked_repair(request: Request, slug: str, agent: int) -> tuple:
+    """La même, pour ce que seule la personne décide : d'un clic dans la page de Jarvis, jamais par un script ou un agent."""
+    if not _from_jarvis(request):
+        raise HTTPException(403, "Cela se décide d'un clic, dans la page de Jarvis.")
+    return _repair_of(slug, agent)
+
+
+def _said(request: Request, ok: bool, message: str) -> HTMLResponse:
     return _result(request, ActionResult(ok, message, simulated=False))
+
+
+@app.post("/deploiements/{slug}/reparations/{agent}/verifier", response_class=HTMLResponse)
+def repair_check(request: Request, slug: str, agent: int, sql: str = Form("")):
+    """Une vérification SQL, lancée par la personne et montrée à elle seule : la page de Jarvis d'où part le clic est exigée (un
+    script ou un agent n'en a pas), et le résultat n'est ni gardé, ni journalisé, ni mis en cache."""
+    d, _ = _clicked_repair(request, slug, agent)
+    config = client_config.load(d.slug)
+    answer = databases.ask(config, lambda: airflow.source_database(_customer(d)), sql) if config else client_db.Answer("Client sans configuration.")
+    return templates.TemplateResponse(request, "_repair_check.html", {"answer": answer}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/deploiements/{slug}/reparations/{agent}/requetes", response_class=HTMLResponse)
+def repair_ask_checks(request: Request, slug: str, agent: int):
+    """Demande à l'agent les requêtes qui prouvent sa cause. Il les écrit, il ne les lance pas."""
+    _clicked_repair(request, slug, agent)
+    result = claude.say(agent, dag_repair.ASK_CHECKS)
+    return _said(request, result.ok, "L'agent écrit les requêtes. Rouvre ce rapport quand il a fini : elles seront ici." if result.ok else result.message)
+
+
+@app.post("/deploiements/{slug}/reparations/{agent}/valider", response_class=HTMLResponse)
+def repair_accept(request: Request, slug: str, agent: int):
+    """La personne valide la correction. Déjà commitée : elle part sur la PR de la branche et le DAG est relancé. Sinon l'agent
+    l'applique et la committe, puis la même suite vient seule (_followup_ended)."""
+    d, repair = _clicked_repair(request, slug, agent)
+    if not repair.committed:
+        result = claude.say(agent, dag_repair.APPLY)
+        return _said(request, result.ok, "L'agent applique la correction. Ensuite, Jarvis l'envoie sur la PR de la branche et relance le DAG." if result.ok else result.message)
+    if (why := dag_repair.revert_problem(claude.orchestrator_dir, repair.branch, repair.commits)):
+        return _said(request, False, f"Correction pas envoyée : {why}.")
+    repair_log.validate(repair)
+    branch_prs.update_later(repair.branch, d.slug, _customer(d))
+    ok, message = _verify_repair(repair)
+    return _said(request, ok, f"Correction validée, envoyée sur la PR de {repair.branch}. {message}")
+
+
+def _drop_problem(repair, commits: list[str]) -> str:
+    """Ce qui empêche de retirer ces commits du clone maintenant ("" : rien, ou rien à retirer)."""
+    return (_branch_busy() or dag_repair.revert_problem(claude.orchestrator_dir, repair.branch, commits)) if commits else ""
+
+
+@app.post("/deploiements/{slug}/reparations/{agent}/remonter", response_class=HTMLResponse)
+def repair_raise(request: Request, slug: str, agent: int, carte: str = Form(""), texte: str = Form(""), retirer: list[str] = Form([])):
+    """La personne remonte le problème : son texte part en commentaire sur la carte Notion, puis les commits qu'elle a laissés
+    cochés (retirer) sont annulés dans le clone. Rien n'est retiré tant que Notion n'a pas confirmé."""
+    d, repair = _clicked_repair(request, slug, agent)
+    ticket, texte, repo = next((a for a in _repair_tickets(d, repair.dag_id) if a.ref == carte), None), texte.strip(), claude.orchestrator_dir
+    commits = [c for c in repair.commits if c in retirer]
+    if not ticket or not texte:
+        return _said(request, False, "Choisis la carte Notion et écris le problème.")
+    if why := _drop_problem(repair, commits):
+        return _said(request, False, f"Rien n'est fait, la correction ne peut pas être retirée : {why}.")
+    if (why := notion_comment.write(sync_routine.claude_bin, ticket.notion_url, texte)):
+        return _said(request, False, f"Pas remonté : {why}. Le code n'a pas bougé.")
+    why = _drop_problem(repair, commits)  # Notion a pu prendre deux minutes : le clone sert peut-être à un run, maintenant
+    reverted = bool(commits) and not why and dag_repair.revert(repo, commits)
+    repair_log.raised(repair, notion_link(ticket.notion_url), reverted)
+    if reverted and branch_prs.get(repair.branch):  # la correction était peut-être déjà sur la PR
+        branch_prs.update_later(repair.branch, d.slug, _customer(d))
+    said = "Écrit sur la carte Notion."
+    if commits:
+        said += " La correction est retirée du clone." if reverted else " Mais la correction n'a pas été retirée du clone" + (f" ({why})" if why else "") + " : retire-la à la main."
+    if repair.loose:
+        said += f" L'agent a aussi modifié sans committer, à retirer toi-même : {', '.join(repair.loose[:4])}."
+    return _said(request, not commits or reverted, said)
 
 
 # Sortes de carte du cockpit, chacune avec ce qu'elle montre (None : la référence ne désigne rien chez ce client). Un retour
@@ -2946,6 +3040,7 @@ def _agent_ended(run) -> None:
         return _creation_ended(run)
     if run.category != dag_repair.CATEGORY:
         return
+    repair_log.keep_checks(run.id, dag_repair.checks(run.summary))
     found = next(((c, s) for c, s in dag_chains.repairing() if s.repair_run == run.id), None)
     if not found:
         return _followup_ended(run)
@@ -2960,16 +3055,19 @@ def _agent_ended(run) -> None:
     elif not relaunch and kind in (dag_repair.FIXED, dag_repair.TRANSIENT):  # annoncé, mais Jarvis n'a pas pu s'y fier
         kind, cause = dag_repair.TO_VALIDATE, note
     # noté avant la relance : le run de vérification est le premier qui part après
-    _repair_concluded(run, kind, cause, dag_repair.committed_files(claude.orchestrator_dir, step.repair_base), told=relaunch)
+    repo, (began, before) = claude.orchestrator_dir, _repair_starts.get(run.id, ("", None))
+    base = step.repair_base if not began or dag_repair.branch(repo) == began else ""  # les commits d'une autre branche ne sont pas les siens
+    _repair_concluded(run, kind, cause, base, dag_repair.uncommitted_changes(repo, before) if before is not None else [], told=relaunch)
     if dag_chains.repair_ended(run.id, relaunch, f"non réparé, l'enchaînement continue · {note}" if proceed else note, proceed):
         branch, _ = _repair_starts.pop(run.id, ("", None))
         if relaunch and branch and d and dag_repair.outcome(run.summary)[0] == dag_repair.FIXED:  # le correctif est déjà commité par l'agent
             branch_prs.update_later(branch, d.slug, _customer(d))
 
 
-def _repair_concluded(run, kind: str, cause: str, files: list[str], told: bool = False):
-    """Note la conclusion d'une réparation dans son rapport ; told : le DAG repart, c'est la fin de ce run qui sera annoncée."""
-    repair = repair_log.conclude(run.id, kind, cause, files)
+def _repair_concluded(run, kind: str, cause: str, base: str, loose: list[str], told: bool = False):
+    """Note la conclusion d'une réparation dans son rapport, avec ses commits depuis base et ce qu'elle laisse sans commit (loose) ; told : le DAG repart, c'est la fin de ce run qui sera annoncée."""
+    repo = claude.orchestrator_dir
+    repair = repair_log.conclude(run.id, kind, cause, dag_repair.committed_files(repo, base), dag_repair.branch(repo), dag_repair.commits(repo, base), loose)
     if repair and not told:
         notifications.add(f"reparation:{run.id}:{repair.ended_at.isoformat()}", "dag", "warning", f"{repairs.CONCLUSIONS[kind][1]} · {repair.dag_id}",
                           cause[:400], cockpit.card_url(repair.slug, "reparations", "toutes"), run.client)
@@ -2998,18 +3096,18 @@ def _followup_ended(run) -> None:
     if run.group == KO:
         kind, cause = repairs.STOPPED, run.status
     elif dag_repair.branch(repo) != branch or dag_repair.blocked(branch):
-        kind, cause, files = dag_repair.TO_VALIDATE, f"le clone n'est plus sur la branche de départ ({branch or 'aucune'}) : {cause}", []
+        kind, cause, base = dag_repair.TO_VALIDATE, f"le clone n'est plus sur la branche de départ ({branch or 'aucune'}) : {cause}", ""
     elif loose:
         kind, cause = dag_repair.TO_VALIDATE, f"des fichiers modifiés ne sont pas commités ({', '.join(loose[:4])}) : {cause}"
     elif files:
-        repair = _repair_concluded(run, dag_repair.FIXED, cause, files, told=True)
+        repair = _repair_concluded(run, dag_repair.FIXED, cause, base, loose, told=True)
         if d:
             branch_prs.update_later(branch, d.slug, _customer(d))
         _verify_repair(repair)
         return
     elif kind == dag_repair.FIXED and not repair.files:
         kind, cause = dag_repair.TO_VALIDATE, f"correctif annoncé, mais rien n'est commité : {cause}"
-    _repair_concluded(run, kind, cause, files)
+    _repair_concluded(run, kind, cause, base, loose)
 
 
 def _verify_repair(repair) -> tuple[bool, str]:

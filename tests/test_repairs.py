@@ -148,3 +148,156 @@ def test_repairs_made_before_the_report_are_read_from_the_chains(app, tmp_path):
     log.adopt([chain], main.claude.find, lambda step: "247 lignes non liées")
     log.adopt([chain], main.claude.find, lambda step: "247 lignes non liées")
     assert [(r.agent, r.kind, r.note, r.issue) for r in log.items] == [(61, "à valider", "filtrer dans le code partagé", "247 lignes non liées")]
+
+
+# --- vérifier, puis valider ou remonter
+
+SUMMARY = """Cause trouvée.
+
+VÉRIFICATION : salariés sans adhérent, attendu proche de 247
+```sql
+SELECT count(*) AS sans_adherent
+FROM patient p
+```
+
+**VÉRIFICATION : doublons, attendu 0**
+
+```sql
+SELECT 0 AS doublons
+```
+
+RÉPARATION : à valider — filtrer dans le code partagé"""
+PAGE = {"Origin": "http://testserver"}
+CARD = f"{FICHE}/carte/reparations/toutes"
+
+
+def test_the_agent_writes_the_checks_and_the_card_offers_them(app):
+    found = dag_repair.checks(SUMMARY)
+    assert [c["title"] for c in found] == ["salariés sans adhérent, attendu proche de 247", "doublons, attendu 0"]
+    assert found[0]["sql"] == "SELECT count(*) AS sans_adherent\nFROM patient p" and dag_repair.outcome(SUMMARY)[0] == "à valider"
+    c = in_cockpit()
+    assert "Demander les requêtes à l'agent" in c.get(CARD).text
+    main._agent_resumed(app.agent)
+    app.agent.summary = SUMMARY.rsplit("RÉPARATION", 1)[0]  # il répond aux requêtes demandées, sans conclure de nouveau
+    main._agent_ended(app.agent)
+    kept = main.repair_log.get(61)
+    assert kept.checks == found and (kept.kind, kept.ended_at) == ("à valider", NOW)
+    page = c.get(CARD).text
+    assert "SELECT count(*) AS sans_adherent" in page and "Demander les requêtes" not in page and "Valider la correction" in page
+
+
+def test_only_a_click_in_the_page_runs_a_check_and_its_result_is_kept_nowhere(app, monkeypatch, tmp_path):
+    asked = []
+    monkeypatch.setattr(main.client_config, "load", lambda slug: SimpleNamespace(slug=slug))
+    monkeypatch.setattr(main.airflow, "source_database", lambda customer: "demo_2026")
+    monkeypatch.setattr(main.databases, "ask", lambda config, base_of, sql: asked.append((base_of(), sql)) or main.client_db.Answer("", ("sans_adherent",), (("91827364",),)))
+    c, url = in_cockpit(), f"{FICHE}/reparations/61/verifier"
+    for path in ("verifier", "requetes", "valider", "remonter"):  # un script, un agent
+        assert c.post(f"{FICHE}/reparations/61/{path}", data={"sql": "SELECT 1"}).status_code == 403
+    assert not asked
+    shown = c.post(url, data={"sql": "SELECT 1"}, headers=PAGE)
+    assert "91827364" in shown.text and shown.headers["cache-control"] == "no-store" and asked == [("demo_2026", "SELECT 1")]
+    assert "91827364" not in c.get(CARD).text and "91827364" not in (tmp_path / "reparations.json").read_text()
+    for tool in ("psql", "vault", "curl"):
+        assert f"Bash({tool} *)" in dag_repair.DENIED
+    assert "tu ne les lances pas" in dag_repair.ASK_CHECKS
+
+
+def test_accepting_a_proposal_sends_the_agent_to_apply_it(app, monkeypatch):
+    said = []
+    monkeypatch.setattr(main.claude, "say", lambda agent, text: said.append((agent, text)) or ActionResult(True, "reparti", simulated=False))
+    assert "applique la correction" in in_cockpit().post(f"{FICHE}/reparations/61/valider", headers=PAGE).text
+    assert said == [(61, dag_repair.APPLY)] and not app.launched and not app.sent
+
+
+def test_accepting_a_committed_fix_sends_it_and_relaunches(app, monkeypatch):
+    monkeypatch.setattr(main.dag_repair, "revert_problem", lambda repo, on, shas: "")
+    main.repair_log.add(repair(61, kind="à valider", commits=["abc"], branch="demo-jalon-3", ended_at=NOW))
+    assert "Correction validée" in in_cockpit().post(f"{FICHE}/reparations/61/valider", headers=PAGE).text
+    assert app.sent == [("demo-jalon-3", "client-demo")] and len(app.launched) == 1 and main.repair_log.get(61).kind == "corrigé"
+
+
+@pytest.fixture
+def ticket(app, monkeypatch):
+    """Une carte Notion pour le DAG, une correction commitée, et un faux Notion."""
+    from jarvis.models import Action
+    card = Action(title="Injecter les adhérents", injection=True, resources=["firm"], notion_url=f"https://www.notion.so/x-{7:032x}")
+    app.written, app.reverted, app.refusal = [], [], ""
+    monkeypatch.setattr(main, "_repair_tickets", lambda d, dag_id: [card])
+    monkeypatch.setattr(main, "_branch_busy", lambda: "")
+    monkeypatch.setattr(main.notion_comment, "write", lambda claude_bin, url, text: app.refusal or app.written.append((url, text)) or "")
+    monkeypatch.setattr(main.dag_repair, "revert_problem", lambda repo, on, shas: "")
+    monkeypatch.setattr(main.dag_repair, "revert", lambda repo, shas: app.reverted.append(shas) or True)
+    main.repair_log.add(repair(61, kind="à valider", commits=["abc"], branch="demo-jalon-3", ended_at=NOW))
+    app.form = {"carte": card.ref, "texte": "Des lignes ne sont pas liées.", "retirer": ["abc"]}
+    return app
+
+
+def test_raising_writes_on_the_card_then_removes_the_fix(ticket):
+    c = in_cockpit()
+    assert "Écrire sur la carte et retirer la correction" in c.get(CARD).text
+    assert "retirée du clone" in c.post(f"{FICHE}/reparations/61/remonter", data=ticket.form, headers=PAGE).text
+    done = main.repair_log.get(61)
+    assert ticket.written[0][1] == "Des lignes ne sont pas liées." and ticket.reverted == [["abc"]] and (done.files, done.commits) == ([], [])
+    page = c.get(CARD).text
+    assert "Remonté dans Notion" in page and "Valider la correction" not in page and "la carte Notion ↗" in page
+    main.dag_watch.watches.append(replace(watch(9, "vert", 0), started_at=datetime.now() + timedelta(minutes=1)))
+    assert "Relancé, plus d&#39;erreur" in c.get(CARD).text  # relancé depuis : c'est ce run qui compte
+
+
+def test_nothing_is_removed_when_notion_refuses_or_the_clone_is_busy(ticket, monkeypatch):
+    c, url = in_cockpit(), f"{FICHE}/reparations/61/remonter"
+    ticket.refusal = "Notion a refusé le commentaire"
+    assert "Le code n&#39;a pas bougé" in c.post(url, data=ticket.form, headers=PAGE).text
+    ticket.refusal = ""
+    monkeypatch.setattr(main, "_branch_busy", lambda: "un DAG suivi tourne encore")
+    assert "un DAG suivi tourne encore" in c.post(url, data=ticket.form, headers=PAGE).text
+    assert "Choisis la carte" in c.post(url, data={**ticket.form, "texte": " "}, headers=PAGE).text
+    assert not ticket.written and not ticket.reverted and main.repair_log.get(61).raised_at is None
+
+
+def test_a_revert_keeps_history_and_the_work_in_progress(tmp_path):
+    import subprocess
+    git = lambda *a: subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=x", "-c", "user.email=x@x", *a], check=True, capture_output=True, text=True).stdout.strip()
+    git("init", "-q", "-b", "demo")
+    git("config", "user.name", "x"), git("config", "user.email", "x@x")
+    for name in ("a.py", "b.py"):
+        (tmp_path / name).write_text("avant\n")
+    git("add", "."), git("commit", "-qm", "départ")
+    start = dag_repair.head(tmp_path)
+    for n in (1, 2):
+        (tmp_path / "a.py").write_text(f"après {n}\n")
+        git("commit", "-qam", f"correction {n}")
+    (tmp_path / "b.py").write_text("en cours\n")
+    shas = dag_repair.commits(tmp_path, start)
+    assert len(shas) == 2 and "correction 1" in dag_repair.patch(tmp_path, shas)
+    assert dag_repair.revert_problem(tmp_path, "demo", shas) == "" and "est sur demo" in dag_repair.revert_problem(tmp_path, "autre", shas)
+    (tmp_path / "a.py").write_text("retouché\n")
+    assert "non commitées" in dag_repair.revert_problem(tmp_path, "demo", shas) and not dag_repair.revert(tmp_path, shas)
+    assert dag_repair.commits(tmp_path, start) == shas and (tmp_path / "a.py").read_text() == "retouché\n"  # rien n'a bougé
+    git("checkout", "a.py")
+    assert dag_repair.revert(tmp_path, shas)
+    assert (tmp_path / "a.py").read_text() == "avant\n" and (tmp_path / "b.py").read_text() == "en cours\n" and len(dag_repair.commits(tmp_path, start)) == 4
+
+
+def test_only_the_ticked_commits_go_and_the_clone_is_checked_again(ticket, monkeypatch):
+    c, url = in_cockpit(), f"{FICHE}/reparations/61/remonter"
+    states = iter(["", "un DAG suivi tourne encore"])  # un DAG part pendant que Notion répond
+    monkeypatch.setattr(main, "_branch_busy", lambda: next(states))
+    assert "pas été retirée du clone (un DAG suivi tourne encore)" in c.post(url, data=ticket.form, headers=PAGE).text and not ticket.reverted
+    monkeypatch.setattr(main, "_branch_busy", lambda: "")
+    main.repair_log.add(repair(61, kind="à valider", commits=["abc", "à moi"], branch="demo-jalon-3", ended_at=NOW))
+    c.post(url, data=ticket.form, headers=PAGE)
+    assert ticket.reverted == [["abc"]]
+
+
+def test_commits_of_another_branch_are_not_the_agent_s(app, monkeypatch):
+    seen = []
+    step = SimpleNamespace(repair_run=61, repair_base="depart", soft=False)
+    monkeypatch.setattr(main.dag_chains, "repairing", lambda: [(SimpleNamespace(slug="client-demo"), step)])
+    monkeypatch.setattr(main.dag_chains, "repair_ended", lambda *a: False)
+    monkeypatch.setitem(main._repair_starts, 61, ("branche-de-depart", {}))
+    monkeypatch.setattr(main.dag_repair, "branch", lambda repo: "autre-branche")
+    monkeypatch.setattr(main.dag_repair, "commits", lambda repo, base: seen.append(base) or [])
+    main._agent_ended(app.agent)
+    assert seen == [""]

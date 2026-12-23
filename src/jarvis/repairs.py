@@ -24,7 +24,7 @@ STOPPED = "arrêté"  # l'agent n'a pas fini
 # Conclusion → (d'où vient l'erreur, ce que dit la pastille tant que le DAG n'est pas reparti, ce qu'il reste à faire).
 CONCLUSIONS = {
     FIXED: ("Dans le code", "Corrigé, pas encore relancé", "Relance le DAG pour vérifier la correction."),
-    TO_VALIDATE: ("Dans le code", "Correction à valider", "D'accord avec sa proposition ? Réponds à l'agent de l'appliquer et de la committer : Jarvis l'envoie sur la PR et relance le DAG."),
+    TO_VALIDATE: ("Dans le code", "Correction à valider", "Vérifie sa cause avec les requêtes, puis tranche : valide la correction, ou remonte le problème dans Notion."),
     OUTSIDE: ("Pas dans le code", "Pas un problème de code", "Rien à corriger dans le code. Une fois la cause réglée, relance le DAG pour vérifier."),
     QUESTION: ("Un choix à faire", "Question pour toi", "Réponds à l'agent : s'il modifie le code, Jarvis relance le DAG ensuite."),
     TRANSIENT: ("Échec passager", "Passager, pas encore relancé", "Relance le DAG pour vérifier."),
@@ -47,6 +47,17 @@ class Repair:
     files: list[str] = field(default_factory=list)  # fichiers commités
     ended_at: datetime | None = None
     trouble: str = ""  # pourquoi Jarvis n'a pas pu relancer le DAG
+    branch: str = ""  # la branche du clone à la fin de l'agent
+    commits: list[str] = field(default_factory=list)  # ses commits, le plus récent d'abord
+    loose: list[str] = field(default_factory=list)  # ce qu'il a modifié sans le committer
+    checks: list[dict] = field(default_factory=list)  # ses vérifications SQL ({title, sql}) ; jamais leur résultat
+    raised_at: datetime | None = None  # remontée dans Notion : la correction n'est pas gardée
+    raised_url: str = ""  # la carte où c'est écrit
+
+    @property
+    def committed(self) -> bool:
+        """Sa correction est entièrement commitée : elle peut partir telle quelle."""
+        return bool(self.commits) and not self.loose
 
 
 @dataclass(frozen=True)
@@ -61,6 +72,8 @@ class Row:
         """(couleur, mot)"""
         if not self.repair.ended_at:
             return IN_PROGRESS, "L'agent travaille"
+        if self.raised:
+            return IN_PROGRESS, "Remonté dans Notion"
         if not self.after:
             return TODO, CONCLUSIONS[self.repair.kind][1]
         if self.after.running:
@@ -68,6 +81,21 @@ class Row:
         if self.still:
             return KO, "Relancé, toujours en erreur"
         return DONE, "Relancé, correction vérifiée" if self.repair.files else "Relancé, plus d'erreur"
+
+    @property
+    def raised(self) -> bool:
+        """Remontée dans Notion, et le DAG n'est pas reparti depuis."""
+        return bool(self.repair.raised_at) and not (self.after and self.after.started_at > self.repair.raised_at)
+
+    @property
+    def undecided(self) -> bool:
+        """À la personne de trancher : valider ou remonter."""
+        return bool(self.repair.ended_at) and self.group in (TODO, KO)
+
+    @property
+    def can_accept(self) -> bool:
+        """Il y a une correction à valider."""
+        return self.group == TODO and self.repair.kind in (TO_VALIDATE, FIXED)
 
     @property
     def group(self) -> str:
@@ -100,7 +128,7 @@ class Repairs:
             found = json.loads(self.state_file.read_text(encoding="utf-8"))
             known = Repair.__dataclass_fields__  # un champ d'une autre version de Jarvis est ignoré
             return [Repair(**{**{k: v for k, v in i.items() if k in known}, "started_at": datetime.fromisoformat(i["started_at"]),
-                              "ended_at": datetime.fromisoformat(i["ended_at"]) if i.get("ended_at") else None}) for i in found]
+                              **{k: datetime.fromisoformat(i[k]) if i.get(k) else None for k in ("ended_at", "raised_at")}}) for i in found]
         except FileNotFoundError:
             return []
         except (OSError, ValueError, KeyError, TypeError):
@@ -119,15 +147,37 @@ class Repairs:
             self.items = sorted([*new, *(r for r in self.items if r.agent not in agents)], key=lambda r: r.started_at, reverse=True)[:KEPT]
             self._save()
 
-    def conclude(self, agent: int, kind: str, note: str, files: list[str]) -> Repair | None:
-        """Fin d'un passage de l'agent. Les fichiers s'ajoutent à ceux de ses passages d'avant."""
+    def conclude(self, agent: int, kind: str, note: str, files: list[str], branch: str, commits: list[str], loose: list[str]) -> Repair | None:
+        """Fin d'un passage de l'agent. Les fichiers et les commits s'ajoutent à ceux de ses passages d'avant."""
         with self._lock:
             if not (repair := self.get(agent)):
                 return None
             repair.kind, repair.note, repair.trouble = kind, note, ""
             repair.files, repair.ended_at = sorted({*repair.files, *files}), datetime.now()
+            repair.branch, repair.commits, repair.loose = branch or repair.branch, list(dict.fromkeys([*commits, *repair.commits])), list(loose)
+            repair.raised_at, repair.raised_url = None, ""
             self._save()
             return repair
+
+    def keep_checks(self, agent: int, checks: list[dict]) -> None:
+        with self._lock:
+            if checks and (repair := self.get(agent)):
+                repair.checks = checks
+                self._save()
+
+    def validate(self, repair: Repair) -> None:
+        """La personne valide une correction déjà commitée : le prochain run la vérifie."""
+        with self._lock:
+            repair.kind, repair.ended_at = FIXED, datetime.now()
+            self._save()
+
+    def raised(self, repair: Repair, url: str, reverted: bool) -> None:
+        """Le problème est écrit dans Notion ; reverted : la correction a été retirée du clone."""
+        with self._lock:
+            repair.raised_at, repair.raised_url = datetime.now(), url
+            if reverted:
+                repair.files, repair.commits = [], []
+            self._save()
 
     def not_relaunched(self, repair: Repair, why: str) -> None:
         with self._lock:

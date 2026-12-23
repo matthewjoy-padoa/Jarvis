@@ -215,6 +215,17 @@ class AirflowSource:
             pass
         return Loading(active, broken)
 
+    def source_database(self, customer: str) -> str:
+        """La base que lit l'extraction de ce client (sa connexion <client>_old_software_db) ; "" si Airflow ne la donne pas."""
+        if not self.live:
+            return ""
+        try:
+            r = self.http.get(f"/connections/{customer}_old_software_db", timeout=RUNS_TIMEOUT)
+            r.raise_for_status()
+            return r.json().get("schema") or ""
+        except (httpx.HTTPError, ValueError):
+            return ""
+
     def activate(self, customer: str) -> ActionResult:
         """Ajoute le client à la Variable active_clients d'Airflow (air.py add-client), à la demande de la personne."""
         if not self.live:
