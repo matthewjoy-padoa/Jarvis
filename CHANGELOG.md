@@ -11,6 +11,12 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.19.1] · 2026-12-23
+
+- **Requêtes de vérification écrites d'avance** : une cause à vérifier arrive avec ses requêtes, ou avec la raison de s'en passer. S'il en manque, Jarvis les demande aussitôt à l'agent, une seule fois ; pareil au démarrage pour les réparations des sept derniers jours. Une notification dit quand elles sont prêtes
+- **Le rapport se met à jour seul** pendant qu'un agent travaille : ses requêtes, ou la suite de ta décision, s'affichent sans le rouvrir. Les autorisations qu'il attend s'y montrent aussi
+- Écrire des requêtes ne change plus la conclusion de l'agent ni le compte rendu qui montre sa correction
+
 ## [0.19.0] · 2026-12-23
 
 - **Rapport des réparations : vérifier, puis trancher**. L'agent joint à sa conclusion des requêtes SQL qui prouvent ou écartent sa cause ; pour une réparation déjà faite, « Demander les requêtes à l'agent ». Tu les lances d'un clic sur la base source du client, en lecture seule. **Toi seul les lances et vois leur résultat** : il n'est ni enregistré, ni journalisé, ni donné à un agent. `psql`, `vault` et `curl` sont refusés aux agents de réparation ; n'autorise pas à un agent un script qui interrogerait la base ou Jarvis

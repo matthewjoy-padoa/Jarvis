@@ -77,7 +77,7 @@ dag_chains = ChainRunner(data_dir() / "airflow" / "chaines.json",
                          lambda dag_id, padoa_env, slug, card: _launch_watched(dag_id, padoa_env, fiches.get_deployment(slug), card), notifications,
                          repairer=lambda chain, step, watch: _start_repair(chain, step, watch))
 dag_watch.on_end = lambda watch: _watch_ended(watch)
-claude.on_end = lambda run: _agent_ended(run)  # fin d'un agent de réparation : le DAG repart, ou l'enchaînement s'arrête
+claude.on_end = lambda run: (_agent_ended(run), _prepare_checks(run.id))  # fin d'un agent de réparation : le DAG repart, ou l'enchaînement s'arrête
 claude.on_resume = lambda run: _agent_resumed(run)
 dag_chains.repair_started = lambda run_id: _repair_recheck(run_id)
 dag_chains.get_watch = lambda watch_id: dag_watch.get(watch_id)  # un run déjà parti qu'un enchaînement attend
@@ -87,6 +87,7 @@ dag_chains.reviewer = lambda watch: _soft_issues(watch)  # un DAG vert dont le c
 _repair_starts: dict[int, tuple[str, dict[str, str]]] = {}
 # Le même relevé, avec le commit du clone, quand la personne écrit à un agent de réparation qui avait fini : (branche, commit, état).
 _repair_followups: dict[int, tuple[str, str, dict[str, str]]] = {}
+_asking: set[int] = set()  # agents de réparation qui n'écrivent que leurs vérifications SQL
 repair_log = repairs.Repairs(data_dir() / "airflow" / "reparations.json")  # le rapport des réparations
 # La PR unique de chaque branche de travail : les réparations réussies et les DAGs créés y sont commités et poussés.
 branch_prs = branch_pr.BranchPr(data_dir() / "github" / "pr-des-branches.json", lambda: claude.orchestrator_dir)
@@ -118,8 +119,10 @@ async def lifespan(_app):
                             lambda step: _still_wrong(w) if (w := dag_watch.get(step.watch_id) if step.watch_id else None) else "")
     await asyncio.to_thread(dag_source.refresh)  # catalogue de la branche à jour (génération en tâche de fond)
     pusher = asyncio.create_task(_push_loop())
+    preparing = asyncio.create_task(asyncio.to_thread(_prepare_missing_checks))  # lit le clone : la page n'attend pas
     yield
     pusher.cancel()
+    preparing.cancel()
     dag_watch.shutdown()  # à l'arrêt (rechargement compris) : coupe les air.py, que le Jarvis suivant reprendra
     running_code.exec_if_requested()  # bouton « Redémarrer » : le processus se relance lui-même, ici, une fois tout arrêté
 
@@ -2250,18 +2253,42 @@ def _raise_text(repair) -> str:
                       f"Cause, d'après l'analyse : {repair.note}.", "Aucune modification du code n'est gardée pour l'instant."])
 
 
+def _repair_report(run) -> str:
+    """Le compte rendu qui porte sa dernière conclusion : un passage de simple réponse, ou interrompu, ne le remplace pas."""
+    told = (text for text in (run.summary, *(p.get("summary") for p in reversed(run.passages))) if dag_repair.concluded(text))
+    return report_of(next(told, run.summary))
+
+
+def _repair_section(request: Request, d: Deployment, agent: int, result: ActionResult | None = None) -> HTMLResponse:
+    """La partie du rapport de cette réparation, seule ; result : ce que vient de donner une action. Tant que son agent
+    travaille, elle se relit seule, et le bandeau de ses autorisations avec elle."""
+    context = _repairs_card(d, "")
+    row, before = next(x for x in context["repaired"] if agent in {r.repair.agent for r in (x[0], *x[1])})
+    response = templates.TemplateResponse(request, "_repair.html", {**context, "d": d, "fiche": f"/deploiements/{d.slug}", "row": row, "before": before,
+                                                                         "result": result if result and result.message else None})
+    return _discussion_opened(response, result) if result else response
+
+
+@app.get("/deploiements/{slug}/reparations/{agent}", response_class=HTMLResponse)
+def repair_section(request: Request, slug: str, agent: int):
+    """Relue par le rapport ouvert tant que l'agent travaille : rien de neuf (204), puis la réparation à jour."""
+    d, _ = _repair_of(slug, agent)
+    run = claude.get(agent)
+    return Response(status_code=204) if run and run.running else _repair_section(request, d, agent)
+
+
 def _repairs_card(d: Deployment, ref: str) -> dict | None:
     """Carte « Rapport des réparations » : par DAG, d'où venait l'erreur, ce qui a changé et ce qu'a donné la relance."""
-    return {"repaired": repairs.by_dag(_repair_rows(d.slug)), "reports": {r.id: r.report for r in [*claude.archived(), *claude.runs] if r.category == dag_repair.CATEGORY},
-            "working": {r.id for r in claude.runs if r.running}, "repair_tickets": lambda r: _repair_tickets(d, r.dag_id), "raise_text": _raise_text,
+    return {"repaired": repairs.by_dag(_repair_rows(d.slug)), "reports": {r.id: _repair_report(r) for r in [*claude.archived(), *claude.runs] if r.category == dag_repair.CATEGORY},
+            "working": {r.id for r in claude.runs if r.running}, "asking": _asking, "repair_tickets": lambda r: _repair_tickets(d, r.dag_id), "raise_text": _raise_text,
             "commits_of": lambda r: dag_repair.titles(claude.orchestrator_dir, r.commits), "patch_of": lambda r: dag_repair.patch(claude.orchestrator_dir, r.commits)}
 
 
 @app.post("/deploiements/{slug}/reparations/{agent}/relancer", response_class=HTMLResponse)
 def repair_verify(request: Request, slug: str, agent: int):
     """« Relancer pour vérifier » : le DAG d'une réparation, une fois sa cause réglée (dans le code ou ailleurs)."""
-    _, repair = _repair_of(slug, agent)
-    return _said(request, *_verify_repair(repair))
+    d, repair = _repair_of(slug, agent)
+    return _repair_section(request, d, agent, ActionResult(*_verify_repair(repair)))
 
 
 def _repair_of(slug: str, agent: int) -> tuple:
@@ -2295,9 +2322,10 @@ def repair_check(request: Request, slug: str, agent: int, sql: str = Form("")):
 @app.post("/deploiements/{slug}/reparations/{agent}/requetes", response_class=HTMLResponse)
 def repair_ask_checks(request: Request, slug: str, agent: int):
     """Demande à l'agent les requêtes qui prouvent sa cause. Il les écrit, il ne les lance pas."""
-    _clicked_repair(request, slug, agent)
-    result = claude.say(agent, dag_repair.ASK_CHECKS)
-    return _said(request, result.ok, "L'agent écrit les requêtes. Rouvre ce rapport quand il a fini : elles seront ici." if result.ok else result.message)
+    d, repair = _clicked_repair(request, slug, agent)
+    result = _ask_checks(repair)
+    result = ActionResult(True, "") if result.ok else result  # la partie dit déjà qu'il écrit ses requêtes
+    return _repair_section(request, d, agent, result)
 
 
 @app.post("/deploiements/{slug}/reparations/{agent}/valider", response_class=HTMLResponse)
@@ -2307,13 +2335,14 @@ def repair_accept(request: Request, slug: str, agent: int):
     d, repair = _clicked_repair(request, slug, agent)
     if not repair.committed:
         result = claude.say(agent, dag_repair.APPLY)
-        return _said(request, result.ok, "L'agent applique la correction. Ensuite, Jarvis l'envoie sur la PR de la branche et relance le DAG." if result.ok else result.message)
+        said = "L'agent applique la correction. Ensuite, Jarvis l'envoie sur la PR de la branche et relance le DAG." if result.ok else result.message
+        return _repair_section(request, d, agent, ActionResult(result.ok, said))
     if (why := dag_repair.revert_problem(claude.orchestrator_dir, repair.branch, repair.commits)):
-        return _said(request, False, f"Correction pas envoyée : {why}.")
+        return _repair_section(request, d, agent, ActionResult(False, f"Correction pas envoyée : {why}."))
     repair_log.validate(repair)
     branch_prs.update_later(repair.branch, d.slug, _customer(d))
     ok, message = _verify_repair(repair)
-    return _said(request, ok, f"Correction validée, envoyée sur la PR de {repair.branch}. {message}")
+    return _repair_section(request, d, agent, ActionResult(ok, f"Correction validée, envoyée sur la PR de {repair.branch}. {message}"))
 
 
 def _drop_problem(repair, commits: list[str]) -> str:
@@ -3040,7 +3069,13 @@ def _agent_ended(run) -> None:
         return _creation_ended(run)
     if run.category != dag_repair.CATEGORY:
         return
-    repair_log.keep_checks(run.id, dag_repair.checks(run.summary))
+    if run.id in _asking:  # il n'écrivait que ses requêtes : sa conclusion d'avant reste, quoi qu'il se passe dans le clone
+        _asking.discard(run.id)
+        _keep_checks(run)
+        if (repair := repair_log.get(run.id)) and repair.checks:
+            notifications.add(f"requetes:{run.id}:{run.ended_at.isoformat()}", "dag", "info", f"Requêtes prêtes · {repair.dag_id}", "Lance-les depuis le rapport, puis tranche.",
+                              cockpit.card_url(repair.slug, "reparations", "toutes"), run.client)
+        return
     found = next(((c, s) for c, s in dag_chains.repairing() if s.repair_run == run.id), None)
     if not found:
         return _followup_ended(run)
@@ -3064,10 +3099,44 @@ def _agent_ended(run) -> None:
             branch_prs.update_later(branch, d.slug, _customer(d))
 
 
+def _keep_checks(run) -> None:
+    repair_log.keep_checks(run.id, dag_repair.checks(run.summary), dag_repair.no_check(run.summary))
+
+
+def _ask_checks(repair) -> ActionResult:
+    """Demande à l'agent les requêtes qui prouvent sa cause. Il les écrit, il ne les lance pas."""
+    if (run := claude.get(repair.agent)) and run.running:  # rien à marquer : le passage en cours a déjà son rôle
+        return ActionResult(False, f"L'agent #{run.id} travaille déjà : attends sa fin.", simulated=False)
+    _asking.add(repair.agent)
+    repair_log.checks_asked(repair)
+    result = claude.say(repair.agent, dag_repair.ASK_CHECKS)
+    if not result.ok:
+        _asking.discard(repair.agent)
+        repair_log.checks_asked(repair, False)
+    return result
+
+
+def _prepare_checks(agent: int) -> None:
+    """Une cause à vérifier arrive sans requête : Jarvis la demande aussitôt à l'agent, une seule fois, pour qu'elle soit prête
+    quand la personne ouvre le rapport."""
+    run, repair = claude.get(agent), repair_log.get(agent)
+    if run and not run.running and repair and repair.lacks_checks and not repair.asked:
+        _ask_checks(repair)
+
+
+def _prepare_missing_checks() -> None:
+    """Au démarrage : pareil pour les réparations des derniers jours qui attendent encore une décision."""
+    for slug in {r.slug for r in repair_log.items if r.lacks_checks and not r.asked}:
+        for row in _repair_rows(slug, days=7):
+            if row.undecided:
+                _prepare_checks(row.repair.agent)
+
+
 def _repair_concluded(run, kind: str, cause: str, base: str, loose: list[str], told: bool = False):
     """Note la conclusion d'une réparation dans son rapport, avec ses commits depuis base et ce qu'elle laisse sans commit (loose) ; told : le DAG repart, c'est la fin de ce run qui sera annoncée."""
     repo = claude.orchestrator_dir
     repair = repair_log.conclude(run.id, kind, cause, dag_repair.committed_files(repo, base), dag_repair.branch(repo), dag_repair.commits(repo, base), loose)
+    _keep_checks(run)
     if repair and not told:
         notifications.add(f"reparation:{run.id}:{repair.ended_at.isoformat()}", "dag", "warning", f"{repairs.CONCLUSIONS[kind][1]} · {repair.dag_id}",
                           cause[:400], cockpit.card_url(repair.slug, "reparations", "toutes"), run.client)
@@ -3076,7 +3145,7 @@ def _repair_concluded(run, kind: str, cause: str, base: str, loose: list[str], t
 
 def _agent_resumed(run) -> None:
     """La personne écrit à un agent de réparation qui avait fini : l'état du clone est relevé avant qu'il reparte."""
-    if run.category == dag_repair.CATEGORY:
+    if run.category == dag_repair.CATEGORY and run.id not in _asking:  # ses requêtes ne changent rien au clone
         repo = claude.orchestrator_dir
         _repair_followups[run.id] = (dag_repair.branch(repo), dag_repair.head(repo), dag_repair.dirty_state(repo))
 
@@ -3092,7 +3161,7 @@ def _followup_ended(run) -> None:
     kind, cause = dag_repair.outcome(run.summary)
     files, loose = dag_repair.committed_files(repo, base), dag_repair.uncommitted_changes(repo, before)
     if run.group != KO and not (files or loose or dag_repair.concluded(run.summary)):
-        return  # il a seulement répondu à une question : sa conclusion, et le run qui l'a vérifiée, restent
+        return _keep_checks(run)  # il a seulement répondu à une question : sa conclusion, et le run qui l'a vérifiée, restent
     if run.group == KO:
         kind, cause = repairs.STOPPED, run.status
     elif dag_repair.branch(repo) != branch or dag_repair.blocked(branch):
