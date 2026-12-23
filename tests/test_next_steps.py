@@ -453,11 +453,28 @@ def test_a_dag_whose_need_is_blocked_can_still_be_launched_on_purpose(client, mo
     found = verdicts(client)
     assert found["etl-firm"][0] == "Bloqué"
     assert found["etl-employee"] == ("À vérifier", False, True, [("il lui faut firm, et etl-firm est bloqué : règle-le d'abord, ou coche pour lancer quand même", "")])
+    _, checked, possible, notes = found["etl-contract"]  # contract → employee → firm : retenu lui aussi
+    assert not checked and possible and "etl-firm est bloqué" in notes[0][0]
 
 
 def test_a_need_without_a_dag_leads_to_creating_it(client, monkeypatch):
-    monkeypatch.setattr(main.dag_catalogue, "dependencies", lambda path=None: {"contract": {"med_tag"}})
-    assert verdicts(client)["etl-contract"][3] == [("il lui faut med_tag, qui n'a pas de DAG : sinon des lignes risquent de ne pas se lier", "Créer son DAG")]
+    monkeypatch.setattr(main.dag_catalogue, "dependencies", lambda path=None: {"vaccine": {"med_tag"}})
+    assert verdicts(client, 2)["etl-vaccine"][3] == [("il lui faut med_tag, qui n'a pas de DAG : sinon des lignes risquent de ne pas se lier", "Créer son DAG")]
+
+
+def test_a_need_planned_for_a_later_milestone_is_only_mentioned(client, monkeypatch):
+    needs = {"contract": {"employee", "med_tag"}, "med_tag": {"vaccine", "site"}, "visit_histo": {"employee"}, "employee": {"site"}}
+    monkeypatch.setattr(main.dag_catalogue, "dependencies", lambda path=None: needs)
+    client.d.actions = ACTIONS + [injection(9, "site", "Jalon 10 : Centres")]
+    # med_tag et vaccine sont au jalon 2, site au jalon 10 : rien à créer ni à lancer avant, et le DAG reste prêt
+    assert verdicts(client)["etl-contract"] == ("Prêt", True, True, [
+        ("lié aussi à des ressources prévues plus tard : med_tag, vaccine (jalon 2) ; site (jalon 10)", "")])
+    # employee est vert : ce qu'il lui fallait ne compte plus pour visit_histo
+    assert not [text for text, _ in verdicts(client, 2)["etl-visit_histo"][3] if "site" in text]
+    needs["vaccine"] = {"site"}
+    for early in (J1, J2, ""):  # prévue avant, dans ce jalon, ou on ne sait pas quand : un vrai manque
+        client.d.actions = ACTIONS + [injection(9, "site", early)]
+        assert verdicts(client, 2)["etl-vaccine"][3] == [("il lui faut site, qui n'a pas de DAG : sinon des lignes risquent de ne pas se lier", "Créer son DAG")]
 
 
 def test_the_last_run_is_part_of_the_checks(client, monkeypatch):

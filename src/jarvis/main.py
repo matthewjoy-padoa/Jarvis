@@ -1736,7 +1736,8 @@ def _launch_checks(d: Deployment, group, stack: str, extra=()):
     seen, problem = launch_checks.previews([e.dag_id for e in plan.entries], stack, airflow.preview)
     # DAG par DAG : missing_mappings ne garde qu'une fois un mapping relevé par plusieurs
     mappings = [m for e in plan.entries if e.runs for m in cockpit.missing_mappings(e.runs, dag_watch.report)]
-    return plan, launch_checks.check(d, plan.entries, states, dag_catalogue.dependencies(), stack, mappings, MAX_STEPS, seen, problem, airflow.loading)
+    return plan, launch_checks.check(d, plan.entries, states, dag_catalogue.dependencies(), stack, mappings, MAX_STEPS, seen, problem, airflow.loading,
+                                     group.number)
 
 
 @app.get("/deploiements/{slug}/jalon/{ref}/verifications", response_class=HTMLResponse)

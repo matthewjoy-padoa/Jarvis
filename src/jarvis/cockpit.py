@@ -11,7 +11,7 @@ from datetime import date, datetime, time, timedelta
 from urllib.parse import quote
 
 from jarvis import report
-from jarvis.models import DONE, GROUP_RANK, KO, TODO, Deployment, group_counts, milestone_number
+from jarvis.models import DONE, GROUP_RANK, KO, TODO, Deployment, first_milestone, group_counts, milestone_number
 
 
 @dataclass(frozen=True)
@@ -313,7 +313,7 @@ def group_risks(d: Deployment, resources, has_etl: bool, needs: dict[str, set[st
         "aucune carte d'injection dans Notion, rien ne dit si elle est attendue", "aucune carte d'injection dans Notion, rien ne dit si elles sont attendues")
     say([r for r in resources if cards[r] and all(a.group == DONE for a in cards[r])],
         "déjà terminée, le groupe la réinjecte", "déjà terminées, le groupe les réinjecte")
-    numbers = {r: min((n for a in cards[r] if (n := milestone_number(a.milestone)) is not None), default=None) for r in resources}
+    numbers = {r: first_milestone(cards[r]) for r in resources}
     known = [n for n in numbers.values() if n is not None]
     if known:
         later = [f"{r} (jalon {n})" for r, n in numbers.items() if n is not None and n > min(known)]

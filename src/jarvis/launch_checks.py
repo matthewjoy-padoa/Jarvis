@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 from jarvis import cockpit, dag_page, next_steps
-from jarvis.models import DONE, IN_PROGRESS, KO, TODO, Deployment
+from jarvis.models import DONE, IN_PROGRESS, KO, TODO, Deployment, first_milestone
 from jarvis.sources import ALREADY_RUNNING, MISSING
 
 READY, GREEN, RUNS, TO_CHECK, UNSEEN, BLOCKED = "Prêt", "Déjà vert", "En cours", "À vérifier", "Non vérifié", "Bloqué"
@@ -117,7 +117,7 @@ def _runs_here(entry: dag_page.DagEntry, stack: str) -> bool:
     return any(w.running for w in entry.runs) or entry.state == "run" and (entry.airflow is None or entry.airflow.get("env") in ("", None, stack))
 
 
-def _runs_say(line: Line, running: list, stack: str, needed) -> None:
+def _runs_say(line: Line, running: list, stack: str, wants: set[str]) -> None:
     """Les runs en cours qui le concernent : le sien, celui d'un DAG de la même ressource, celui d'une ressource nécessaire."""
     entry, mine = line.entry, set(line.entry.resources)
     if entry in running:
@@ -129,7 +129,6 @@ def _runs_say(line: Line, running: list, stack: str, needed) -> None:
     if entry.state == "run":  # sur un autre environnement
         line.after.append(entry)
         line.notes.append(Note(f"tourne en ce moment sur {entry.airflow.get('env')} : il partira ici après la fin de ce run", INFO))
-    wants = {r for own in mine for r in needed(own)} - mine
     for other in running:
         if (shared := sorted(set(other.resources) & (mine | wants))) and other is not entry:
             line.after.append(other)
@@ -151,19 +150,45 @@ def _airflow_says(line: Line, result, loading) -> None:
         line.notes.append(Note("un run de ce DAG est déjà en cours dans Airflow, et Jarvis ne peut pas le suivre : coche-le pour lancer quand même"))
 
 
-def _needs_say(line: Line, d: Deployment, before: dict[str, Line], states: dict, needed) -> None:
-    """Les ressources dont ce DAG a besoin et qui ne sont pas prêtes : bloquées dans ce jalon, ou pas encore terminées ailleurs."""
-    mine, waited = set(line.entry.resources), {r for e in line.after for r in e.resources}
-    unready = []
-    for resource in sorted({r for own in mine for r in needed(own)} - mine - waited):
-        if (first := before.get(resource)):
-            if first.blocked:
-                line.held = True
-                line.notes.append(Note(f"il lui faut {resource}, et {first.entry.dag_id} est bloqué : règle-le d'abord, ou coche pour lancer quand même"))
-            continue
-        green = any(e.state == "ok" and resource in e.resources and e.kind != dag_page.CED for e in states.values())
-        if not green and any(a.group != DONE for a in d.injection_cards if resource in a.resources):
+def _unready(line: Line, d: Deployment, settled: set[str], states: dict, needs: dict) -> dict[str, list]:
+    """Les ressources dont ce DAG a besoin et qui ne sont pas prêtes, avec leurs cartes d'injection à faire. Ce qu'il faut à
+    une ressource déjà prête (verte ici, ou terminée dans Notion) ne le concerne plus, ni à une ressource de settled (en
+    cours, ou lancée avant lui : sa propre ligne le dit)."""
+    follow, seen, found = list(line.entry.resources), set(line.entry.resources), {}
+    while follow:
+        for resource in needs.get(follow.pop(), set()) - seen:
+            seen.add(resource)
+            if resource in settled:
+                continue
+            cards = [a for a in d.injection_cards if resource in a.resources]
+            left = [a for a in cards if a.group != DONE]
+            green = any(e.state == "ok" and resource in e.resources and e.kind != dag_page.CED for e in states.values())
+            if green or (cards and not left):
+                continue
+            follow.append(resource)
+            if left:
+                found[resource] = left
+    return dict(sorted(found.items()))
+
+
+def _needs_say(line: Line, d: Deployment, before: dict[str, Line], states: dict, needs: dict, wants: set[str], milestone: int | None) -> None:
+    """Les ressources dont ce DAG a besoin : bloquées dans ce jalon, ou pas prêtes ailleurs. Celles prévues à un jalon suivant
+    sont seulement signalées : l'ordre des jalons est un choix, et une dépendance ne sert pas chez tous les clients."""
+    waited = {r for e in line.after for r in e.resources}
+    for resource in sorted(wants - waited):
+        if (first := before.get(resource)) and first.blocked:
+            line.held = True
+            line.notes.append(Note(f"il lui faut {resource}, et {first.entry.dag_id} est bloqué : règle-le d'abord, ou coche pour lancer quand même"))
+    unready, planned = [], {}
+    for resource, cards in _unready(line, d, waited | set(before), states, needs).items():
+        number = first_milestone(cards)
+        if None not in (number, milestone) and number > milestone:
+            planned.setdefault(number, []).append(resource)
+        else:
             unready.append(resource)
+    if planned:
+        line.notes.append(Note("lié aussi à des ressources prévues plus tard : "
+                               + " ; ".join(f"{', '.join(names)} (jalon {number})" for number, names in sorted(planned.items())), INFO))
     risk = "sinon des lignes risquent de ne pas se lier"
     if (with_dag := [r for r in unready if next_steps.dags_of(states, r)]):
         dags = list(dict.fromkeys(e.dag_id for r in with_dag for e in next_steps.dags_of(states, r)))
@@ -194,11 +219,12 @@ def _last_run_says(line: Line, d: Deployment, stack: str, mappings: list) -> Non
 
 
 def check(d: Deployment, entries: list, states: dict, needs: dict, stack: str, mappings: list, limit: int, seen: dict | None = None,
-          problem: str = "", loading=None) -> Checks:
+          problem: str = "", loading=None, milestone: int | None = None) -> Checks:
     """Le verdict de chaque DAG (entries, dans l'ordre de lancement). seen : les aperçus d'Airflow (previews) ; sans eux, seul
     ce que Jarvis sait déjà est regardé (contrôle refait au moment du lancement, main.chain_start). loading(client) : pourquoi
     ses DAGs manquent (AirflowSource.loading), demandé seulement si l'un d'eux est refusé, une fois par client. Cochés
-    d'avance : tous ceux qui peuvent partir et ne sont pas déjà verts, dans la limite d'un enchaînement."""
+    d'avance : tous ceux qui peuvent partir et ne sont pas déjà verts, dans la limite d'un enchaînement. milestone : le numéro
+    du jalon lancé."""
     running, needed, asked = [e for e in states.values() if _runs_here(e, stack)], dag_page.all_needs(needs), {}
 
     def why(customer: str):
@@ -209,10 +235,11 @@ def check(d: Deployment, entries: list, states: dict, needs: dict, stack: str, m
     lines, before = [], {}
     for entry in entries:
         line = Line(entry, unseen=bool(problem))
-        _runs_say(line, running, stack, needed)
+        wants = {r for own in entry.resources for r in needed(own)} - set(entry.resources)  # ce qu'il lui faut, directement ou non
+        _runs_say(line, running, stack, wants)
         if seen and entry.dag_id in seen:
             _airflow_says(line, seen[entry.dag_id], why)
-        _needs_say(line, d, before, states, needed)
+        _needs_say(line, d, before, states, needs, wants, milestone)
         _last_run_says(line, d, stack, mappings)
         line.checked = not problem and not line.blocked and not line.held and entry.state != "ok" and limit > 0
         limit -= line.checked
