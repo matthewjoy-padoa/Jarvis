@@ -85,6 +85,29 @@ def test_the_list_puts_what_blocks_first_with_one_button_per_line(client):
         assert client.get(href, headers={"HX-Request": "true"}).status_code == 200, href  # chaque bouton mène quelque part
 
 
+def retour(n: int, title: str, parent: int | None = None, **more) -> Action:
+    more = {"status": "À faire", "retour_type": "Retour CDP"} | more
+    return Action(title=title, notion_url=f"https://www.notion.so/x-{n:032x}", parent_ref=f"{parent:06X}" if parent else "", **more)
+
+
+def test_the_replies_made_on_a_notion_card_are_shown_under_it(client):
+    client.d.actions = ACTIONS + [retour(20, "Quels statuts ?", 8), retour(21, "Fichier manquant", 2, retour_type="Demande inté", owners=["Alex"]),
+                                  retour(22, "Déjà répondu", 8, status="Terminé"), retour(23, "Sans parent"), retour(24, "Parent inconnu", 99)]
+    page = client.get(PAGE).text
+    found = [r for r in rows(page) if r[0] in ("Ouvrir", "Répondre")]
+    # la carte, puis ses retours ouverts ; une carte d'injection aussi ; la carte n'est pas répétée plus bas
+    assert found == [("Ouvrir", "Préparer la recette"), ("Répondre", "Quels statuts ?"), ("Ouvrir", client.d.actions[1].title), ("Répondre", "Fichier manquant"),
+                     ("Répondre", "Sans parent"), ("Répondre", "Parent inconnu"), ("Ouvrir", "Relancer le client")]
+    assert "5 à faire, dont 4 retours" in page and page.count('class="ck-row ck-sub"') == 2
+    assert "à faire · à prendre · sans carte" in page and "à faire · Alex" in page and '<span class="ck-kind is-ask">Demande inté</span>' in page
+
+
+def test_my_replies_are_mine_or_free(client, monkeypatch):
+    monkeypatch.setattr(main, "_me", lambda: "Matthew")
+    client.d.actions = ACTIONS + [retour(20, "À moi", 8, owners=["Matthew"]), retour(21, "À Alex", 8, owners=["Alex"]), retour(23, "Libre"), retour(24, "Pris", owners=["Alex"])]
+    assert [t for b, t in rows(client.get(f"{PAGE}?qui=moi").text) if b == "Répondre"] == ["À moi", "Libre"]
+
+
 def test_the_chosen_milestone_narrows_the_dags_and_the_refresh_keeps_the_choice(client):
     page = client.get(f"{PAGE}?jalon=1").text
     assert ("Lancer", "vaccine") not in rows(page) and ("Lancer", "contract") in rows(page)

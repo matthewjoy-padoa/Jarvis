@@ -28,6 +28,8 @@ class Step:
     due: date | None = None
     late: bool = False
     at: datetime | None = None  # moment du run dont parle la ligne
+    kind: str = ""  # type d'un retour inté ↔ delivery (« Demande inté », « Retour CDP »)
+    replies: tuple[Step, ...] = ()  # retours ouverts sur cette carte, montrés dessous
     ticket: bool = True  # s'ouvre dans la fenêtre des cartes ; sinon, une page
 
 
@@ -104,23 +106,55 @@ def _resources_to_do(d: Deployment, milestones) -> dict[str, str]:
     return found
 
 
-def sections(d: Deployment, *, tickets, exchanges_of, milestones, retours, states, report_lines, busy: set[str], stack: str,
+def tally(sections: list[Section]) -> tuple[int, int]:
+    """(ce qui est à faire, dont les retours inté ↔ delivery) : une carte qui porte des retours compte pour eux, pas pour elle."""
+    todo = [r for section in sections for s in section.steps for r in (s.replies or (s,))]
+    return len(todo), sum(bool(r.kind) for r in todo)
+
+
+def _with_replies(d: Deployment, exchanges_of, loose, card_step, opens, today: date) -> list[Step]:
+    """Les cartes Notion qui portent un retour inté ↔ delivery ouvert (action, injection, d'une autre équipe…), chacune avec
+    ses retours dessous, les retards en tête ; puis les retours dont la carte n'est pas connue (loose : sans carte)."""
+    def reply(x, where: str = "") -> Step:
+        return Step(x.title, " · ".join(filter(None, (x.status.lower(), ", ".join(x.owners) or "à prendre", where))), "Répondre", group=x.group,
+                    kind=x.retour_type, **opens(x), **_due(x, today))
+
+    known: dict[str, object] = {}
+    for a in d.actions:
+        known.setdefault(a.ref, a)
+    cards, alone = [], [reply(x, "sans carte") for x in loose]
+    for ref, refs in exchanges_of.items():
+        card = known.get(ref)
+        if not card:  # rattachée à une carte que la synchro n'a pas lue
+            alone += [reply(x, "carte non lue") for x in refs]
+            continue
+        cards.append(card_step(card, tuple(map(reply, refs))))
+    return sorted(cards + alone, key=lambda s: not (s.late or any(r.late for r in s.replies)))
+
+
+def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours, states, report_lines, busy: set[str], stack: str,
              can_create: bool, ticket_url, mine_only: bool = False, today: date | None = None) -> list[Section]:
     """Les lignes des deux colonnes, sorte par sorte, dans l'ordre où les traiter ; une sorte sans ligne n'y est pas.
 
-    tickets, exchanges_of (retours inté ↔ delivery par ticket), milestones (jalons inté) et retours (de recette) : déjà
+    tickets, exchanges_of (retours inté ↔ delivery par carte), loose (ceux sans carte), milestones (jalons inté) et retours (de recette) : déjà
     réduits à ce qui m'attend quand le filtre « Moi » est actif. states : dag_states. report_lines : dag_report.lines.
     busy : DAGs dont un enchaînement s'occupe. can_create : Jarvis peut créer un DAG sur la branche du clone.
     ticket_url(client, sorte, référence) : l'adresse d'un ticket (main.ticket_url). mine_only : filtre « Moi » ; un DAG n'est à
     personne, seuls ceux de mes lignes d'injection restent."""
     today = today or date.today()
-    asked, late, later = [], [], []
+    late, later = [], []
     # une carte sans référence Notion n'a pas de fenêtre à ouvrir : la page des actions
     opens = lambda a: {"href": ticket_url(d.slug, "action", a.ref) if a.ref else f"/deploiements/{d.slug}/actions", "ticket": bool(a.ref)}
-    for refs in exchanges_of.values():
-        asked += [Step(x.title, f"{x.retour_type} · {x.status.lower()}", "Répondre", group=x.group, **opens(x), **_due(x, today)) for x in refs]
+
+    def card_step(a, replies: tuple[Step, ...] = ()) -> Step:
+        what = ("Injection", a.milestone) if a.injection else (a.status, a.owner)
+        return Step(a.title, " · ".join(filter(None, what)), "Ouvrir", group=a.group, replies=replies, **opens(a), **_due(a, today))
+
+    asked = _with_replies(d, exchanges_of, loose, card_step, opens, today)
     for a in tickets:
-        step = Step(a.title, " · ".join(filter(None, (a.status, a.owner))), "Ouvrir", group=a.group, **opens(a), **_due(a, today))
+        if a.ref in exchanges_of:
+            continue  # plus haut, avec ses retours
+        step = card_step(a)
         (late if step.late else later).append(step)
     fixes = [Step(r.ligne or r.data_type or "Type de données non précisé", " · ".join(filter(None, (r.id, r.resource, r.status))), "Traiter",
                   ticket_url(d.slug, "retour", r.id), r.group, **_due(r, today)) for r in retours]
@@ -146,7 +180,7 @@ def sections(d: Deployment, *, tickets, exchanges_of, milestones, retours, state
         else:
             launch.append(Step(resource, f"{label} · pas encore lancé sur {stack}", "Lancer", card))
     found = [Section("erreurs", INJECTIONS, "autres DAGs à regarder", failures),
-             Section("retours-cdp", ACTIONS, "autres retours inté ↔ delivery", asked),
+             Section("retours-cdp", ACTIONS, "autres cartes avec un retour", asked, shown=5),
              Section("tickets", ACTIONS, "autres actions", late + later, shown=7),  # les retards en tête
              Section("recette", ACTIONS, "autres retours de recette", fixes),
              Section("lancer", INJECTIONS, "autres DAGs à lancer", launch),

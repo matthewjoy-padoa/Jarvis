@@ -162,13 +162,23 @@ def mine(items, me: str) -> list:
     return [i for i in items if not me or is_mine(i, me)]
 
 
+def open_exchanges(d: Deployment, me: str = "") -> list:
+    """Retours inté ↔ delivery ouverts ; me : seulement ceux qui m'attendent."""
+    return [x for x in d.exchanges if x.group != DONE and (not me or to_take(x, me))]
+
+
 def exchanges_by_ticket(d: Deployment, me: str = "") -> dict[str, list]:
     """Retours inté ↔ delivery ouverts, rangés sous la référence de leur ticket ; me : seulement ceux qui m'attendent."""
     found: dict[str, list] = {}
-    for x in d.exchanges:
-        if x.parent_ref and x.group != DONE and (not me or to_take(x, me)):
+    for x in open_exchanges(d, me):
+        if x.parent_ref:
             found.setdefault(x.parent_ref, []).append(x)
     return found
+
+
+def loose_exchanges(d: Deployment, me: str = "") -> list:
+    """Retours inté ↔ delivery ouverts que Notion ne rattache à aucune carte (« Parent item » vide) ; me : ceux qui m'attendent."""
+    return [x for x in open_exchanges(d, me) if not x.parent_ref]
 
 
 OUR_TEAM = "INTE"  # équipe (Action.teams, d'après les types d'action de la carte) dont le cockpit montre les cartes à traiter
