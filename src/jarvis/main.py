@@ -1555,15 +1555,18 @@ def _next_steps(request: Request, d: Deployment, etape: str, scope: SimpleNamesp
     with_dags, chains = column != next_steps.ACTIONS, _client_chains(d)
     source = dag_source.status(dag_catalogue.CATALOGUE)
     steps = next_steps.sections(
-        d, tickets=scope.tickets, exchanges_of=scope.by_ticket, milestones=[scope.picked] if scope.picked else scope.milestones,
+        d, tickets=scope.tickets, exchanges_of=scope.by_ticket, loose=cockpit.loose_exchanges(d, scope.who),
+        milestones=[scope.picked] if scope.picked else scope.milestones,
         retours=cockpit.mine(cockpit.open_first(d.open_retours), scope.who) if "retours" in stage.columns else [],
         states=next_steps.dag_states(d, dag_watch.watches, airflow.last_runs, scope.stack) if with_dags else {},
         report_lines=dag_report.lines(d, dag_watch.watches, dag_watch.report, scope.stack) if with_dags else [],
         busy={s.dag_id for some in chains.values() for c in some for s in c.steps}, stack=scope.stack,
         can_create=bool(d.orchestrator and source.get("local") and source.get("label")), ticket_url=ticket_url, mine_only=bool(scope.who))
     counts = d.injection_groups
-    return {"steps": {column: [s for s in steps if s.column == column] for column in (next_steps.ACTIONS, next_steps.INJECTIONS)},
-            "next_notes": {next_steps.ACTIONS: f"{sum(len(s.steps) for s in steps if s.column == next_steps.ACTIONS)} à faire",
+    by_column = {column: [s for s in steps if s.column == column] for column in (next_steps.ACTIONS, next_steps.INJECTIONS)}
+    todo, replies = next_steps.tally(by_column[next_steps.ACTIONS])
+    return {"steps": by_column,
+            "next_notes": {next_steps.ACTIONS: f"{todo} à faire" + (f", dont {replies} retour{'s' if replies > 1 else ''}" if replies else ""),
                            next_steps.INJECTIONS: f"{counts[DONE]} terminée{'s' if counts[DONE] > 1 else ''} sur {sum(counts.values())}"},
             "next_query": urlencode({"vue": "a-faire", "etape": etape,  # la vue affichée, quoi que dise le cookie : sinon la page se rechargerait sans fin
                                      "qui": scope.views["qui"], "jalon": scope.views["jalon"]})}
