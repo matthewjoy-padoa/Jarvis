@@ -1569,7 +1569,8 @@ def _next_steps(request: Request, d: Deployment, etape: str, scope: SimpleNamesp
         states=next_steps.dag_states(d, dag_watch.watches, airflow.last_runs, scope.stack) if with_dags else {},
         report_lines=dag_report.lines(d, dag_watch.watches, dag_watch.report, scope.stack) if with_dags else [],
         busy={s.dag_id for some in chains.values() for c in some for s in c.steps}, stack=scope.stack,
-        can_create=bool(d.orchestrator and source.get("local") and source.get("label")), ticket_url=ticket_url, mine_only=bool(scope.who))
+        can_create=bool(d.orchestrator and source.get("local") and source.get("label")), ticket_url=ticket_url,
+        narrowed=bool(scope.who or scope.picked))
     counts = d.injection_groups
     by_column = {column: [s for s in steps if s.column == column] for column in (next_steps.ACTIONS, next_steps.INJECTIONS)}
     todo, replies = next_steps.tally(by_column[next_steps.ACTIONS])
