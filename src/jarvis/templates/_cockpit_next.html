@@ -1,0 +1,22 @@
+{# Les lignes triées d'une colonne de l'écran d'un client, « Actions à faire » ou « Injections » (next_steps.sections), relues
+   toutes les 10 secondes (GET /deploiements/<client>/a-faire/<colonne>). Une ligne, un bouton. Chaque sorte montre ses
+   premières lignes ; le reste se déplie, et reste ouvert malgré la relecture (data-keep-open).
+   Contexte : d, steps ({colonne: [next_steps.Section]}), next_column, next_notes, next_query (« Moi » et jalon choisis), next_oob. #}
+{% import "_icons.html" as ic %}
+{% macro step_row(s, key) %}
+<li class="ck-row"{% if s.ticket %} data-ticket-card{% endif %}>
+  <span class="ck-dot key g-{{ s.group }}" aria-hidden="true"></span>
+  <span class="ck-row-text"><a {% if s.ticket %}data-ticket {% endif %}href="{{ s.href }}">{{ s.title }}</a><small>{% if s.due %}<b class="ck-due{{ ' is-late' if s.late }}">{{ s.due.strftime("%d/%m") }}</b> · {% endif %}{{ s.sub }}{% if s.at %} · {{ s.at | quand }}{% endif %}</small></span>
+  <a {% if s.ticket %}data-ticket {% endif %}class="ck-go{{ ' ck-run' if key == 'lancer' }}{{ ' ck-create' if key == 'creer' }}{{ ' ck-fix' if key == 'erreurs' }}" href="{{ s.href }}" aria-label="{{ s.button }} : {{ s.title }}">{% if key == "lancer" %}{{ ic.icon("play") }}{% endif %}{{ s.button }}</a>
+</li>
+{% endmacro %}
+<div id="ck-next-{{ next_column }}" class="ck-next" hx-get="/deploiements/{{ d.slug }}/a-faire/{{ next_column }}?{{ next_query }}" hx-trigger="every 10s" hx-swap="outerHTML">
+  {% for section in steps[next_column] %}
+  <ul>{% for s in section.first %}{{ step_row(s, section.key) }}{% endfor %}</ul>
+  {% if section.rest %}
+  <details class="ck-next-more" data-keep-open="a-faire-{{ section.key }}"><summary>+ {{ section.rest | length }} {{ section.more }}</summary>
+    <ul>{% for s in section.rest %}{{ step_row(s, section.key) }}{% endfor %}</ul></details>
+  {% endif %}
+  {% else %}<p class="ck-empty muted">Rien ne t'attend ici.</p>{% endfor %}
+  {% if next_oob %}<span id="ck-{{ next_column }}-note" class="muted" hx-swap-oob="true">{{ next_notes[next_column] }}</span>{% endif %}
+</div>

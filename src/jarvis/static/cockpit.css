@@ -96,9 +96,6 @@ a.ck-stage-badge { padding: 2px 10px; border-radius: 999px; background: var(--te
 .ck-stage .airflow-local { gap: 6px; font-size: 12.5px; white-space: nowrap; }  /* bouton « Airflow » (_airflow_local.html) */
 .ck-stage .airflow-local button { height: 32px; padding: 0 12px; border-radius: 8px; font-size: 13px; }
 .ck-stage .airflow-local .client-db-error { flex-basis: auto; max-width: 40ch; white-space: normal; }
-.ck-stage-link { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
-                 color: var(--text); font-size: 13px; font-weight: 600; white-space: nowrap; }
-.ck-stage-link:hover { border-color: var(--accent); }
 a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 .ck-stage-pick > summary { margin: 0; padding: 6px 4px; color: var(--muted); font-size: 13px; font-weight: 500; list-style: none; white-space: nowrap; }
 .ck-stage-pick > summary::-webkit-details-marker { display: none; }
@@ -108,6 +105,8 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
   background: var(--surface); color: var(--text); cursor: pointer; }
 .ck-env-pick > summary:hover { border-color: var(--accent); }
 .ck-env-pick > summary strong { color: var(--accent); }
+.ck-stage-menu > summary { color: var(--text); font-size: 14px; }
+.ck-stage-menu > .ck-menu { left: 0; right: auto; }
 .ck-env-pick > .ck-menu { left: 0; right: auto; min-width: 200px; }
 .ck-env-pick > .ck-menu a.active { font-weight: 600; }
 /* Bouton « Branche » : même forme que « Environnement » ; son menu porte des boutons (un par branche) et un champ. */
@@ -152,6 +151,45 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 
 /* Colonnes de même hauteur (la plus longue donne la sienne), lien du bas aligné d'une colonne à l'autre. */
 .ck-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); align-items: stretch; gap: 16px; padding: 12px var(--ck-gutter) 0; }
+/* Colonnes triées (_cockpit_next.html) : un bouton au bout de chaque ligne. */
+.ck-next .ck-row { align-items: center; }
+.ck-next .ck-dot { margin-top: 0; }
+.ck-next .ck-row > .ck-go { flex: none; justify-content: center; width: 100px; padding: 0; }  /* tous de la même largeur : alignés d'une ligne à l'autre */
+.ck-next .ck-due { font-weight: 500; }
+.ck-next .ck-due.is-late { color: var(--st-ko); font-weight: 600; }
+.ck-next .ck-row-text > a { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }  /* un titre long tient sur deux lignes plutôt que coupé */
+.ck-next-more > summary { padding: 8px 20px 8px 38px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; cursor: pointer; }
+.ck-next-more > summary:hover { color: var(--accent); }
+a.ck-go.ck-fix { border-color: var(--st-ko); color: var(--st-ko); font-weight: 600; }
+.ck-view-switch { margin: 0; padding: 10px var(--ck-gutter) 0; font-size: 12px; }
+/* Carte « Lancer le jalon » : ses DAGs dans l'ordre, à cocher. */
+.ck-plan { flex: 1 1 100%; margin: 0; padding: 0; list-style: none; counter-reset: plan; }
+.ck-plan li { border-top: 1px solid var(--border); counter-increment: plan; }
+.ck-launch .ck-plan > li:first-child { border-top: 0; }
+.ck-launch .ck-plan label { display: flex; flex-direction: row; align-items: center; gap: 10px; width: 100%; padding: 8px 4px; }
+.ck-launch .ck-plan label::before, .ck-plan-row::before { content: counter(plan); flex: none; width: 18px; color: var(--muted); font-size: 12px; text-align: right; }
+.ck-launch .ck-plan .badge { margin-left: auto; }
+.ck-plan-row { display: flex; align-items: center; gap: 10px; padding: 8px 4px; font-size: 13px; }
+.ck-plan-row small { margin-left: auto; color: var(--muted); }
+/* Vérifications d'un jalon (_cockpit_launch.html) : le bilan, puis les raisons sous chaque DAG. */
+[data-launch] .ck-launch:not(:has(input[name="dag_id"]:checked)) button.ck-run { opacity: .45; pointer-events: none; }  /* rien de coché : rien à lancer */
+[data-launch] { padding-top: 14px; }
+.ck-verdict { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ck-checking { margin: 0 0 8px; font-weight: 600; }
+.ck-plan .ck-check-notes { margin: 0 4px 10px 56px; padding: 0; list-style: none; }
+.ck-plan .ck-check-notes li { border: 0; counter-increment: none; color: var(--text); font-size: 12px; line-height: 18px; overflow-wrap: anywhere;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 30px; }
+.ck-plan .ck-check-notes .ck-go { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 128px; min-height: 0; height: 26px; padding: 0 10px; border: 1px solid var(--border);
+  border-radius: 13px; background: var(--surface); box-shadow: none; color: var(--accent); font-size: 12px; font-weight: 600; }
+.ck-plan .is-stop span, .ck-check-stop strong { color: var(--st-ko); }
+.ck-plan .is-info span { color: var(--muted); }
+.ck-plan .dag-out:not(:empty) { margin: 0 4px 10px 56px; }
+.ck-check-fix { display: flex; align-items: center; gap: 10px; margin: 8px 0 12px; }
+.ck-check-foot { margin: 10px 0 0; font-size: 12px; line-height: 18px; }
+.ck-launch .dg-repair { flex: 1 1 100%; flex-direction: row; flex-wrap: nowrap; align-items: baseline; gap: 8px; margin: 4px 0 0; color: var(--text); font-size: 13px; white-space: nowrap; }
+.ck-launch .dg-repair input { align-self: center; margin: 0; }
+.ck-launch .dg-repair small { flex: 1; font-size: 12px; line-height: 18px; white-space: normal; }
+.ck-launch .dg-repair-branch { flex: 1 1 100%; margin: 0; font-size: 12px; }
 .ck-col { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow: hidden; }
 .ck-col > header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 14px 20px 12px; }
 .ck-col h2 { margin: 0; font-size: 15px; font-weight: 700; }
@@ -220,13 +258,16 @@ a.ck-run, .ck-launch button.ck-run { gap: 6px; border-color: var(--accent); back
 a.ck-run:hover, .ck-launch button.ck-run:hover:not(:disabled) { border-color: var(--accent); color: var(--on-accent); filter: brightness(1.1); }
 .ck-run .ic { width: 11px; height: 11px; margin: 0; fill: currentColor; stroke: none; }
 /* Colonne « Injections » rangée par jalon inté : le choix, la ligne d'un jalon, « + n autres lignes ». */
-/* Outils de la colonne Injections : le choix du jalon (qui se raccourcit s'il manque de la place), puis les boutons, jamais
-   coupés en plusieurs lignes ; trop à l'étroit, les boutons passent ensemble à la ligne suivante. */
-.ck-col-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 20px 10px; }
+/* Outils de la colonne Injections, sur une ligne : le choix du jalon à gauche (il se raccourcit s'il manque de la place), le lancement à droite. */
+.ck-col-tools { display: flex; align-items: center; gap: 8px; padding: 0 20px 10px; }
 .ck-col-tools .ck-jalon-pick { flex: 1 1 0; min-width: 96px; }  /* prend la place qui reste : un nom long est abrégé avant que les boutons ne passent à la ligne */
 .ck-col-tools .ck-jalon-pick > summary { width: max-content; }
-.ck-col-tools-buttons { flex: none; display: flex; align-items: center; gap: 8px; margin-left: auto; }
-.ck-col-tools .ck-go { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 28px; white-space: nowrap; }
+.ck-col-tools .ck-go { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 28px; margin-left: auto; white-space: nowrap; }
+/* Au pied de la colonne : des liens, au même endroit et de la même taille que « Tous les DAGs ». */
+.ck-col-links { order: 1; display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: auto; padding: 10px 20px; border-top: 1px solid var(--border); }
+.ck-col-links ~ .ck-all { order: 2; margin-top: 0; }
+.ck-col-links a.ck-go { height: auto; padding: 0; border: 0; background: none; color: var(--accent); font-size: 12px; }
+.ck-col-links .ck-create-many::before { margin-right: 4px; }
 .ck-create-many::before { content: "+"; font-weight: 700; line-height: 1; }
 /* Choisir son jalon : un bouton « Jalon  Tous ▾ » qui ouvre la liste des jalons (le menu de « Autre étape », aligné à gauche). */
 .ck-jalon-pick { position: relative; min-width: 0; }

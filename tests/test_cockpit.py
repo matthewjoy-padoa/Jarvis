@@ -19,6 +19,12 @@ FICHE = "/deploiements/client-demo"
 TODAY = date(2026, 11, 12)
 
 
+@pytest.fixture(autouse=True)
+def in_columns(monkeypatch):
+    """Ces tests décrivent l'affichage d'avant ; les colonnes triées, montrées par défaut, ont les leurs (test_next_steps.py)."""
+    monkeypatch.setattr(main, "DEFAULT_COCKPIT_VIEW", "colonnes")
+
+
 def in_cockpit() -> TestClient:
     c = TestClient(app)
     r = c.post("/interface", data={"interface": "cockpit", "vers": FICHE}, follow_redirects=False)
@@ -1450,7 +1456,7 @@ def test_the_stage_bar_no_longer_links_to_the_injections_tab(demo_today):
     assert all(label != "Injections" for stage in cockpit.STAGES for label, _ in stage.links)
     for key in ("construction", "mise-en-production"):
         bar = in_cockpit().get(f"{FICHE}?etape={key}").text.split('<section class="ck-stage"', 1)[1].split("</section>", 1)[0]
-        assert 'class="ck-stage-link" href="/deploiements/client-demo/injections"' not in bar and "ck-stage-link" in bar
+        assert 'href="/deploiements/client-demo/injections"' not in bar and "Résumé et historique" in bar  # les raccourcis sont dans le menu de l'étape
 
 
 # ------------------------------------------------------------ Groupes de ressources de l'orchestrator
@@ -1524,7 +1530,7 @@ def test_a_group_dag_runs_all_its_resources_so_each_one_is_checked_before_launch
     group = cockpit.GroupLines("medical", [DagChoice("demo_etl_group_medical", "demo", "etl_group", "medical", ())],
                                ("firm", "visit_histo", "visit_document", "vaccine", "exposure"))
     needs = {"visit_histo": {"employee", "firm"}, "visit_document": {"visit_histo"}, "exposure": {"employee"}}
-    risks = cockpit.group_risks(d, group, needs)
+    risks = cockpit.group_risks(d, group.resources, group.has_etl, needs)
     assert risks == [
         "vaccine : marquée « Non concerné » pour ce client dans Notion, mais le groupe l'injecte quand même",
         "exposure : aucune carte d'injection dans Notion, rien ne dit si elle est attendue",
@@ -1533,9 +1539,9 @@ def test_a_group_dag_runs_all_its_resources_so_each_one_is_checked_before_launch
         "employee n'est pas terminée, et visit_histo, exposure en ont besoin : des lignes risquent de ne pas se lier"]
     # un groupe sans ETL, et un groupe sans rien à signaler
     only_tl = cockpit.GroupLines("base", [DagChoice("demo_tl_group_base", "demo", "transform_and_load-group", "base", ())], ("employee",))
-    assert cockpit.group_risks(d, only_tl, {}) == ["ce groupe n'a pas d'ETL, seulement un transform & load : rien n'est extrait, il relit les fichiers du dernier extract"]
+    assert cockpit.group_risks(d, only_tl.resources, only_tl.has_etl, {}) == ["ce groupe n'a pas d'ETL, seulement un transform & load : rien n'est extrait, il relit les fichiers du dernier extract"]
     clean = cockpit.GroupLines("salaries", [DagChoice("demo_etl_group_salaries", "demo", "etl_group", "salaries", ())], ("employee", "employment_contract"))
-    assert cockpit.group_risks(d, clean, {"employment_contract": {"employee", "firm"}}) == []
+    assert cockpit.group_risks(d, clean.resources, clean.has_etl, {"employment_contract": {"employee", "firm"}}) == []
 
     # « Non concerné » : relevé à la lecture de la fiche, là où ces cartes sont écartées
     from jarvis.sources.fiches import _not_concerned

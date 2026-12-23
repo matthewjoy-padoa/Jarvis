@@ -1,0 +1,195 @@
+"""Ce qui attend sur l'écran d'un client (cockpit), trié, un bouton par ligne : colonnes « Actions à faire » et « Injections ».
+
+Rien n'est lancé d'ici : chaque ligne ouvre la carte ou le ticket où l'on agit déjà. Ce qu'attend un agent ou un enchaînement
+arrêté est dans la troisième colonne, « En cours ».
+Le même état des DAGs sert à préparer le lancement d'un jalon (milestone_plan) : ses DAGs dans l'ordre conseillé.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, datetime
+
+from jarvis import cockpit, dag_page
+from jarvis.models import DONE, IN_PROGRESS, KO, TODO, Deployment
+from jarvis.sources import dags as dag_catalogue
+
+ACTIONS, INJECTIONS = "actions", "injections"  # les colonnes
+SHOWN = 3  # lignes montrées par sorte ; le reste se déplie, pour qu'une sorte nombreuse ne cache pas les suivantes
+
+
+@dataclass(frozen=True)
+class Step:
+    """Une ligne de la liste : ce qui attend, et le bouton qui y mène."""
+    title: str
+    sub: str
+    button: str
+    href: str
+    group: str = TODO  # couleur de la pastille
+    due: date | None = None
+    late: bool = False
+    at: datetime | None = None  # moment du run dont parle la ligne
+    ticket: bool = True  # s'ouvre dans la fenêtre des cartes ; sinon, une page
+
+
+@dataclass
+class Section:
+    """Les lignes d'une même sorte, dans l'ordre où les traiter."""
+    key: str
+    column: str  # la colonne où elle se range
+    more: str  # « autres DAGs à lancer » : ce que dit la ligne qui déplie le reste
+    steps: list[Step] = field(default_factory=list)
+    shown: int = SHOWN
+
+    @property
+    def first(self) -> list[Step]:
+        return self.steps[:self.shown]
+
+    @property
+    def rest(self) -> list[Step]:
+        return self.steps[self.shown:]
+
+
+def dag_states(d: Deployment, watches, last_runs, stack: str) -> dict[str, dag_page.DagEntry]:
+    """Les DAGs du client avec leur dernier run sur cet environnement : {dag_id: DagEntry}. Un run lu dans Airflow sur un
+    autre environnement ne dit rien de celui-ci : seuls les suivis de Jarvis comptent alors, sauf s'il tourne encore."""
+    found = dag_page.entries(d, [w for w in watches if w.padoa_env == stack], last_runs)
+    for e in found:
+        if e.airflow is not None and e.state != "run" and e.airflow.get("env") != stack:
+            e.airflow = None
+    return {e.dag_id: e for e in found}
+
+
+def _superseded(entry: dag_page.DagEntry | None, line) -> bool:
+    """Ce que dit le suivi de Jarvis ne vaut plus : Airflow a un run plus récent (lancé ailleurs), ou ce même run, repris
+    depuis, tourne ou a fini vert."""
+    if not entry or not entry.airflow:
+        return False
+    return entry.airflow.get("run_id") not in (None, "", line.watch.run_id) or entry.state == "run" or (line.state == "ko" and entry.state == "ok")
+
+
+def _failures(d: Deployment, states: dict, report_lines, busy: set[str], stack: str) -> tuple[list[Step], set[str]]:
+    """Les DAGs à regarder, et les ressources dont ils parlent (pas une seconde ligne plus bas)."""
+    found, told = [], set()
+    for line in report_lines:
+        entry = states.get(line.entry.dag_id)
+        if not line.problem or line.entry.dag_id in busy or _superseded(entry, line):
+            continue
+        told.add(line.entry.dag_id)
+        broken = line.state != "ok"
+        found.append(Step(line.entry.name, " · ".join([line.state_label if broken else "Vert, à vérifier", stack, *line.notes]),
+                          "Voir l'erreur" if broken else "Vérifier", cockpit.card_url(d.slug, "suivi", line.watch.id),
+                          KO if broken else TODO, at=line.watch.started_at))
+    # en échec d'après Airflow, sans suivi de Jarvis : pas de carte à ouvrir, la page des DAGs montre le run
+    for e in states.values():
+        if e.state == "ko" and e.airflow and e.dag_id not in told | busy:
+            told.add(e.dag_id)
+            found.append(Step(e.name, f"En échec · {stack} · lancé hors de Jarvis", "Voir", f"/deploiements/{d.slug}/dags", KO, ticket=False))
+    return found, {r for dag_id in told if dag_id in states for r in states[dag_id].resources}
+
+
+def _due(items, today: date) -> dict:
+    return {"due": items.due, "late": bool(items.due and items.due < today)}
+
+
+def _resources_to_do(d: Deployment, milestones) -> dict[str, str]:
+    """Les ressources qui restent à injecter, dans l'ordre des jalons, avec le nom du premier qui les attend. Sans carte
+    d'injection lue dans Notion : celles de la fiche."""
+    if not d.injection_cards:
+        return {r.name: r.status for r in d.resources if r.group != DONE}
+    found: dict[str, str] = {}
+    for group in milestones:
+        for line, _ in group.todo:
+            for resource in line["resources"]:
+                found.setdefault(resource, group.label)
+    return found
+
+
+def sections(d: Deployment, *, tickets, exchanges_of, milestones, retours, states, report_lines, busy: set[str], stack: str,
+             can_create: bool, ticket_url, mine_only: bool = False, today: date | None = None) -> list[Section]:
+    """Les lignes des deux colonnes, sorte par sorte, dans l'ordre où les traiter ; une sorte sans ligne n'y est pas.
+
+    tickets, exchanges_of (retours inté ↔ delivery par ticket), milestones (jalons inté) et retours (de recette) : déjà
+    réduits à ce qui m'attend quand le filtre « Moi » est actif. states : dag_states. report_lines : dag_report.lines.
+    busy : DAGs dont un enchaînement s'occupe. can_create : Jarvis peut créer un DAG sur la branche du clone.
+    ticket_url(client, sorte, référence) : l'adresse d'un ticket (main.ticket_url). mine_only : filtre « Moi » ; un DAG n'est à
+    personne, seuls ceux de mes lignes d'injection restent."""
+    today = today or date.today()
+    asked, late, later = [], [], []
+    # une carte sans référence Notion n'a pas de fenêtre à ouvrir : la page des actions
+    opens = lambda a: {"href": ticket_url(d.slug, "action", a.ref) if a.ref else f"/deploiements/{d.slug}/actions", "ticket": bool(a.ref)}
+    for refs in exchanges_of.values():
+        asked += [Step(x.title, f"{x.retour_type} · {x.status.lower()}", "Répondre", group=x.group, **opens(x), **_due(x, today)) for x in refs]
+    for a in tickets:
+        step = Step(a.title, " · ".join(filter(None, (a.status, a.owner))), "Ouvrir", group=a.group, **opens(a), **_due(a, today))
+        (late if step.late else later).append(step)
+    fixes = [Step(r.ligne or r.data_type or "Type de données non précisé", " · ".join(filter(None, (r.id, r.resource, r.status))), "Traiter",
+                  ticket_url(d.slug, "retour", r.id), r.group, **_due(r, today)) for r in retours]
+
+    if mine_only:
+        own = {r for group in milestones for line, _ in group.lines for r in line["resources"]}
+        states = {k: e for k, e in states.items() if own & set(e.resources)}
+        report_lines = [line for line in report_lines if line.entry.dag_id in states]
+    failures, told = _failures(d, states, report_lines, busy, stack)
+    launch, create, close = [], [], []
+    dags = [e for e in states.values() if e.kind != dag_page.CED]  # le DAG des documents n'injecte pas la ressource
+    own_dag = {r.name for r in d.resources if r.dag_id}  # DAG nommé dans la fiche, sans être au catalogue
+    for resource, label in _resources_to_do(d, milestones).items():
+        card, of = cockpit.card_url(d.slug, "ressource", resource), [e for e in dags if resource in e.resources]
+        runs = {e.state for e in of}
+        if not of and resource not in own_dag:
+            if can_create:
+                create.append(Step(resource, f"{label} · pas encore de DAG", "Créer le DAG", card))
+        elif resource in told or runs & {"run", "ko", "warn"} or any(e.dag_id in busy for e in of):
+            continue  # déjà dans « En cours », ou plus haut avec son erreur
+        elif "ok" in runs:
+            close.append(Step(resource, f"{label} · vert sur {stack}, pas encore terminé dans Notion", "Vérifier", card, IN_PROGRESS))
+        else:
+            launch.append(Step(resource, f"{label} · pas encore lancé sur {stack}", "Lancer", card))
+    found = [Section("erreurs", INJECTIONS, "autres DAGs à regarder", failures),
+             Section("retours-cdp", ACTIONS, "autres retours inté ↔ delivery", asked),
+             Section("tickets", ACTIONS, "autres actions", late + later, shown=7),  # les retards en tête
+             Section("recette", ACTIONS, "autres retours de recette", fixes),
+             Section("lancer", INJECTIONS, "autres DAGs à lancer", launch),
+             Section("creer", INJECTIONS, "autres DAGs à créer", create),
+             Section("verifier", INJECTIONS, "autres injections à vérifier", close)]
+    return [s for s in found if s.steps]
+
+
+# --- Lancer un jalon ----------------------------------------------------------------------------------------------------------
+
+def current_milestone(milestones, picked=None):
+    """Le jalon à lancer : celui que l'écran montre, sinon le premier (dans l'ordre) où il reste une injection à faire."""
+    if picked:
+        return picked if picked.todo else None
+    return next((g for g in milestones if g.name and g.todo), None)
+
+
+@dataclass(frozen=True)
+class Plan:
+    entries: list[dag_page.DagEntry]  # dans l'ordre où les lancer
+    missing: list[str]  # ressources du jalon à faire, sans DAG
+    ordered: bool  # l'ordre suit les dépendances déclarées dans l'orchestrator ; sinon celui de la liste
+
+
+def dags_of(states: dict, resource: str) -> list[dag_page.DagEntry]:
+    """Les DAGs à lancer pour cette ressource : ceux de la sorte la plus complète (l'ETL s'il existe). Jamais le CED."""
+    of = [e for e in states.values() if resource in e.resources and e.kind != dag_page.CED]
+    kind = lambda e: dag_catalogue.TYPE_ORDER.get(e.kind, len(dag_catalogue.TYPE_ORDER))
+    best = min(map(kind, of), default=None)
+    return [e for e in of if kind(e) == best]
+
+
+def milestone_plan(group, states: dict, needs: dict, extra=()) -> Plan:
+    """Les DAGs des injections à faire d'un jalon, dans l'ordre conseillé (dag_page.advised_ranks). Pour chaque ressource, la
+    sorte de DAG la plus complète (l'ETL s'il existe). extra : des DAGs ajoutés à la demande (une
+    ressource d'un autre jalon dont ceux-ci ont besoin). Lesquels peuvent partir : launch_checks."""
+    entries = list(states.values())
+    ranks = dag_page.advised_ranks(entries, needs)
+    order = {e.dag_id: ranks.get(e.dag_id, i) for i, e in enumerate(entries)}
+    wanted, missing = {x: states[x] for x in extra if x in states}, []
+    for resource in dict.fromkeys(r for line, _ in group.todo for r in line["resources"]):
+        found = dags_of(states, resource)
+        wanted |= {e.dag_id: e for e in found}
+        if not found:
+            missing.append(resource)
+    return Plan(sorted(wanted.values(), key=lambda e: order[e.dag_id]), missing, bool(ranks))

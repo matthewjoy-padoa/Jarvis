@@ -1,0 +1,10 @@
+{# « Réparer seul » : un DAG en échec est confié à un agent (fiche d'erreur masquée, correctif commité sur la branche
+   du clone, tests), puis relancé ; sans la case, l'enchaînement s'arrête au premier échec, comme avant. #}
+<label class="dg-repair" title="Un DAG en échec est confié à un agent : il lit la fiche d'erreur masquée, corrige dans les fichiers du client, lance les tests et committe sur la branche de ton clone ; Jarvis relance ensuite le DAG. Deux tentatives par DAG. Code partagé ou question métier : l'enchaînement s'arrête et te le dit. Un DAG vert dont le compte rendu relève des lignes non liées par un lien obligatoire passe aussi par l'agent ; s'il ne peut rien corriger, l'enchaînement continue.">
+  <input type="checkbox" name="reparer" value="true"> Réparer seul <small class="muted">un DAG en échec, ou vert avec des lignes non liées, est corrigé par un agent, puis relancé</small></label>
+{# Où iront les correctifs : la branche du clone, à changer par le bouton « Branche » en haut de la page. Sur une
+   branche principale, aucune réparation ne part : on le dit avant de lancer. #}
+{% if source.local and source.label %}
+<p class="dg-repair-branch muted">{% if source.label in protected_branches %}<strong>Le clone est sur {{ source.label }} : aucune réparation ne partira.</strong> Choisis une branche avec le bouton « Branche », en haut.
+  {% else %}Les correctifs sont commités sur <code>{{ source.label }}</code>, la branche du clone (bouton « Branche », en haut, pour en changer).{% endif %}</p>
+{% endif %}
