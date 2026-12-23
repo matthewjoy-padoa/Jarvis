@@ -146,8 +146,9 @@ def test_launch_goes_through_air_py(airflow_server):
     assert result.message == "acme-uegar-etl-firm lancé sur recette (run manual__1)"
     patch = next(r for r in server.seen if r.method == "PATCH")  # DAG en pause : sorti de pause, sinon le run attendrait
     assert patch.params["update_mask"] == ["is_paused"] and patch.body == {"is_paused": False}
-    assert server.posted_runs("acme-uegar-etl-firm") == [{"conf": {"padoa_env": "recette"}}]
-    assert all(r.headers["authorization"].startswith("Basic ") for r in server.seen)
+    assert server.posted_runs("acme-uegar-etl-firm") == [{"logical_date": None, "conf": {"padoa_env": "recette"}}]
+    assert server.logins == [{"username": "user", "password": "secret"}]  # un seul jeton demandé pour tous les appels
+    assert all(r.path.startswith("/api/v2/") for r in server.seen)
 
 
 def test_launch_warns_when_a_run_is_already_going(airflow_server):
@@ -157,7 +158,7 @@ def test_launch_warns_when_a_run_is_already_going(airflow_server):
 
 
 def test_inactive_dag_is_refused_before_any_run(airflow_server):
-    server = airflow_server(airflow(dag={"is_active": False}))
+    server = airflow_server(airflow(dag={"is_stale": True}))
     result = server.source().trigger_dag("acme-uegar-etl-firm", "snap")
     assert not result.ok and "n'est plus chargé par Airflow" in result.message and server.posted_runs("acme-uegar-etl-firm") == []
 
@@ -217,7 +218,7 @@ def test_prod_needs_the_typed_authorization_down_to_air_py(airflow_server):
         refused = source.trigger_dag("acme-uegar-etl-firm", "prod")
         allowed = source.trigger_dag("acme-uegar-etl-firm", "prod", prod_authorized=True)
     assert not refused.ok and "Refusé" in refused.message and allowed.ok
-    assert server.posted_runs("acme-uegar-etl-firm") == [{"conf": {"padoa_env": "prod"}}]  # un seul run : celui autorisé
+    assert server.posted_runs("acme-uegar-etl-firm") == [{"logical_date": None, "conf": {"padoa_env": "prod"}}]  # un seul run : celui autorisé
 
 
 def test_option_like_dag_id_is_not_an_option(airflow_server):

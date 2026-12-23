@@ -98,7 +98,7 @@ def airflow(dag=None, runs=(), tasks=()):
             return 200, {"dag_runs": list(runs), "total_entries": len(runs)}
         if request.path.endswith("/tasks"):
             return 200, {"tasks": list(tasks)}
-        return 200, {"dag_id": request.path.rsplit("/", 1)[-1], "is_paused": False, "is_active": True, **(dag or {})}
+        return 200, {"dag_id": request.path.rsplit("/", 1)[-1], "is_paused": False, "is_stale": False, **(dag or {})}
     return handler
 
 
@@ -107,10 +107,11 @@ airflow_ok = airflow()
 
 class FakeAirflow:
     """Vrai serveur HTTP local (127.0.0.1, port libre) : air.py, lancé en sous-processus, lui parle comme à l'Airflow de la VM.
-    handler(Seen) -> (statut, corps JSON) ; chaque requête est notée dans `seen`."""
+    handler(Seen) -> (statut, corps JSON) ; chaque requête est notée dans `seen`. Comme Airflow 3 : jeton demandé à
+    /auth/token (identifiants notés dans `logins`), API v1 absente, run refusé sans logical_date. `token` : le jeton valable."""
 
     def __init__(self, handler=airflow_ok):
-        self.handler, self.seen = handler, []
+        self.handler, self.seen, self.logins, self.token = handler, [], [], "jeton-1"
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -120,9 +121,8 @@ class FakeAirflow:
                 raw = self.rfile.read(length) if length else b""
                 req = Seen(self.command, url.path, parse_qs(url.query), json.loads(raw) if raw else None,
                            {k.lower(): v for k, v in self.headers.items()})
-                fake.seen.append(req)
-                status, body = fake.handler(req)
-                data = json.dumps(body).encode()
+                status, body = fake.answer(req)
+                data = body.encode() if isinstance(body, str) else json.dumps(body).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
@@ -138,12 +138,25 @@ class FakeAirflow:
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 
+    def answer(self, req):
+        if req.path == "/auth/token":
+            self.logins.append(req.body)
+            return 201, {"access_token": self.token}
+        self.seen.append(req)
+        if req.path.startswith("/api/v1"):
+            return 404, {"error": "/api/v1 has been removed in Airflow 3"}
+        if req.headers.get("authorization") != f"Bearer {self.token}":
+            return 403, {"detail": "Invalid JWT token"}
+        if req.method == "POST" and req.path.endswith("/dagRuns") and "logical_date" not in req.body:
+            return 422, {"detail": "logical_date: Field required"}
+        return self.handler(req)
+
     def source(self, user="user", password="secret"):
         from jarvis.sources.airflow import AirflowSource
         return AirflowSource(self.url, user, password)
 
     def posted_runs(self, dag_id):
-        return [r.body for r in self.seen if r.method == "POST" and r.path == f"/api/v1/dags/{dag_id}/dagRuns"]
+        return [r.body for r in self.seen if r.method == "POST" and r.path == f"/api/v2/dags/{dag_id}/dagRuns"]
 
     def close(self):
         self.server.shutdown()

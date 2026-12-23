@@ -15,19 +15,21 @@ def airflow_answering(status: int) -> AirflowSource:
     seen = []
 
     def fake(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/auth/token":
+            return httpx.Response(201, json={"access_token": "jeton"})
         seen.append(request)
         return httpx.Response(status, json={"dags": [], "total_entries": 0})
 
-    airflow = AirflowSource("http://localhost:8888", "jarvis", "mdp", transport=httpx.MockTransport(fake))
+    airflow = AirflowSource("http://localhost:8080", "jarvis", "mdp", transport=httpx.MockTransport(fake))
     airflow.seen = seen
     return airflow
 
 
 def test_airflow_connected_with_a_read_only_request():
     airflow = airflow_answering(200)
-    assert connections.airflow_status(airflow) == (True, "connecté à http://localhost:8888")
+    assert connections.airflow_status(airflow) == (True, "connecté à http://localhost:8080")
     request = airflow.seen[0]
-    assert request.method == "GET" and request.url.path == "/api/v1/dags" and request.headers["authorization"].startswith("Basic ")
+    assert request.method == "GET" and request.url.path == "/api/v2/dags" and request.headers["authorization"] == "Bearer jeton"
 
 
 def test_airflow_refused_credentials():
@@ -35,11 +37,16 @@ def test_airflow_refused_credentials():
     assert not ok and "identifiants refusés" in message and "mdp" not in message
 
 
+def test_an_airflow_without_the_v2_api_is_named():
+    ok, message = connections.airflow_status(airflow_answering(404))
+    assert not ok and "pas d'Airflow 3" in message and "AIRFLOW_BASE_URL" in message
+
+
 def test_airflow_unreachable():
     def down(request):
         raise httpx.ConnectError("refusé")
-    airflow = AirflowSource("http://localhost:8081", "jarvis", "mdp", transport=httpx.MockTransport(down))
-    assert connections.airflow_status(airflow) == (False, "injoignable sur http://localhost:8081 (ConnectError)")
+    airflow = AirflowSource("http://localhost:8080", "jarvis", "mdp", transport=httpx.MockTransport(down))
+    assert connections.airflow_status(airflow) == (False, "injoignable sur http://localhost:8080 (ConnectError)")
 
 
 def test_airflow_simulated_says_why():
@@ -60,8 +67,8 @@ def test_notion_refused_or_missing():
 
 
 def test_lines_are_short_and_marked():
-    assert connections.lines((True, "connecté à http://localhost:8888"), (False, "pas de NOTION_TOKEN")) == [
-        "Jarvis · Airflow : ✓ connecté à http://localhost:8888", "Jarvis · Notion : ✗ pas de NOTION_TOKEN"]
+    assert connections.lines((True, "connecté à http://localhost:8080"), (False, "pas de NOTION_TOKEN")) == [
+        "Jarvis · Airflow : ✓ connecté à http://localhost:8080", "Jarvis · Notion : ✗ pas de NOTION_TOKEN"]
 
 
 def test_the_lines_are_printed_when_jarvis_starts(caplog, monkeypatch):

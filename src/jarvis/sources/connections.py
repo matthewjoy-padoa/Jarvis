@@ -29,6 +29,8 @@ def airflow_status(airflow: AirflowSource) -> tuple[bool, str]:
         return False, f"injoignable sur {airflow.base_url} ({type(e).__name__})"
     if r.status_code in (401, 403):
         return False, f"identifiants refusés par {airflow.base_url} ({r.status_code}) : vérifie AIRFLOW_USER / AIRFLOW_PASSWORD"
+    if r.status_code == 404:
+        return False, f"pas d'Airflow 3 sur {airflow.base_url} (API v2 absente) : vérifie AIRFLOW_BASE_URL"
     if r.status_code != 200:
         return False, f"réponse inattendue de {airflow.base_url} ({r.status_code})"
     return True, f"connecté à {airflow.base_url}"

@@ -37,7 +37,7 @@ def settle(airflow: LocalAirflow, url: str, timeout: float = 10) -> State:
 
 
 def test_the_port_is_read_from_the_airflow_address_when_it_is_on_this_machine():
-    assert airflow_local.port("http://localhost:8888") == 8888 and airflow_local.port("http://127.0.0.1:9090/home") == 9090
+    assert airflow_local.port("http://localhost:8080") == 8080 and airflow_local.port("http://127.0.0.1:9090/home") == 9090
     assert airflow_local.port("https://airflow.exemple.test") is None and airflow_local.port("") is None and airflow_local.port("http://[") is None
 
 
