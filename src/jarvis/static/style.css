@@ -120,6 +120,13 @@ code { font-size: 12px; }
 .retour dt, .meta-list dt { color: var(--muted); }
 .retour dd, .meta-list dd { margin: 0; }
 details summary { cursor: pointer; font-size: 13px; color: var(--muted); margin-top: 8px; }
+/* Carte ou ligne entière qui se déplie : une flèche à droite, vers le bas, retournée une fois ouverte. Les autres replis ont le triangle du navigateur. */
+summary.unfold { position: relative; margin: 0; padding-right: 26px; list-style: none; }
+summary.unfold::-webkit-details-marker { display: none; }
+summary.unfold::after { content: ""; position: absolute; top: 5px; right: 8px; width: 7px; height: 7px; border: solid var(--muted); border-width: 0 2px 2px 0;
+  transform: rotate(45deg); transition: transform .15s var(--ease); }
+summary.unfold:hover::after { border-color: var(--accent); }
+[open] > summary.unfold::after { transform: translateY(4px) rotate(225deg); }
 pre { white-space: pre-wrap; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px; font-size: 12px; }
 .count { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 99px; background: var(--danger); color: var(--on-status); font-size: 11px; text-align: center; }
 @media (max-width: 700px) { .retour dl, .meta-list { grid-template-columns: 1fr; } }
@@ -965,8 +972,7 @@ pre.watch-scroll { max-height: 480px; overflow: auto; }  /* sur le style .agent-
 .inj-row:target { background: var(--accent-soft); }
 .inj-row > .key { flex: none; margin: 9px 0 0; border-radius: 50%; }  /* point d'état : couleurs des légendes (.key.g-*) */
 .inj-what { flex: 1; min-width: 200px; padding: 3px 0; }
-.inj-what > summary { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; cursor: pointer; list-style: none; margin: 0; color: var(--text); }
-.inj-what > summary::-webkit-details-marker { display: none; }
+.inj-what > summary { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; color: var(--text); }
 .inj-state { font-size: 13px; color: var(--muted); }
 .inj-row[data-group="ko"] .inj-state { color: var(--st-ko); }
 .inj-what table { border: 0; box-shadow: none; margin: 6px 0 2px; }
@@ -2429,10 +2435,7 @@ main > h1:first-child { margin-top: 0; }
 .ck-dag-fail.is-stuck { color: var(--danger); font-weight: 600; }
 
 /* Enchaînement dans « En cours » : une ligne qui se déplie au clic sur toutes ses étapes (_cockpit_running.html) */
-.ck-chain summary { display: flex; flex-direction: column; cursor: pointer; list-style: none; }
-.ck-chain summary::-webkit-details-marker { display: none; }
+.ck-chain summary { display: flex; flex-direction: column; }
 .ck-chain-title { font-weight: 500; }
-.ck-chain-title::after { content: " ▸"; color: var(--muted); }
-.ck-chain [open] > summary .ck-chain-title::after { content: " ▾"; }
 .ck-chain-steps { list-style: none; margin: 6px 0 2px; padding: 0 0 0 4px; }
 .ck-chain-steps > .ck-row { padding: 3px 0; border: 0; }

@@ -53,7 +53,7 @@
   <li class="inj-row" id="{{ d.slug }}-{{ b.id }}" data-group="{{ worst.group }}">
     <span class="key g-{{ worst.group }}" aria-hidden="true"></span>
     <details class="inj-what">
-      <summary>
+      <summary class="unfold">
         <span class="res-name">{% for r in b.resources %}<code class="res">{{ r }}</code> {% else %}<span class="muted">{{ b.label }}</span>{% endfor %}</span>
         <span class="inj-state">{{ worst.status or "sans statut" }}{% if worst.group == "ko" %} · {{ worst.title }}{% endif %}{% if b.cards | length > 1 %} · {{ b.cards | length }} cartes{% endif %}</span>
         {{ last_run(runs) }}
@@ -108,7 +108,7 @@
   <li class="inj-row" id="{{ d.slug }}-groupe-{{ g.customer }}-{{ g.groupe }}" data-group="{{ state.group }}">
     <span class="key g-{{ state.group or 'other' }}" aria-hidden="true"></span>
     <details class="inj-what">
-      <summary>
+      <summary class="unfold">
         <span class="res-name"><strong>{{ g.groupe }}</strong>{% if d.orchestrator | length > 1 %} <span class="muted">({{ g.customer }})</span>{% endif %}</span>
         <span class="inj-state">{{ g.resources | length }} ressource{{ "s" if g.resources | length > 1 }}{% if state.ko %} · {{ state.ko }} carte{{ "s" if state.ko > 1 }} en KO{% elif not state.cards %} · aucune carte d'injection{% endif %}</span>
         {{ last_run(runs) }}

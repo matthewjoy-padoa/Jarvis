@@ -71,6 +71,6 @@ def test_a_chain_shows_its_running_step_progress_and_unfolds_on_all_its_steps(de
                      steps=[Step("dag_a", "vert", 6), Step("dag_b", "en cours", 8), Step("dag_c")])
     monkeypatch.setattr(main.dag_chains, "chains", [chain])
     live = in_cockpit().get(f"{FICHE}/en-cours").text.partition('class="ck-subhead"')[0]
-    summary, steps = live.split("<summary>")[1].split("</summary>")[0], live.split('<ol class="ck-chain-steps">')[1].split("</ol>")[0]
+    summary, steps = live.split('<summary class="unfold">')[1].split("</summary>")[0], live.split('<ol class="ck-chain-steps">')[1].split("</ol>")[0]
     assert "<strong>4/10 tâches</strong>" in summary  # visible même replié
     assert [s for s in ("dag_a", "dag_b", "dag_c") if s in steps] == ["dag_a", "dag_b", "dag_c"] and "ck-dag-progress" not in steps

@@ -15,6 +15,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 - « Injections » (cockpit) : la liste montre d'office **le jalon en cours**, avec toutes ses ressources qui restent, sans « + autres » à déplier : « Lancer », ou « Créer le DAG » quand il manque. Le menu « Jalon » montre un autre jalon, ou tous. Les DAGs en échec ou à vérifier suivent le même jalon ; « Tous les jalons » les montre tous.
 - « Lancer le jalon » : une ressource nécessaire **prévue à un jalon suivant** est seulement signalée, sur une ligne ; elle ne met plus le DAG « À vérifier » et ne propose plus de créer son DAG. Ce qu'il faut à une ressource déjà verte, ou déjà dans le lancement, n'est plus répété sous les DAGs qui la suivent.
+- Une carte ou une ligne qui se déplie le montre : **une flèche à droite**, vers le bas, retournée une fois ouverte (enchaînement dans « En cours », lignes d'« Injections »)
 
 ## [0.16.1] · 2026-12-23
 
