@@ -16,7 +16,7 @@
 {% endmacro %}
 <section class="ticket-section" data-launch>
   <div class="ck-verdict" role="status">
-    <span>{% for verdict, count in checks.counts.items() %}<span class="badge g-{{ colors[verdict] }}">{{ count }} {{ verdict | lower }}{{ "s" if count > 1 and verdict != "À vérifier" }}</span> {% endfor %}</span>
+    <span>{% for verdict, count in checks.counts.items() %}<span class="badge g-{{ colors[verdict] }}">{{ count }} {{ verdict | lower }}{{ "s" if count > 1 }}</span> {% endfor %}</span>
     <button type="button" class="btn-link" hx-get="{{ checks_url() }}" hx-target="closest [data-launch]" hx-swap="outerHTML" hx-disabled-elt="this">Revérifier</button>
   </div>
   {% if checks.problem %}<p class="ck-check-stop"><strong>Rien ne peut partir pour l'instant.</strong> {{ checks.problem }}</p>

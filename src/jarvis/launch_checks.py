@@ -20,9 +20,9 @@ from jarvis import cockpit, dag_page, next_steps
 from jarvis.models import DONE, IN_PROGRESS, KO, TODO, Deployment, first_milestone
 from jarvis.sources import ALREADY_RUNNING, MISSING
 
-READY, GREEN, RUNS, TO_CHECK, UNSEEN, BLOCKED = "Prêt", "Déjà vert", "En cours", "À vérifier", "Non vérifié", "Bloqué"
-COLORS = {READY: DONE, GREEN: DONE, RUNS: IN_PROGRESS, TO_CHECK: TODO, UNSEEN: TODO, BLOCKED: KO}
-STOP, WARN, INFO = "stop", "warn", "info"  # ne peut pas partir ; à regarder avant ; se règle seul
+READY, GREEN, RUNS, HELD, UNSEEN, BLOCKED = "Prêt", "Déjà vert", "En cours", "Pas coché", "Non vérifié", "Bloqué"
+COLORS = {READY: DONE, GREEN: DONE, RUNS: IN_PROGRESS, HELD: TODO, UNSEEN: TODO, BLOCKED: KO}
+STOP, WARN, INFO = "stop", "warn", "info"  # ne peut pas partir ; bon à savoir, sans rien retenir ; se règle seul
 # Ce qui règle un problème (Fix.kind) : ajouter des DAGs avant, créer un DAG, ouvrir un suivi, activer le client dans
 # Airflow, confier la recherche de la cause à un agent.
 ADD, CREATE, SEE, ACTIVATE, AGENT = "add", "create", "see", "activate", "agent"
@@ -57,16 +57,13 @@ class Line:
     unseen: bool = False  # Airflow n'a rien pu dire : jamais « Prêt »
     checked: bool = False
 
-    def says(self, level: str) -> bool:
-        return any(n.level == level for n in self.notes)
-
     @property
     def blocked(self) -> bool:
-        return self.says(STOP)
+        return any(n.level == STOP for n in self.notes)
 
     @property
     def verdict(self) -> str:
-        return (BLOCKED if self.blocked else UNSEEN if self.unseen else RUNS if self.runs_here else TO_CHECK if self.says(WARN)
+        return (BLOCKED if self.blocked else UNSEEN if self.unseen else RUNS if self.runs_here else HELD if self.held
                 else GREEN if self.entry.state == "ok" else READY)
 
     @property

@@ -371,7 +371,11 @@
 {% elif kind == "suivi" %}
 {% call head("Suivi de DAG #" ~ item.id, item.dag_id) %}
   <div class="ticket-badges"><span class="badge {{ 'g-ko' if item.padoa_env == 'prod' }}">{{ item.padoa_env }}</span><span class="badge g-{{ item.group }}">{{ item.status }}</span></div>
-  <div class="ticket-actions"><a class="btn-primary" href="/agents/suivis/{{ item.id }}">Ouvrir le suivi : journal et rapport de fin</a></div>
+  <div class="ticket-actions"><a class="btn-primary" href="/agents/suivis/{{ item.id }}">Ouvrir le suivi : journal et rapport de fin</a>
+    {% if can_relaunch %}<form class="dag-form" hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" data-dag-form>
+      <input type="hidden" name="dag_id" value="{{ item.dag_id }}"><input type="hidden" name="padoa_env" value="{{ item.padoa_env }}"><input type="hidden" name="card" value="{{ item.card }}">
+      <button type="submit" class="secondary">Relancer sur {{ item.padoa_env }}</button></form>{% endif %}</div>
+  <div class="dag-out"></div>
 {% endcall %}
 <section class="ticket-section">
   <h3>Informations</h3>

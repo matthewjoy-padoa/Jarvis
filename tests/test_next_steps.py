@@ -82,10 +82,10 @@ def injections(html: str) -> list[tuple[str, str]]:
 
 def test_the_list_puts_what_blocks_first_with_one_button_per_line(client):
     page = client.get(EVERY).text
-    assert rows(page) == [("Ouvrir", "Relancer le client"), ("Ouvrir", "Préparer la recette"), ("Voir l&#39;erreur", "visit_histo"),
-                          ("Lancer", "contract"), ("Lancer", "vaccine"), ("Vérifier", "employee"), ("Créer le DAG", "med_tag")]
+    assert rows(page) == [("Ouvrir", "Relancer le client"), ("Ouvrir", "Préparer la recette"), ("Relancer", "visit_histo"),
+                          ("Lancer", "contract"), ("Lancer", "vaccine"), ("Relancer", "employee"), ("Relancer", "firm"), ("Créer le DAG", "med_tag")]
     assert re.findall(r'<h2 id="ck-([a-z_]+)">', page) == ["actions", "injections", "en_cours"]  # trois colonnes côte à côte
-    assert "2 à faire" in page and "1 terminée sur 6" in page and "firm" not in dict(map(reversed, rows(page)))  # une injection terminée n'attend rien
+    assert "2 à faire" in page and "1 terminée sur 6" in page and "+ 1 déjà passés sur snap" in page  # une injection terminée n'attend rien : repliée, à relancer au besoin
     assert f'href="{PAGE}/carte/suivi/3"' in page and "Lancer le jalon 1" in page
     for href in set(re.findall(r'data-ticket (?:class="[^"]*" )?href="([^"]+)"', page.split('id="ck-next-injections"', 1)[1])):
         assert client.get(href, headers={"HX-Request": "true"}).status_code == 200, href  # chaque bouton mène quelque part
@@ -116,7 +116,7 @@ def test_my_replies_are_mine_or_free(client, monkeypatch):
 
 def test_the_current_milestone_is_shown_without_a_choice(client):
     page = client.get(PAGE).text  # jalon 1 : le premier où il reste à faire
-    assert injections(page) == [("Lancer", "contract"), ("Vérifier", "employee")] and f"<strong>{J1}</strong>" in page
+    assert injections(page) == [("Lancer", "contract"), ("Relancer", "employee"), ("Relancer", "firm"), ("Relancer", "visit_histo")] and f"<strong>{J1}</strong>" in page
     refresh = re.search(r'id="ck-next-injections" class="ck-next" hx-get="([^"]+)"', page)[1]
     assert "jalon=1" in refresh and injections(client.get(refresh.replace("&amp;", "&")).text) == injections(page)
     client.cookies.set(main.VIEWS_COOKIE, "dags.stack:snap|cockpit.jalon:tous")  # gardé du temps où tout était montré d'office
@@ -137,14 +137,15 @@ def test_the_chosen_milestone_narrows_the_dags_and_the_refresh_keeps_the_choice(
 
 
 def test_a_dag_to_look_at_stays_in_its_milestone(client, monkeypatch):
-    monkeypatch.setattr(main.dag_watch, "report", lambda w: "**MAPPING_X** · 3 valeurs · volumétrie 7\n" if w.id == 2 else "")  # employee : vert, à vérifier
+    monkeypatch.setattr(main.dag_watch, "report", lambda w: "**MAPPING_X** · 3 valeurs · volumétrie 7\n" if w.id == 2 else "")  # employee : vert, avec une remarque
     shown = lambda jalon: injections(client.get(f"{PAGE}?jalon={jalon}").text)
-    failed, to_check = ("Voir l&#39;erreur", "visit_histo"), ("Vérifier", "employee")
-    assert shown(1) == [to_check, ("Lancer", "contract")]
-    assert shown(2) == [failed, ("Lancer", "vaccine"), ("Créer le DAG", "med_tag")]
-    assert shown("toutes")[:2] == [failed, to_check]
+    failed, noted, firm = ("Relancer", "visit_histo"), ("Relancer", "employee"), ("Relancer", "firm")
+    assert shown(1) == [("Lancer", "contract"), noted, firm, failed]  # le DAG d'un autre jalon : replié en bas
+    assert shown(2) == [failed, ("Lancer", "vaccine"), noted, firm, ("Créer le DAG", "med_tag")]
+    page = client.get(EVERY).text
+    assert injections(page)[0] == failed and injections(page).count(noted) == 1 and "à vérifier" not in page.lower()
     client.d.actions = [replace(a, status="Terminé") if a.resources == ["visit_histo"] else a for a in ACTIONS]
-    assert failed in shown(2)  # terminé dans Notion, mais son DAG a échoué : son jalon le montre encore
+    assert shown(2)[0] == failed  # terminé dans Notion, mais son DAG a échoué : son jalon le montre encore
 
 
 def test_columns_stay_one_click_away_and_the_choice_is_kept(client):
@@ -167,13 +168,13 @@ def test_a_stopped_chain_stays_in_the_running_column_and_its_dags_say_where_they
     page = client.get(PAGE).text
     assert page.count("Enchaînement #4 arrêté") == 1 and page.index("Enchaînement #4 arrêté") > page.index('id="ck-running"')
     everything = client.get(EVERY).text
-    assert [r for r in injections(everything) if r[1] in ("visit_histo", "vaccine")] == [("Suivre", "visit_histo"), ("Suivre", "vaccine")]  # une ligne chacun
+    assert [r for r in injections(everything) if r[1] in ("visit_histo", "vaccine")] == [("Relancer", "visit_histo"), ("Relancer", "vaccine")]  # une ligne chacun, à relancer seul
     again = replace(run(12, "visit_histo", "suivi en cours"), started_at=datetime.now())  # relancé seul après l'arrêt : c'est ce run qui compte
     main.dag_watch.watches.insert(0, again)
     page = client.get(EVERY).text
     assert ("Suivre", "visit_histo") in injections(page) and "en cours sur snap · Jalon 2" in page and "en échec sur snap · étape 1/2" not in page
     again.status = "vert"
-    assert ("Vérifier", "visit_histo") in injections(client.get(EVERY).text)
+    assert ("Relancer", "visit_histo") in injections(client.get(EVERY).text)
     assert "en échec sur snap · étape 1/2 de l&#39;enchaînement #4" in everything and "pas lancé, l&#39;enchaînement est arrêté · étape 2/2" in everything
 
 
@@ -194,20 +195,54 @@ def test_a_launched_dag_keeps_its_line_with_its_state(client):
     assert ("Suivre", "employee") not in injections(client.get(EVERY).text)
 
 
+def relaunch_forms(html: str) -> dict[str, str]:
+    """{DAG: environnement} de chaque « Relancer » de la page."""
+    return dict(re.findall(r'data-dag-form>\s*<input type="hidden" name="dag_id" value="([^"]+)"><input type="hidden" name="padoa_env" value="([^"]+)"', html))
+
+
+def test_any_dag_already_run_here_can_be_launched_again(client, monkeypatch):
+    launched = []
+    monkeypatch.setattr(main.airflow, "trigger_dag", lambda dag_id, env, *a, **k: launched.append((dag_id, env)) or ActionResult(True, "parti", simulated=False))
+    main.dag_watch.watches.append(run(11, "vaccine", "vert", env="recette"))  # jamais passé sur snap : « Lancer », pas « Relancer »
+    page = client.get(PAGE).text
+    forms = {k: v for k, v in relaunch_forms(page).items() if k.startswith("etl-")}
+    assert forms == {"etl-employee": "snap", "etl-firm": "snap", "etl-visit_histo": "snap"}  # firm : terminée dans Notion ; visit_histo : autre jalon
+    assert 'hx-target="#ck-relaunch-out" hx-swap="innerHTML"' in page  # la liste se remplace entière : sans cela, le message aussi
+    assert 'data-keep-open="a-faire-passes"' in page and 'id="ck-relaunch-out"' in page.split('id="ck-next-injections"', 1)[0]
+    client.post("/actions/injection/acme", data={"dag_id": "etl-firm", "padoa_env": "snap", "card": "firm"})
+    assert launched == [("etl-firm", "snap")]
+
+
+def test_a_dag_that_runs_or_waits_its_turn_is_not_launched_again(client):
+    main.dag_watch.watches.insert(0, run(9, "firm", "suivi en cours"))
+    main.dag_chains.chains.append(DagChain(7, "acme", "Acme", "snap", [Step("etl-firm", "en cours", 9), Step("etl-employee")], datetime.now()))
+    assert set(relaunch_forms(client.get(EVERY).text)) == {"etl-visit_histo"}
+    assert "Relancer sur snap" not in client.get(f"{PAGE}/carte/suivi/9").text and "Relancer sur snap" in client.get(f"{PAGE}/carte/suivi/2").text
+
+
+def test_a_chain_stopped_elsewhere_is_not_launched_here_by_mistake(client):
+    main.dag_chains.chains.append(DagChain(4, "acme", "Acme", "recette", [Step("etl-visit_histo", "en échec", 3), Step("etl-vaccine", SKIPPED)],
+                                           YESTERDAY, status="arrêtée", ended_at=datetime.now() - timedelta(hours=1)))
+    main.dag_chains.chains[0].steps[0].message = "vert mais incomplet : 1 tâche en échec"
+    found = injections(client.get(EVERY).text)
+    assert ("Suivre", "visit_histo") in found and ("Relancer", "visit_histo") in found  # sa ligne parle de recette ; son run de snap se relance, replié
+
+
 def test_a_newer_run_seen_in_airflow_replaces_an_old_failure(client, monkeypatch):
     seen = {"etl-visit_histo": {"state": "success", "run_id": "manual__plus_recent", "env": "snap"}}
     monkeypatch.setattr(main.airflow, "last_runs", lambda dag_ids: seen)
-    assert ("Vérifier", "visit_histo") in rows(client.get(EVERY).text)
+    assert ("Relancer", "visit_histo") in rows(client.get(EVERY).text)
     seen["etl-visit_histo"]["env"] = "recette"  # un run vert ailleurs ne dit rien de snap
-    assert ("Voir l&#39;erreur", "visit_histo") in rows(client.get(EVERY).text)
+    page = client.get(EVERY).text
+    assert ("Relancer", "visit_histo") in rows(page) and "Voir l&#39;erreur" in page
     seen["etl-visit_histo"] = {"state": "failed", "run_id": "manual__plus_recent", "env": "snap"}  # échoué hors de Jarvis : pas de suivi à ouvrir
-    assert ("Voir", "visit_histo") in rows(client.get(EVERY).text)
+    assert f'<a href="{PAGE}/dags">Voir</a> · En échec' in client.get(EVERY).text
 
 
 def test_a_run_cleared_in_airflow_is_no_longer_a_failure(client, monkeypatch):
     seen = {"etl-visit_histo": {"state": "success", "run_id": "r3", "env": "snap"}}  # le run même du suivi, repris puis fini vert
     monkeypatch.setattr(main.airflow, "last_runs", lambda dag_ids: seen)
-    assert [b for b, title in rows(client.get(EVERY).text) if title == "visit_histo"] == ["Vérifier"]
+    assert [b for b, title in rows(client.get(EVERY).text) if title == "visit_histo"] == ["Relancer"]
     seen["etl-visit_histo"]["state"] = "running"
     assert [b for b, title in rows(client.get(EVERY).text) if title == "visit_histo"] == ["Suivre"]  # relancé : sa ligne reste, avec son état
 
@@ -220,14 +255,14 @@ def test_a_green_run_with_missing_mappings_has_one_line(client, monkeypatch):
 
 def test_me_keeps_only_the_dags_of_my_injections(client, monkeypatch):
     monkeypatch.setenv("JARVIS_NOTION_ME", "Camille")
-    assert "visit_histo" not in dict(map(reversed, rows(client.get(f"{PAGE}?qui=moi").text)))
+    assert "visit_histo" not in dict(map(reversed, rows(client.get(f"{PAGE}?qui=moi").text.split('data-keep-open="a-faire-passes"')[0])))  # seulement replié en bas
     client.d.actions = [replace(a, owners=["Camille"]) if a.resources == ["visit_histo"] else a for a in ACTIONS]
-    assert rows(client.get(f"{PAGE}?qui=moi").text) == [("Voir l&#39;erreur", "visit_histo")]
+    assert rows(client.get(f"{PAGE}?qui=moi").text) == [("Relancer", "visit_histo"), ("Relancer", "employee"), ("Relancer", "firm")]
 
 
 def test_without_injection_cards_the_resources_of_the_client_are_listed(client):
     client.d.actions, client.d.resources = [], [ResourceInjection(name="contract"), ResourceInjection(name="med_tag")]
-    assert [r for r in rows(client.get(PAGE).text) if r[1] != "visit_histo"] == [("Lancer", "contract"), ("Créer le DAG", "med_tag")]
+    assert [r for r in rows(client.get(PAGE).text) if r[1] != "visit_histo"] == [("Lancer", "contract"), ("Relancer", "employee"), ("Relancer", "firm"), ("Créer le DAG", "med_tag")]
 
 
 def test_a_ticket_without_notion_reference_stays_in_the_list(client):
@@ -459,7 +494,7 @@ def test_a_missing_need_can_be_launched_before(client):
     main.dag_watch.watches[:] = []
     client.d.actions = [replace(a, status="À faire") if a.resources == ["firm"] else replace(a, milestone=J2) if a.resources == ["contract"] else a for a in ACTIONS]
     # contract est au jalon 2 : employee et firm, au jalon 1, ne sont ni verts ni terminés
-    assert verdicts(client, 2)["etl-contract"] == ("À vérifier", True, True, [
+    assert verdicts(client, 2)["etl-contract"] == ("Prêt", True, True, [
         ("il lui faut employee, firm, pas encore terminées : sinon des lignes risquent de ne pas se lier", "Lancer les 2 avant")])
     html = client.get(f"{PAGE}/jalon/2/verifications?stack=snap").text
     more = re.search(r"verifications\?stack=snap(&(?:amp;)?avec=etl-employee&(?:amp;)?avec=etl-firm)", html)[1].replace("&amp;", "&")
@@ -476,7 +511,7 @@ def test_a_dag_whose_need_is_blocked_can_still_be_launched_on_purpose(client, mo
     monkeypatch.setattr(main.airflow, "loading", lambda customer: Loading(True, []))
     found = verdicts(client)
     assert found["etl-firm"][0] == "Bloqué"
-    assert found["etl-employee"] == ("À vérifier", False, True, [("il lui faut firm, et etl-firm est bloqué : règle-le d'abord, ou coche pour lancer quand même", "")])
+    assert found["etl-employee"] == ("Pas coché", False, True, [("il lui faut firm, et etl-firm est bloqué : règle-le d'abord, ou coche pour lancer quand même", "")])
     _, checked, possible, notes = found["etl-contract"]  # contract → employee → firm : retenu lui aussi
     assert not checked and possible and "etl-firm est bloqué" in notes[0][0]
 
@@ -503,7 +538,7 @@ def test_a_need_planned_for_a_later_milestone_is_only_mentioned(client, monkeypa
 
 def test_the_last_run_is_part_of_the_checks(client, monkeypatch):
     monkeypatch.setattr(main.cockpit, "missing_mappings", lambda watches, report: [cockpit.MissingMapping(n, 2, "", watches[0]) for n in ("a", "b", "c", "d")])
-    assert verdicts(client, 2)["etl-visit_histo"] == ("À vérifier", True, True, [
+    assert verdicts(client, 2)["etl-visit_histo"] == ("Prêt", True, True, [
         ("dernier run en échec sur snap : s'il échoue encore, « Réparer seul » le confie à un agent", "Voir l'erreur"),
         ("mappings à compléter, vus au dernier run : a, b, c et 1 de plus", "Voir les mappings")])
 
@@ -511,7 +546,7 @@ def test_the_last_run_is_part_of_the_checks(client, monkeypatch):
 def test_a_run_jarvis_cannot_follow_is_left_to_the_person(client, monkeypatch):
     monkeypatch.setattr(main.airflow, "preview", lambda dag_id, env: ActionResult(True, "⚠️ 1 run(s) déjà en cours pour ce DAG.", kind=ALREADY_RUNNING))
     verdict, checked, possible, notes = verdicts(client)["etl-contract"]
-    assert (verdict, checked, possible) == ("À vérifier", False, True) and "coche-le pour lancer quand même" in notes[0][0]
+    assert (verdict, checked, possible) == ("Pas coché", False, True) and "coche-le pour lancer quand même" in notes[0][0]
 
 
 def test_two_dags_never_load_the_same_resource_at_once():
