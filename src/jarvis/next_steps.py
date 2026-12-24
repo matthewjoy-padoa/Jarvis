@@ -32,6 +32,7 @@ class Step:
     replies: tuple[Step, ...] = ()  # retours ouverts sur cette carte, montrés dessous
     ticket: bool = True  # s'ouvre dans la fenêtre des cartes ; sinon, une page
     run: str = ""  # DAG que lance le bouton de la ligne ; `button` devient alors un lien (vide : aucun)
+    running: bool = False  # son DAG tourne : le bouton dit « En cours » et ouvre son suivi
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,7 @@ class Live:
     group: str
     rank: int  # ce qui tourne d'abord, puis ce qui se répare, puis ce qui attend
     stopped_on: str = ""  # environnement où il est arrêté, donc relançable ; vide : il tourne ou va partir
+    running: bool = False
 
 
 @dataclass
@@ -192,7 +194,7 @@ def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours
     live = {k: x for k, x in launched.items() if k in states}
     for e in dags:
         if e.state == "run" and e.dag_id not in live:
-            live[e.dag_id] = Live("en cours, lancé hors de Jarvis", "", IN_PROGRESS, 0)
+            live[e.dag_id] = Live("en cours, lancé hors de Jarvis", "", IN_PROGRESS, 0, running=True)
     shown: set[str] = set()  # DAGs lancés dont une ressource à faire a dit où ils en sont
     own_dag = {r.name: r.dag_id for r in d.resources if r.dag_id}  # DAG nommé dans la fiche, sans être au catalogue
 
@@ -200,8 +202,8 @@ def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours
         """La ligne d'un DAG lancé ; card : ce qu'elle ouvre tant qu'il n'a pas de suivi."""
         x = live[dag_id]
         again = x.stopped_on == stack  # arrêté sur un autre environnement : le relancer partirait sur celui de l'écran
-        button = "Suivre" if not again else "Voir le suivi" if x.href else ""
-        return x.rank, Step(title, f"{x.text} · {what}", button, x.href or card or f"/deploiements/{d.slug}/dags", x.group, ticket=bool(x.href or card), run=dag_id if again else "")
+        button = ("En cours" if x.running else "Suivre") if not again else "Voir le suivi" if x.href else ""
+        return x.rank, Step(title, f"{x.text} · {what}", button, x.href or card or f"/deploiements/{d.slug}/dags", x.group, ticket=bool(x.href or card), run=dag_id if again else "", running=x.running)
 
     for resource, label in _resources_to_do(d, milestones).items():
         card, of = cockpit.card_url(d.slug, "ressource", resource), [e for e in dags if resource in e.resources]

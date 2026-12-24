@@ -1583,7 +1583,7 @@ def _cockpit_scope(request: Request, d: Deployment, etape: str) -> SimpleNamespa
 
 def _watch_live(w, where: str = "") -> next_steps.Live:
     done = f" · {w.progress['finies']}/{w.progress['total']} tâches" if w.running and w.progress.get("total") else ""
-    return next_steps.Live(f"{'en cours' if w.running else w.status} sur {w.padoa_env}{done}{where}", cockpit.card_url(w.slug, "suivi", w.id), w.group, 0, stopped_on="" if w.running else w.padoa_env)
+    return next_steps.Live(f"{'en cours' if w.running else w.status} sur {w.padoa_env}{done}{where}", cockpit.card_url(w.slug, "suivi", w.id), w.group, 0, stopped_on="" if w.running else w.padoa_env, running=w.running)
 
 
 def _step_live(chain, n: int, step, latest) -> next_steps.Live | None:
@@ -1601,7 +1601,7 @@ def _step_live(chain, n: int, step, latest) -> next_steps.Live | None:
     card = cockpit.card_url(chain.slug, "agent", step.repair_run) if step.repair_run else cockpit.card_url(chain.slug, "suivi", watch.id) if watch else ""
     if step.status == REPAIRING:
         return next_steps.Live(f"en réparation, tentative {step.repairs} sur {dag_repair.MAX_REPAIRS}{where}", card, IN_PROGRESS, 1)
-    return next_steps.Live(f"{step.status} sur {chain.padoa_env}{where}", card, step.group, 0, stopped_on="" if chain.running else chain.padoa_env)
+    return next_steps.Live(f"{step.status} sur {chain.padoa_env}{where}", card, step.group, 0, stopped_on="" if chain.running else chain.padoa_env, running=step.status == dag_chain.RUNNING)
 
 
 def _live_dags(d: Deployment, chains: dict[str, list]) -> dict[str, next_steps.Live]:
@@ -2904,10 +2904,20 @@ def _runs_already(dag_id: str, padoa_env: str) -> ActionResult | None:
     return ActionResult(False, f"{dag_id} tourne déjà : attends la fin de son run avant de le relancer.", simulated=False)
 
 
+def _launched(request: Request, result: ActionResult, padoa_env: str, on_button: bool = False) -> HTMLResponse:
+    """Réponse à « Lancer ». Dans le cockpit, un DAG parti se dit « En cours », sans son run ni son suivi : ils sont sur sa carte.
+    on_button : le bouton le dit déjà (cockpit.js), rien à ajouter. Un refus, une simulation ou un avertissement gardent leur texte."""
+    if _in_cockpit(request) and result.ok and result.run_id and "⚠️" not in result.message:
+        if on_button:
+            return HTMLResponse("")
+        result.message = f"En cours sur {padoa_env}"
+    return _result(request, result)
+
+
 @app.post("/actions/dag/{dag_id}", response_class=HTMLResponse)
 def trigger_dag(request: Request, dag_id: str, padoa_env: str = Form(...)):
     """DAG d'une ressource de la fiche, sur la stack choisie : jamais de stack par défaut (Airflow prendrait la sienne)."""
-    return _result(request, _runs_already(dag_id, padoa_env) or _launch(dag_id, padoa_env))
+    return _launched(request, _runs_already(dag_id, padoa_env) or _launch(dag_id, padoa_env), padoa_env)
 
 
 @app.get("/dags/source", response_class=HTMLResponse)
@@ -2942,8 +2952,9 @@ def _dag_resources(d: Deployment, dag_id: str) -> set[str]:
 
 
 @app.post("/actions/injection/{slug}", response_class=HTMLResponse)
-def trigger_injection(request: Request, slug: str, dag_id: str = Form(...), padoa_env: str = Form(...), card: str = Form("")):
-    """Lance le DAG choisi pour une carte d'injection, sur la stack choisie (padoa_env)."""
+def trigger_injection(request: Request, slug: str, dag_id: str = Form(...), padoa_env: str = Form(...), card: str = Form(""),
+                      sur_le_bouton: bool = Form(False)):
+    """Lance le DAG choisi pour une carte d'injection, sur la stack choisie (padoa_env). sur_le_bouton : voir _launched."""
     d = _get(slug)
     if not dag_catalogue.known_dag(d.orchestrator, dag_id) and dag_id not in {r.dag_id for r in d.resources}:
         return _result(request, ActionResult(False, f"{dag_id} n'est pas un DAG de {d.client} dans le catalogue.", simulated=False))
@@ -2958,7 +2969,8 @@ def trigger_injection(request: Request, slug: str, dag_id: str = Form(...), pado
         if shared:
             return _result(request, ActionResult(False, f"{w.dag_id} tourne déjà sur {padoa_env} et traite aussi {', '.join(shared)} : attends sa fin (suivi #{w.id}) "
                                                         "avant de lancer celui-ci.", simulated=False))
-    return _result(request, _runs_already(dag_id, padoa_env) or _launch(dag_id, padoa_env, d, card, prod_authorized=padoa_env == "prod" and typed_prod))
+    result = _runs_already(dag_id, padoa_env) or _launch(dag_id, padoa_env, d, card, prod_authorized=padoa_env == "prod" and typed_prod)
+    return _launched(request, result, padoa_env, sur_le_bouton)
 
 
 @app.post("/actions/chaine/{slug}", response_class=HTMLResponse)

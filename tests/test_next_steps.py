@@ -172,7 +172,7 @@ def test_a_stopped_chain_stays_in_the_running_column_and_its_dags_say_where_they
     again = replace(run(12, "visit_histo", "suivi en cours"), started_at=datetime.now())  # relancé seul après l'arrêt : c'est ce run qui compte
     main.dag_watch.watches.insert(0, again)
     page = client.get(EVERY).text
-    assert ("Suivre", "visit_histo") in injections(page) and "en cours sur snap · Jalon 2" in page and "en échec sur snap · étape 1/2" not in page
+    assert ("En cours", "visit_histo") in injections(page) and "en cours sur snap · Jalon 2" in page and "en échec sur snap · étape 1/2" not in page
     again.status = "vert"
     assert ("Lancer", "visit_histo") in injections(client.get(EVERY).text)
     assert "en échec sur snap · étape 1/2 de l&#39;enchaînement #4" in everything and "pas lancé, l&#39;enchaînement est arrêté · étape 2/2" in everything
@@ -184,15 +184,15 @@ def test_a_launched_dag_keeps_its_line_with_its_state(client):
     main.dag_chains.chains.append(DagChain(7, "acme", "Acme", "snap", [Step("etl-firm", "vert", 1), Step("etl-employee", "en cours", 9), Step("etl-contract"),
                                                                       Step("etl-visit_histo", "en réparation", 3, repairs=1, repair_run=61)], datetime.now()))
     page = client.get(EVERY).text
-    lines = [r for r in injections(page) if r[0] == "Suivre"]
-    assert lines == [("Suivre", "employee"), ("Suivre", "visit_histo"), ("Suivre", "contract")]  # ce qui tourne, ce qui se répare, ce qui attend
+    lines = [r for r in injections(page) if r[0] in ("En cours", "Suivre")]
+    assert lines == [("En cours", "employee"), ("Suivre", "visit_histo"), ("Suivre", "contract")]  # ce qui tourne, ce qui se répare, ce qui attend
     assert "en cours sur snap · 15/24 tâches · étape 2/4 de l&#39;enchaînement #7" in page and "en attente · étape 3/4" in page and "en réparation, tentative 1 sur 2" in page
     assert f'href="{PAGE}/carte/suivi/9"' in page and f'href="{PAGE}/carte/agent/61"' in page
     main.dag_chains.chains.clear()
     client.d.actions = [replace(a, status="Terminé") if a.resources == ["employee"] else a for a in ACTIONS]
-    assert ("Suivre", "employee") in injections(client.get(EVERY).text)  # relancé seul, sur une injection déjà terminée dans Notion : visible aussi
+    assert ("En cours", "employee") in injections(client.get(EVERY).text)  # relancé seul, sur une injection déjà terminée dans Notion : visible aussi
     first.status, first.ended_at = "vert", datetime.now()
-    assert ("Suivre", "employee") not in injections(client.get(EVERY).text)
+    assert ("En cours", "employee") not in injections(client.get(EVERY).text)
 
 
 def relaunch_forms(html: str) -> dict[str, str]:
@@ -213,6 +213,16 @@ def test_any_dag_already_run_here_can_be_launched_again(client, monkeypatch):
     assert re.search(r'id="ck-relaunch-out"[^>]* hx-preserve></div>', alone)
     client.post("/actions/injection/acme", data={"dag_id": "etl-firm", "padoa_env": "snap", "card": "firm"})
     assert launched == [("etl-firm", "snap")]
+    # parti : le bouton le dit, rien d'autre ; sur une carte, deux mots ; une simulation ou l'ancienne interface gardent leur texte
+    monkeypatch.setattr(main.airflow, "trigger_dag", lambda dag_id, env, *a, **k: ActionResult(True, f"{dag_id} lancé sur {env} (run manual__1)", simulated=False, run_id="manual__1"))
+    monkeypatch.setattr(main.dag_watch, "start", lambda *a, **k: run(39, "firm", "suivi en cours"))
+    form = {"dag_id": "etl-firm", "padoa_env": "snap"}
+    assert client.post("/actions/injection/acme", data=form | {"sur_le_bouton": "1"}).text == ""
+    for said in (client.post("/actions/injection/acme", data=form).text, client.post("/actions/dag/etl-firm", data=form).text):
+        assert "En cours sur snap" in said and "manual__1" not in said and "suivi #" not in said
+    client.cookies.set(main.INTERFACE_COOKIE, "")
+    assert "manual__1" in client.post("/actions/injection/acme", data=form).text
+    client.cookies.set(main.INTERFACE_COOKIE, "cockpit")
     monkeypatch.setattr(main.airflow, "preview", lambda dag_id, env: ActionResult(True, "", kind=ALREADY_RUNNING))
     refused = client.post("/actions/injection/acme", data={"dag_id": "etl-firm", "padoa_env": "snap"}).text  # second clic, ou lancé hors de Jarvis
     assert "etl-firm tourne déjà" in client.post("/actions/dag/etl-firm", data={"padoa_env": "snap"}).text
@@ -250,7 +260,7 @@ def test_a_run_cleared_in_airflow_is_no_longer_a_failure(client, monkeypatch):
     monkeypatch.setattr(main.airflow, "last_runs", lambda dag_ids: seen)
     assert [b for b, title in rows(client.get(EVERY).text) if title == "visit_histo"] == ["Lancer"]
     seen["etl-visit_histo"]["state"] = "running"
-    assert [b for b, title in rows(client.get(EVERY).text) if title == "visit_histo"] == ["Suivre"]  # relancé : sa ligne reste, avec son état
+    assert [b for b, title in rows(client.get(EVERY).text) if title == "visit_histo"] == ["En cours"]  # relancé : sa ligne reste, avec son état
 
 
 def test_a_green_run_with_missing_mappings_has_one_line(client, monkeypatch):

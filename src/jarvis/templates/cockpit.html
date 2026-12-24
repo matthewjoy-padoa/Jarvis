@@ -94,7 +94,7 @@
   </span>
   <span class="ck-go ck-running ck-group-busy" data-ck-line="{{ g.resources | join(' ') }}"{{ " hidden" if not busy }} title="Un DAG d'une ressource de ce groupe tourne en ce moment dans Airflow">En cours</span>
   <form class="dag-form ck-group-run" data-ck-line="{{ g.resources | join(' ') }}"{{ " hidden" if busy }} hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" data-dag-form>
-    <input type="hidden" name="dag_id" value="{{ g.dag.dag_id }}"><input type="hidden" name="padoa_env" value="{{ page_env }}"><input type="hidden" name="card" value="groupe {{ g.name }}">
+    <input type="hidden" name="dag_id" value="{{ g.dag.dag_id }}"><input type="hidden" name="padoa_env" value="{{ page_env }}"><input type="hidden" name="card" value="groupe {{ g.name }}"><input type="hidden" name="sur_le_bouton" value="1">
     <button type="submit" class="ck-go ck-run" title="Lancer {{ g.dag.dag_id }} sur {{ page_env }} : ses {{ g.resources | length }} ressources, dans l'ordre de leurs dépendances">{{ ic.icon("play") }}Lancer</button>
   </form>
   <div class="dag-out"></div>

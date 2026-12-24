@@ -16,6 +16,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 - Cockpit : **« Lancer » lance, tout de suite**. Plus de fenêtre de confirmation ni de carte à ouvrir : un clic au bout d'une ligne fait partir le DAG sur l'environnement de l'écran, déjà passé ou non. De même sur la carte d'une ressource, d'un suivi, pour un groupe, dans le rapport d'une réparation et pour un enchaînement de « Tous les DAGs ». La prod demande toujours de taper PROD
 - **« Lancer le jalon »** : le bouton de la carte n'est plus jamais inerte. Quand tous les DAGs du jalon sont déjà verts, ils sont cochés d'avance, et le bouton les relance
 - Un DAG dont un run est en cours n'est pas lancé une seconde fois : Jarvis le dit
+- Après « Lancer », le bouton dit **« En cours »**, sans le texte qui donnait le run et le numéro de suivi ; un refus s'affiche toujours
 
 ## [0.20.0] · 2026-12-24
 
