@@ -3,7 +3,8 @@
 Quand aucun DAG du catalogue ne traite une ressource, le cockpit propose de le créer. La carte demande sur quelle branche :
 par défaut celle où se trouve le clone, à remplacer par le nom d'une autre. Jarvis crée alors cette branche à partir de
 l'actuelle (ou s'y place si elle existe déjà), puis ouvre une discussion Claude dans le clone.
-Claude n'y modifie rien sans qu'on l'accepte dans la discussion, ne committe pas et ne lance aucun DAG. Une fois le
+Claude n'y modifie rien sans qu'on l'accepte dans la discussion, ne committe pas et ne lance aucun DAG : à sa fin, Jarvis
+envoie le DAG sur la PR de la branche (branch_pr.py). Une fois le
 fichier changé, Jarvis régénère le catalogue (sources/dag_source.py suit la branche du clone) et le bouton « Lancer »
 remplace « Créer le DAG ».
 """
@@ -59,6 +60,26 @@ def place_on_branch(repo: Path, name: str, current: str) -> tuple[str, str]:
         why = (done.stderr.strip().splitlines() or ["raison inconnue"])[-1]
         return "", f"Impossible de {'rejoindre' if exists else 'créer'} la branche {name} : {why}"
     return (f"sur la branche {name}, qui existait déjà" if exists else f"sur la branche {name}, créée à partir de {current}"), ""
+
+
+BRANCHES_SHOWN = 5  # branches proposées par le bouton « Branche » : les dernières utilisées
+CHECKOUT = re.compile(r"checkout: moving from (\S+) to (\S+)")  # ligne du journal de HEAD à chaque changement de branche
+CHECKOUTS_READ = 400  # changements de branche relus dans ce journal
+
+
+def branches(repo: Path, skip: str = "") -> list[str]:
+    """Les dernières branches utilisées du clone, la plus récente d'abord : celles où l'on s'est placé en dernier (journal de
+    HEAD), complétées par celles du dernier commit si le journal est court. Sans les branches principales (on n'y
+    travaille pas d'ici) ni `skip` (celle où l'on est déjà). Vide si git ne répond pas."""
+    try:
+        listed = _git(repo, "for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads")
+        moves = _git(repo, "reflog", "--format=%gs", "-n", str(CHECKOUTS_READ))
+    except (OSError, subprocess.SubprocessError):
+        return []
+    existing = [name for name in listed.stdout.splitlines() if name] if listed.returncode == 0 else []
+    used = [name for line in moves.stdout.splitlines() if (m := CHECKOUT.match(line)) for name in (m[2], m[1])] if moves.returncode == 0 else []
+    ordered = dict.fromkeys([name for name in used if name in existing] + existing)  # une branche supprimée depuis n'est pas proposée
+    return [name for name in ordered if name not in PROTECTED and name != skip][:BRANCHES_SHOWN]
 
 
 def head(repo: Path) -> str:

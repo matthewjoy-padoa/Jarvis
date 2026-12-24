@@ -5,6 +5,7 @@
 <html lang="fr"{% if plain %} data-style="sobre"{% endif %}{% if still %} data-motion="off"{% endif %}{% if cockpit %} data-interface="cockpit"{% endif %}>
 <head>
   <meta charset="utf-8">
+  <meta name="jarvis-code" content="{{ jarvis_commit }}">{# le code qui a écrit la page, comparé à celui qui répond (plus bas) #}
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Jarvis{% endblock %}</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=4">
@@ -53,12 +54,12 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="/static/style.css?v=223">
+  <link rel="stylesheet" href="/static/style.css?v=224">
   {% if plain %}<link rel="stylesheet" href="/static/sobre.css?v=14">{% endif %}
-  {% if cockpit %}<link rel="stylesheet" href="/static/cockpit.css?v=30">{% endif %}
+  {% if cockpit %}<link rel="stylesheet" href="/static/cockpit.css?v=52">{% endif %}
   <script src="https://unpkg.com/htmx.org@1.9.12" defer></script>
   <script src="/static/filters.js?v=13" defer></script>
-  <script src="/static/dag.js?v=3" defer></script>
+  <script src="/static/dag.js?v=6" defer></script>
   <script src="/static/limit.js?v=2" defer></script>
   <script src="/static/notify.js?v=8" defer></script>
   {% set intecg = intecg_url() %}{# une seule lecture par page : script du booster ici, lien en pied de page #}
@@ -196,6 +197,21 @@
       });
       setTimeout(poll, 1500);
     }));
+    // Page ouverte avant une mise à jour : ses listes recevraient des boutons qu'elle ne sait pas faire marcher. Dès qu'une
+    // réponse vient d'un autre code, elle se recharge ; elle attend si une carte est ouverte, un lancement en préparation, ou
+    // une saisie commencée.
+    const inUse = () => document.querySelector(".drawer:not([hidden]), form[data-launching]")
+      || [...document.querySelectorAll("textarea, input:not([type=hidden])")].some((el) => el === document.activeElement || el.value !== el.defaultValue || el.checked !== el.defaultChecked);
+    document.addEventListener("htmx:beforeSwap", (e) => {
+      const page = document.querySelector("meta[name=jarvis-code]").content, running = e.detail.xhr.getResponseHeader("X-Jarvis-Code");
+      if (!running || running === page || e.detail.requestConfig.verb !== "get" || inUse()) return;
+      e.detail.shouldSwap = false;
+      location.reload();
+    });
+    // Bouton dont la page n'a pas la zone de résultat : htmx abandonne sans rien dire.
+    document.addEventListener("htmx:targetError", (e) => {
+      if (e.target.closest("form, button, a") && window.confirm("Rien n'est parti : cette page ne sait pas où afficher le résultat. Elle date sans doute d'avant une mise à jour de Jarvis : la recharger ?")) location.reload();
+    });
     // <details data-keep-open="clé"> dans un morceau relu par htmx (listes relues toutes les 5 s) : ouvert avant la relecture,
     // il l'est encore après (sinon le nouveau HTML, envoyé fermé, le referme). Retenu le temps d'une relecture seulement.
     let keptOpen = new Set();

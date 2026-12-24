@@ -1,0 +1,42 @@
+{# Carte « Lancer le jalon », une fois ses DAGs vérifiés (launch_checks.py, GET …/jalon/<n>/verifications) : un verdict par
+   DAG et ses raisons, puis le lancement de ceux qui sont cochés, en un enchaînement (/actions/chaine : le suivant part quand
+   le précédent finit vert). Chaque problème vient avec de quoi le régler (launch_checks.Fix). Seul un DAG qu'Airflow ne
+   connaît pas ne se coche pas ; les autres se lancent quand même si la personne les coche.
+   Contexte : d, ref, stack, added (DAGs ajoutés d'un autre jalon), airflow_url, plan (next_steps.Plan), checks (launch_checks.Checks), at, source, protected_branches. #}
+{% import "_icons.html" as ic %}
+{% set fiche = "/deploiements/" ~ d.slug %}
+{% macro checks_url(more=[]) %}{{ fiche }}/jalon/{{ ref }}/verifications?stack={{ stack }}{% for x in added + more %}&avec={{ x | urlencode }}{% endfor %}{% endmacro %}
+{% macro fix_button(fix, dag_id) %}
+{% if fix.kind == "add" %}<button type="button" class="ck-go" hx-get="{{ checks_url(fix.value | list) }}" hx-target="closest [data-launch]" hx-swap="outerHTML" hx-disabled-elt="this" title="Ajoute {{ fix.value | join(', ') }} à cet enchaînement, à sa place dans l'ordre">{{ fix.label }}</button>
+{% elif fix.kind == "create" %}<a data-ticket class="ck-go" href="{{ card_url(d.slug, 'ressource', fix.value[0]) }}">{{ fix.label }}</a>
+{% elif fix.kind == "see" %}<a data-ticket class="ck-go" href="{{ card_url(d.slug, 'suivi', fix.value[0]) }}">{{ fix.label }}</a>
+{% elif fix.kind == "activate" %}<button type="button" class="ck-go" hx-post="{{ fiche }}/activer-client" hx-vals='{{ {"client": fix.value[0]} | tojson }}' hx-params="client" hx-target="next .dag-out" hx-disabled-elt="this" hx-confirm="Ajouter {{ fix.value[0] }} aux clients actifs d'Airflow{% if airflow_url %} ({{ airflow_url }}){% endif %} ? Il chargera tous ses DAGs. Aucun n'est lancé.">{{ fix.label }}</button>
+{% elif fix.kind == "agent" %}<button type="button" class="ck-go" hx-post="{{ fiche }}/debloquer-dag" hx-vals='{{ {"dag_id": dag_id, "padoa_env": stack} | tojson }}' hx-params="dag_id,padoa_env" hx-target="next .dag-out" hx-disabled-elt="this" title="Un agent cherche dans le clone pourquoi Airflow ne charge pas ce DAG, et propose un correctif avant de modifier">{{ fix.label }}</button>
+{% endif %}
+{% endmacro %}
+<section class="ticket-section" data-launch>
+  <div class="ck-verdict" role="status">
+    <span>{% for verdict, count in checks.counts.items() %}<span class="badge g-{{ colors[verdict] }}">{{ count }} {{ verdict | lower }}{{ "s" if count > 1 }}</span> {% endfor %}</span>
+    <button type="button" class="btn-link" hx-get="{{ checks_url() }}" hx-target="closest [data-launch]" hx-swap="outerHTML" hx-disabled-elt="this">Revérifier</button>
+  </div>
+  {% if checks.problem %}<p class="ck-check-stop"><strong>Rien ne peut partir pour l'instant.</strong> {{ checks.problem }}</p>
+  <div class="ck-check-fix"><span hx-get="/airflow/local" hx-trigger="load" hx-swap="outerHTML"></span> <a class="ck-go" href="/reglages#AIRFLOW_BASE_URL">Réglages d'Airflow</a></div>{% endif %}
+  <form class="dag-form ck-launch" hx-post="/actions/chaine/{{ d.slug }}" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]">
+    <input type="hidden" name="padoa_env" value="{{ stack }}"><input type="hidden" name="jalon" value="{{ ref }}">
+    <ol class="ck-plan">
+      {% for l in checks.lines %}
+      <li>
+        <label><input type="checkbox" name="dag_id" value="{{ l.entry.dag_id }}"{{ " checked" if l.checked }}{{ " disabled" if l.blocked or checks.problem }}> <code>{{ l.entry.dag_id }}</code><span class="badge g-{{ l.color }}">{{ l.verdict }}</span></label>
+        {% if l.notes %}<ul class="ck-check-notes">{% for t in l.notes %}<li class="is-{{ t.level }}"><span>{{ t.text }}</span>{% if t.fix %}{{ fix_button(t.fix, l.entry.dag_id) }}{% endif %}</li>{% endfor %}</ul>
+        <div class="dag-out"></div>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+    {% if checks.launchable %}
+    {% include "_chain_repair.html" %}
+    <button type="submit" class="ck-run">{{ ic.icon("play") }}Lancer sur {{ stack }}</button>
+    {% endif %}
+  </form>
+  <div class="dag-out"></div>
+  <p class="muted ck-check-foot">Contrôlé à {{ at.strftime("%H:%M") }} : {% if not checks.problem %}présence et chargement dans Airflow, {% endif %}runs en cours, ressources nécessaires, dernier run, mappings. {{ "Dans l'ordre conseillé par l'orchestrator" if plan.ordered else "Ordre conseillé inconnu (ton clone ne déclare pas les dépendances) : vérifie-le" }} ; le suivant part quand le précédent finit vert. Jamais en prod.</p>
+</section>

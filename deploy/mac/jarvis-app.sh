@@ -3,7 +3,7 @@
 #   sh deploy/mac/jarvis-app.sh <hôte ssh> [dossier de Jarvis sur la VM] [port...]
 # Avec le dossier (chemin complet), l'app lance Jarvis sur la VM quand il n'y tourne pas.
 # <hôte ssh> : le nom de la VM dans ~/.ssh/config (celui de VS Code Remote-SSH), connexion sans mot de passe.
-# Ports : 8765 (Jarvis), 8888 (Airflow), 4004 (Flow Digger), 5173 (InteCG), 8250 (retour de la connexion à Vault, bouton
+# Ports : 8765 (Jarvis), 8080 (Airflow), 4004 (Flow Digger), 5173 (InteCG), 8250 (retour de la connexion à Vault, bouton
 # « Base » d'un client) par défaut ; le premier est celui de Jarvis.
 # L'app va dans ~/Applications (ou JARVIS_APP=<chemin>.app) ; la relancer remplace l'app existante.
 set -eu
@@ -13,7 +13,7 @@ shift
 folder=
 case "${1:-}" in /*) folder=$1; shift ;; esac
 case "$folder" in *[!A-Za-z0-9._/-]*) echo "dossier invalide : $folder" >&2; exit 2 ;; esac
-ports=${*:-8765 8888 4004 5173 8250}
+ports=${*:-8765 8080 4004 5173 8250}
 case "$host" in *[!A-Za-z0-9._@-]*) echo "hôte ssh invalide : $host" >&2; exit 2 ;; esac
 for port in $ports; do
     case "$port" in '' | *[!0-9]*) echo "port invalide : $port" >&2; exit 2 ;; esac

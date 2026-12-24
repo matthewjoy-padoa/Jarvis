@@ -17,6 +17,7 @@
     <span class="muted"><span data-dg-shown>{{ entries | length }}</span> sur {{ entries | length }}</span>
     {% if not airflow_read %}<span class="dg-source muted" title="Airflow n'a pas répondu, ou n'est pas réglé : seuls les runs lancés et suivis depuis Jarvis donnent un état">États d'après Jarvis seulement ·</span>{% endif %}
     <span class="dg-source muted">{% if source.local and source.label %}Ceux de ton clone orchestrator, branche <code>{{ source.label }}</code>{% else %}Ceux du catalogue du dépôt Jarvis{% endif %}</span>
+    <div hx-get="/dags/branche?retour={{ request.url.path | urlencode }}" hx-trigger="load" hx-swap="outerHTML"></div>
     <span class="dg-stack"><span class="muted">Lancer sur</span>
       <span class="segmented ck-seg" role="group" aria-label="Stack de tous les lancements de la page">
         {%- for e in stacks %}<a href="{{ fiche }}/dags?stack={{ e }}" class="{{ 'active' if e == stack }}" data-view="dags.stack:{{ e }}">{{ e }}</a>{% endfor -%}
@@ -45,8 +46,8 @@
       </div>
       <ul class="dg-rows">
         {% for e in entries %}
-        <li class="dg-row" data-dg-row data-dag="{{ e.dag_id }}" data-kind="{{ e.kind }}" data-state="{{ e.state }}" data-milestone="{{ e.milestone }}"
-            data-text="{{ e.search }}" data-name="{{ e.name }}" data-kind-label="{{ e.kind_label }}">
+        <li class="dg-row" data-dg-row data-dag="{{ e.dag_id }}" data-rank="{{ ranks.get(e.dag_id, '') }}" data-kind="{{ e.kind }}" data-state="{{ e.state }}" data-milestone="{{ e.milestone }}"
+            data-text="{{ e.search }}" data-name="{{ e.name }}" data-kind-label="{{ e.kind_label }}" data-resources="{{ e.resources | join(' ') }}">
           <label class="dg-check" title="Ajouter à l'enchaînement"><input type="checkbox" name="dag_id" value="{{ e.dag_id }}" form="dg-chain" aria-label="Enchaîner {{ e.kind_label }} {{ e.name }}"><span class="dg-rank" aria-hidden="true"></span></label>
           <span class="ck-dot key g-{{ dots[e.state] }}" data-dg-dot title="{{ e.state_note }}"></span>
           <button type="button" class="dg-name" hx-get="{{ fiche }}/dags/detail?dag_id={{ e.dag_id | urlencode }}&stack={{ stack }}" hx-target="#dg-detail" title="{{ e.dag_id }}"><code>{{ e.name }}</code><small>{{ e.kind_label }}</small></button>
@@ -60,12 +61,26 @@
       <p class="dg-none muted" data-dg-none hidden>Aucun DAG ne correspond à ces filtres.</p>
     </section>
     <aside class="dg-side">
-      <form id="dg-chain" class="dg-chain" hx-post="/actions/chaine/{{ d.slug }}" hx-target="#dg-out" data-dg-chain
-            hx-confirm="Lancer ces DAGs à la suite sur {{ stack }} ? Chacun part quand le précédent finit vert.">
+      <form id="dg-chain" class="dg-chain" hx-post="/actions/chaine/{{ d.slug }}" hx-target="#dg-out" hx-disabled-elt="find [data-dg-go]" data-dg-chain>
         <input type="hidden" name="ordre" value=""><input type="hidden" name="padoa_env" value="{{ stack }}">
         <header><strong>À lancer à la suite</strong><span class="muted" data-dg-count>aucun DAG coché</span><button type="button" class="btn-link" data-dg-clear hidden>Tout décocher</button></header>
         <ol class="dg-steps" data-dg-steps></ol>
-        <p class="dg-hint muted" data-dg-hint>Coche des DAGs dans la liste : ils partent dans l'ordre des coches, le suivant seulement si le précédent finit vert. Jamais en prod.</p>
+        {# Ordre conseillé (ranks, dag_page.advised_ranks) : un DAG après ceux dont ses ressources ont besoin, d'après les
+           dépendances que l'orchestrator déclare. dags.js compare l'ordre des coches à cet ordre et propose de s'y remettre.
+           Rien sans dépendances connues (catalogue du dépôt Jarvis, ou clone qui ne les déclare pas). #}
+        {# Doublons : un DAG de groupe coché traite déjà les ressources de ces DAGs cochés (dags.js) ; on propose de les retirer. #}
+        <p class="dg-advice is-off" data-dg-dups hidden>
+          <span data-dg-dups-text></span>
+          <button type="button" class="btn-link" data-dg-undup>Retirer les doublons</button>
+        </p>
+        {% if ranks %}
+        <p class="dg-advice" data-dg-advice hidden title="D'après les dépendances entre ressources déclarées dans l'orchestrator : un DAG passe après ceux qui chargent ce dont ses ressources ont besoin. À besoin égal : l'ordre des jalons.">
+          <span data-dg-advice-text></span>
+          <button type="button" class="btn-link" data-dg-advised hidden>Remettre dans l'ordre conseillé</button>
+        </p>
+        {% endif %}
+        <p class="dg-hint muted" data-dg-hint>Coche des DAGs dans la liste : ils partent dans l'ordre des coches, le suivant seulement si le précédent finit vert.{% if ranks %} Dès deux DAGs cochés, Jarvis dit l'ordre conseillé.{% endif %} Jamais en prod.</p>
+        {% include "_chain_repair.html" %}{# attend : source, protected_branches #}
         <button type="submit" class="ck-run dg-go" data-dg-go disabled>{{ ic.icon("play") }}<span data-dg-go-label>Lancer à la suite sur {{ stack }}</span></button>
       </form>
       <div id="dg-out" class="dag-out"></div>
@@ -74,5 +89,5 @@
   </div>
   {% endif %}
 </div>
-<script src="/static/dags.js?v=2" defer></script>
+<script src="/static/dags.js?v=4" defer></script>
 {% endblock %}

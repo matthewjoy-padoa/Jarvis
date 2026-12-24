@@ -98,6 +98,15 @@ def _injection_counts(data: dict) -> dict[str, int]:
     return counts
 
 
+def _not_concerned(data: dict) -> list[str]:
+    """Ressources que toutes leurs cartes d'injection disent « Non concerné » pour ce client."""
+    out, kept = set(), set()
+    for a in data.get("actions") or []:
+        if a.get("injection"):
+            (out if a.get("status") == NOT_CONCERNED else kept).update(a.get("resources") or [])
+    return sorted(out - kept)
+
+
 def parse_deployment(path: Path, clients_dir: Path | None = None) -> Deployment:
     """Fiche synchronisée, avec par-dessus ce qui appartient à la configuration du client (nom, logiciel, statut,
     dashboard, stacks, clés orchestrator) : une modification dans l'app s'affiche tout de suite, sans attendre la synchro."""
@@ -117,6 +126,7 @@ def parse_deployment(path: Path, clients_dir: Path | None = None) -> Deployment:
         synced_at=str(data.get("synced_at", "")),
         checked_at=_checked_at(path),
         injection_counts=_injection_counts(data),
+        not_concerned=_not_concerned(data),
         milestones=data.get("milestones") or {},
         links=[Link(**l) for l in data.get("links", [])],
         stacks=[Stack(**s) for s in (cfg.stacks if cfg else data.get("stacks") or [])],

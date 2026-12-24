@@ -1,0 +1,9 @@
+{# Résultat d'une vérification SQL (main.repair_check) : montré à la personne qui l'a lancée, gardé nulle part. #}
+{% if answer.error %}<p class="ck-check-error" role="alert">{{ answer.error }}</p>
+{% else %}
+<div class="ck-check-result" role="status">
+  <table><thead><tr>{% for c in answer.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for row in answer.rows %}<tr>{% for v in row %}<td>{{ v }}</td>{% endfor %}</tr>{% else %}<tr><td colspan="{{ answer.columns | length or 1 }}">Aucune ligne</td></tr>{% endfor %}</tbody></table>
+  <small class="muted">Lu sur {{ answer.database }}{{ ", premières lignes seulement" if answer.more }}. Ce résultat n'est pas enregistré.</small>
+</div>
+{% endif %}

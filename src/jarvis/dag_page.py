@@ -119,6 +119,40 @@ def entries(d: Deployment, watches=(), last_runs=None) -> list[DagEntry]:
     return sorted(found, key=lambda e: (_milestone_order(e.milestone), e.name, kind_rank.get(e.kind, 99), e.dag_id))
 
 
+def all_needs(needs: dict[str, set[str]]):
+    """resource → tout ce dont elle a besoin, directement ou non (needs : {ressource: ressources nécessaires})."""
+    upstream: dict[str, set[str]] = {}
+
+    def of(resource: str) -> set[str]:
+        if resource not in upstream:
+            upstream[resource] = set()  # posé d'abord : une dépendance circulaire ne tourne pas en rond
+            direct = needs.get(resource, set())
+            upstream[resource] = direct | {r for d in direct for r in of(d)}
+        return upstream[resource]
+
+    return of
+
+
+def advised_ranks(found: list[DagEntry], needs: dict[str, set[str]]) -> dict[str, int]:
+    """Rang conseillé de chaque DAG pour un enchaînement : un DAG passe après ceux qui traitent une ressource dont les
+    siennes ont besoin, directement ou non (needs : {ressource: ressources nécessaires}, sources/dags.dependencies). À
+    besoin égal, et quand deux DAGs ont besoin l'un de l'autre (groupes), l'ordre de la liste : jalon, puis nom. Trier des
+    DAGs cochés par ce rang donne leur ordre conseillé, quels qu'ils soient. Vide sans dépendances connues."""
+    if not needs:
+        return {}
+    needed = all_needs(needs)
+    own = {e.dag_id: set(e.resources) for e in found}
+    wanted = {e.dag_id: {r for mine in e.resources for r in needed(mine)} - own[e.dag_id] for e in found}
+    # a passe avant b si b a besoin d'une ressource de a, et pas l'inverse
+    after = {b: {a for a in own if a != b and own[a] & wanted[b] and not own[b] & wanted[a]} for b in own}
+    ranks, left = {}, [e.dag_id for e in found]
+    while left:
+        ready = next((dag for dag in left if not after[dag] & set(left)), left[0])  # left[0] : cycle, on suit la liste
+        ranks[ready] = len(ranks)
+        left.remove(ready)
+    return ranks
+
+
 def facets(found: list[DagEntry]) -> dict[str, list[tuple[str, str, int]]]:
     """Filtres de la page : (valeur, libellé, nombre de DAGs) pour le type, le dernier run et le jalon ; rien de vide, sauf
     les états du dernier run, tous listés : la page les met à jour en direct, et un état vide peut se remplir."""

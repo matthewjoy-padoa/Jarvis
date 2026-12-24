@@ -11,6 +11,93 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.20.1] · 2026-12-24
+
+- Cockpit : **« Lancer » lance, tout de suite**. Plus de fenêtre de confirmation ni de carte à ouvrir : un clic au bout d'une ligne fait partir le DAG sur l'environnement de l'écran, déjà passé ou non. De même sur la carte d'une ressource, d'un suivi, pour un groupe, dans le rapport d'une réparation et pour un enchaînement de « Tous les DAGs ». La prod demande toujours de taper PROD
+- **« Lancer le jalon »** : le bouton de la carte n'est plus jamais inerte. Quand tous les DAGs du jalon sont déjà verts, ils sont cochés d'avance, et le bouton les relance
+- Un DAG dont un run est en cours n'est pas lancé une seconde fois : Jarvis le dit
+
+## [0.20.0] · 2026-12-24
+
+- « Injections » (cockpit) : **« Relancer » au bout de la ligne de tout DAG déjà passé**, vert ou en échec, sur l'environnement de l'écran, après l'aperçu et la confirmation. Le lien vers l'erreur ou le suivi passe sous le nom. Seul un DAG qui tourne, ou qui attend son tour dans un enchaînement, n'a que « Suivre »
+- Sous ces lignes, **« déjà passés »** déplie tous les autres DAGs du client, injections terminées dans Notion et autres jalons compris, chacun avec « Relancer ». « Relancer » aussi sur la carte d'un suivi, et sur toute réparation finie
+- **Plus d'état « à vérifier »** : un DAG vert reste vert, avec ce que relève son compte rendu à côté. Dans « Lancer le jalon », une remarque ne change plus le verdict : le DAG est « Prêt ». « Pas coché » dit ceux que Jarvis ne coche pas d'avance, parce qu'une ressource nécessaire est bloquée ou qu'un run lui échappe ; ils se cochent à la main
+- Correction : **le bouton d'une ligne s'appelle « Lancer » partout**, que le DAG soit déjà passé ou non ; de même sur la carte d'un suivi et sur une réparation finie
+- Correction : une page ouverte avant une mise à jour de Jarvis recevait des boutons qui ne faisaient rien. **Elle se recharge maintenant seule**, sans couper une saisie ni fermer une carte ; un clic qui ne peut pas partir le dit
+
+## [0.19.1] · 2026-12-23
+
+- **Requêtes de vérification écrites d'avance** : une cause à vérifier arrive avec ses requêtes, ou avec la raison de s'en passer. S'il en manque, Jarvis les demande aussitôt à l'agent, une seule fois ; pareil au démarrage pour les réparations des sept derniers jours. Une notification dit quand elles sont prêtes
+- **Le rapport se met à jour seul** pendant qu'un agent travaille : ses requêtes, ou la suite de ta décision, s'affichent sans le rouvrir. Les autorisations qu'il attend s'y montrent aussi
+- Écrire des requêtes ne change plus la conclusion de l'agent ni le compte rendu qui montre sa correction
+
+## [0.19.0] · 2026-12-23
+
+- **Rapport des réparations : vérifier, puis trancher**. L'agent joint à sa conclusion des requêtes SQL qui prouvent ou écartent sa cause ; pour une réparation déjà faite, « Demander les requêtes à l'agent ». Tu les lances d'un clic sur la base source du client, en lecture seule. **Toi seul les lances et vois leur résultat** : il n'est ni enregistré, ni journalisé, ni donné à un agent. `psql`, `vault` et `curl` sont refusés aux agents de réparation ; n'autorise pas à un agent un script qui interrogerait la base ou Jarvis
+- **« Valider la correction »** : l'agent l'applique et la committe si ce n'est pas fait, puis Jarvis l'envoie sur la PR de la branche et relance le DAG
+- **« Remonter dans Notion »** : ton texte part en commentaire sur la carte d'injection, en ton nom, puis les commits que tu laisses cochés sont retirés du clone par des commits inverses. Rien n'est retiré tant que Notion n'a pas confirmé
+
+## [0.18.0] · 2026-12-23
+
+- « Injections » (cockpit) : **un DAG lancé garde sa ligne**, avec son état : en cours (tâches finies), en attente et son étape dans l'enchaînement, en réparation, pas lancé parce que l'enchaînement s'est arrêté. « Suivre » ouvre son suivi ou son agent. Avant, la ligne disparaissait dès le lancement
+- **Rapport des réparations** (au pied d'« Injections », et dans « En cours ») : pour chaque DAG confié à un agent, d'où venait l'erreur, ce qui a changé, ce que montre la relance et ce qu'il te reste à faire
+- Un agent de réparation peut conclure que **le problème ne vient pas du code** (donnée source, autre DAG à relancer, environnement) : il ne modifie rien, dit où est la cause, et Jarvis te prévient
+- Quand tu réponds à un agent d'appliquer sa correction et qu'il la committe, Jarvis l'envoie sur la PR de la branche et **relance le DAG** pour vérifier, puis annonce le résultat. Jamais sur la prod
+
+## [0.17.0] · 2026-12-23
+
+- **Une seule PR par branche de travail** de l'orchestrator : chaque réparation réussie et chaque DAG créé y arrive en commit, poussé par Jarvis, qui ouvre la PR en brouillon la première fois. « En cours » montre cette PR. Tes modifications en cours dans le clone ne partent jamais avec : le bouton « Branche » les liste, et « Mettre à jour la PR » envoie celles que tu coches
+- « PR ouverte » n'est plus annoncé quand un agent a seulement lu ou cité l'adresse d'une PR, et une PR fusionnée ou fermée quitte « En cours »
+
+## [0.16.2] · 2026-12-23
+
+- « Injections » (cockpit) : la liste montre d'office **le jalon en cours**, avec toutes ses ressources qui restent, sans « + autres » à déplier : « Lancer », ou « Créer le DAG » quand il manque. Le menu « Jalon » montre un autre jalon, ou tous. Les DAGs en échec ou à vérifier suivent le même jalon ; « Tous les jalons » les montre tous.
+- « Lancer le jalon » : une ressource nécessaire **prévue à un jalon suivant** est seulement signalée, sur une ligne ; elle ne met plus le DAG « À vérifier » et ne propose plus de créer son DAG. Ce qu'il faut à une ressource déjà verte, ou déjà dans le lancement, n'est plus répété sous les DAGs qui la suivent.
+- Une carte ou une ligne qui se déplie le montre : **une flèche à droite**, vers le bas, retournée une fois ouverte (enchaînement dans « En cours », lignes d'« Injections »)
+
+## [0.16.1] · 2026-12-23
+
+- « Actions à faire » (cockpit) : les **retours inté ↔ delivery** sont sous la carte Notion où ils ont été faits, carte d'injection comprise, avec leur type, leur état et qui s'en occupe. Les retours sans carte, qui n'apparaissaient pas, y sont aussi. Le titre de la colonne dit combien de retours attendent.
+
+## [0.16.0] · 2026-12-23
+
+- Écran d'un client, étapes Construction et Recette : trois colonnes **triées**, avec un bouton par ligne. « Actions à faire » : retours inté ↔ delivery et tickets, les retards en tête. « Injections » : les DAGs en échec d'abord, puis à lancer, à créer, à vérifier. « En cours » ne change pas. Les deux premières se relisent seules toutes les 10 secondes ; « Affichage d'avant », dessous, ramène l'ancien écran (choix gardé). La mise en production ne change pas.
+- Boutons rangés : dans la barre de l'étape, « Résumé et historique », les raccourcis et les autres étapes sont dans le menu du nom de l'étape ; « Créer des DAGs » et « Rapport des DAGs » sont des liens au pied de la colonne « Injections ».
+- **« Lancer le jalon »** : tous les DAGs des injections à faire d'un jalon dans une carte, dans l'ordre conseillé, à lancer en un enchaînement (« Réparer seul » compris). À l'ouverture, Jarvis **vérifie chaque DAG** et donne son verdict, avec la raison : « Prêt », « Déjà vert », « En cours », « À vérifier » ou « Bloqué ». Il regarde s'il est présent et chargé dans Airflow, si un run tourne déjà (le sien, ou celui d'un DAG qui traite la même ressource), si les ressources dont il a besoin sont prêtes, son dernier run et ses mappings à compléter. « Revérifier » refait le contrôle. Les ressources sans DAG sont nommées, avec de quoi le créer. Jamais en prod.
+- **Chaque problème vient avec de quoi le régler** : un run en cours est attendu par l'enchaînement, qui continue ensuite ; une ressource nécessaire se lance avant, d'un bouton (« Lancer avant »), ou se crée si elle n'a pas de DAG ; un client inactif s'active dans Airflow (« Activer le client », après confirmation) ; un DAG qui ne se charge pas est confié à un agent, qui propose un correctif (« Chercher la cause ») ; un Airflow éteint se démarre depuis la carte. Tout DAG connu d'Airflow peut être coché et lancé quand même.
+
+## [0.15.3] · 2026-12-23
+
+- **Airflow 3** : Jarvis parle à l'Airflow de l'orchestrator depuis sa migration (3.3.1, API v2, port 8080). Lancement, suivi, relances, rapport, dernier état des DAGs et skill `/air` passent tous par la nouvelle API ; Airflow 2 n'est plus pris en charge. À régler : **Réglages → Adresse d'Airflow** → `http://localhost:8080` ; le bouton Airflow suit ce port. L'historique des runs de l'ancien Airflow n'est pas dans le nouveau.
+
+## [0.15.2] · 2026-12-22
+
+- Colonne « Injections » : une partie **« Groupes »** sous la liste des ressources. Une ligne par groupe de ressources de l'orchestrator, comme un DAG : son nom, où en sont ses ressources, et son **« Lancer »** (l'ETL du groupe, sur l'environnement de l'écran, avec l'aperçu et la confirmation habituels). Les lignes des ressources ne changent pas.
+- **Avant de lancer un groupe**, Jarvis regarde chacune de ses ressources, y compris celles sans ligne à l'écran, et compte ce qu'il faut vérifier sur sa ligne (détail au survol, et dans la confirmation) : ressource « Non concerné » pour ce client, sans carte d'injection, déjà terminée, d'un jalon plus tardif, ou qui a besoin d'une ressource hors du groupe pas encore terminée ; groupe sans ETL.
+- Un lancement est **refusé** si un DAG suivi par Jarvis tourne déjà sur le même environnement et traite une des mêmes ressources (un groupe et l'ETL d'une de ses ressources, deux groupes qui se recouvrent).
+- « Tous les DAGs » : si tu coches un DAG de groupe et le DAG d'une ressource qu'il traite déjà, le panneau de l'enchaînement le signale et propose **« Retirer les doublons »**.
+
+## [0.15.1] · 2026-12-22
+
+- Bouton **« Branche »**, à côté d'« Environnement » sur l'écran d'un client et sur « Tous les DAGs » : il affiche la branche où se trouve le clone de l'orchestrator, et son menu permet d'en rejoindre une autre ou d'en créer une (à partir de l'actuelle ; les modifications en cours suivent, rien n'est commité ni poussé). C'est sur cette branche que les DAGs sont créés et que la réparation automatique committe ; c'est elle que l'Airflow local exécute. Une seule branche pour toute la machine, pas un choix par client.
+- Barre de l'étape : le bouton « Injections » est retiré (étapes Construction et Mise en production). La colonne « Injections » et la page « Tous les DAGs » font le travail.
+- Le menu du bouton « Branche » ne propose que les **5 dernières branches utilisées** (celles où le clone s'est placé en dernier), au lieu de 12 classées par dernier commit.
+- Le changement est refusé pendant qu'un DAG suivi, un enchaînement ou un agent se sert du clone, et vers une branche principale. Sur `main`, le bouton passe en rouge.
+- Le formulaire d'enchaînement dit, sous « Réparer seul », sur quelle branche iront les correctifs ; sur une branche principale, il prévient qu'aucune réparation ne partira.
+
+## [0.15.0] · 2026-12-22
+
+- **Réparation automatique d'un enchaînement** : case « Réparer seul » dans « Tous les DAGs ». Un DAG en échec n'arrête plus l'enchaînement tout de suite : un agent lit sa fiche d'erreur masquée et le code, corrige dans les fichiers du client, lance les tests et committe sur la branche du clone ; Jarvis relance le DAG et la suite continue. Deux tentatives par DAG.
+- Jarvis ne croit pas l'agent sur parole : il ne relance que s'il y a un commit, et seulement dans des fichiers propres au client. Code partagé touché, question métier, rien de commité, agent en erreur : l'enchaînement s'arrête sur « réparation à valider », mis en avant dans « En cours » avec **« Relancer et continuer »** (le DAG arrêté repart, puis la suite) ou « Passer outre ». Jamais sur une branche principale, jamais en prod, rien n'est poussé.
+- « Réparer seul » lit aussi le **compte rendu d'un DAG vert** : s'il relève des lignes non liées par un lien obligatoire (erreur non bloquante), le DAG passe par l'agent avant la suite, avec son rapport de fin masqué. Réparé : il est relancé. Rien de réparé et rien de touché : l'enchaînement continue, l'erreur notée sur son étape. Des mappings manquants seuls ne lancent pas d'agent : choisir une valeur reste un choix métier.
+- **Masquage des logs** (`log_mask.py`) : ce qu'un agent lit d'un run passe par une liste blanche. Seuls passent les mots du code de l'orchestrator (identifiants, texte de ses messages, clés) et un petit vocabulaire technique ; toute autre valeur devient une étiquette qui n'en garde que la forme (« ⟨texte#3·9⟩ »), la même pour une même valeur. Les secrets (mot de passe, jeton, identifiants d'une adresse) sont toujours masqués. Les libellés des mappings ne passent qu'entiers et entre guillemets ; les chaînes des jeux d'essai du dépôt ne passent pas.
+- Les fichiers masqués vont dans `data/airflow/masque/`, seul dossier ouvert aux agents. **L'agent d'analyse du rapport des DAGs** lisait les rapports de fin bruts, qui recopient des morceaux de log (blocs du cleaner, valeurs de mapping) : il n'en lit plus que la version masquée.
+
+## [0.14.13] · 2026-12-22
+
+- Page « Tous les DAGs » : **ordre conseillé** pour un enchaînement. Dès deux DAGs cochés, le panneau « À lancer à la suite » dit si les coches suivent l'ordre conseillé ; sinon il l'affiche (« firm → employee → visit_histo ») avec un bouton **« Remettre dans l'ordre conseillé »**. L'ordre des coches reste libre.
+- Cet ordre vient des dépendances entre ressources que l'orchestrator déclare pour construire ses DAGs : un DAG passe après ceux qui traitent une ressource dont les siennes ont besoin, directement ou non ; à besoin égal, l'ordre des jalons. Le catalogue généré depuis le clone les porte désormais (« dependances ») et est refait une fois après la mise à jour. Sans clone, pas d'ordre conseillé.
+
 ## [0.14.12] · 2026-12-18
 - Correction : **Jarvis.app** n'ouvre plus la page d'un autre programme qui occupe le port de Jarvis sur le Mac (l'aperçu d'un autre projet sur le même port, qui répondait « Error code: 404 » à toutes les pages). L'écran de chargement nomme ce programme (« c'est Python (PID …) qui y répond, pas Jarvis ») et Jarvis s'ouvre tout seul dès qu'il est arrêté. Le tunnel ne lit plus la page de ce programme comme la liste des ports des bases. Il faut refabriquer l'app (`deploy/mac/jarvis-app.sh`).
 

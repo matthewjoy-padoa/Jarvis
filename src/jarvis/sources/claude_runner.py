@@ -53,6 +53,7 @@ class AgentRun:
     ended_at: datetime | None = None
     worktree: str = ""
     pr_url: str = ""
+    pr_checked: bool = False  # pr_url établie par find_pr depuis 0.17.0 ; sinon relue une fois au chargement
     cost_usd: float | None = None
     summary: str = ""  # dernier message de l'agent (son compte rendu) ou cause de l'échec
     num_turns: int | None = None
@@ -88,6 +89,7 @@ class AgentRun:
     folder: str = ""  # dossier où tu as rangé la session dans le volet de la page Claude ; vide : rangée par date
     permission_mode: str = ""  # mode de Claude Code (« acceptEdits » : il modifie les fichiers sans redemander) ; vide : il demande
     grants: list[str] = field(default_factory=list)  # règles autorisées en plus, ex. « Bash(git commit *) »
+    denied: list[str] = field(default_factory=list)  # règles interdites à cette discussion, quoi qu'on lui autorise (--disallowedTools)
     about: str = ""  # discussion ouverte par Jarvis au sujet d'un client (son slug) : rapport des DAGs, création d'un DAG ; vide : aucune
 
     @property
@@ -735,6 +737,8 @@ class ClaudeRunner:
         self._folders: tuple[float, list[Path]] | None = None
         self._procs: dict[int, subprocess.Popen] = {}
         self._stopped: set[int] = set()
+        self.on_end = None  # appelé avec l'agent à la fin de chacun de ses passages (réparation d'un DAG : main._agent_ended)
+        self.on_resume = None  # appelé avec l'agent juste avant qu'il reparte sur la même fiche (main._agent_resumed)
         self.runs: list[AgentRun] = self._load()
 
     @staticmethod
@@ -788,7 +792,7 @@ class ClaudeRunner:
         except (OSError, ValueError):  # fichier abîmé : mis de côté, Jarvis démarre quand même
             path.replace(path.with_suffix(f".illisible-{datetime.now():%Y%m%d-%H%M%S}"))
             return []
-        runs = []
+        runs, corrected = [], False
         for item in items:
             for key in ("started_at", "ended_at", "passage_started_at", "archived_at"):  # écrites en ISO par _save
                 item[key] = datetime.fromisoformat(item[key]) if item.get(key) else None
@@ -802,7 +806,12 @@ class ClaudeRunner:
                 run.status, run.ended_at = "interrompu", run.ended_at or datetime.now()
                 self._drop_asks(run)  # une autorisation qu'il attendait encore : refusée (permission_hook.py)
                 run.summary = run.summary or "Jarvis a redémarré pendant que l'agent travaillait."
+            if run.pr_url and not run.pr_checked and self.log_path(run).is_file():  # notée avant 0.17.0 : un lien seulement lu passait pour sa PR
+                run.pr_url, run.pr_checked = find_pr(self.log_path(run).read_text(encoding="utf-8", errors="replace")), True
+                corrected = True
             runs.append(run)
+        if corrected:  # une fois pour toutes : les journaux ne sont pas relus à chaque chargement
+            write_json(path, [asdict(r) for r in runs], default=datetime.isoformat)
         return runs
 
     def _save(self) -> None:
@@ -958,6 +967,8 @@ class ClaudeRunner:
                 cmd += [option, str(value)]
         for d in self.add_dirs:
             cmd += ["--add-dir", str(d)]
+        if chat and chat.denied:
+            cmd += ["--disallowedTools", *chat.denied]
         return cmd + ["--allowedTools", *tools] if tools else cmd  # en dernier : l'option prend tous les arguments qui suivent
 
     def problem(self) -> str | None:
@@ -1101,7 +1112,7 @@ class ClaudeRunner:
                 setattr(run, name, sum(before) + (getattr(run, name) or 0))
         read_context(run, text)
         run.summary = (result.get("result") or "").strip()
-        run.pr_url = find_pr(whole)  # une PR ouverte à un passage précédent reste celle de la fiche
+        run.pr_url, run.pr_checked = find_pr(whole), True  # une PR ouverte à un passage précédent reste celle de la fiche
         run.session_id = result.get("session_id") or run.session_id
         if run.chat and not run.session_id:  # tour arrêté avant sa fin : la session annoncée au démarrage se reprend au message suivant
             run.session_id = next((e["session_id"] for e in events if e.get("type") == "system" and e.get("session_id")), run.session_id)
@@ -1225,6 +1236,11 @@ class ClaudeRunner:
             title = f"Agent #{run.id} {status}{' (simulé)' if run.simulated else ''} · {run.client}"
             self.notifications.add(f"agent:{run.id}:{(run.passage_started_at or run.started_at).isoformat()}", "agent", "info" if ok else "warning",
                                    title, body, f"/agents/{run.id}", run.client)
+        if self.on_end:
+            try:
+                self.on_end(run)
+            except Exception:  # noqa: BLE001 : la fin de l'agent est déjà enregistrée, la suite ne doit pas tuer son fil
+                logging.getLogger(__name__).exception("suite de la fin de l'agent #%s en échec", run.id)
 
     def mark_read(self, run: AgentRun) -> None:
         """Réponse d'une discussion ouverte : la pastille s'en va."""
@@ -1261,14 +1277,18 @@ class ClaudeRunner:
         return self._launch(FREE_KEY, FREE_LABEL, free_subject(text), "", text, "discussion", title=title,
                             workdir="" if place == self.orchestrator_dir else str(place))
 
-    def launch_about(self, text: str, title: str, about: str, category: str, tools: tuple[str, ...] = ()) -> ActionResult:
+    def launch_about(self, text: str, title: str, about: str, category: str, tools: tuple[str, ...] = (), edits: bool = False,
+                     denied: tuple[str, ...] = (), forbid: tuple[str, ...] = ()) -> ActionResult:
         """Discussion ouverte par Jarvis au sujet d'un client (about : son slug) : comme launch_free, dans le clone de
         l'orchestrator tel qu'il est, sur sa branche. tools : outils permis d'avance (ceux, en lecture, d'un connecteur) ; tout
-        le reste, modifier un fichier compris, se demande dans la discussion. Son compte rendu se lit sur la fiche du client et
-        sur la page Claude."""
+        le reste, modifier un fichier compris, se demande dans la discussion. edits : modifier les fichiers du clone est
+        permis d'avance (réparation automatique d'un DAG). denied : règles interdites, même si on les lui autorise ensuite.
+        forbid : mots qui écartent une autorisation retenue d'une discussion d'avant (un « toujours » donné une fois à
+        une commande risquée ne doit pas valoir pour toutes les réparations). Son compte rendu se lit sur la fiche du client."""
         kept = self.kept(category)  # ce que tu as déjà autorisé dans une discussion de cette sorte : permis d'avance
         return self._launch(FREE_KEY, FREE_LABEL, free_subject(text), "", text, category, title=_clean_title(title), about=about,
-                            grants=list(dict.fromkeys([*tools, *kept["rules"]])), permission_mode="acceptEdits" if kept["edits"] else "")
+                            grants=list(dict.fromkeys([*tools, *(r for r in kept["rules"] if not any(word in r for word in forbid))])), denied=list(denied),
+                            permission_mode="acceptEdits" if edits or kept["edits"] else "")
 
     # --- autorisations retenues d'une discussion à l'autre (discussions ouvertes par Jarvis) -------------------------
     def _all_kept(self) -> dict:
@@ -1420,6 +1440,8 @@ class ClaudeRunner:
             run.stdin, run.resume, run.status = stdin, resume, "préparation"
             run.passage_started_at, run.ended_at, run.summary = datetime.now(), None, ""
         self._save()
+        if self.on_resume:
+            self.on_resume(run)
         self._start(run)
         what = f"reprend avec {PASSAGES[why][1]}" if why in PASSAGES else "relancé"
         return ActionResult(True, f"Agent #{run.id} {what}{f', branche {run.branch}' if run.branch else ''}. Suivi sur sa page.", False, str(run.id))
@@ -1522,14 +1544,33 @@ def _events(text: str):
             yield event
 
 
+PR_MADE = re.compile(r"\bgh\s+pr\s+create\b")
+PUSHED = re.compile(r"\bgit\b[^|;&\n]*\spush\b")
+
+
+def _blocks(event: dict) -> list[dict]:
+    content = message_of(event).get("content")
+    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
 def find_pr(text: str) -> str:
-    """Dernier lien de PR cité par l'agent (ses messages, la sortie de ses outils, son compte rendu). Les évènements
-    « system » (démarrage, réponses des hooks) sont ignorés : un hook de la session peut y injecter les liens d'autres PR."""
-    found = []
+    """La PR de l'agent, d'après son journal : la dernière qu'il a créée (réponse de `gh pr create`), sinon celle que cite son
+    compte rendu s'il a poussé quelque chose. Un lien seulement lu ou cité (historique git, note, hook) n'est pas sa PR."""
+    creating, made, pushed, report = set(), [], False, ""
     for e in _events(text or ""):
-        if e.get("type") != "system":
-            found += PR_URL.findall(e["text"] if e.get("type") == "raw" else json.dumps(e, ensure_ascii=False))
-    return found[-1] if found else ""
+        if e.get("type") == "result":
+            report = e["result"] if isinstance(e.get("result"), str) else ""
+        for b in _blocks(e):
+            if b.get("type") == "tool_use":
+                args = b.get("input") if isinstance(b.get("input"), dict) else {}
+                command = str(args.get("command") or "")
+                pushed = pushed or bool(PUSHED.search(command))
+                if PR_MADE.search(command):
+                    creating.add(b.get("id"))
+            elif b.get("type") == "tool_result" and b.get("tool_use_id") in creating and not b.get("is_error"):
+                made += PR_URL.findall(json.dumps(b.get("content"), ensure_ascii=False))
+    cited = PR_URL.findall(report) if pushed else []
+    return made[-1] if made else cited[-1] if cited else ""
 
 
 def _tool_line(block: dict) -> str:

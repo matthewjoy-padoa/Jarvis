@@ -7,10 +7,7 @@
 {% set fiche = "/deploiements/" ~ d.slug %}
 {% set group_words = {"todo": "à faire", "in_progress": "en cours", "ko": "KO", "done": "terminé"} %}
 {# Une ligne d'une carte : un statut, un intitulé qui ouvre sa carte ou son ticket (href), une note. #}
-{% macro line(group, status, title, href="", note="") %}
-<p class="ticket-run"{% if href %} data-ticket-card{% endif %}><span class="badge g-{{ group }}">{{ status }}</span>
-  {% if href %}<a data-ticket href="{{ href }}">{{ title }}</a>{% else %}{{ title }}{% endif %}{% if note %} <span class="muted">· {{ note }}</span>{% endif %}</p>
-{% endmacro %}
+{% from "_cockpit_bits.html" import line %}
 {% macro head(kicker, title) %}
 <header class="ticket-head">
   <p class="ticket-kicker muted"><span>{{ kicker }}</span> · <a href="{{ fiche }}">{{ d.client }}</a></p>
@@ -24,7 +21,6 @@
 <label>Stack{% if stack_kept %} <small>l'environnement choisi sur l'écran</small>{% elif stack in padoa_envs %} <small>celle de l'étape en cours</small>{% endif %}
   <select name="padoa_env" aria-label="Stack cible" data-view-key="dags.stack">{% for e in padoa_envs %}<option value="{{ e }}"{{ " selected" if e == stack }}>{{ e }}</option>{% endfor %}</select></label>
 <button type="submit" class="ck-run">{{ ic.icon("play") }}Lancer le DAG</button>
-<p class="ck-launch-hint muted">Jarvis montre d'abord ce qui va partir (DAG, stack, ressources) : rien n'est lancé sans ta confirmation.</p>
 {% endmacro %}
 {# Ce que tu as déjà autorisé aux discussions de cette sorte (ClaudeRunner.kept) : permis d'avance aux suivantes, jusqu'à « Oublier ». #}
 {% macro kept_line() %}
@@ -112,7 +108,7 @@
     <datalist id="ck-branch-names"><option value="{{ source.label }}"><option value="{{ proposed_branch }}"></datalist>
     <button type="submit" class="ck-run">Créer les DAGs cochés</button>
     <button type="button" class="secondary" onclick="const boxes = this.form.querySelectorAll('input[name=ressource]'); const all = [...boxes].every(b => b.checked); boxes.forEach(b => b.checked = !all); boxes[0]?.dispatchEvent(new Event('change', {bubbles: true}));">Tout cocher ou décocher</button>
-    <small class="muted ck-launch-hint">Une seule discussion, sur une seule branche : par défaut celle de ton clone ; un autre nom (par exemple <code>{{ proposed_branch }}</code>), et Jarvis crée cette branche à partir d'elle. Les mappings, c'est Jarvis qui les copie de la feuille inversée, pas Claude. Rien n'est commité.</small>
+    <small class="muted ck-launch-hint">Une seule discussion, sur une seule branche : par défaut celle de ton clone ; un autre nom (par exemple <code>{{ proposed_branch }}</code>), et Jarvis crée cette branche à partir d'elle. Les mappings, c'est Jarvis qui les copie de la feuille inversée, pas Claude. À la fin, le tout part en commit sur la PR de la branche, sans tes modifications en cours.</small>
   </form>
   <div class="dag-out"></div>
   {% include "_cockpit_asks.html" %}
@@ -169,6 +165,37 @@
   {% else %}<p class="muted">Aucun agent lancé sur les DAGs de {{ d.client }}.</p>{% endfor %}
 </section>
 
+{% elif kind == "reparations" %}
+{# Rapport des réparations (repairs.py) : par DAG, d'où venait l'erreur, ce qui a changé, ce qu'a donné la relance et ce qu'il
+   reste à faire. La dernière réparation de chaque DAG, ses tentatives d'avant dessous. #}
+{% call head("Injections", "Rapport des réparations") %}
+  <p class="muted">Chaque DAG confié à un agent : d'où venait l'erreur, ce qui a changé, et ce que montre la relance.</p>
+{% endcall %}
+{% include "_cockpit_asks.html" %}
+{% for row, before in repaired %}{% include "_repair.html" %}
+{% else %}<section class="ticket-section"><p class="muted">Aucun DAG de {{ d.client }} n'a encore été confié à un agent de réparation.</p></section>{% endfor %}
+
+{% elif kind == "lancer-jalon" %}
+{# Lancer un jalon : les DAGs de ses injections à faire, dans l'ordre conseillé (next_steps.milestone_plan). La carte
+   s'ouvre avec leur liste, puis se remplit des vérifications de chacun et du lancement (_cockpit_launch.html). #}
+{% call head("Lancer un jalon", group.label) %}
+  <p class="segmented ck-report-envs" role="group" aria-label="Environnement du lancement">
+    {%- for e in stacks %}<a data-ticket href="{{ card_url(d.slug, 'lancer-jalon', ref) }}?stack={{ e }}" class="{{ 'active' if e == stack }}" data-view="dags.stack:{{ e }}">{{ e }}</a>{% endfor -%}
+  </p>
+{% endcall %}
+{% if plan.entries %}
+<section class="ticket-section" data-launch hx-get="/deploiements/{{ d.slug }}/jalon/{{ ref }}/verifications?stack={{ stack }}" hx-trigger="load" hx-swap="outerHTML">
+  <p class="ck-checking" role="status">Je vérifie que {{ "ce DAG peut" if plan.entries | length == 1 else "ces " ~ plan.entries | length ~ " DAGs peuvent" }} partir sur {{ stack }}…</p>
+  <ol class="ck-plan">{% for e in plan.entries %}<li><span class="ck-plan-row"><code>{{ e.dag_id }}</code><small>en attente</small></span></li>{% endfor %}</ol>
+</section>
+{% else %}<section class="ticket-section"><p class="muted">Aucun DAG à lancer dans ce jalon.</p></section>{% endif %}
+{% if plan.missing %}
+<section class="ticket-section">
+  <h3>Sans DAG <span class="muted">· {{ plan.missing | length }}</span></h3>
+  <p class="muted">{{ plan.missing | join(", ") }} : {{ "elles ne partiront pas" if plan.missing | length > 1 else "elle ne partira pas" }}. <a data-ticket href="{{ card_url(d.slug, 'creer-dags', ref) }}">Créer {{ "leurs DAGs" if plan.missing | length > 1 else "son DAG" }}</a></p>
+</section>
+{% endif %}
+
 {% elif kind == "jalon-inte" %}
 {% call head("Jalon inté", group.label) %}
   <div class="ticket-badges">{% for g, count in group.counts.items() if count %}<span class="badge g-{{ g }}">{{ count }} {{ group_words.get(g, g) }}</span>{% endfor %}</div>
@@ -193,8 +220,8 @@
     {% if block %}{% for g, count in block.counts.items() if count %}<span class="badge g-{{ g }}">{{ count }} {{ group_words.get(g, g) }}</span>{% endfor %}
     {% else %}<span class="badge g-{{ resource.group }}">{{ resource.status }}</span>{% endif %}
   </div>
-  {# Lancer d'ici : le formulaire de l'onglet Injections (dag.js montre l'aperçu d'air.py et demande confirmation), sur une
-     stack de test. Sans carte d'injection lue, le DAG est celui que la fiche donne à la ressource. #}
+  {# Lancer d'ici : le formulaire de l'onglet Injections (dag.js), sur une
+     stack de test : un clic le lance. Sans carte d'injection lue, le DAG est celui que la fiche donne à la ressource. #}
   {% if choices %}
   <form class="dag-form ck-launch" hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" data-dag-form>
     <input type="hidden" name="card" value="{{ block.label if block else resource.name }}">
@@ -222,7 +249,7 @@
              pattern="[A-Za-z0-9][A-Za-z0-9._\/\-]*" title="Nom de branche git : lettres, chiffres, . _ / -" aria-describedby="ck-branch-hint"></label>
     <datalist id="ck-branch-names"><option value="{{ source.label }}"><option value="{{ proposed_branch }}"></datalist>
     <button type="submit" class="ck-run">Créer le DAG</button>
-    <small class="muted ck-launch-hint" id="ck-branch-hint">{% if default_branch == source.label %}Par défaut <code>{{ source.label }}</code>, la branche où se trouve ton clone : rien ne bouge. Écris un autre nom (par exemple <code>{{ proposed_branch }}</code>) pour que Jarvis crée cette branche à partir d'elle{% else %}Ton clone est sur <code>{{ source.label }}</code>, où on ne crée pas de DAG directement : Jarvis crée cette branche à partir d'elle{% endif %} ; si elle existe déjà, le clone s'y place. Claude y travaille sans committer ; ce que tu lui autorises une fois reste permis, pour cette discussion et pour les prochaines créations.</small>
+    <small class="muted ck-launch-hint" id="ck-branch-hint">{% if default_branch == source.label %}Par défaut <code>{{ source.label }}</code>, la branche où se trouve ton clone : rien ne bouge. Écris un autre nom (par exemple <code>{{ proposed_branch }}</code>) pour que Jarvis crée cette branche à partir d'elle{% else %}Ton clone est sur <code>{{ source.label }}</code>, où on ne crée pas de DAG directement : Jarvis crée cette branche à partir d'elle{% endif %} ; si elle existe déjà, le clone s'y place. À la fin, le DAG part en commit sur la PR de la branche, sans tes modifications en cours. Ce que tu lui autorises une fois reste permis, pour cette discussion et pour les prochaines créations.</small>
   </form>
   {% endif %}
   {{ kept_line() }}
@@ -343,7 +370,11 @@
 {% elif kind == "suivi" %}
 {% call head("Suivi de DAG #" ~ item.id, item.dag_id) %}
   <div class="ticket-badges"><span class="badge {{ 'g-ko' if item.padoa_env == 'prod' }}">{{ item.padoa_env }}</span><span class="badge g-{{ item.group }}">{{ item.status }}</span></div>
-  <div class="ticket-actions"><a class="btn-primary" href="/agents/suivis/{{ item.id }}">Ouvrir le suivi : journal et rapport de fin</a></div>
+  <div class="ticket-actions"><a class="btn-primary" href="/agents/suivis/{{ item.id }}">Ouvrir le suivi : journal et rapport de fin</a>
+    {% if can_relaunch %}<form class="dag-form" hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" data-dag-form>
+      <input type="hidden" name="dag_id" value="{{ item.dag_id }}"><input type="hidden" name="padoa_env" value="{{ item.padoa_env }}"><input type="hidden" name="card" value="{{ item.card }}">
+      <button type="submit" class="secondary">Lancer sur {{ item.padoa_env }}</button></form>{% endif %}</div>
+  <div class="dag-out"></div>
 {% endcall %}
 <section class="ticket-section">
   <h3>Informations</h3>

@@ -1,0 +1,76 @@
+{# Une réparation du rapport (repairs.py), dans la carte ou seule (main._repair_section) : elle se relit tant que son agent
+   travaille. Attend : d, fiche, row, before, et le contexte de main._repairs_card ; result après une action. #}
+{% from "_cockpit_bits.html" import line %}
+{% set r = row.repair %}
+<section class="ticket-section ck-repair" id="reparation-{{ r.agent }}">
+  <h3><code>{{ r.dag_id }}</code> <span class="badge g-{{ row.group }}">{{ row.label }}</span></h3>
+  <dl class="meta-list">
+    <dt>Erreur au départ</dt><dd>{{ r.issue or "non précisée" }} <span class="muted">· {{ r.padoa_env }}, {{ r.started_at | quand }}</span></dd>
+    {% if r.ended_at %}
+    <dt>D'où elle vient</dt><dd><strong>{{ row.where }}</strong>{% if r.note %} : {{ r.note | md_inline }}{% endif %}</dd>
+    <dt>Ce qui a changé</dt><dd>{% if r.files %}{% for f in r.files %}<code title="{{ f }}">{{ f.rsplit("/", 1)[-1] }}</code>{{ ", " if not loop.last }}{% endfor %}{% elif r.kind == "corrigé" %}Correction commitée, fichiers non relevés{% else %}Rien, aucun fichier commité{% endif %}</dd>
+    <dt>Après relance</dt><dd>{% if not row.after %}{{ "Pas relancé : " ~ r.trouble if r.trouble else "Pas encore relancé" }}{% else %}<a data-ticket href="{{ card_url(d.slug, 'suivi', row.after.id) }}">{{ "En cours" if row.after.running else row.still or "Plus d'erreur" }}</a> <span class="muted">· {{ row.after.started_at | quand }}</span>{% endif %}</dd>
+    {% endif %}
+  </dl>
+  {% if row.todo %}<p class="ck-repair-todo"><strong>À faire :</strong> {{ row.todo }}</p>{% endif %}
+  {% if r.raised_url %}<p class="muted">Écrit sur <a href="{{ r.raised_url }}" target="_blank" rel="noopener">la carte Notion ↗</a>, {{ r.raised_at | quand }}.</p>{% endif %}
+  {% set busy = r.agent in working %}
+  {% if result %}{% include "_action_result.html" %}{% endif %}
+  {% if busy %}<p class="ck-repair-todo" role="status" hx-get="{{ fiche }}/reparations/{{ r.agent }}" hx-trigger="every 3s" hx-target="closest section" hx-swap="outerHTML">
+    {{- "L'agent écrit les requêtes de vérification : elles s'affichent ici dès qu'il a fini." if r.agent in asking else "L'agent travaille : la suite s'affiche ici dès qu'il a fini." }}</p>{% endif %}
+  {% if row.undecided and not busy %}
+  {% set diff = patch_of(r) %}
+  {% if diff %}<details class="fold"><summary>Modifications de l'agent <span class="muted">· {{ r.commits | length }} commit{{ "s" if r.commits | length > 1 }}</span></summary><pre class="watch-scroll">{{ diff[:20000] }}</pre></details>{% endif %}
+  <h4>1. Vérifier</h4>
+  <p class="muted">Toi seul lances ces requêtes et vois leur résultat : rien n'est enregistré ni montré à un agent.</p>
+  {% if r.unneeded %}<p>Aucune requête nécessaire : {{ r.unneeded | md_inline }}.</p>{% endif %}
+  {% for c in r.checks + [{"title": "Ta propre requête", "sql": ""}] %}
+  <details class="fold ck-check"{% if c.sql %} open{% endif %}><summary>{{ c.title }}</summary>
+    <form hx-post="{{ fiche }}/reparations/{{ r.agent }}/verifier" hx-target="next .ck-check-out" hx-disabled-elt="find button">
+      <textarea name="sql" rows="{{ [c.sql.count("\n") + 1, 14] | min if c.sql else 4 }}" required spellcheck="false" aria-label="Requête SQL : {{ c.title }}">{{ c.sql }}</textarea>
+      <button type="submit" class="secondary">Lancer la requête</button>
+    </form>
+    <div class="ck-check-out"></div>
+  </details>
+  {% endfor %}
+  {% if not (r.checks or r.unneeded) %}
+  <form class="dag-form" hx-post="{{ fiche }}/reparations/{{ r.agent }}/requetes" hx-target="closest section" hx-swap="outerHTML" hx-disabled-elt="find button"><button type="submit" class="secondary">Demander les requêtes à l'agent</button></form>
+  {% endif %}
+  <h4>2. Trancher</h4>
+  <div class="ck-decide">
+    {% if row.can_accept %}
+    <form hx-post="{{ fiche }}/reparations/{{ r.agent }}/valider" hx-target="closest section" hx-swap="outerHTML" hx-disabled-elt="find button"
+          hx-confirm="Valider la correction de {{ r.dag_id }} ? {{ "" if r.committed else "L'agent l'applique et la committe. " }}Jarvis pousse la branche sur sa PR, puis relance le DAG sur {{ r.padoa_env }}.">
+      <button type="submit">Valider la correction</button>
+    </form>
+    {% endif %}
+    {% set tickets = repair_tickets(r) %}
+    {% if tickets %}
+    <details class="fold ck-raise"><summary>Remonter dans Notion</summary>
+      <form hx-post="{{ fiche }}/reparations/{{ r.agent }}/remonter" hx-target="next .ck-decided" hx-disabled-elt="find button"
+            hx-confirm="Écrire ce commentaire sur la carte Notion, en ton nom{{ ", puis retirer du clone les commits cochés" if r.commits }} ?">
+        <label class="field">Carte <select name="carte">{% for a in tickets %}<option value="{{ a.ref }}">{{ [a.title, a.milestone, a.status] | select | join(" · ") }}</option>{% endfor %}</select></label>
+        <label class="field">Commentaire <textarea name="texte" rows="6" required>{{ raise_text(r) }}</textarea></label>
+        {% if r.commits %}<fieldset class="ck-revert"><legend>Commits à retirer du clone</legend>
+          {% for sha, name in commits_of(r) %}<label><input type="checkbox" name="retirer" value="{{ sha }}" checked> {{ name }}</label>{% endfor %}
+          <small class="muted">Tout ce qui a été commité pendant le travail de l'agent : décoche ce qui est à toi.</small></fieldset>{% endif %}
+        <button type="submit" class="secondary">Écrire sur la carte{{ " et retirer la correction" if r.commits }}</button>
+      </form>
+    </details>
+    {% else %}<p class="muted">Aucune carte d'injection Notion pour ce DAG : le problème ne peut pas être remonté d'ici.</p>{% endif %}
+  </div>
+  <div class="ck-decided" role="status"></div>
+  {% endif %}
+  <div class="ticket-actions">
+    <a data-ticket class="btn-link" href="{{ card_url(d.slug, 'agent', r.agent) }}">{{ "Suivre l'agent" if not r.ended_at else "Répondre à l'agent" }}</a>
+    {% if r.ended_at and not busy and not (row.after and row.after.running) %}
+    <form class="dag-form" hx-post="{{ fiche }}/reparations/{{ r.agent }}/relancer" hx-target="closest section" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <button type="submit" class="secondary">Lancer le DAG</button>
+    </form>
+    {% endif %}
+  </div>
+  {% set full = reports.get(r.agent) %}
+  {% if full and r.ended_at %}<details class="fold"><summary>Compte rendu de l'agent</summary><div class="md">{{ full | md }}</div></details>{% endif %}
+  {% if before %}<details class="fold"><summary>Tentatives d'avant <span class="muted">· {{ before | length }}</span></summary>
+    {% for b in before %}{{ line(b.group, b.label, b.where or "En cours", card_url(d.slug, "agent", b.repair.agent), ([b.repair.started_at | quand, b.repair.note] | select | join(" · "))) }}{% endfor %}</details>{% endif %}
+</section>

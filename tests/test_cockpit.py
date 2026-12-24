@@ -19,6 +19,12 @@ FICHE = "/deploiements/client-demo"
 TODAY = date(2026, 11, 12)
 
 
+@pytest.fixture(autouse=True)
+def in_columns(monkeypatch):
+    """Ces tests décrivent l'affichage d'avant ; les colonnes triées, montrées par défaut, ont les leurs (test_next_steps.py)."""
+    monkeypatch.setattr(main, "DEFAULT_COCKPIT_VIEW", "colonnes")
+
+
 def in_cockpit() -> TestClient:
     c = TestClient(app)
     r = c.post("/interface", data={"interface": "cockpit", "vers": FICHE}, follow_redirects=False)
@@ -460,7 +466,7 @@ def test_injections_column_shows_what_is_left_to_do_in_the_chosen_milestone(demo
     c = in_cockpit()
     everything = column(c.get(FICHE).text, "injections")  # par défaut : toutes les lignes, par ressource, et le menu « Jalon : Tous »
     choices = re.findall(r'href="[^"]*jalon=([a-z0-9]+)" class="([a-z]*)" data-view="cockpit[.]jalon:[a-z0-9]+">([^<]+) <small>([^<]+)</small></a>', everything)
-    assert choices == [("tous", "active", "Tous les jalons", "par ressource"), ("1", "", J1, "terminé"), ("4", "", J4, "4 à faire"), ("12", "", J12, "1 à faire"),
+    assert choices == [("toutes", "active", "Tous les jalons", "par ressource"), ("1", "", J1, "terminé"), ("4", "", J4, "4 à faire"), ("12", "", J12, "1 à faire"),
                        ("sans", "", "Sans jalon", "1 à faire")]
     assert "<span>Jalon</span><strong>Tous</strong>" in everything
     page = c.get(f"{FICHE}?jalon=4")
@@ -512,6 +518,10 @@ def test_dag_report_is_built_from_the_runs_jarvis_followed_and_offers_an_agent(d
     monkeypatch.setattr(main.dag_watch, "watches", runs)
     monkeypatch.setattr(main.dag_watch, "report", lambda w: reports.get(w.id, ""))
     monkeypatch.setattr(main.dag_watch, "state_dir", tmp_path)
+    for w in runs:  # les rapports de fin, tels qu'air.py les écrit : l'agent n'en lira que la version masquée
+        if w.id in reports:
+            main.dag_watch.report_path(w).parent.mkdir(parents=True, exist_ok=True)
+            main.dag_watch.report_path(w).write_text(reports[w.id], encoding="utf-8")
 
     found = dag_report.lines(d, runs, main.dag_watch.report, "recette")
     assert [(l.entry.name, l.state, l.problem, l.notes) for l in found] == [
@@ -544,8 +554,13 @@ def test_dag_report_is_built_from_the_runs_jarvis_followed_and_offers_an_agent(d
     done = c.post(f"{FICHE}/rapport-dags", data={"padoa_env": "recette"}).text
     assert "Agent lancé sur 2 DAG(s) de recette" in done and "sans rien modifier" in done
     brief, *rest = asked[0]
-    assert rest == ["Analyse des DAGs · Client Démo · recette", "client-demo", "rapport DAG", (f"Read(/{tmp_path / 'air'}/**)",)]  # lecture des rapports de fin, rien d'autre
-    assert "- demo_etl_firm (firm) · vert, incomplet · 2 tâches en échec" in brief and str(main.dag_watch.report_path(runs[0])) in brief
+    assert rest == ["Analyse des DAGs · Client Démo · recette", "client-demo", "rapport DAG", (f"Read(/{tmp_path / 'masque'}/**)",)]  # les fichiers masqués, rien d'autre
+    from jarvis import dag_errors
+    firm, visits = (dag_errors.masked_report_path(tmp_path, w.dag_id, w.run_id) for w in (runs[0], runs[2]))
+    assert "- demo_etl_firm (firm) · vert, incomplet · 2 tâches en échec" in brief and f"rapport de fin masqué : {firm}" in brief
+    assert str(main.dag_watch.report_path(runs[0])) not in brief and str(tmp_path / "air") not in brief  # jamais le rapport brut
+    masked = visits.read_text(encoding="utf-8")  # masqué : les comptes restent, les noms et valeurs que le code ne connaît pas non
+    assert "MAPPING_VISIT_TYPE" not in masked and "38 valeurs" in masked and "⟨texte#" in masked and masked.startswith("> Masqué par Jarvis")
     assert "demo_etl_visit_histo" in brief and "demo_etl_employee" not in brief  # les seuls DAGs à regarder
     assert "ne modifie aucun fichier, ne lance aucun DAG" in brief and "Ne lis pas les logs d'Airflow" in brief and "jamais le nom d'un salarié" in brief
     assert "MAPPING_VISIT_TYPE" not in brief  # le contenu des rapports n'est pas recopié : l'agent les lit lui-même
@@ -793,6 +808,51 @@ def test_the_clone_is_placed_on_the_chosen_branch_without_losing_work_in_progres
     assert dag_creation.proposed_branch(Deployment(slug="acme-sst", client="Acme", software="L", orchestrator=["Acme 2"]), "amt_task") == "acme_2_amt_task_dag"
 
 
+def test_a_chain_is_offered_the_order_that_follows_the_resource_dependencies(demo_today, monkeypatch, tmp_path):
+    """Ordre conseillé d'un enchaînement : un DAG passe après ceux qui traitent une ressource dont les siennes ont besoin,
+    directement ou non, d'après les dépendances que l'orchestrator déclare (catalogue, « dependances »)."""
+    from jarvis import dag_page
+    from jarvis.sources.dags import DagChoice
+    needs = {"employee": {"firm", "center"}, "visit_histo": {"employee"}, "vaccine_injection": {"employee", "visit_histo"},
+             "firm_contact": {"firm"}, "loop_a": {"loop_b"}, "loop_b": {"loop_a"}}
+    entry = lambda dag, *resources: dag_page.DagEntry(dag, "demo", "etl", ", ".join(resources), tuple(resources))
+    listed = [entry("vaccine", "vaccine_injection"), entry("visits", "visit_histo"), entry("contacts", "firm_contact"), entry("tl_visits", "visit_histo"),
+              entry("site", "site"), entry("firm", "firm"), entry("loop_a", "loop_a"), entry("loop_b", "loop_b"), entry("group", "employee", "visit_histo")]
+    ranks = dag_page.advised_ranks(listed, needs)
+    order = sorted(ranks, key=ranks.get)
+    before = lambda a, b: order.index(a) < order.index(b)
+    # firm avant tout ce qui en a besoin, même sans le DAG des salariés entre les deux ; les visites avant les vaccins
+    assert before("firm", "contacts") and before("firm", "visits") and before("firm", "group") and before("visits", "vaccine") and before("group", "vaccine")
+    assert before("visits", "tl_visits")  # même ressource, aucun besoin entre eux : l'ordre de la liste
+    assert before("loop_a", "loop_b") and before("site", "firm")  # besoin réciproque, ou aucun lien : l'ordre de la liste aussi
+    assert sorted(ranks.values()) == list(range(len(listed))) and dag_page.advised_ranks(listed, {}) == {}  # un rang chacun ; rien sans dépendances
+
+    d = replace(main.fiches.get_deployment("client-demo"), orchestrator=["demo"])
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
+    choices = [DagChoice("demo_etl_visit_histo", "demo", "etl", "", ("visit_histo",)), DagChoice("demo_etl_firm", "demo", "etl", "", ("firm",)),
+               DagChoice("demo_etl_employee", "demo", "etl", "", ("employee",))]
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: choices)
+    monkeypatch.setattr(main.dag_catalogue, "ced_for", lambda customers, path=None: [])
+    read_dependencies = main.dag_catalogue.dependencies  # la vraie lecture du catalogue, vérifiée plus bas
+    monkeypatch.setattr(main.dag_catalogue, "dependencies", lambda path=None: needs)
+    monkeypatch.setattr(main.airflow, "last_runs", lambda dag_ids: None)
+    page = in_cockpit().get(f"{FICHE}/dags").text
+    shown = dict(re.findall(r'data-dag="([a-z_]+)" data-rank="(\d+)"', page))  # la liste reste par nom ; chaque ligne porte son rang conseillé
+    assert shown == {"demo_etl_firm": "0", "demo_etl_employee": "1", "demo_etl_visit_histo": "2"}
+    assert "data-dg-advice hidden" in page and "data-dg-advised hidden>Remettre dans l'ordre conseillé</button>" in page and "dags.js?v=4" in page
+    assert "Dès deux DAGs cochés, Jarvis dit l'ordre conseillé." in page
+
+    # les dépendances viennent du catalogue généré depuis le clone ; un catalogue qui ne les a pas n'en conseille aucun
+    import json
+    import os
+    path = tmp_path / "catalogue.json"
+    path.write_text(json.dumps({"clients": {}, "dependances": {"employee": ["center", "firm"]}}), encoding="utf-8")
+    assert read_dependencies(path) == {"employee": {"center", "firm"}}
+    path.write_text(json.dumps({"clients": {}}), encoding="utf-8")
+    os.utime(path, (1, 1))  # autre date : le cache du catalogue le relit
+    assert read_dependencies(path) == {}
+
+
 def test_all_dags_page_lists_every_dag_to_filter_launch_and_chain(demo_today, monkeypatch):
     from jarvis import dag_page
     from jarvis.sources.dags import DagChoice
@@ -823,11 +883,14 @@ def test_all_dags_page_lists_every_dag_to_filter_launch_and_chain(demo_today, mo
     assert f'href="{FICHE}/dags">Tous les DAGs : voir, lancer, enchaîner' in column(c.get(FICHE).text, "injections")
     page = c.get(f"{FICHE}/dags").text  # sans choix : la stack de l'étape (recette), pour tous les lancements de la page
     assert f'href="{FICHE}/dags?stack=recette" class="active" data-view="dags.stack:recette"' in page and "prod" not in re.findall(r'dags\?stack=([a-z]+)"', page)
-    rows = re.findall(r'<li class="dg-row" data-dg-row data-dag="([a-z_]+)" data-kind="([a-z_&-]+)" data-state="([a-z]+)" data-milestone="([^"]*)"', page)
+    rows = re.findall(r'<li class="dg-row" data-dg-row data-dag="([a-z_]+)" data-rank="" data-kind="([a-z_&-]+)" data-state="([a-z]+)" data-milestone="([^"]*)"', page)
+    assert "data-dg-advice" not in page  # catalogue sans dépendances entre ressources : aucun ordre conseillé (test suivant)
     assert [r[0] for r in rows] == [e.dag_id for e in found] and rows[3] == ("demo_tl_visit_histo", "transform_and_load", "ko", J4)
     assert page.count('name="dag_id" value="demo_tl_visit_histo" form="dg-chain"') == 1  # sa case : enchaînement, dans l'ordre des coches
     assert page.count(f'hx-post="/actions/injection/client-demo" hx-target="#dg-out" data-dag-form') == 6 and page.count('name="padoa_env" value="recette"') == 7
     assert f'id="dg-chain" class="dg-chain" hx-post="/actions/chaine/client-demo"' in page and '/static/dags.js' in page
+    chain = re.search(r'<form id="dg-chain"[^>]*>', page)[0]
+    assert "hx-confirm" not in chain and 'hx-disabled-elt="find [data-dg-go]"' in chain  # un clic lance ; un double clic, une seule fois
     assert 'data-dg-facet="state" data-value="ko"' in page and 'data-dg-facet="milestone" data-value=""' in page
     assert f'data-view="dags.stack:snap"' in page and "branche" not in page.split("dg-source", 1)[1].split("</span>", 1)[0]  # catalogue du dépôt : pas de branche
     c.cookies.set("jarvis_vues", "dags.stack:snap")  # la stack choisie est gardée
@@ -1025,6 +1088,8 @@ def test_the_last_run_of_every_dag_is_read_from_airflow_in_batches_and_kept_a_fe
     calls = []
 
     def api(request):
+        if request.url.path == "/auth/token":
+            return httpx.Response(201, json={"access_token": "jeton"})
         body = __import__("json").loads(request.content)
         calls.append(body)
         runs = [{"dag_id": "a", "dag_run_id": "a2", "state": "success", "conf": {"padoa_env": "snap"}},
@@ -1035,8 +1100,476 @@ def test_the_last_run_of_every_dag_is_read_from_airflow_in_batches_and_kept_a_fe
     source = AirflowSource("http://airflow.test", "u", "p", transport=httpx.MockTransport(api))
     found = source.last_runs(["b", "a", "c"])
     assert found == {"a": {"state": "success", "run_id": "a2", "env": "snap"}, "b": {"state": "running", "run_id": "b1", "env": ""}}  # le plus récent de chacun
-    assert calls[0]["dag_ids"] == ["a", "b", "c"] and calls[0]["order_by"] == "-execution_date" and calls[0]["page_limit"] == airflow_source.RUNS_PAGE
+    assert calls[0]["dag_ids"] == ["a", "b", "c"] and calls[0]["order_by"] == "-run_after" and calls[0]["page_limit"] == airflow_source.RUNS_PAGE
     assert source.last_runs(["a", "b", "c"]) is found and len(calls) == 1  # gardé quelques secondes : pas de nouvel appel
     assert AirflowSource("", "", "").last_runs(["a"]) is None and source.last_runs([]) is None  # non configuré, ou rien à lire
     down = AirflowSource("http://airflow.test", "u", "p", transport=httpx.MockTransport(lambda r: httpx.Response(503)))
     assert down.last_runs(["a"]) is None and down._last_runs  # injoignable : None, gardé aussi pour ne pas ralentir chaque page
+
+
+# ------------------------------------------------------------ Réparation automatique d'un enchaînement (« Réparer seul »)
+def test_the_error_sheet_is_masked_and_the_repair_agent_is_told_where_to_stop(tmp_path):
+    from pathlib import Path
+
+    from jarvis import dag_errors, dag_repair, log_mask
+    air = SimpleNamespace(  # l'API d'Airflow, remplacée : un log inventé, avec des données piégées
+        tis=lambda dag, run: [{"task_id": "transform_firm", "state": "failed", "try_number": 2}, {"task_id": "load_firm", "state": "upstream_failed", "try_number": 0}],
+        ti_log=lambda dag, run, ti: "[2026-12-18, 10:42:05 UTC] {python.py:201} ERROR - doublon sur MAT00417 suivie par Lenoir\nTraceback (most recent call last):\nKeyError: 'colonne_absente'",
+        classify=lambda log: ("fatal", log), ti_label=lambda ti: ti["task_id"])
+    sheet, own = dag_errors.error_sheet("demo_etl_firm", "run-1", log_mask.Vocabulary(), air)
+    assert own == {"# Erreurs de demo_etl_firm · run run-1", "## Tâche transform_firm · tentative 2 · échec fatal", "1 tâche(s) en échec."}  # ses seules lignes à lui
+    assert "# Erreurs de demo_etl_firm · run run-1" in sheet and "## Tâche transform_firm · tentative 2 · échec fatal" in sheet and "1 tâche(s) en échec." in sheet
+    assert "MAT00417" not in sheet and "Lenoir" not in sheet and "colonne_absente" not in sheet  # sans vocabulaire du dépôt, même la clé est masquée
+    assert "Traceback (most recent call last):" in sheet and "KeyError: '⟨texte#" in sheet and "[2026-12-18, 10:42:05 UTC] {python.py:201} ERROR" in sheet
+    assert dag_errors.error_sheet("demo_etl_firm", "run-1", log_mask.Vocabulary(), SimpleNamespace(tis=lambda dag, run: [])) == ("", frozenset())  # aucune tâche en échec : pas de fiche
+    # la garde avant écriture contrôle tout sauf ces lignes-là, à l'identique : une ligne de log « > … » n'y échappe pas
+    assert dag_errors._write(tmp_path / "masque" / "ok.md", sheet, log_mask.Vocabulary(), own=own)
+    assert not dag_errors._write(tmp_path / "masque" / "non.md", sheet + "\n> Dupont Jean 0612345678", log_mask.Vocabulary(), own=own)
+    assert not (tmp_path / "masque" / "non.md").exists()
+    report = tmp_path / "rapport.md"  # un rapport de fin : masqué dans un dossier à part, jamais écrit s'il n'existe pas
+    report.write_text("### Mappings manquants (1 valeurs)\n**MAPPING_X** · 1 valeurs · volumétrie 7\n\"Lenoir Camille\"\t7\n", encoding="utf-8")
+    out = dag_errors.masked_report_path(tmp_path, "demo_etl_firm", "run-1")
+    assert dag_errors.mask_report(report, out, log_mask.Vocabulary()) and out.parent.name == "masque" and "Lenoir" not in out.read_text(encoding="utf-8")
+    assert not dag_errors.mask_report(tmp_path / "absent.md", tmp_path / "masque" / "x.md", log_mask.Vocabulary())
+
+    assert dag_repair.outcome("Cause trouvée.\n\nRÉPARATION : corrigé — clé absente du mapping du client.") == ("corrigé", "clé absente du mapping du client")
+    assert dag_repair.outcome("…\n**RÉPARATION : à valider** — toucher src/lib/steps/load.py") == ("à valider", "toucher src/lib/steps/load.py")
+    assert dag_repair.outcome("…\n**RÉPARATION :** corrigé — mapping complété.") == ("corrigé", "mapping complété")  # gras fermé avant le mot
+    assert dag_repair.outcome("RÉPARATION : passager — relancer suffit\nEn fait non, voici pourquoi.")[0] == "à valider"  # pas en dernière ligne : ne compte pas
+    twice = dag_repair.outcome("RÉPARATION : question — quelle valeur ?\nRÉPARATION : corrigé — si tu réponds oui")
+    assert twice == ("à valider", "l'agent a conclu plusieurs fois : relis son compte rendu")
+    assert dag_repair.outcome("J'ai regardé.")[0] == "à valider" and dag_repair.outcome(None)[0] == "à valider"  # sans conclusion : à toi de voir
+    files = ["src/mappings/software/pulse/demo/mappings_firm.py", "tests/src/lib/components/pulse/demo/test_firm.py", "src/lib/steps/load.py"]
+    assert dag_repair.shared(files, ["demo"]) == ["src/lib/steps/load.py"] and dag_repair.shared(files[:2], ["demo"]) == []
+    # le nom du client doit être un dossier du chemin ou un mot du nom du fichier, pas un morceau d'un autre mot
+    short = ["dags/dags_baserow_export.py", "dags/dag_builder/dags_test_spec_base.py", "src/mappings/software/x/bas/m.py", "src/m/mappings_bas_firm.py"]
+    assert dag_repair.shared(short, ["bas"]) == short[:2] and dag_repair.shared(["dags/dags_tamia.py", "src/x/amiem/a.py", "sql/family_history.sql"], ["ami"]) != []
+    assert dag_repair.shared(["src/customers/acme-uegar/x.py", "src/customers/acme_uegar/y.py"], ["acme-uegar"]) == [] and dag_repair.shared(files, []) == files
+    assert dag_repair.blocked("main") and dag_repair.blocked("master") and dag_repair.blocked("") and dag_repair.blocked("demo-jalon-3") == ""
+    d = replace(main.fiches.get_deployment("client-demo"), orchestrator=["demo"])
+    brief = dag_repair.brief(d, "demo_etl_firm", "snap", "demo-jalon-3", 1, Path("/etat/masque/a.erreurs.md"), None, 9)
+    for said in ("tentative 1 sur 2", "/etat/masque/a.erreurs.md", "Ne lis pas les logs d'Airflow", "Ne pousse rien", "code partagé", "choix métier",
+                 "Committe sur la branche demo-jalon-3", "RÉPARATION : corrigé —", "RÉPARATION : question —", "Ne lance aucun DAG"):
+        assert said in brief, said
+    grants = dag_repair.grants(tmp_path)  # lire les fichiers masqués, regarder et committer : ni pousser, ni lire les rapports bruts
+    assert grants[0] == f"Read(/{tmp_path / 'masque'}/**)" and "Bash(git commit *)" in grants and not any("push" in g or "/air/" in g or "git log" in g for g in grants)
+    for refused in ("Read(logs/**)", "Bash(git push *)", "Bash(git checkout *)", "Bash(git diff --no-index *)", "Bash(git * --output*)", "Bash(airflow *)"):
+        assert refused in dag_repair.DENIED, refused  # interdit, même si on le lui autorise dans la discussion
+
+
+def test_jarvis_relaunches_a_repaired_dag_only_for_a_committed_fix_in_client_files(demo_today, monkeypatch, tmp_path):
+    from jarvis.sources import ActionResult
+    from jarvis.sources.dag_chain import ChainRunner, Step
+    d = replace(main.fiches.get_deployment("client-demo"), orchestrator=["demo"])
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
+    agent = AgentRun(id=61, slug="_libre", client="Libre", subject="Réparer", branch="", prompt="", started_at=datetime(2026, 11, 12, 9, 0), status="terminé",
+                     about="client-demo", category="réparation DAG", title="Réparer demo_etl_firm · Client Démo", summary="Cause trouvée.\n\nRÉPARATION : corrigé — mapping complété.")
+    step = Step("demo_etl_firm", status="en réparation", repairs=1, repair_run=61, repair_base="abc")
+    committed, loose, on_branch = {}, {"v": []}, {"v": "demo-jalon-3"}
+    monkeypatch.setattr(main.dag_repair, "committed_files", lambda repo, since: committed[since])
+    monkeypatch.setattr(main.dag_repair, "uncommitted_changes", lambda repo, before: loose["v"])
+    monkeypatch.setattr(main.dag_repair, "branch", lambda repo: on_branch["v"])
+    monkeypatch.setattr(main, "_repair_starts", {61: ("demo-jalon-3", {})})  # l'état du clone relevé au départ de la réparation
+    client_file = "src/mappings/software/pulse/demo/mappings_firm.py"
+    committed["abc"] = [client_file]
+    assert main._repair_verdict(agent, step, ["demo"]) == (True, "corrigé dans 1 fichier(s) du client : mapping complété")
+    committed["abc"] = []  # « corrigé » sans commit : Jarvis ne le croit pas sur parole
+    assert main._repair_verdict(agent, step, ["demo"]) == (False, "correctif annoncé, mais rien n'est commité : mapping complété")
+    committed["abc"] = [client_file, "src/lib/steps/load.py"]
+    relaunch, note = main._repair_verdict(agent, step, ["demo"])
+    assert not relaunch and "code partagé touché, à valider avant de relancer : src/lib/steps/load.py" in note
+    # l'Airflow local exécute le clone tel qu'il est : une modification non commitée compte, même à côté d'un commit propre
+    committed["abc"], loose["v"] = [client_file], ["src/lib/steps/load.py"]
+    assert main._repair_verdict(agent, step, ["demo"]) == (False, "des modifications ne sont pas commitées (src/lib/steps/load.py) : mapping complété")
+    transient = replace(agent, summary="RÉPARATION : passager — délai dépassé côté base")
+    relaunch, note = main._repair_verdict(transient, step, ["demo"])  # « passager », mais des fichiers ont changé : pas de relance
+    assert not relaunch and "« passager » annoncé, mais des fichiers ont changé" in note
+    committed["abc"], loose["v"] = [], []
+    assert main._repair_verdict(transient, step, ["demo"])[0] is True
+    assert main._repair_verdict(replace(agent, summary="RÉPARATION : question — quelle valeur pour ce libellé ?"), step, ["demo"]) == (False, "question : quelle valeur pour ce libellé ?")
+    assert main._repair_verdict(replace(agent, status="échec"), step, ["demo"])[0] is False
+    committed["abc"], on_branch["v"] = [client_file], "main"  # le clone a changé de branche entre-temps
+    assert "le clone a changé de branche pendant la réparation (demo-jalon-3 → main)" in main._repair_verdict(agent, step, ["demo"])[1]
+    on_branch["v"] = "demo-jalon-3"
+    relaunch, note = main._repair_verdict(replace(agent, id=62), step, ["demo"])  # aucun relevé de départ (Jarvis relancé entre-temps)
+    assert not relaunch and "Jarvis a été relancé pendant la réparation" in note
+
+    # le départ d'une réparation : jamais sur une branche principale, jamais sans fiche d'erreur ; sinon un agent, avec le droit de modifier
+    chain, watch = SimpleNamespace(slug="client-demo", padoa_env="snap", id=9), SimpleNamespace(dag_id="demo_etl_firm", run_id="run-1", status="en échec ou incomplet", summary="")
+    monkeypatch.setattr(main.claude, "problem", lambda: None)
+    monkeypatch.setattr(main.dag_source, "current", lambda: SimpleNamespace(label="main", version="x"))
+    assert main._start_repair(chain, step, watch) == (None, "", "le clone est sur main : ni correctif automatique ni envoi sur une branche principale")
+    monkeypatch.setattr(main.dag_source, "current", lambda: SimpleNamespace(label="demo-jalon-3", version="x"))
+    monkeypatch.setattr(main.dag_repair, "prepare", lambda *a: (None, None))
+    assert "pas de fiche d'erreur" in main._start_repair(chain, step, watch)[2]
+    assert "pas sur un échec du DAG" in main._start_repair(chain, step, replace_ns(watch, status="Airflow injoignable"))[2]
+    monkeypatch.setattr(main.dag_repair, "prepare", lambda *a: (tmp_path / "masque" / "a.erreurs.md", None))
+    monkeypatch.setattr(main.dag_repair, "head", lambda repo: "abc")
+    monkeypatch.setattr(main.dag_repair, "dirty_state", lambda repo: {"notes.txt": "e3b0"})
+    stopped_meanwhile = replace(step, status="réparation abandonnée")  # arrêtée pendant l'écriture de la fiche : aucun agent ne part
+    assert main._start_repair(chain, stopped_meanwhile, watch) == (None, "", "l'enchaînement a été arrêté pendant la préparation")
+    asked = []
+    monkeypatch.setattr(main.claude, "launch_about", lambda *args, **more: asked.append((args, more)) or ActionResult(True, "Agent #61 ouvert.", False, "61"))
+    assert main._start_repair(chain, step, watch) == (61, "abc", "")
+    (brief, title, about, category, grants), more = asked[0]
+    assert (title, about, category) == ("Réparer demo_etl_firm · Client Démo", "client-demo", "réparation DAG")
+    assert more == {"edits": True, "denied": main.dag_repair.DENIED, "forbid": main.dag_repair.NOT_KEPT}
+    assert main._repair_starts[61] == ("demo-jalon-3", {"notes.txt": "e3b0"})  # branche et modifications en cours, relevées avant l'agent
+    assert str(tmp_path / "masque" / "a.erreurs.md") in brief and "branche demo-jalon-3" in brief and grants[0].startswith("Read(/") and "/masque/**)" in grants[0]
+
+    # la fin de l'agent : le DAG repart et la chaîne continue ; elle n'apparaît pas sur la page Claude
+    launched = []
+    def launch(dag_id, padoa_env, slug, card):
+        launched.append(dag_id)
+        return SimpleNamespace(ok=True, message="lancé"), SimpleNamespace(id=len(launched), status="suivi en cours", summary="", running=True)
+    runner = ChainRunner(tmp_path / "chaines.json", launch, repairer=lambda chain, step, watch: (61, "abc", ""))
+    monkeypatch.setattr(main, "dag_chains", runner)
+    running = runner.start("client-demo", "Client Démo", "snap", ["demo_etl_firm", "demo_etl_site"], repair=True)
+    runner.watch_ended(SimpleNamespace(id=1, status="en échec ou incomplet", summary="Tâche transform en échec.", running=False))
+    monkeypatch.setattr(main.claude, "runs", [replace(agent, status="en cours")])
+    c = in_cockpit()
+    column_now = column(c.get(FICHE).text, "en_cours")  # la chaîne attend son agent : on le voit, et on ouvre sa carte
+    assert "Enchaînement #1 · 1/2 · demo_etl_firm en réparation" in column_now and "Réparation automatique, tentative 1 sur 2 · un agent cherche la cause" in column_now
+    assert f'href="{FICHE}/carte/agent/61"' in column_now and "répare seul" in column_now
+    assert "Réparer demo_etl_firm" not in c.get("/claude").text
+    committed["abc"] = [client_file]
+    main._agent_ended(agent)
+    assert launched == ["demo_etl_firm", "demo_etl_firm"] and running.running and running.steps[0].status == "en cours"
+    assert 61 not in main._repair_starts  # le relevé de départ a servi
+    main._agent_ended(agent)  # la même fin vue deux fois : rien de plus
+    assert len(launched) == 2
+
+    # réparation non concluante : la chaîne s'arrête, mise en avant, avec « Relancer et continuer » et « Passer outre »
+    runner.watch_ended(SimpleNamespace(id=2, status="en échec ou incomplet", summary="Toujours en échec.", running=False))
+    committed["abc"] = ["src/lib/steps/load.py"]
+    main._repair_starts[61] = ("demo-jalon-3", {})
+    main._agent_ended(agent)
+    assert not running.running and running.to_validate
+    stopped = column(c.get(FICHE).text, "en_cours")
+    assert "Enchaînement #1 · demo_etl_firm : réparation à valider" in stopped and "code partagé touché" in stopped and "reste : demo_etl_site" in stopped
+    assert 'hx-post="/agents/chaines/1/relancer"' in stopped and "Relancer et continuer" in stopped and 'hx-post="/agents/chaines/1/continuer"' in stopped and "Passer outre" in stopped
+    assert "reparti sur snap : demo_etl_firm relancé" in c.post("/agents/chaines/1/relancer").text and launched[-1] == "demo_etl_firm" and running.running
+    assert c.post("/agents/chaines/99/relancer").status_code == 404
+
+
+def test_preparing_a_repair_runs_the_masking_apart_and_never_reuses_an_old_sheet(tmp_path):
+    """dag_repair.prepare : la fiche est écrite par un processus à part (accès à Airflow du suivi) ; celle d'un essai d'avant
+    est d'abord supprimée, et sans fiche écrite il n'y a pas de réparation."""
+    import sys
+
+    from jarvis import dag_errors, dag_repair
+    sheet = dag_errors.sheet_path(tmp_path, "demo_etl_firm", "run-1")
+    sheet.parent.mkdir(parents=True)
+    sheet.write_text("fiche d'un essai précédent", encoding="utf-8")
+    silent = [sys.executable, "-c", "pass"]  # le processus n'écrit rien (Airflow muet) : pas de fiche, surtout pas l'ancienne
+    assert dag_repair.prepare("demo_etl_firm", "run-1", tmp_path, tmp_path, {}, silent) == (None, None)
+    writer = [sys.executable, "-c", "import os, sys, pathlib; from jarvis import dag_errors; "
+              "p = dag_errors.sheet_path(pathlib.Path(os.environ['AIR_STATE_DIR']), sys.argv[1], sys.argv[2]); p.write_text('# Erreurs', encoding='utf-8')"]
+    assert dag_repair.prepare("demo_etl_firm", "run-1", tmp_path, tmp_path, {"AIRFLOW_URL": "http://exemple"}, writer) == (sheet, None)
+    assert sheet.read_text(encoding="utf-8") == "# Erreurs"
+
+
+def replace_ns(ns: SimpleNamespace, **more) -> SimpleNamespace:
+    return SimpleNamespace(**{**vars(ns), **more})
+
+
+def test_the_chain_form_offers_to_repair_alone_and_passes_it_on(demo_today, monkeypatch):
+    d = replace(main.fiches.get_deployment("client-demo"), orchestrator=["demo"])
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
+    choices = [DagChoice("demo_etl_firm", "demo", "etl", "", ("firm",)), DagChoice("demo_etl_site", "demo", "etl", "", ("site",))]
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: choices)
+    monkeypatch.setattr(main.dag_catalogue, "ced_for", lambda customers, path=None: [])
+    monkeypatch.setattr(main.dag_catalogue, "known_dag", lambda customers, dag_id, path=None: True)
+    monkeypatch.setattr(main.airflow, "last_runs", lambda dag_ids: None)
+    c = in_cockpit()
+    page = c.get(f"{FICHE}/dags").text
+    assert '<input type="checkbox" name="reparer" value="true"> Réparer seul' in page
+    started = []
+    chain = SimpleNamespace(id=3, steps=[SimpleNamespace(dag_id="demo_etl_firm", message="")], group="in_progress", status="en cours")
+    monkeypatch.setattr(main.dag_chains, "start", lambda slug, client, env, dags, repair=False: started.append(repair) or chain)
+    data = {"padoa_env": "snap", "dag_id": ["demo_etl_firm", "demo_etl_site"], "ordre": "demo_etl_firm,demo_etl_site"}
+    assert "réparation automatique" not in c.post("/actions/chaine/client-demo", data=data).text
+    assert "réparation automatique : un DAG en échec est confié à un agent (2 tentatives au plus), puis relancé" in c.post("/actions/chaine/client-demo", data={**data, "reparer": "true"}).text
+    assert started == [False, True]
+
+
+def test_the_report_of_a_green_dag_is_read_for_non_blocking_errors_the_agent_can_repair(demo_today, monkeypatch, tmp_path):
+    """Un DAG vert dont le compte rendu relève des lignes non liées par un lien obligatoire passe par l'agent de réparation,
+    avec son rapport de fin masqué (pas de fiche d'erreur : aucune tâche n'a échoué). S'il ne répare rien sans rien toucher,
+    l'enchaînement continue."""
+    from jarvis import dag_report
+    from jarvis.sources import ActionResult
+    from jarvis.sources.dag_chain import ChainRunner, Step
+    d = replace(main.fiches.get_deployment("client-demo"), orchestrator=["demo"])
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
+    compare = ("## ✅ x\n\n### Compare and identify\n| resource | in flow only | flow ≠ db | not linked mandatory | not linked optional |\n|---|---:|---:|---:|---:|\n"
+               "| visit_histo | 1 204 | – | 12 | 3 |\n| visit_type | 4 | 2 | – | 9 |\n")
+    assert dag_report.unlinked_mandatory(compare) == 12 and dag_report.unlinked_mandatory("## ✅ x\n\n### Tâches les plus longues\n") == 0
+    reports = {"w1": compare, "w2": "## ✅ x\n\n### Mappings manquants (3 valeurs)\n**MAPPING_X** · 3 valeurs · volumétrie 7\n"}
+    monkeypatch.setattr(main.dag_watch, "report", lambda w: reports.get(w.run_id, ""))
+    green = lambda run_id: SimpleNamespace(id=1, dag_id="demo_etl_visit_histo", run_id=run_id, status="vert", summary="", running=False)
+    assert main._soft_issues(green("w1")) == "12 lignes non liées par un lien obligatoire"
+    assert main._soft_issues(green("w2")) == "" and main._soft_issues(green("w3")) == ""  # des mappings manquants seuls, ou pas de rapport : pas d'agent
+
+    # le départ : un rapport de fin masqué suffit, et le brief dit que le DAG est vert
+    chain = SimpleNamespace(slug="client-demo", padoa_env="snap", id=9)
+    step = Step("demo_etl_visit_histo", status="en réparation", repairs=1, soft=True, message="12 lignes non liées par un lien obligatoire")
+    monkeypatch.setattr(main.claude, "problem", lambda: None)
+    monkeypatch.setattr(main.dag_source, "current", lambda: SimpleNamespace(label="demo-jalon-3", version="x"))
+    monkeypatch.setattr(main.dag_repair, "head", lambda repo: "abc")
+    monkeypatch.setattr(main.dag_repair, "dirty_state", lambda repo: {})
+    monkeypatch.setattr(main.dag_repair, "prepare", lambda *a: (None, None))
+    assert main._start_repair(chain, step, green("w1")) == (None, "", "pas de rapport de fin masqué pour ce run")
+    masked = tmp_path / "masque" / "a.rapport.md"
+    monkeypatch.setattr(main.dag_repair, "prepare", lambda *a: (None, masked))
+    asked = []
+    monkeypatch.setattr(main.claude, "launch_about", lambda *args, **more: asked.append(args) or ActionResult(True, "Agent #71 ouvert.", False, "71"))
+    assert main._start_repair(chain, step, green("w1")) == (71, "abc", "")
+    brief = asked[0][0]
+    assert "a fini vert sur snap, mais son compte rendu relève des erreurs non bloquantes : 12 lignes non liées par un lien obligatoire" in brief
+    assert str(masked) in brief and "fiche d'erreur" not in brief.split("Ce que tu fais")[0] and "pourquoi ces lignes ne se lient pas" in brief
+    failed = SimpleNamespace(id=1, dag_id="demo_etl_visit_histo", run_id="w1", status="en échec ou incomplet", summary="")
+    assert "pas sur un échec du DAG" in main._start_repair(chain, step, failed)[2]  # une étape « non bloquante » ne répare qu'un run vert
+
+    # la fin : question sans rien toucher → la chaîne continue ; clone touché → elle s'arrête
+    launched = []
+    def launch(dag_id, padoa_env, slug, card):
+        launched.append(dag_id)
+        return SimpleNamespace(ok=True, message="lancé"), SimpleNamespace(id=len(launched), dag_id=dag_id, run_id="w1", status="suivi en cours", summary="", running=True)
+    runner = ChainRunner(tmp_path / "chaines.json", launch, repairer=lambda chain, step, watch: (71, "abc", ""))
+    runner.reviewer = main._soft_issues
+    monkeypatch.setattr(main, "dag_chains", runner)
+    running = runner.start("client-demo", "Client Démo", "snap", ["demo_etl_visit_histo", "demo_etl_site", "demo_etl_firm"], repair=True)
+    runner.watch_ended(green("w1"))
+    assert running.steps[0].status == "en réparation" and running.steps[0].soft
+    c = in_cockpit()
+    agent = AgentRun(id=71, slug="_libre", client="Libre", subject="Réparer", branch="", prompt="", started_at=datetime(2026, 11, 12, 9, 0), status="en cours",
+                     about="client-demo", category="réparation DAG", title="Réparer demo_etl_visit_histo · Client Démo")
+    monkeypatch.setattr(main.claude, "runs", [agent])
+    shown = column(c.get(FICHE).text, "en_cours")
+    assert "Réparation automatique d&#39;une erreur non bloquante (12 lignes non liées par un lien obligatoire), tentative 1 sur 2" in shown
+    changed = {"committed": [], "loose": []}
+    monkeypatch.setattr(main.dag_repair, "committed_files", lambda repo, since: changed["committed"])
+    monkeypatch.setattr(main.dag_repair, "uncommitted_changes", lambda repo, before: changed["loose"])
+    monkeypatch.setattr(main.dag_repair, "branch", lambda repo: "demo-jalon-3")
+    monkeypatch.setattr(main, "_repair_starts", {71: ("demo-jalon-3", {})})
+    main._agent_ended(replace(agent, status="terminé", summary="Les visites sans salarié viennent des données.\n\nRÉPARATION : question — faut-il les écarter ?"))
+    first = running.steps[0]
+    assert first.status == "vert" and first.repair_note == "non réparé, l'enchaînement continue · question : faut-il les écarter ?"
+    assert running.running and launched == ["demo_etl_visit_histo", "demo_etl_site"]
+    assert "non réparé, l&#39;enchaînement continue" in c.get(f"{FICHE}/en-cours").text  # noté sur son étape, dans la chaîne dépliée
+
+    reports["w1"] = compare
+    runner.watch_ended(SimpleNamespace(id=2, dag_id="demo_etl_site", run_id="w1", status="vert", summary="", running=False))
+    changed["loose"] = ["src/lib/steps/load.py"]  # l'agent a touché du code partagé sans conclure : pas de suite automatique
+    main._repair_starts[71] = ("demo-jalon-3", {})
+    main._agent_ended(replace(agent, status="terminé", summary="RÉPARATION : à valider — renommer la clé dans src/lib/steps/load.py"))
+    assert not running.running and running.to_validate and launched == ["demo_etl_visit_histo", "demo_etl_site"]
+
+
+# ------------------------------------------------------------ Bouton « Branche » : la branche du clone de l'orchestrator
+def test_the_branch_button_shows_the_clone_branch_and_moves_it_only_when_nothing_uses_the_clone(demo_today, monkeypatch):
+    from jarvis.sources import ActionResult  # noqa: F401
+    c = in_cockpit()
+    assert 'hx-get="/dags/branche?retour=/deploiements/client-demo" hx-trigger="load"' in c.get(FICHE).text  # chargé à part : il interroge git
+    monkeypatch.setattr(main.dag_source, "current", lambda: SimpleNamespace(label="demo-jalon-3", version="abc"))
+    monkeypatch.setattr(main.dag_source, "running", "")
+    monkeypatch.setattr(main.dag_creation, "branches", lambda repo, skip="": [b for b in ["demo-jalon-3", "demo-jalon-2", "autre-sujet"] if b != skip])
+    monkeypatch.setattr(main.dag_chains, "chains", [])
+    monkeypatch.setattr(main.dag_watch, "watches", [])
+    monkeypatch.setattr(main.claude, "runs", [])
+    shown = c.get(f"/dags/branche?retour={FICHE}").text
+    assert 'Branche <strong class="">demo-jalon-3</strong>' in shown and "l'Airflow local l'exécute" in shown
+    assert re.findall(r'name="branche" value="([^"]+)"', shown) == ["demo-jalon-2", "autre-sujet"]  # les autres branches ; pas celle où l'on est
+    assert 'placeholder="nouvelle-branche"' in shown and f'name="retour" value="{FICHE}"' in shown and "tes modifications en cours suivent, non commitées." in shown
+    assert 'name="retour" value="/"' in c.get("/dags/branche?retour=//ailleurs.exemple").text  # jamais une adresse hors de Jarvis
+
+    moved = []
+    monkeypatch.setattr(main.dag_creation, "place_on_branch", lambda repo, name, current: moved.append((name, current)) or (f"sur la branche {name}, qui existait déjà", ""))
+    monkeypatch.setattr(main.dag_source, "refresh", lambda force=False: moved.append("catalogue relu"))
+    # le clone sert : on ne le déplace pas sous un DAG, un enchaînement ou un agent
+    monkeypatch.setattr(main.dag_watch, "watches", [watch(1, 0, "suivi en cours", slug="client-demo")])
+    refused = c.post("/dags/branche", data={"branche": "demo-jalon-2", "retour": FICHE})
+    assert "Pas maintenant : un DAG suivi tourne encore." in refused.text and not moved and "HX-Refresh" not in refused.headers
+    assert "data-ck-menu open" in refused.text and refused.text.count(" disabled") == 4  # le menu reste ouvert sur la raison, boutons éteints
+    monkeypatch.setattr(main.dag_watch, "watches", [])
+    agent = AgentRun(id=5, slug="_libre", client="Libre", subject="x", branch="", prompt="", started_at=datetime(2026, 11, 12, 9, 0), status="en cours")
+    monkeypatch.setattr(main.claude, "runs", [agent])
+    assert "Pas maintenant : un agent travaille dans le clone." in c.post("/dags/branche", data={"branche": "demo-jalon-2"}).text
+    monkeypatch.setattr(main.claude, "runs", [])
+    assert "Jarvis ne place pas le clone sur main" in c.post("/dags/branche", data={"branche": "main"}).text
+    assert "Donne un nom de branche." in c.post("/dags/branche", data={"branche": "  "}).text and not moved
+
+    done = c.post("/dags/branche", data={"branche": " demo-jalon-2 ", "retour": FICHE})  # rien ne s'en sert : le clone change, l'écran se recharge
+    assert moved == [("demo-jalon-2", "demo-jalon-3"), "catalogue relu"] and done.headers["HX-Refresh"] == "true"
+    assert "Clone sur la branche demo-jalon-2, qui existait déjà." in done.text
+    monkeypatch.setattr(main.dag_creation, "place_on_branch", lambda repo, name, current: ("", "Impossible de créer la branche x y : nom invalide"))
+    failed = c.post("/dags/branche", data={"branche": "x y"})
+    assert "Impossible de créer la branche x y" in failed.text and "HX-Refresh" not in failed.headers
+
+    monkeypatch.setattr(main.dag_source, "current", lambda: SimpleNamespace(label="main", version="abc"))  # sur une branche principale : signalé
+    on_main = c.get("/dags/branche").text
+    assert 'Branche <strong class="is-off">main</strong>' in on_main and "rien n'y est créé ni corrigé d'ici" in on_main
+    monkeypatch.setattr(main.dag_source, "current", lambda: None)  # pas de clone : on dit où le régler
+    missing = c.get("/dags/branche").text
+    assert 'class="is-off">aucune</strong>' in missing and 'href="/reglages#ORCHESTRATOR_DIR"' in missing and 'name="branche"' not in missing
+    assert "Clone de l&#39;orchestrator introuvable." in c.post("/dags/branche", data={"branche": "x"}).text
+
+
+def test_the_chain_form_says_on_which_branch_the_fixes_go_and_the_branches_come_from_the_clone(demo_today, monkeypatch, tmp_path):
+    import subprocess
+
+    from jarvis import dag_creation
+    d = replace(main.fiches.get_deployment("client-demo"), orchestrator=["demo"])
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [DagChoice("demo_etl_firm", "demo", "etl", "", ("firm",))])
+    monkeypatch.setattr(main.dag_catalogue, "ced_for", lambda customers, path=None: [])
+    monkeypatch.setattr(main.airflow, "last_runs", lambda dag_ids: None)
+    status = main.dag_source.status(main.dag_catalogue.CATALOGUE)
+    monkeypatch.setattr(main.dag_source, "status", lambda versioned: {**status, "local": True, "label": "demo-jalon-3"})
+    c = in_cockpit()
+    page = c.get(f"{FICHE}/dags").text
+    assert "Les correctifs vont sur la PR de <code>demo-jalon-3</code>, la branche du clone" in page
+    assert 'hx-get="/dags/branche?retour=/deploiements/client-demo/dags"' in page  # le bouton « Branche » est aussi sur cette page
+    monkeypatch.setattr(main.dag_source, "status", lambda versioned: {**status, "local": True, "label": "main"})
+    assert "Le clone est sur main : aucune réparation ne partira." in c.get(f"{FICHE}/dags").text
+
+    # les branches proposées : les 5 dernières utilisées du clone (où l'on s'est placé en dernier), sans les branches principales
+    git = lambda *args: subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True)
+    git("init", "-q", "-b", "main")
+    (tmp_path / "a.txt").write_text("a", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-qm", "init")
+    for n in range(1, 9):  # huit branches créées l'une après l'autre : sujet-8 est la dernière utilisée
+        git("switch", "-qc", f"sujet-{n}")
+    git("branch", "jamais-utilisee")
+    git("switch", "-q", "sujet-2")  # on revient sur une ancienne : elle repasse en tête
+    git("switch", "-q", "main")
+    git("branch", "-D", "sujet-7")  # supprimée depuis : plus proposée
+    assert dag_creation.branches(tmp_path) == ["sujet-2", "sujet-8", "sujet-6", "sujet-5", "sujet-4"]
+    assert dag_creation.branches(tmp_path, skip="sujet-2") == ["sujet-8", "sujet-6", "sujet-5", "sujet-4", "sujet-3"]  # sans celle où l'on est : cinq autres
+    assert "main" not in dag_creation.branches(tmp_path) and len(dag_creation.branches(tmp_path)) == dag_creation.BRANCHES_SHOWN == 5
+    assert dag_creation.branches(tmp_path / "absent") == []
+
+
+def test_the_stage_bar_no_longer_links_to_the_injections_tab(demo_today):
+    """Bouton « Injections » de la barre de l'étape retiré (demande du 2026-12-22) : la colonne « Injections » et la page
+    « Tous les DAGs » suffisent."""
+    assert all(label != "Injections" for stage in cockpit.STAGES for label, _ in stage.links)
+    for key in ("construction", "mise-en-production"):
+        bar = in_cockpit().get(f"{FICHE}?etape={key}").text.split('<section class="ck-stage"', 1)[1].split("</section>", 1)[0]
+        assert 'href="/deploiements/client-demo/injections"' not in bar and "Résumé et historique" in bar  # les raccourcis sont dans le menu de l'étape
+
+
+# ------------------------------------------------------------ Groupes de ressources de l'orchestrator
+def test_the_injections_column_has_a_groups_part_with_one_plain_line_and_one_launch_per_group(demo_today, monkeypatch):
+    """Partie « Groupes » sous la liste des injections : une ligne par groupe de ressources de l'orchestrator, comme un DAG,
+    avec son « Lancer » (l'ETL du groupe, sur l'environnement de l'écran). Les lignes des ressources ne changent pas."""
+    demo = main.fiches.get_deployment("client-demo")
+    d = replace(demo, orchestrator=["demo"], actions=demo.actions + [replace(a) for a in INJECTIONS])
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
+    choices = [DagChoice("demo_etl_firm", "demo", "etl", "", ("firm",)),
+               DagChoice("demo_tl_group_medical", "demo", "transform_and_load-group", "medical", ("visit_histo", "vaccine_injection", "exposure")),
+               DagChoice("demo_etl_group_medical", "demo", "etl_group", "medical", ("visit_histo", "vaccine_injection", "exposure")),
+               DagChoice("demo_etl_group_tout", "demo", "etl_group", "tout", ("firm", "visit_histo", "vaccine_injection", "exposure", "note_academic", "med_tag")),
+               DagChoice("demo_etl_group_ailleurs", "demo", "etl_group", "ailleurs", ("site", "zone"))]
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [c for c in choices if resources is None or set(c.resources) & set(resources)])
+    lines = cockpit.injection_lines(d, {}, "")
+    found = cockpit.resource_groups(lines, main.dag_catalogue.groups_for(["demo"]))
+    assert [g.name for g in found] == ["medical", "tout"]  # ceux qui traitent une ressource de ces lignes ; « ailleurs » n'en traite aucune
+    medical = found[0]
+    assert {b["label"] for b, _ in medical.lines} == {"visit_histo", "vaccine_injection"} and medical.dag.dag_id == "demo_etl_group_medical"  # son ETL, pas son transform & load
+    assert medical.elsewhere == ["exposure"] and medical.group == "in_progress" and medical.counts["in_progress"] == 2
+    assert {b["label"] for b, _ in found[1].lines} >= {"firm", "visit_histo", "med_tag"}  # une ressource peut être dans plusieurs groupes
+
+    c = in_cockpit()
+    shown = column(c.get(FICHE).text, "injections")
+    assert "cockpit.injections" not in shown  # pas de bascule : les lignes des ressources restent, les groupes viennent dessous
+    assert '<p class="ck-subhead">Groupes <span class="muted">· 2 ·' in shown and shown.count('class="ck-row ck-group"') == 2
+    assert shown.index("/carte/ressource/visit_histo") < shown.index('<p class="ck-subhead">Groupes') < shown.index(">medical</span>")
+    form = shown.split(">medical</span>", 1)[1].split('class="dag-out"', 1)[0]
+    assert "3 ressources · 2 en cours" in form and 'hx-post="/actions/injection/client-demo"' in form and 'name="dag_id" value="demo_etl_group_medical"' in form
+    assert 'name="padoa_env" value="recette"' in form and 'name="card" value="groupe medical"' in form and "data-dag-form" in form and "Lancer</button>" in form
+    monkeypatch.setattr(main.dag_watch, "watches", [replace(watch(1, 0, "suivi en cours", slug="client-demo"), dag_id="demo_etl_group_medical")])
+    busy = column(c.get(FICHE).text, "injections").split(">medical</span>", 1)[1].split('class="dag-out"', 1)[0]
+    # son DAG tourne : « En cours » à la place du bouton, pour tout le groupe (cockpit.js le rebascule à la fin, sans recharger)
+    assert re.search(r'class="ck-go ck-running ck-group-busy" data-ck-line="visit_histo vaccine_injection exposure" title', busy)
+    assert re.search(r'class="dag-form ck-group-run" data-ck-line="visit_histo vaccine_injection exposure" hidden', busy)
+    many = choices + [DagChoice(f"demo_etl_group_g{i}", "demo", "etl_group", f"g{i}", ("firm",)) for i in range(8)]  # dix groupes : sept lignes, et le reste est dit
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [c for c in many if resources is None or set(c.resources) & set(resources)])
+    crowded = column(c.get(FICHE).text, "injections")
+    assert crowded.count('class="ck-row ck-group"') == 7 and "+ 3 autres groupes, dans « Tous les DAGs »" in crowded
+    d_alone = replace(d, orchestrator=[])  # client inconnu de l'orchestrator : pas de partie « Groupes »
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d_alone)
+    assert "ck-subhead\">Groupes" not in column(c.get(FICHE).text, "injections")
+
+
+def test_the_chain_panel_can_tell_a_dag_already_covered_by_a_checked_group(demo_today, monkeypatch):
+    d = replace(main.fiches.get_deployment("client-demo"), orchestrator=["demo"])
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
+    choices = [DagChoice("demo_etl_firm", "demo", "etl", "", ("firm",)), DagChoice("demo_etl_group_base", "demo", "etl_group", "base", ("firm", "firm_status"))]
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: choices)
+    monkeypatch.setattr(main.dag_catalogue, "ced_for", lambda customers, path=None: [])
+    monkeypatch.setattr(main.airflow, "last_runs", lambda dag_ids: None)
+    page = in_cockpit().get(f"{FICHE}/dags").text
+    # chaque ligne dit ses ressources : dags.js y voit qu'un groupe coché traite déjà celles d'un autre DAG coché
+    assert 'data-dag="demo_etl_firm"' in page and 'data-resources="firm"' in page and 'data-resources="firm firm_status"' in page
+    assert "data-dg-dups hidden" in page and "Retirer les doublons" in page and "dags.js?v=4" in page
+    script = (main.settings.static_dir if hasattr(main.settings, "static_dir") else __import__("pathlib").Path(main.__file__).parent / "static") / "dags.js"
+    code = script.read_text(encoding="utf-8")
+    assert 'kind === "etl_group" ? ["etl", "transform_and_load"]' in code and "data-dg-undup" in code
+
+
+def test_a_group_dag_runs_all_its_resources_so_each_one_is_checked_before_launching(demo_today, monkeypatch):
+    """Un DAG de groupe traite toutes ses ressources, pas seulement celles dont on voit la ligne : avant de le lancer, Jarvis
+    dit ce qui cloche pour chacune (Non concerné, sans carte, déjà terminée, d'un jalon plus tardif, dépendance pas prête)
+    et le rappelle dans la confirmation. Un lancement qui chevauche un run en cours est refusé."""
+    demo = main.fiches.get_deployment("client-demo")
+    cards = [injection("Adhérents", 0xD01, "firm", "Terminé", J1), injection("Contrats", 0xD02, "employment_contract", "À faire", J1),
+             injection("Visites", 0xD03, "visit_histo", "En cours", J4), injection("Documents", 0xD04, "visit_document", "À faire", J12),
+             injection("Salariés", 0xD05, "employee", "En cours", J1)]
+    d = replace(demo, orchestrator=["demo"], actions=cards, not_concerned=["vaccine"])
+    group = cockpit.GroupLines("medical", [DagChoice("demo_etl_group_medical", "demo", "etl_group", "medical", ())],
+                               ("firm", "visit_histo", "visit_document", "vaccine", "exposure"))
+    needs = {"visit_histo": {"employee", "firm"}, "visit_document": {"visit_histo"}, "exposure": {"employee"}}
+    risks = cockpit.group_risks(d, group.resources, group.has_etl, needs)
+    assert risks == [
+        "vaccine : marquée « Non concerné » pour ce client dans Notion, mais le groupe l'injecte quand même",
+        "exposure : aucune carte d'injection dans Notion, rien ne dit si elle est attendue",
+        "firm : déjà terminée, le groupe la réinjecte",
+        "visit_histo (jalon 4), visit_document (jalon 12) : de jalons plus tardifs que le reste du groupe (jalon 1)",
+        "employee n'est pas terminée, et visit_histo, exposure en ont besoin : des lignes risquent de ne pas se lier"]
+    # un groupe sans ETL, et un groupe sans rien à signaler
+    only_tl = cockpit.GroupLines("base", [DagChoice("demo_tl_group_base", "demo", "transform_and_load-group", "base", ())], ("employee",))
+    assert cockpit.group_risks(d, only_tl.resources, only_tl.has_etl, {}) == ["ce groupe n'a pas d'ETL, seulement un transform & load : rien n'est extrait, il relit les fichiers du dernier extract"]
+    clean = cockpit.GroupLines("salaries", [DagChoice("demo_etl_group_salaries", "demo", "etl_group", "salaries", ())], ("employee", "employment_contract"))
+    assert cockpit.group_risks(d, clean.resources, clean.has_etl, {"employment_contract": {"employee", "firm"}}) == []
+
+    # « Non concerné » : relevé à la lecture de la fiche, là où ces cartes sont écartées
+    from jarvis.sources.fiches import _not_concerned
+    data = {"actions": [{"injection": True, "status": "Non concerné", "resources": ["vaccine", "firm"]}, {"injection": True, "status": "À faire", "resources": ["firm"]},
+                        {"injection": False, "status": "Non concerné", "resources": ["site"]}]}
+    assert _not_concerned(data) == ["vaccine"]  # firm a aussi une carte attendue ; site n'est pas une injection
+
+    # à l'écran : les points sous le groupe, et dans la confirmation du lancement
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
+    choices = [DagChoice("demo_etl_group_medical", "demo", "etl_group", "medical", ("firm", "visit_histo", "visit_document", "vaccine", "exposure")),
+               DagChoice("demo_etl_visit_histo", "demo", "etl", "", ("visit_histo",)), DagChoice("demo_etl_employee", "demo", "etl", "", ("employee",))]
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [c for c in choices if resources is None or set(c.resources) & set(resources)])
+    monkeypatch.setattr(main.dag_catalogue, "known_dag", lambda customers, dag_id, path=None: True)
+    monkeypatch.setattr(main.dag_catalogue, "dependencies", lambda path=None: needs)
+    c = in_cockpit()
+    shown = column(c.get(FICHE).text, "injections")
+    assert '>5 remarques</span>' in shown and 'title="vaccine : marquée « Non concerné » pour ce client dans Notion' in shown  # compté sur la ligne, détaillé au survol
+    risks = re.search(r'class="ck-group-check" title="([^"]*)"', shown)[1]
+    assert "vaccine : marquée « Non concerné »" in risks and " · exposure : aucune carte" in risks
+
+    # deux DAGs ne chargent pas la même ressource en même temps sur le même environnement
+    launched = []
+    monkeypatch.setattr(main, "_launch", lambda dag_id, env, d=None, card="", prod_authorized=False: launched.append(dag_id) or main.ActionResult(True, "lancé", False))
+    monkeypatch.setattr(main.dag_watch, "watches", [replace(watch(7, 0, "suivi en cours", slug="client-demo"), dag_id="demo_etl_visit_histo", padoa_env="snap")])
+    refused = c.post("/actions/injection/client-demo", data={"dag_id": "demo_etl_group_medical", "padoa_env": "snap", "card": "groupe medical"}).text
+    assert "demo_etl_visit_histo tourne déjà sur snap et traite aussi visit_histo : attends sa fin (suivi #7)" in refused and not launched
+    c.post("/actions/injection/client-demo", data={"dag_id": "demo_etl_group_medical", "padoa_env": "recette"})  # un autre environnement : rien ne se chevauche
+    c.post("/actions/injection/client-demo", data={"dag_id": "demo_etl_employee", "padoa_env": "snap"})  # une autre ressource
+    assert launched == ["demo_etl_group_medical", "demo_etl_employee"]

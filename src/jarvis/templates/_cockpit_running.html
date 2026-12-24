@@ -1,6 +1,6 @@
 {# Ce qui tourne pour ce client, en direct : la liste de la colonne « En cours » de son écran, relue toutes les 5 secondes
    (GET /deploiements/<client>/en-cours). Enchaînements de DAGs (leur étape en cours et la suite), DAGs suivis, DAGs lancés
-   hors de Jarvis (d'après Airflow), agents, PR ouvertes par un agent. Contexte : d, agents, agent_prs, watches, chains,
+   hors de Jarvis (d'après Airflow), agents, PR de la branche, PR ouvertes par un agent. Contexte : d, agents, agent_prs, branch_pr, watches, chains,
    dags_running, running_resources (ressources dont un DAG tourne : cockpit.js y lit quelles lignes d'injection passent à
    « En cours » ou reviennent à « Lancer »), running_extra (tickets avec retour montrés au-dessus : ils comptent dans
    « rien en cours »), running_oob (réponse à une relecture : l'en-tête de la colonne est mis à jour avec). #}
@@ -21,6 +21,32 @@
        lance les DAGs restants, sans relancer celui-là (POST /agents/chaines/<n>/continuer) ; « Ne pas continuer » y renonce
        (…/abandonner) : la suite ne part pas, l'enchaînement passe dans l'historique. La ligne devient la réponse, puis la
        relecture suivante montre l'enchaînement reparti, ou dans l'historique. #}
+    {# Enchaînement lancé avec « Réparer seul », arrêté sur une réparation que Jarvis n'a pas pu conclure seul (code partagé
+       touché, question, rien de commité) : ce qu'il faut regarder, puis « Relancer et continuer » (…/relancer : le DAG
+       arrêté repart, la suite après lui) ou passer outre. #}
+    {% for c in to_validate %}
+    {% set stopped = c.stopped_step %}
+    <li class="ck-row ck-paused">
+      <span class="ck-dot key g-todo" aria-hidden="true"></span>
+      <span class="ck-row-text">
+        {% if stopped.repair_run %}<a data-ticket href="{{ card_url(d.slug, 'agent', stopped.repair_run) }}">Enchaînement #{{ c.id }} · {{ stopped.dag_id }} : {{ 'pas un problème de code' if stopped.repair_run in outside_code else 'réparation à valider' }}</a>
+        {% else %}<span>Enchaînement #{{ c.id }} · {{ stopped.dag_id }} : {{ 'pas un problème de code' if stopped.repair_run in outside_code else 'réparation à valider' }}</span>{% endif %}
+        <small>{{ stopped.message }}{% if c.left %} · reste : {{ c.left | join(", ") }}{% endif %}</small>
+      </span>
+      <div class="ck-paused-actions">
+        {% if c.left %}
+        <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/continuer" hx-target="closest li" hx-swap="innerHTML"
+              hx-confirm="Continuer l'enchaînement #{{ c.id }} sans relancer {{ stopped.dag_id }} ? Les DAGs restants partent dans l'ordre : {{ c.left | join(', ') }}.">
+          <button type="submit" class="ck-paused-skip" title="Passer outre : lancer la suite sans relancer {{ stopped.dag_id }}">Passer outre</button>
+        </form>
+        {% endif %}
+        <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/relancer" hx-target="closest li" hx-swap="innerHTML"
+              hx-confirm="Relancer {{ stopped.dag_id }} sur {{ c.padoa_env }}, puis continuer l'enchaînement #{{ c.id }} ? Le clone de l'orchestrator est exécuté tel qu'il est.">
+          <button type="submit" class="ck-run" title="Relancer {{ stopped.dag_id }}, puis la suite">Relancer et continuer</button>
+        </form>
+      </div>
+    </li>
+    {% endfor %}
     {% for c in paused %}
     {% set stopped = c.stopped_step %}
     <li class="ck-row ck-paused">
@@ -47,21 +73,27 @@
     {% set done = c.steps | selectattr("group", "equalto", "done") | list | length %}
     {% set current = c.steps | selectattr("status", "equalto", "en cours") | first %}
     {# le rang de l'étape en cours dans la chaîne (une étape sur laquelle on est passé outre compte aussi) #}
-    {% set rank = namespace(n=done) %}{% for s in c.steps if s.status == "en cours" %}{% set rank.n = c.steps.index(s) + 1 %}{% endfor %}
+    {% set fixing = c.repairing %}{# l'étape confiée à un agent de réparation (« Réparer seul ») : la chaîne attend sa fin #}
+    {% set rank = namespace(n=done) %}{% for s in c.steps if s.status in ("en cours", "en réparation") %}{% set rank.n = c.steps.index(s) + 1 %}{% endfor %}
     {% set waiting = c.steps | selectattr("status", "equalto", "en attente") | map(attribute="dag_id") | list %}
     {% set current_watch = watches | selectattr("id", "equalto", current.watch_id) | first if current else none %}
     <li class="ck-row ck-chain">
       <span class="ck-dot key g-in_progress" aria-hidden="true"></span>
       <details class="ck-row-text" data-keep-open="chaine-{{ c.id }}">
-        <summary>
-          <span class="ck-chain-title">Enchaînement #{{ c.id }} · {{ rank.n }}/{{ c.steps | length }}{{ " · " ~ current.dag_id if current }}</span>
-          <small>{{ c.padoa_env }} · lancé {{ c.started_at | quand }}{{ " · ensuite : " ~ waiting | join(", ") if waiting else " · dernière étape" }}</small>
+        <summary class="unfold">
+          <span class="ck-chain-title">Enchaînement #{{ c.id }} · {{ rank.n }}/{{ c.steps | length }}{{ " · " ~ current.dag_id if current }}{{ " · " ~ fixing.dag_id ~ " en réparation" if fixing }}</span>
+          {% if fixing %}<small class="ck-chain-repair">Réparation automatique{{ " d'une erreur non bloquante (" ~ fixing.message ~ ")" if fixing.soft }}, tentative {{ fixing.repairs }} sur {{ max_repairs }} · {{ fixing.repair_note }}</small>{% endif %}
+          <small>{{ c.padoa_env }} · lancé {{ c.started_at | quand }}{{ " · répare seul" if c.repair }}{{ " · ensuite : " ~ waiting | join(", ") if waiting else " · dernière étape" }}</small>
           {{ bits.dag_progress(current_watch.progress if current_watch) }}
         </summary>
         <ol class="ck-chain-steps">
           {% for step in c.steps %}
-          {{ bits.row(step.group, step.dag_id, loop.index ~ ". " ~ step.status ~ (" · " ~ step.message if step.message else ""), "",
-                      card_url(d.slug, "suivi", step.watch_id) if step.watch_id else "", ticket=step.watch_id is not none) }}
+          {% set repair_card = step.status == "en réparation" and step.repair_run %}
+          {{ bits.row(step.group, step.dag_id, loop.index ~ ". " ~ step.status ~ (" · " ~ step.message if step.message else "")
+                      ~ (" · " ~ step.repairs ~ " réparation" ~ ("s" if step.repairs > 1) if step.repairs and step.status != "en réparation" else "")
+                      ~ (" · " ~ step.repair_note if step.status == "vert" and step.soft and step.repair_note else ""), "",
+                      card_url(d.slug, "agent", step.repair_run) if repair_card else card_url(d.slug, "suivi", step.watch_id) if step.watch_id else "",
+                      ticket=(repair_card or step.watch_id is not none)) }}
           {% endfor %}
         </ol>
       </details>
@@ -77,11 +109,21 @@
     {% for r in agents if r.id not in agent_needs %}
     {{ bits.row("in_progress", "Agent #" ~ r.id ~ " · " ~ r.name, "Travaille depuis " ~ (r.duration | duree), "", card_url(d.slug, "agent", r.id), ticket=true) }}
     {% endfor %}
+    {# La PR unique de la branche du clone, où Jarvis envoie les réparations et les DAGs créés (branch_pr.py). #}
+    {% if branch_pr %}
+    {{ bits.row("ko" if branch_pr.problem else "done", "PR de la branche " ~ branch_pr.branch,
+                "Pas à jour : " ~ branch_pr.problem if branch_pr.problem else "À jour " ~ (branch_pr.at | quand) ~ ", à relire sur GitHub",
+                "↗" if branch_pr.url else "", branch_pr.url, new_tab=true) }}
+    {% endif %}
+    {# Le rapport des réparations des sept derniers jours (repairs.py) : corrigé et vérifié, à valider, pas un problème de code… #}
+    {% if repair_summary %}
+    {{ bits.row(repair_summary[0], "Rapport des réparations", repair_summary[1], "", card_url(d.slug, "reparations", "toutes"), ticket=true) }}
+    {% endif %}
     {% for r in agent_prs %}
     {{ bits.row("done", "PR ouverte · " ~ r.name, "Agent #" ~ r.id ~ ", à relire sur GitHub", "↗", r.pr_url, new_tab=true) }}
     {% endfor %}
   </ul>
-  {% if not (agents or agent_prs or dag_count or running_extra or paused) %}<p class="ck-empty muted">Ni agent ni DAG en cours pour {{ d.client }}.</p>{% endif %}
+  {% if not (agents or agent_prs or branch_pr or dag_count or running_extra or paused or repair_summary) %}<p class="ck-empty muted">Ni agent ni DAG en cours pour {{ d.client }}.</p>{% endif %}
   {# Historique : les derniers DAGs et enchaînements finis (history, main._run_history). Relu avec la liste : un run qui
      finit y descend sans recharger. #}
   {% if history %}

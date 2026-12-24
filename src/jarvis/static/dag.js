@@ -10,10 +10,8 @@ async function dagPreview(dag, env) {
   }
 }
 
-document.addEventListener("htmx:confirm", async (e) => {
-  const form = e.target.closest && e.target.closest("[data-dag-form]");
-  if (!form || e.target !== form) return;
-  e.preventDefault();
+// Aperçu puis confirmation : vrai si le DAG doit partir.
+async function confirmLaunch(form) {
   const dag = form.elements.dag_id.value;  // liste de DAG, ou champ caché (ressource de la fiche, console)
   const env = form.elements.padoa_env.value;
   const button = form.querySelector("button[type=submit]");
@@ -23,18 +21,30 @@ document.addEventListener("htmx:confirm", async (e) => {
   if (button) { button.disabled = false; button.innerHTML = label; }
   if (!preview.ok) {
     window.alert(`Jarvis : ${dag} ne peut pas être lancé sur ${env}.\n\n${preview.text}`);
-    return;
+    return false;
   }
   if (env === "prod") {
     const typed = window.prompt(`Jarvis : lancement sur la PROD.\n\n${preview.text}\n\nTape PROD pour confirmer.`);
-    if (typed === null) return;
+    if (typed === null) return false;
     form.setAttribute("hx-headers", JSON.stringify({ "HX-Prompt": typed }));
   } else {
-    if (!window.confirm(`Jarvis : je lance ce DAG ?\n\n${preview.text}`)) return;
+    if (!window.confirm(`Jarvis : je lance ce DAG ?\n\n${preview.text}`)) return false;
     form.removeAttribute("hx-headers");
   }
-  e.detail.issueRequest(true);
+  return true;
+}
+
+document.addEventListener("htmx:confirm", async (e) => {
+  const form = e.target.closest && e.target.closest("[data-dag-form]");
+  if (!form || e.target !== form) return;
+  if (document.documentElement.dataset.interface === "cockpit" && form.elements.padoa_env.value !== "prod") return;  // cockpit : « Lancer » lance
+  e.preventDefault();
+  form.dataset.launching = "";  // la page ne se recharge pas pendant ce temps (base.html)
+  let go = false;
+  try { go = await confirmLaunch(form); } finally { if (!go) delete form.dataset.launching; }
+  if (go) e.detail.issueRequest(true);
 });
+document.addEventListener("htmx:afterRequest", (e) => { if (e.target.dataset) delete e.target.dataset.launching; });
 // La stack prod se voit : la ligne passe en alerte quand on la choisit.
 document.addEventListener("change", (e) => {
   if (e.target.name === "padoa_env") e.target.closest("[data-dag-form]")?.classList.toggle("is-prod", e.target.value === "prod");

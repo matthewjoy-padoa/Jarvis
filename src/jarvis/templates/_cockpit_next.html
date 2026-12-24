@@ -1,0 +1,32 @@
+{# Les lignes triées d'une colonne de l'écran d'un client, « Actions à faire » ou « Injections » (next_steps.sections), relues
+   toutes les 10 secondes (GET /deploiements/<client>/a-faire/<colonne>). Une ligne, un bouton. Chaque sorte montre ses
+   premières lignes ; le reste se déplie, et reste ouvert malgré la relecture (data-keep-open).
+   Un DAG se lance de sa ligne (Step.run) : un clic le lance, sans confirmation. Le résultat va dans
+   #ck-relaunch-out, gardé d'une relecture à l'autre (hx-preserve) ; la liste se relit aussitôt.
+   Contexte : d, next_env (l'environnement de l'écran), steps ({colonne: [next_steps.Section]}), next_column, next_notes, next_query (« Moi » et jalon choisis), next_oob. #}
+{% import "_icons.html" as ic %}
+{% import "_cockpit_bits.html" as bits %}
+{# Une ligne ; sous une carte, ses retours inté ↔ delivery ouverts (nested : en retrait). #}
+{% macro step_row(s, key, nested=false) %}
+<li class="ck-row{{ ' ck-sub' if nested }}"{% if s.ticket %} data-ticket-card{% endif %}>
+  {% if nested %}<span class="ck-sub-mark" aria-hidden="true">↳</span>{% else %}<span class="ck-dot key g-{{ s.group }}" aria-hidden="true"></span>{% endif %}
+  <span class="ck-row-text"><a {% if s.ticket %}data-ticket {% endif %}href="{{ s.href }}">{{ s.title }}</a><small>{% if s.kind %}{{ bits.kind(s.kind) }} {% endif %}{% if s.due %}<b class="ck-due{{ ' is-late' if s.late }}">{{ s.due.strftime("%d/%m") }}</b> · {% endif %}{% if s.run and s.button %}<a {% if s.ticket %}data-ticket {% endif %}href="{{ s.href }}">{{ s.button }}</a> · {% endif %}{{ s.sub }}{% if s.at %} · {{ s.at | quand }}{% endif %}</small></span>
+  {% if s.run %}{# hx-swap : sans lui, celui de la liste (outerHTML) #}<form class="dag-form ck-relaunch" hx-post="/actions/injection/{{ d.slug }}" hx-target="#ck-relaunch-out" hx-swap="innerHTML" hx-disabled-elt="find button">
+    <input type="hidden" name="dag_id" value="{{ s.run }}"><input type="hidden" name="padoa_env" value="{{ next_env }}"><input type="hidden" name="card" value="{{ s.title }}">
+    <button type="submit" class="ck-go ck-run" aria-label="Lancer : {{ s.title }}" title="Lance {{ s.run }} sur {{ next_env }}, tout de suite">{{ ic.icon("play") }}Lancer</button></form>
+  {% else %}<a {% if s.ticket %}data-ticket {% endif %}class="ck-go{{ ' ck-run' if key == 'lancer' }}{{ ' ck-create' if key == 'creer' }}" href="{{ s.href }}" aria-label="{{ s.button }} : {{ s.title }}">{% if key == "lancer" %}{{ ic.icon("play") }}{% endif %}{{ s.button }}</a>{% endif %}
+</li>
+{% for r in s.replies %}{{ step_row(r, key, nested=true) }}{% endfor %}
+{% endmacro %}
+<div id="ck-next-{{ next_column }}" class="ck-next" hx-get="/deploiements/{{ d.slug }}/a-faire/{{ next_column }}?{{ next_query }}" hx-trigger="every 10s{{ ', htmx:afterSwap from:#ck-relaunch-out' if next_column == 'injections' }}" hx-swap="outerHTML">
+  {% if next_column == "injections" %}<div class="dag-out" id="ck-relaunch-out" role="status" hx-preserve></div>{% endif %}
+  {% for section in steps[next_column] %}
+  {% if section.first %}<ul>{% for s in section.first %}{{ step_row(s, section.key) }}{% endfor %}</ul>{% endif %}
+  {% if section.rest %}
+  <details class="ck-next-more" data-keep-open="a-faire-{{ section.key }}"><summary>+ {{ section.rest | length }} {{ section.more }}</summary>
+    <ul>{% for s in section.rest %}{{ step_row(s, section.key) }}{% endfor %}</ul></details>
+  {% endif %}
+  {% endfor %}
+  {% if not steps[next_column] | selectattr("first") | list %}<p class="ck-empty muted">Rien ne t'attend ici.</p>{% endif %}
+  {% if next_oob %}<span id="ck-{{ next_column }}-note" class="muted" hx-swap-oob="true">{{ next_notes[next_column] }}</span>{% endif %}
+</div>

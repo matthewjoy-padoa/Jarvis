@@ -5,6 +5,11 @@ pas relancé. C'est la réponse au DAG qu'Airflow dit vert mais dont une tâche 
 DagChain.paused) : la chaîne s'arrête dessus, et l'écran du client propose de passer outre, ou de ne pas continuer
 (ChainRunner.abandon : la suite n'est pas lancée, la chaîne quitte la tête de « En cours » pour l'historique).
 
+Lancée avec « Réparer seul » (DagChain.repair), une chaîne ne s'arrête pas tout de suite sur un DAG en échec : Jarvis lance
+un agent de réparation (dag_repair.py, par ChainRunner.repairer), l'étape passe « en réparation », et à la fin de l'agent
+(repair_ended) le DAG est relancé si le correctif est sûr, sinon la chaîne s'arrête en disant quoi valider. Une chaîne
+arrêtée peut aussi repartir en relançant le DAG qui l'a arrêtée (rerun), au lieu de passer outre (resume).
+
 Chaque étape passe par le lancement habituel (main._launch_watched) : c'est le suivi du run (sources/dag_watch.py) qui dit
 quand il est fini et s'il est vert. Sans Airflow configuré, rien ne part : la chaîne s'arrête à la première étape.
 Jamais en prod. État : data/airflow/chaines.json (noms de DAG et de client seulement).
@@ -23,10 +28,14 @@ from jarvis.models import DONE, IN_PROGRESS, KO, TODO
 log = logging.getLogger(__name__)
 
 WAITING, RUNNING, GREEN, SIMULATED, SKIPPED = "en attente", "en cours", "vert", "simulé", "non lancé"
+REPAIRING = "en réparation"  # en échec, un agent de réparation travaille : la chaîne attend sa fin
+TO_VALIDATE = "réparation à valider"  # l'agent a fini sans que Jarvis puisse relancer seul : à toi de voir
+ENDED = "fini, non vert"  # run attendu seulement pour ne pas se chevaucher : son échec n'empêche pas la suite
 INCOMPLETE = "vert mais incomplet"  # ce qu'écrit le suivi (air.py) dans son résumé pour un run vert dont des tâches ont échoué
-STEP_STATUSES = {WAITING: TODO, RUNNING: IN_PROGRESS, GREEN: DONE, SIMULATED: DONE}  # tout autre état (échec, arrêté…) : KO
+STEP_STATUSES = {WAITING: TODO, RUNNING: IN_PROGRESS, REPAIRING: IN_PROGRESS, GREEN: DONE, SIMULATED: DONE, ENDED: TODO}  # tout autre état (échec, arrêté…) : KO
 CHAIN_STATUSES = {"en cours": IN_PROGRESS, "terminée": DONE}  # « arrêtée… » : KO
 MAX_STEPS = 20
+MAX_REPAIRS = 2  # réparations automatiques tentées par DAG ; au-delà, la chaîne s'arrête
 STEP_CARD = "Enchaînement #"  # début de la « carte » d'un lancement fait par une chaîne (sources/dag_board.py le reconnaît)
 
 
@@ -36,6 +45,13 @@ class Step:
     status: str = WAITING
     watch_id: int | None = None  # suivi du run (Agents → DAG) ; None en simulation
     message: str = ""  # pourquoi l'étape n'est pas verte
+    repairs: int = 0  # réparations automatiques tentées sur ce DAG
+    repair_run: int | None = None  # agent de la réparation en cours ou de la dernière (None : fiche d'erreur en préparation)
+    repair_base: str = ""  # commit où était le clone au début de cette réparation : ce que l'agent a changé se compte depuis
+    repair_note: str = ""  # où en est la réparation, ou ce qu'elle a conclu
+    adopted: bool = False  # run déjà parti quand la chaîne a été lancée (watch_id) : elle attend sa fin, sans le relancer ni le réparer
+    needed: bool = True  # pour un run attendu : il doit finir vert ; sinon (chevauchement seulement) la chaîne continue quoi qu'il arrive
+    soft: bool = False  # réparation d'un DAG fini vert (erreurs non bloquantes de son compte rendu) : sans correctif, la chaîne continue
 
     @property
     def group(self) -> str:
@@ -55,6 +71,7 @@ class DagChain:
     simulated: bool = False
     resumed: int = 0  # nombre de reprises après un arrêt (resume)
     abandoned: bool = False  # « Ne pas continuer » : on renonce à la suite, la chaîne n'attend plus de décision (abandon)
+    repair: bool = False  # « Réparer seul » : un DAG en échec est confié à un agent avant d'arrêter la chaîne
 
     @property
     def group(self) -> str:
@@ -84,12 +101,38 @@ class DagChain:
     def running(self) -> bool:
         return self.status == "en cours"
 
+    @property
+    def repairing(self) -> "Step | None":
+        """L'étape en cours de réparation, s'il y en a une."""
+        return next((s for s in self.steps if s.status == REPAIRING), None) if self.running else None
+
+    @property
+    def to_validate(self) -> bool:
+        """Arrêtée sur une réparation que Jarvis n'a pas pu conclure seul : on peut relancer le DAG et continuer."""
+        step = self.stopped_step
+        return bool(step) and step.status == TO_VALIDATE and not self.abandoned and self.rerunnable
+
+    @property
+    def rerunnable(self) -> bool:
+        """On peut relancer le DAG sur lequel la chaîne s'est arrêtée : elle ne tourne plus, et rien n'est parti après lui
+        (une chaîne continuée en passant outre, puis finie ou arrêtée plus loin, ne revient pas en arrière)."""
+        step = self.stopped_step
+        return bool(step) and all(s.status == SKIPPED for s in self.steps[self.steps.index(step) + 1:])
+
 
 class ChainRunner:
-    def __init__(self, state_file: Path, launch, notifications=None):
-        """launch(dag_id, padoa_env, slug, card) → (ActionResult, suivi ou None) : le lancement habituel de Jarvis."""
+    def __init__(self, state_file: Path, launch, notifications=None, repairer=None):
+        """launch(dag_id, padoa_env, slug, card) → (ActionResult, suivi ou None) : le lancement habituel de Jarvis.
+        repairer(chaîne, étape, suivi) → (numéro de l'agent lancé ou None, commit du clone, pourquoi pas) : lance la
+        réparation d'un DAG en échec (main._start_repair) ; absent : aucune réparation automatique."""
         self.state_file = state_file
         self.launch = launch
+        self.repairer = repairer
+        self.repair_started = None  # appelé avec le numéro de l'agent une fois la réparation notée (main : un agent déjà fini)
+        # reviewer(suivi) → ce que le compte rendu d'un run vert relève de réparable ("" : rien) : main._soft_issues
+        self.reviewer = None
+        self.get_watch = None  # get_watch(numéro) → suivi : où en est un run déjà parti qu'une étape attend (Step.adopted)
+        self._preparing: set[int] = set()  # id() des étapes dont la fiche d'erreur est en préparation, dans ce processus
         self.notifications = notifications
         self._lock = threading.RLock()
         self.chains: list[DagChain] = self._load()
@@ -111,10 +154,11 @@ class ChainRunner:
     def get(self, chain_id: int) -> DagChain | None:
         return next((c for c in self.chains if c.id == chain_id), None)
 
-    def start(self, slug: str, client: str, padoa_env: str, dag_ids: list[str]) -> DagChain:
+    def start(self, slug: str, client: str, padoa_env: str, steps: "list[str | Step]", repair: bool = False) -> DagChain:
+        """steps : les DAGs à lancer, ou des étapes déjà préparées (Step.adopted : un run en cours à attendre)."""
         with self._lock:
             chain = DagChain(max((c.id for c in self.chains), default=0) + 1, slug, client, padoa_env,
-                             [Step(d) for d in dag_ids], datetime.now())
+                             [s if isinstance(s, Step) else Step(s) for s in steps], datetime.now(), repair=repair)
             self.chains.insert(0, chain)
             self._advance(chain)
         return chain
@@ -127,6 +171,13 @@ class ChainRunner:
                 if not step:
                     self._finish(chain, "terminée", "info", f"Les {len(chain.steps)} DAG sont passés, dans l'ordre.")
                     break
+                if step.adopted:
+                    seen = self.get_watch(step.watch_id) if self.get_watch else None
+                    if seen and seen.running:
+                        step.status = RUNNING
+                        break  # la suite viendra de watch_ended, comme pour un run lancé par la chaîne
+                    self._waited(chain, n, step, seen)
+                    continue
                 result, watch = self.launch(step.dag_id, chain.padoa_env, chain.slug, f"{STEP_CARD}{chain.id}, étape {n}")
                 if not result.ok:
                     self._stop_at(chain, n, step, "non lancé : refusé", result.message)
@@ -137,20 +188,141 @@ class ChainRunner:
                     step.status, chain.simulated = SIMULATED, True
             self._save()
 
+    def _waited(self, chain: DagChain, n: int, step: Step, watch) -> None:
+        """Le run attendu par cette étape est fini (watch None : son suivi a disparu) : la chaîne peut continuer, ou s'arrête si elle en avait besoin."""
+        status, summary = (watch.status, watch.summary) if watch else ("suivi introuvable", "")
+        if status == GREEN:
+            step.status = GREEN
+        elif step.needed:
+            self._stop_at(chain, n, step, status, summary)
+        else:
+            step.status, step.message = ENDED, summary or status
+
     def watch_ended(self, watch) -> None:
-        """Appelé par le suivi d'un run à sa fin : vert → étape suivante ; sinon la chaîne s'arrête là."""
+        """Appelé par le suivi d'un run à sa fin : vert → étape suivante ; sinon la chaîne s'arrête là, ou, lancée avec
+        « Réparer seul », confie le DAG à un agent de réparation (MAX_REPAIRS fois au plus par DAG)."""
+        to_repair = None
         with self._lock:
             for chain in self.chains:
                 n, step = next(((n, s) for n, s in enumerate(chain.steps, 1) if s.status == RUNNING and s.watch_id == watch.id), (0, None))
                 if not step or not chain.running:
                     continue
-                if watch.status == GREEN:
+                if step.adopted:
+                    self._waited(chain, n, step, watch)
+                    self._advance(chain) if chain.running else self._save()
+                    continue
+                can_repair = chain.repair and self.repairer and step.repairs < MAX_REPAIRS
+                issues = self._review(watch) if can_repair and watch.status == GREEN else ""
+                if watch.status == GREEN and not issues:
                     step.status = GREEN
                     self._advance(chain)
+                elif can_repair:
+                    # en échec, ou vert avec des erreurs non bloquantes dans son compte rendu (soft) : un agent avant la suite
+                    step.status, step.soft, step.repairs = REPAIRING, watch.status == GREEN, step.repairs + 1
+                    step.message = issues or watch.summary or watch.status
+                    step.repair_run, step.repair_base, step.repair_note = None, "", "fiche d'erreur en préparation"
+                    to_repair = (chain, n, step)
+                    self._save()
                 else:
                     self._stop_at(chain, n, step, watch.status, watch.summary)
                     self._save()
-                return
+                # pas de sortie de boucle : un autre enchaînement peut attendre ce même run (Step.adopted)
+        if to_repair:  # hors du verrou : lire les logs et lancer l'agent prend du temps
+            self._start_repair(*to_repair, watch)
+
+    def _start_repair(self, chain: DagChain, n: int, step: Step, watch) -> None:
+        self._preparing.add(id(step))
+        try:
+            run_id, base, why = self.repairer(chain, step, watch)
+        except Exception as e:  # noqa: BLE001 : une réparation impossible ne doit pas laisser la chaîne en suspens
+            log.exception("réparation de %s impossible", step.dag_id)
+            run_id, base, why = None, "", f"{type(e).__name__}"
+        finally:
+            self._preparing.discard(id(step))
+        with self._lock:
+            if step.status != REPAIRING or not chain.running:
+                return  # arrêtée entre-temps
+            if run_id:
+                step.repair_run, step.repair_base, step.repair_note = run_id, base, "un agent cherche la cause"
+            else:
+                step.repairs -= 1  # aucun agent n'est parti : ce n'est pas une tentative
+                if step.soft:  # le DAG était vert : la chaîne continue, l'erreur non bloquante reste notée
+                    self._keep_green(chain, step, f"pas de réparation automatique : {why}")
+                else:
+                    self._stop_at(chain, n, step, watch.status, f"{watch.summary} Pas de réparation automatique : {why}.".strip())
+            self._save()
+        if run_id and self.repair_started:  # hors du verrou : l'agent a pu finir avant que son numéro soit noté
+            self.repair_started(run_id)
+
+    def is_preparing(self, step: Step) -> bool:
+        """La fiche d'erreur de cette étape est en cours de préparation, ici et maintenant (pas un reste d'avant un redémarrage)."""
+        return id(step) in self._preparing
+
+    def _review(self, watch) -> str:
+        try:
+            return self.reviewer(watch) if self.reviewer else ""
+        except Exception:  # noqa: BLE001 : un compte rendu illisible ne doit pas arrêter une chaîne dont le DAG est vert
+            log.exception("compte rendu du suivi #%s illisible", getattr(watch, "id", "?"))
+            return ""
+
+    def _keep_green(self, chain: DagChain, step: Step, note: str) -> None:
+        """Une étape verte dont l'erreur non bloquante n'a pas été réparée : elle reste verte, la suite part."""
+        step.status, step.repair_note = GREEN, note
+        self._advance(chain)
+
+    def repair_ended(self, run_id: int, relaunch: bool, note: str, proceed: bool = False) -> bool:
+        """Fin de l'agent de réparation run_id. relaunch : le correctif est sûr (ou relancer suffit), le DAG repart et la
+        chaîne continue ; sinon elle s'arrête sur « réparation à valider », avec ce qu'il faut regarder (note). proceed :
+        pour un DAG qui était vert (soft) et dont l'agent n'a rien touché, la chaîne continue sans relance, l'erreur notée."""
+        with self._lock:
+            for chain in self.chains:
+                n, step = next(((n, s) for n, s in enumerate(chain.steps, 1) if s.status == REPAIRING and s.repair_run == run_id), (0, None))
+                if not step or not chain.running:
+                    continue
+                step.repair_note = note
+                if relaunch:
+                    step.status, step.watch_id = WAITING, None
+                    self._advance(chain)
+                elif step.soft and proceed:
+                    self._keep_green(chain, step, note)
+                else:
+                    self._stop_at(chain, n, step, TO_VALIDATE, note)
+                    self._save()
+                return True
+        return False
+
+    def repairing(self) -> list[tuple[DagChain, Step]]:
+        """Les étapes en réparation des chaînes en cours (au démarrage de Jarvis : celles dont l'agent a fini sans qu'on le voie)."""
+        return [(c, c.repairing) for c in self.chains if c.repairing]
+
+    def interrupt_repair(self, chain: DagChain, step: Step, why: str) -> None:
+        """Une réparation qui ne peut plus aboutir (Jarvis relancé pendant sa préparation, agent disparu) arrête la chaîne."""
+        with self._lock:
+            if step.status == REPAIRING and chain.running:
+                self._stop_at(chain, chain.steps.index(step) + 1, step, TO_VALIDATE, why)
+                self._save()
+
+    def rerun(self, chain_id: int) -> tuple[bool, str]:
+        """Relance le DAG sur lequel la chaîne s'est arrêtée, puis continue : après une réparation validée, ou un correctif
+        fait à la main. Renvoie (fait, ce qu'on en dit)."""
+        with self._lock:
+            chain = self.get(chain_id)
+            if not chain:
+                return False, f"Enchaînement #{chain_id} inconnu."
+            step = chain.stopped_step
+            if chain.running or not step:
+                return False, f"Enchaînement #{chain.id} : " + ("il tourne déjà." if chain.running else "aucun DAG à relancer.")
+            if not chain.rerunnable:
+                return False, f"Enchaînement #{chain.id} : d'autres DAGs sont partis après {step.dag_id}, il ne se relance plus d'ici."
+            step.status, step.watch_id, step.message, step.adopted = WAITING, None, "", False
+            for s in chain.steps:
+                if s.status == SKIPPED:
+                    s.status = WAITING
+            chain.status, chain.ended_at, chain.resumed, chain.abandoned = "en cours", None, chain.resumed + 1, False
+            self._advance(chain)
+            if chain.group == KO:
+                return False, f"Enchaînement #{chain.id} {chain.status}."
+            return True, f"Enchaînement #{chain.id} reparti sur {chain.padoa_env} : {step.dag_id} relancé, la suite après lui."
 
     def reconcile(self, get_watch) -> None:
         """Au démarrage de Jarvis : une étape « en cours » dont le suivi est déjà fini (fin passée inaperçue) est rattrapée."""
@@ -162,8 +334,8 @@ class ChainRunner:
                     self.watch_ended(watch)
                 else:
                     with self._lock:
-                        self._stop_at(chain, chain.steps.index(step) + 1, step, "suivi introuvable", "")
-                        self._save()
+                        self._waited(chain, chain.steps.index(step) + 1, step, None)
+                        self._advance(chain) if chain.running else self._save()
 
     def resume(self, chain_id: int) -> tuple[bool, str]:
         """Continue une chaîne arrêtée : ses DAGs non lancés repartent, dans l'ordre ; le DAG qui l'a arrêtée n'est pas
@@ -205,6 +377,9 @@ class ChainRunner:
             if not chain or not chain.running:
                 return False
             self._skip_waiting(chain)
+            for s in chain.steps:
+                if s.status == REPAIRING:  # son agent peut finir : la chaîne, elle, ne repartira pas seule
+                    s.status, s.repair_note = "réparation abandonnée", "enchaînement arrêté à la main"
             chain.status, chain.ended_at = "arrêtée à la main", datetime.now()
             self._save()
             return True

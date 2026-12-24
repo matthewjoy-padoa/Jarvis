@@ -11,7 +11,7 @@ from datetime import date, datetime, time, timedelta
 from urllib.parse import quote
 
 from jarvis import report
-from jarvis.models import DONE, GROUP_RANK, KO, TODO, Deployment, group_counts, milestone_number
+from jarvis.models import DONE, GROUP_RANK, KO, TODO, Deployment, first_milestone, group_counts, milestone_number
 
 
 @dataclass(frozen=True)
@@ -25,6 +25,12 @@ class Stage:
     # construction, ce jalon ne borne que son résumé (stage_starts) : elle s'ouvre à la mise en place du client (stage_index).
     since: str = ""
     stack: str = ""  # environnement Padoa (main.PADOA_STACKS) mis en avant à cette étape
+
+    @property
+    def listed(self) -> bool:
+        """Ses colonnes sont triées, un bouton par ligne (next_steps.py). Pas avant la mise en production : ses points bloquants
+        et de vigilance, toutes équipes, n'y sont pas."""
+        return "injections" in self.columns and "bloquants" not in self.columns
 
 
 # Stack d'Airflow (padoa_env) qui correspond à l'environnement Padoa d'une étape, quand leurs noms diffèrent : la recette se
@@ -44,13 +50,13 @@ STAGES = (
           (("Configuration", "/clients/{slug}/configuration"), ("Liens du client", "/clients/{slug}/liens"))),
     Stage("construction", "Construction", "Injecter sur snap et corriger jusqu'à la première recette.",
           ("a_traiter", "injections", "en_cours"),  # la colonne « mappings » existe (cockpit.html), retirée des écrans pour l'instant
-          (("Injections", "/deploiements/{slug}/injections"), ("PR", "/deploiements/{slug}/pr")), since="reception_donnees", stack="snap"),
+          (("PR", "/deploiements/{slug}/pr"),), since="reception_donnees", stack="snap"),
     Stage("recette", "Recette", "Traiter les retours du client et réinjecter jusqu'au freeze.",
           ("retours", "injections", "en_cours"),
           (("Recette", "/deploiements/{slug}/recette"), REPORT), since="recette_1", stack="snap-recette"),
     Stage("mise-en-production", "Mise en production", "Lever ce qui bloque, puis passer en production.",
           ("bloquants", "injections", "en_cours"),
-          (("Injections", "/deploiements/{slug}/injections"), REPORT), since="freeze"),
+          (REPORT,), since="freeze"),
     Stage("apres", "Après le déploiement", "Suivre les remontées, fermer ce qui reste, faire le bilan.",
           ("remontees", "reste_ouvert", "bilan"),
           (("Accompagnement", "/deploiements/{slug}/accompagnement"), REPORT)),
@@ -156,13 +162,23 @@ def mine(items, me: str) -> list:
     return [i for i in items if not me or is_mine(i, me)]
 
 
+def open_exchanges(d: Deployment, me: str = "") -> list:
+    """Retours inté ↔ delivery ouverts ; me : seulement ceux qui m'attendent."""
+    return [x for x in d.exchanges if x.group != DONE and (not me or to_take(x, me))]
+
+
 def exchanges_by_ticket(d: Deployment, me: str = "") -> dict[str, list]:
     """Retours inté ↔ delivery ouverts, rangés sous la référence de leur ticket ; me : seulement ceux qui m'attendent."""
     found: dict[str, list] = {}
-    for x in d.exchanges:
-        if x.parent_ref and x.group != DONE and (not me or to_take(x, me)):
+    for x in open_exchanges(d, me):
+        if x.parent_ref:
             found.setdefault(x.parent_ref, []).append(x)
     return found
+
+
+def loose_exchanges(d: Deployment, me: str = "") -> list:
+    """Retours inté ↔ delivery ouverts que Notion ne rattache à aucune carte (« Parent item » vide) ; me : ceux qui m'attendent."""
+    return [x for x in open_exchanges(d, me) if not x.parent_ref]
 
 
 OUR_TEAM = "INTE"  # équipe (Action.teams, d'après les types d'action de la carte) dont le cockpit montre les cartes à traiter
@@ -238,6 +254,93 @@ class MilestoneGroup:
     @property
     def done(self) -> bool:
         return all(a.group == DONE for a in self.cards)
+
+
+@dataclass
+class GroupLines:
+    """Un groupe de ressources de l'orchestrator dans la partie « Groupes » de la colonne « Injections » : son DAG, et les
+    lignes d'injection de ses ressources."""
+    name: str
+    dags: list  # DagChoice du groupe : son ETL d'abord, puis son transform & load
+    resources: tuple[str, ...]  # toutes les ressources du groupe, dans l'ordre de l'orchestrator
+    lines: list = field(default_factory=list)  # (ligne, retours inté ↔ delivery) de celles qui ont des cartes d'injection
+
+    @property
+    def dag(self):
+        """Le DAG que lance « Lancer le groupe » : son ETL de groupe s'il existe, sinon son transform & load."""
+        return next((c for c in self.dags if c.type == "etl_group"), self.dags[0])
+
+    @property
+    def group(self) -> str:
+        """L'état le plus en retard de ses lignes."""
+        return min((b["cards"][0].group for b, _ in self.lines), key=GROUP_RANK.get)
+
+    @property
+    def counts(self) -> dict[str, int]:
+        return {g: sum(b["counts"].get(g, 0) for b, _ in self.lines) for g in GROUP_RANK}
+
+    @property
+    def has_etl(self) -> bool:
+        return any(c.type == "etl_group" for c in self.dags)
+
+    @property
+    def elsewhere(self) -> list[str]:
+        """Ressources du groupe sans ligne d'injection (aucune carte) : le DAG les traite aussi."""
+        shown = {r for b, _ in self.lines for r in b["resources"]}
+        return [r for r in self.resources if r not in shown]
+
+
+def _list(names: list[str]) -> str:
+    return ", ".join(names)
+
+
+def group_risks(d: Deployment, resources, has_etl: bool, needs: dict[str, set[str]]) -> list[str]:
+    """Ce qu'il faut vérifier avant de lancer le DAG d'un groupe. Il traite TOUTES les ressources du groupe, pas seulement
+    celles dont la ligne est affichée : chacune est donc regardée, d'après ses cartes d'injection de Notion et les
+    dépendances de l'orchestrator (needs : {ressource: ressources nécessaires}). has_etl : son DAG extrait les données (un ETL),
+    il ne fait pas que relire celles du dernier extract. Vide : rien à signaler."""
+    cards = {r: [a for a in d.injection_cards if r in a.resources] for r in resources}
+    risks = []
+
+    def say(names: list[str], one: str, many: str) -> None:
+        if names:
+            risks.append(f"{_list(names)} : {one if len(names) == 1 else many}")
+
+    say([r for r in resources if r in d.not_concerned],
+        "marquée « Non concerné » pour ce client dans Notion, mais le groupe l'injecte quand même",
+        "marquées « Non concerné » pour ce client dans Notion, mais le groupe les injecte quand même")
+    say([r for r in resources if not cards[r] and r not in d.not_concerned],
+        "aucune carte d'injection dans Notion, rien ne dit si elle est attendue", "aucune carte d'injection dans Notion, rien ne dit si elles sont attendues")
+    say([r for r in resources if cards[r] and all(a.group == DONE for a in cards[r])],
+        "déjà terminée, le groupe la réinjecte", "déjà terminées, le groupe les réinjecte")
+    numbers = {r: first_milestone(cards[r]) for r in resources}
+    known = [n for n in numbers.values() if n is not None]
+    if known:
+        later = [f"{r} (jalon {n})" for r, n in numbers.items() if n is not None and n > min(known)]
+        say(later, f"d'un jalon plus tardif que le reste du groupe (jalon {min(known)})", f"de jalons plus tardifs que le reste du groupe (jalon {min(known)})")
+    outside: dict[str, list[str]] = {}
+    for r in resources:
+        for x in sorted(needs.get(r, ())):
+            waiting = [a for a in d.injection_cards if x in a.resources]
+            if x not in resources and waiting and any(a.group != DONE for a in waiting):
+                outside.setdefault(x, []).append(r)
+    for x, users in outside.items():
+        risks.append(f"{x} n'est pas terminée, et {_list(users)} en {'a' if len(users) == 1 else 'ont'} besoin : des lignes risquent de ne pas se lier")
+    if not has_etl:
+        risks.append("ce groupe n'a pas d'ETL, seulement un transform & load : rien n'est extrait, il relit les fichiers du dernier extract")
+    return risks
+
+
+def resource_groups(pairs: list, groups: list[dict]) -> list[GroupLines]:
+    """Les groupes de ressources du client (sources/dags.groups_for) qui traitent au moins une ressource de ces lignes
+    d'injection, chacun avec les lignes de ses ressources : la partie « Groupes » de la colonne « Injections ». Une
+    ressource peut être dans plusieurs groupes ; chacun est une ligne à part, comme un DAG. Ce qui coince d'abord."""
+    found = []
+    for g in groups:
+        lines = [pair for pair in pairs if set(pair[0]["resources"]) & set(g["resources"])]
+        if lines:
+            found.append(GroupLines(g["groupe"], g["dags"], tuple(g["resources"]), lines))
+    return sorted(found, key=lambda g: (GROUP_RANK[g.group], g.name))
 
 
 def injection_milestones(d: Deployment, by_ticket: dict[str, list], me: str = "") -> list[MilestoneGroup]:
