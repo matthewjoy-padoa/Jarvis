@@ -301,3 +301,93 @@ def test_commits_of_another_branch_are_not_the_agent_s(app, monkeypatch):
     monkeypatch.setattr(main.dag_repair, "commits", lambda repo, base: seen.append(base) or [])
     main._agent_ended(app.agent)
     assert seen == [""]
+
+
+# --- requêtes écrites d'avance, rapport qui se relit
+
+@pytest.fixture
+def writer(app, monkeypatch):
+    """L'agent #61 repris par Jarvis : app.said garde ce qu'on lui demande, app.answers(texte) finit son passage."""
+    app.said, app.told = [], []
+
+    def say(agent, text):
+        app.said.append(text)
+        main._agent_resumed(app.agent)
+        app.agent.passages.append({"summary": app.agent.summary})
+        app.agent.status, app.agent.summary, app.agent.ended_at = "en cours", "", None
+        return ActionResult(True, "reparti", simulated=False)
+
+    def answers(text, status="terminé"):
+        app.agent.status, app.agent.summary, app.agent.ended_at = status, text, datetime.now()
+        main.claude.on_end(app.agent)
+
+    app.answers = answers
+    monkeypatch.setattr(main, "_asking", set())
+    monkeypatch.setattr(main.claude, "say", say)
+    monkeypatch.setattr(main.notifications, "add", lambda *args: app.told.append(args[3]))
+    return app
+
+
+def test_missing_checks_are_asked_once_and_ready_before_the_report_is_opened(writer):
+    main._prepare_missing_checks()
+    main._prepare_missing_checks()
+    assert writer.said == [dag_repair.ASK_CHECKS]
+    c, url = in_cockpit(), f"{FICHE}/reparations/61"
+    page = c.get(CARD).text
+    assert "L'agent écrit les requêtes" in page.replace("&#39;", "'") and "every 3s" in page and "Valider la correction" not in page
+    assert c.get(url).status_code == 204  # rien de neuf : la page garde ce qu'elle montre
+    writer.files = [FIX]  # un autre agent a commité entre-temps : ce passage-ci n'en tire rien
+    writer.answers(SUMMARY.rsplit("RÉPARATION", 1)[0])
+    kept = main.repair_log.get(61)
+    assert len(kept.checks) == 2 and (kept.kind, kept.commits, kept.ended_at) == ("à valider", [], NOW) and not writer.sent and not writer.launched
+    assert writer.told == ["Requêtes prêtes · demo_etl_firm"] and len(writer.said) == 1
+    section = c.get(url).text
+    assert section.lstrip().startswith("<section") and "SELECT count(*) AS sans_adherent" in section and "every 3s" not in section
+    assert "Le filtre manque." in section  # le compte rendu montré reste celui de sa conclusion
+
+
+def test_the_agent_can_say_that_no_check_is_needed(writer):
+    main._prepare_checks(61)
+    writer.answers("VÉRIFICATION : inutile — la jointure manque dans le code.")
+    page = in_cockpit().get(CARD).text
+    assert "Aucune requête nécessaire : la jointure manque dans le code." in page and "Demander les requêtes" not in page and "Ta propre requête" in page
+    assert dag_repair.checks("VÉRIFICATION : inutile — rien à prouver") == [] and dag_repair.no_check(SUMMARY) == ""
+
+
+def test_an_interrupted_request_changes_nothing_and_can_be_asked_again(writer):
+    main._prepare_checks(61)
+    writer.answers("Délai dépassé", status="échec")
+    kept = main.repair_log.get(61)
+    assert kept.kind == "à valider" and kept.asked and len(writer.said) == 1  # Jarvis ne redemande pas seul
+    c = in_cockpit()
+    assert "Demander les requêtes" in c.get(CARD).text
+    answer = c.post(f"{FICHE}/reparations/61/requetes", headers=PAGE)
+    assert "écrit les requêtes" in answer.text and answer.headers["HX-Trigger"] == "ck-discussion" and len(writer.said) == 2
+
+
+def test_a_first_conclusion_without_checks_asks_for_them(writer):
+    main.repair_log.add(repair(61, kind="", ended_at=None))
+    writer.answers("RÉPARATION : à valider — filtrer")  # sans enchaînement ni reprise : la réparation n'est pas conclue
+    assert not writer.said
+    main.repair_log.conclude(61, "corrigé", "clé absente", [], "b", [], [])
+    main._prepare_checks(61)
+    assert not writer.said  # corrigé et vérifié par la relance : pas de requête à lancer
+    main.repair_log.conclude(61, "hors code", "table vide", [], "b", [], [])
+    main._prepare_checks(61)
+    assert writer.said == [dag_repair.ASK_CHECKS]
+
+
+def test_a_second_click_leaves_the_pass_in_progress_alone(writer):
+    main._prepare_checks(61)
+    answer = in_cockpit().post(f"{FICHE}/reparations/61/requetes", headers=PAGE).text.replace("&#39;", "'")
+    assert "travaille déjà" in answer and "écrit les requêtes" in answer
+    assert main._asking == {61} and main.repair_log.get(61).asked and len(writer.said) == 1
+
+
+def test_a_new_conclusion_drops_the_checks_of_the_old_cause(writer):
+    main.repair_log.keep_checks(61, dag_repair.checks(SUMMARY), "")
+    main.repair_log.checks_asked(main.repair_log.get(61))
+    main._agent_resumed(writer.agent)
+    writer.answers("Autre cause.\nRÉPARATION : hors code — table vide")
+    kept = main.repair_log.get(61)
+    assert (kept.kind, kept.checks) == ("hors code", []) and writer.said == [dag_repair.ASK_CHECKS]

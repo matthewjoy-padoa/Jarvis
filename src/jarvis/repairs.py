@@ -51,8 +51,15 @@ class Repair:
     commits: list[str] = field(default_factory=list)  # ses commits, le plus récent d'abord
     loose: list[str] = field(default_factory=list)  # ce qu'il a modifié sans le committer
     checks: list[dict] = field(default_factory=list)  # ses vérifications SQL ({title, sql}) ; jamais leur résultat
+    unneeded: str = ""  # pourquoi aucune vérification SQL n'est utile, d'après l'agent
+    asked: bool = False  # Jarvis lui a demandé ses vérifications, une fois : il ne redemande pas seul
     raised_at: datetime | None = None  # remontée dans Notion : la correction n'est pas gardée
     raised_url: str = ""  # la carte où c'est écrit
+
+    @property
+    def lacks_checks(self) -> bool:
+        """Une cause à vérifier, sans requête ni raison de s'en passer."""
+        return self.kind in (TO_VALIDATE, OUTSIDE) and not (self.checks or self.unneeded or self.raised_at)
 
     @property
     def committed(self) -> bool:
@@ -156,14 +163,21 @@ class Repairs:
             repair.files, repair.ended_at = sorted({*repair.files, *files}), datetime.now()
             repair.branch, repair.commits, repair.loose = branch or repair.branch, list(dict.fromkeys([*commits, *repair.commits])), list(loose)
             repair.raised_at, repair.raised_url = None, ""
+            if kind != STOPPED:  # une nouvelle cause : les vérifications de la précédente ne valent plus
+                repair.checks, repair.unneeded, repair.asked = [], "", False
             self._save()
             return repair
 
-    def keep_checks(self, agent: int, checks: list[dict]) -> None:
+    def keep_checks(self, agent: int, checks: list[dict], unneeded: str) -> None:
         with self._lock:
-            if checks and (repair := self.get(agent)):
-                repair.checks = checks
+            if (checks or unneeded) and (repair := self.get(agent)):
+                repair.checks, repair.unneeded = checks, "" if checks else unneeded
                 self._save()
+
+    def checks_asked(self, repair: Repair, asked: bool = True) -> None:
+        with self._lock:
+            repair.asked = asked
+            self._save()
 
     def validate(self, repair: Repair) -> None:
         """La personne valide une correction déjà commitée : le prochain run la vérifie."""

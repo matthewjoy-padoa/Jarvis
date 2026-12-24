@@ -59,3 +59,7 @@
   <span class="ck-row-side">{{ who(x.owners, mine) }}</span>
 </li>
 {% endmacro %}
+{% macro line(group, status, title, href="", note="") %}
+<p class="ticket-run"{% if href %} data-ticket-card{% endif %}><span class="badge g-{{ group }}">{{ status }}</span>
+  {% if href %}<a data-ticket href="{{ href }}">{{ title }}</a>{% else %}{{ title }}{% endif %}{% if note %} <span class="muted">· {{ note }}</span>{% endif %}</p>
+{% endmacro %}
