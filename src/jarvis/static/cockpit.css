@@ -260,11 +260,12 @@ a.ck-go, .ck-relaunch .ck-go { display: inline-flex; align-items: center; height
 a.ck-go:hover, .ck-relaunch .ck-go:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
 a.ck-create { border-style: dashed; color: var(--muted); }  /* « Créer le DAG » : il n'y en a pas encore */
 /* « En cours » : un DAG de la ressource tourne dans Airflow. Sa pastille bat, comme celle d'une ligne de « Tous les DAGs ». */
-a.ck-running { gap: 6px; border-color: var(--st-progress); color: var(--st-progress); font-weight: 600; }
-a.ck-running::before, .dg-row[data-state="run"] [data-dg-dot] { animation: ck-pulse 1.4s ease-in-out infinite; }
-a.ck-running::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--st-progress); }
+a.ck-running, button.ck-running { gap: 6px; border-color: var(--st-progress); color: var(--st-progress); font-weight: 600; }
+a.ck-running::before, button.ck-running::before, .dg-row[data-state="run"] [data-dg-dot] { animation: ck-pulse 1.4s ease-in-out infinite; }
+a.ck-running::before, button.ck-running::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--st-progress); }
 @keyframes ck-pulse { 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { a.ck-running::before, .dg-row[data-state="run"] [data-dg-dot] { animation: none; } }
+@media (prefers-reduced-motion: reduce) { a.ck-running::before, button.ck-running::before, .dg-row[data-state="run"] [data-dg-dot] { animation: none; } }
+.ck-relaunch button.ck-running, .ck-group-run button.ck-running { border-color: var(--st-progress); background: var(--surface); color: var(--st-progress); font-weight: 600; opacity: 1; pointer-events: none; }
 /* « Lancer » : le geste principal d'une ligne d'injection, plein et avec son triangle ; le même en grand dans la carte. */
 a.ck-run, .ck-relaunch .ck-run, .ck-launch button.ck-run { gap: 6px; border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
 a.ck-run:hover, .ck-relaunch .ck-run:hover:not(:disabled), .ck-launch button.ck-run:hover:not(:disabled) { border-color: var(--accent); color: var(--on-accent); filter: brightness(1.1); }
