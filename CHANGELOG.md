@@ -11,6 +11,12 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.20.1] · 2026-12-24
+
+- Cockpit : **« Lancer » lance, tout de suite**. Plus de fenêtre de confirmation ni de carte à ouvrir : un clic au bout d'une ligne fait partir le DAG sur l'environnement de l'écran, déjà passé ou non. De même sur la carte d'une ressource, d'un suivi, et pour un groupe. La prod demande toujours de taper PROD
+- **« Lancer le jalon »** : le bouton de la carte n'est plus jamais inerte. Quand tous les DAGs du jalon sont déjà verts, ils sont cochés d'avance, et le bouton les relance
+- Un DAG dont un run est en cours n'est pas lancé une seconde fois : Jarvis le dit
+
 ## [0.20.0] · 2026-12-24
 
 - « Injections » (cockpit) : **« Relancer » au bout de la ligne de tout DAG déjà passé**, vert ou en échec, sur l'environnement de l'écran, après l'aperçu et la confirmation. Le lien vers l'erreur ou le suivi passe sous le nom. Seul un DAG qui tourne, ou qui attend son tour dans un enchaînement, n'a que « Suivre »

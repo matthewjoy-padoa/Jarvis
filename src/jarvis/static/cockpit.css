@@ -172,7 +172,7 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 .ck-relaunch .ck-go { min-height: 0; box-shadow: none; cursor: pointer; }
 .ck-next .ck-row:has(> .ck-relaunch) small { white-space: normal; }  /* ce que relève son dernier run se lit en entier */
 .ck-next .ck-row:has(> .ck-relaunch) small a { color: var(--accent); }
-#ck-relaunch-out:not(:empty) { margin: 0 20px 10px; }
+#ck-relaunch-out:not(:empty) { position: sticky; top: 0; z-index: 1; padding: 4px 20px 10px; background: var(--surface); }  /* visible même si la liste a défilé */
 #ck-relaunch-out .result { margin: 0; font-size: 12.5px; }
 .ck-view-switch { margin: 0; padding: 10px var(--ck-gutter) 0; font-size: 12px; }
 /* Carte « Lancer le jalon » : ses DAGs dans l'ordre, à cocher. */
@@ -185,7 +185,6 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 .ck-plan-row { display: flex; align-items: center; gap: 10px; padding: 8px 4px; font-size: 13px; }
 .ck-plan-row small { margin-left: auto; color: var(--muted); }
 /* Vérifications d'un jalon (_cockpit_launch.html) : le bilan, puis les raisons sous chaque DAG. */
-[data-launch] .ck-launch:not(:has(input[name="dag_id"]:checked)) button.ck-run { opacity: .45; pointer-events: none; }  /* rien de coché : rien à lancer */
 [data-launch] { padding-top: 14px; }
 .ck-verdict { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .ck-checking { margin: 0 0 8px; font-weight: 600; }

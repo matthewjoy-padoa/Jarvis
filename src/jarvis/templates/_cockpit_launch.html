@@ -21,8 +21,7 @@
   </div>
   {% if checks.problem %}<p class="ck-check-stop"><strong>Rien ne peut partir pour l'instant.</strong> {{ checks.problem }}</p>
   <div class="ck-check-fix"><span hx-get="/airflow/local" hx-trigger="load" hx-swap="outerHTML"></span> <a class="ck-go" href="/reglages#AIRFLOW_BASE_URL">Réglages d'Airflow</a></div>{% endif %}
-  <form class="dag-form ck-launch" hx-post="/actions/chaine/{{ d.slug }}" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]"
-        hx-confirm="Lancer les DAGs cochés sur {{ stack }} ? Chacun part quand le précédent finit vert." hx-disinherit="hx-confirm">
+  <form class="dag-form ck-launch" hx-post="/actions/chaine/{{ d.slug }}" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]">
     <input type="hidden" name="padoa_env" value="{{ stack }}"><input type="hidden" name="jalon" value="{{ ref }}">
     <ol class="ck-plan">
       {% for l in checks.lines %}
@@ -35,7 +34,7 @@
     </ol>
     {% if checks.launchable %}
     {% include "_chain_repair.html" %}
-    <button type="submit" class="ck-run">{{ ic.icon("play") }}Lancer les DAGs cochés sur {{ stack }}</button>
+    <button type="submit" class="ck-run">{{ ic.icon("play") }}Lancer sur {{ stack }}</button>
     {% endif %}
   </form>
   <div class="dag-out"></div>

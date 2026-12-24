@@ -21,7 +21,6 @@
 <label>Stack{% if stack_kept %} <small>l'environnement choisi sur l'écran</small>{% elif stack in padoa_envs %} <small>celle de l'étape en cours</small>{% endif %}
   <select name="padoa_env" aria-label="Stack cible" data-view-key="dags.stack">{% for e in padoa_envs %}<option value="{{ e }}"{{ " selected" if e == stack }}>{{ e }}</option>{% endfor %}</select></label>
 <button type="submit" class="ck-run">{{ ic.icon("play") }}Lancer le DAG</button>
-<p class="ck-launch-hint muted">Jarvis montre d'abord ce qui va partir (DAG, stack, ressources) : rien n'est lancé sans ta confirmation.</p>
 {% endmacro %}
 {# Ce que tu as déjà autorisé aux discussions de cette sorte (ClaudeRunner.kept) : permis d'avance aux suivantes, jusqu'à « Oublier ». #}
 {% macro kept_line() %}
@@ -221,8 +220,8 @@
     {% if block %}{% for g, count in block.counts.items() if count %}<span class="badge g-{{ g }}">{{ count }} {{ group_words.get(g, g) }}</span>{% endfor %}
     {% else %}<span class="badge g-{{ resource.group }}">{{ resource.status }}</span>{% endif %}
   </div>
-  {# Lancer d'ici : le formulaire de l'onglet Injections (dag.js montre l'aperçu d'air.py et demande confirmation), sur une
-     stack de test. Sans carte d'injection lue, le DAG est celui que la fiche donne à la ressource. #}
+  {# Lancer d'ici : le formulaire de l'onglet Injections (dag.js), sur une
+     stack de test : un clic le lance. Sans carte d'injection lue, le DAG est celui que la fiche donne à la ressource. #}
   {% if choices %}
   <form class="dag-form ck-launch" hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" data-dag-form>
     <input type="hidden" name="card" value="{{ block.label if block else resource.name }}">

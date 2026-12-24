@@ -1559,9 +1559,8 @@ def test_a_group_dag_runs_all_its_resources_so_each_one_is_checked_before_launch
     c = in_cockpit()
     shown = column(c.get(FICHE).text, "injections")
     assert '>5 remarques</span>' in shown and 'title="vaccine : marquée « Non concerné » pour ce client dans Notion' in shown  # compté sur la ligne, détaillé au survol
-    assert 'data-dag-warn="vaccine : marquée « Non concerné »' in shown and " | exposure : aucune carte" in shown
-    script = (__import__("pathlib").Path(main.__file__).parent / "static" / "dag.js").read_text(encoding="utf-8")
-    assert "form.dataset.dagWarn" in script and "À savoir avant de lancer" in script  # la confirmation les répète
+    risks = re.search(r'class="ck-group-check" title="([^"]*)"', shown)[1]
+    assert "vaccine : marquée « Non concerné »" in risks and " · exposure : aucune carte" in risks
 
     # deux DAGs ne chargent pas la même ressource en même temps sur le même environnement
     launched = []
