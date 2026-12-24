@@ -237,7 +237,7 @@ def test_a_jarvis_port_held_by_another_program_is_named_and_taken_back_when_it_i
     assert shown[-2:] == ["» … Ouverture du tunnel", "» ✗ Port 8765 de ce Mac : c'est Python (PID 4242) qui y répond, pas Jarvis. "
                           "Arrête ce programme, Jarvis s'ouvrira tout seul"]
     opened = t.wait_for_call("ForwardAgent=yes")
-    assert "8765" not in opened and "-L 127.0.0.1:8888:localhost:8888" in opened  # les autres ports sont ouverts
+    assert "8765" not in opened and "-L 127.0.0.1:8080:localhost:8080" in opened  # les autres ports sont ouverts
     time.sleep(0.5)  # plusieurs tours de surveillance : la page de l'autre serveur n'est pas lue comme une liste de ports
     assert not t.calls("-O forward") and not t.calls("/jarvis/ports")
 
