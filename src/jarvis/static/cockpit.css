@@ -160,14 +160,20 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 .ck-next .ck-dot, .ck-next .ck-sub-mark { margin-top: 0; }
 .ck-next .ck-sub { border-top: 0; }
 .ck-next small:has(.ck-kind) { white-space: normal; }  /* l'état et la personne passent à la ligne plutôt que coupés */
-.ck-next .ck-row > .ck-go { flex: none; justify-content: center; width: 100px; padding: 0; }  /* tous de la même largeur : alignés d'une ligne à l'autre */
+.ck-next .ck-row > .ck-go, .ck-relaunch .ck-go { flex: none; justify-content: center; width: 100px; padding: 0; }  /* tous de la même largeur : alignés d'une ligne à l'autre */
 .ck-next .ck-due { font-weight: 500; }
 .ck-next .ck-due.is-late { color: var(--st-ko); font-weight: 600; }
 .ck-next .ck-row-text > a { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }  /* un titre long tient sur deux lignes plutôt que coupé */
 .ck-next-scroll { max-height: 70vh; overflow-y: auto; }
 .ck-next-more > summary { padding: 8px 20px 8px 38px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; cursor: pointer; }
 .ck-next-more > summary:hover { color: var(--accent); }
-a.ck-go.ck-fix { border-color: var(--st-ko); color: var(--st-ko); font-weight: 600; }
+/* « Relancer » au bout d'une ligne : un formulaire, avec la pastille des autres boutons. */
+.ck-relaunch { flex: none; margin: 0; }
+.ck-relaunch .ck-go { min-height: 0; box-shadow: none; cursor: pointer; }
+.ck-next .ck-row:has(> .ck-relaunch) small { white-space: normal; }  /* ce que relève son dernier run se lit en entier */
+.ck-next .ck-row:has(> .ck-relaunch) small a { color: var(--accent); }
+#ck-relaunch-out:not(:empty) { margin: 0 20px 10px; }
+#ck-relaunch-out .result { margin: 0; font-size: 12.5px; }
 .ck-view-switch { margin: 0; padding: 10px var(--ck-gutter) 0; font-size: 12px; }
 /* Carte « Lancer le jalon » : ses DAGs dans l'ordre, à cocher. */
 .ck-plan { flex: 1 1 100%; margin: 0; padding: 0; list-style: none; counter-reset: plan; }
@@ -251,8 +257,8 @@ a.ck-go.ck-fix { border-color: var(--st-ko); color: var(--st-ko); font-weight: 6
 .ck-figures small { color: var(--muted); font-size: 12px; }
 .ck-figures strong { font-size: 20px; font-weight: 700; }
 /* « Lancer » d'une ligne d'injection, et le formulaire de lancement de la carte d'une ressource (.dag-form de style.css). */
-a.ck-go { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); font-size: 12px; font-weight: 500; }
-a.ck-go:hover { border-color: var(--accent); color: var(--accent); }
+a.ck-go, .ck-relaunch .ck-go { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); font-size: 12px; font-weight: 500; }
+a.ck-go:hover, .ck-relaunch .ck-go:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
 a.ck-create { border-style: dashed; color: var(--muted); }  /* « Créer le DAG » : il n'y en a pas encore */
 /* « En cours » : un DAG de la ressource tourne dans Airflow. Sa pastille bat, comme celle d'une ligne de « Tous les DAGs ». */
 a.ck-running { gap: 6px; border-color: var(--st-progress); color: var(--st-progress); font-weight: 600; }

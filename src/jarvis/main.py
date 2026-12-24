@@ -1568,7 +1568,7 @@ def _cockpit_scope(request: Request, d: Deployment, etape: str) -> SimpleNamespa
 
 def _watch_live(w, where: str = "") -> next_steps.Live:
     done = f" · {w.progress['finies']}/{w.progress['total']} tâches" if w.running and w.progress.get("total") else ""
-    return next_steps.Live(f"{'en cours' if w.running else w.status} sur {w.padoa_env}{done}{where}", cockpit.card_url(w.slug, "suivi", w.id), w.group, 0)
+    return next_steps.Live(f"{'en cours' if w.running else w.status} sur {w.padoa_env}{done}{where}", cockpit.card_url(w.slug, "suivi", w.id), w.group, 0, stopped_on="" if w.running else w.padoa_env)
 
 
 def _step_live(chain, n: int, step, latest) -> next_steps.Live | None:
@@ -1582,11 +1582,11 @@ def _step_live(chain, n: int, step, latest) -> next_steps.Live | None:
     if step.status == dag_chain.RUNNING and watch:
         return _watch_live(watch, where)
     if step.status in (dag_chain.WAITING, dag_chain.SKIPPED):
-        return next_steps.Live(("en attente" if chain.running else "pas lancé, l'enchaînement est arrêté") + where, "", TODO, 2)
+        return next_steps.Live(("en attente" if chain.running else "pas lancé, l'enchaînement est arrêté") + where, "", TODO, 2, stopped_on="" if chain.running else chain.padoa_env)
     card = cockpit.card_url(chain.slug, "agent", step.repair_run) if step.repair_run else cockpit.card_url(chain.slug, "suivi", watch.id) if watch else ""
     if step.status == REPAIRING:
         return next_steps.Live(f"en réparation, tentative {step.repairs} sur {dag_repair.MAX_REPAIRS}{where}", card, IN_PROGRESS, 1)
-    return next_steps.Live(f"{step.status} sur {chain.padoa_env}{where}", card, step.group, 0)
+    return next_steps.Live(f"{step.status} sur {chain.padoa_env}{where}", card, step.group, 0, stopped_on="" if chain.running else chain.padoa_env)
 
 
 def _live_dags(d: Deployment, chains: dict[str, list]) -> dict[str, next_steps.Live]:
@@ -1622,7 +1622,7 @@ def _next_steps(request: Request, d: Deployment, etape: str, scope: SimpleNamesp
     counts = d.injection_groups
     by_column = {column: [s for s in steps if s.column == column] for column in (next_steps.ACTIONS, next_steps.INJECTIONS)}
     todo, replies = next_steps.tally(by_column[next_steps.ACTIONS])
-    return {"steps": by_column,
+    return {"steps": by_column, "next_env": scope.stack,
             "next_notes": {next_steps.ACTIONS: f"{todo} à faire" + (f", dont {replies} retour{'s' if replies > 1 else ''}" if replies else ""),
                            next_steps.INJECTIONS: f"{counts[DONE]} terminée{'s' if counts[DONE] > 1 else ''} sur {sum(counts.values())}"},
             "next_query": urlencode({"vue": "a-faire", "etape": etape,  # la vue affichée, quoi que dise le cookie : sinon la page se rechargerait sans fin
@@ -2238,7 +2238,8 @@ def _watch_card(d: Deployment, ref: str) -> dict | None:
     # plusieurs enchaînements peuvent attendre ce run : d'abord celui qui l'a lancé, puis un qui attend une suite
     found = [(c, s) for c in dag_chains.chains for s in c.steps if s.watch_id == watch.id]
     chain, step = min(found, key=lambda x: (x[1].adopted, not x[0].resumable), default=(None, None))
-    return {"item": watch, "chain": chain, "stopped_here": bool(chain and chain.resumable and chain.stopped_step is step)}
+    return {"item": watch, "can_relaunch": not watch.running and watch.padoa_env in _test_stacks() and dag_catalogue.known_dag(d.orchestrator, watch.dag_id),
+            "chain": chain, "stopped_here": bool(chain and chain.resumable and chain.stopped_step is step)}
 
 
 def _repair_tickets(d: Deployment, dag_id: str) -> list:
@@ -2286,7 +2287,7 @@ def _repairs_card(d: Deployment, ref: str) -> dict | None:
 
 @app.post("/deploiements/{slug}/reparations/{agent}/relancer", response_class=HTMLResponse)
 def repair_verify(request: Request, slug: str, agent: int):
-    """« Relancer pour vérifier » : le DAG d'une réparation, une fois sa cause réglée (dans le code ou ailleurs)."""
+    """« Relancer le DAG » : celui d'une réparation, une fois sa cause réglée (dans le code ou ailleurs)."""
     d, repair = _repair_of(slug, agent)
     return _repair_section(request, d, agent, ActionResult(*_verify_repair(repair)))
 

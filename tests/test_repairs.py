@@ -85,7 +85,7 @@ def test_a_cause_outside_the_code_is_a_conclusion_of_its_own(app):
     c = in_cockpit()
     card = c.get(f"{FICHE}/carte/reparations/toutes").text
     assert "Pas un problème de code" in card and "<strong>Pas dans le code</strong> : table absente de la base source" in card and "Rien, aucun fichier commité" in card
-    assert "Relancer pour vérifier" in card and "La table manque." in card
+    assert "Relancer le DAG" in card and "La table manque." in card
     live = c.get(f"{FICHE}/en-cours").text
     assert "Pas un problème de code : 1" in live and "demo_etl_firm : pas un problème de code" in live and f"{FICHE}/carte/reparations/toutes" in live
     assert any("Pas un problème de code · demo_etl_firm" == n.title for n in main.notifications.all())

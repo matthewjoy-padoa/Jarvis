@@ -11,6 +11,12 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.20.0] · 2026-12-24
+
+- « Injections » (cockpit) : **« Relancer » au bout de la ligne de tout DAG déjà passé**, vert ou en échec, sur l'environnement de l'écran, après l'aperçu et la confirmation. Le lien vers l'erreur ou le suivi passe sous le nom. Seul un DAG qui tourne, ou qui attend son tour dans un enchaînement, n'a que « Suivre »
+- Sous ces lignes, **« déjà passés »** déplie tous les autres DAGs du client, injections terminées dans Notion et autres jalons compris, chacun avec « Relancer ». « Relancer » aussi sur la carte d'un suivi, et sur toute réparation finie
+- **Plus d'état « à vérifier »** : un DAG vert reste vert, avec ce que relève son compte rendu à côté. Dans « Lancer le jalon », une remarque ne change plus le verdict : le DAG est « Prêt ». « Pas coché » dit ceux que Jarvis ne coche pas d'avance, parce qu'une ressource nécessaire est bloquée ou qu'un run lui échappe ; ils se cochent à la main
+
 ## [0.19.1] · 2026-12-23
 
 - **Requêtes de vérification écrites d'avance** : une cause à vérifier arrive avec ses requêtes, ou avec la raison de s'en passer. S'il en manque, Jarvis les demande aussitôt à l'agent, une seule fois ; pareil au démarrage pour les réparations des sept derniers jours. Une notification dit quand elles sont prêtes
