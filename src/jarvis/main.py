@@ -2304,7 +2304,7 @@ def _repairs_card(d: Deployment, ref: str) -> dict | None:
 def repair_verify(request: Request, slug: str, agent: int):
     """« Lancer le DAG » : celui d'une réparation, une fois sa cause réglée (dans le code ou ailleurs)."""
     d, repair = _repair_of(slug, agent)
-    return _repair_section(request, d, agent, ActionResult(*_verify_repair(repair)))
+    return _repair_section(request, d, agent, _runs_already(repair.dag_id, repair.padoa_env) or ActionResult(*_verify_repair(repair)))
 
 
 def _repair_of(slug: str, agent: int) -> tuple:

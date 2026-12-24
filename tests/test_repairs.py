@@ -7,7 +7,7 @@ import pytest
 
 from jarvis import dag_repair, main, repairs
 from jarvis.repairs import Repair, Repairs
-from jarvis.sources import ActionResult
+from jarvis.sources import ALREADY_RUNNING, ActionResult
 from jarvis.sources.claude_runner import AgentRun
 from jarvis.sources.dag_chain import ChainRunner, DagChain, Step
 from jarvis.sources.dag_watch import DagWatch
@@ -128,7 +128,7 @@ def test_an_agent_stopped_after_a_commit_still_shows_its_files(app):
     assert (main.repair_log.get(61).kind, main.repair_log.get(61).files) == ("arrêté", ["a.py"]) and not app.launched
 
 
-def test_a_plain_answer_keeps_the_conclusion_and_prod_is_never_relaunched(app):
+def test_a_plain_answer_keeps_the_conclusion_and_prod_is_never_relaunched(app, monkeypatch):
     main._agent_resumed(app.agent)
     app.agent.summary = "Voici le détail demandé."
     main._agent_ended(app.agent)
@@ -137,6 +137,9 @@ def test_a_plain_answer_keeps_the_conclusion_and_prod_is_never_relaunched(app):
     main.repair_log.add(repair(63, padoa_env="prod"))
     c = in_cockpit()
     assert "pas de relance automatique sur prod" in c.post(f"{FICHE}/reparations/63/relancer").text and not app.launched
+    with monkeypatch.context() as m:
+        m.setattr(main.airflow, "preview", lambda dag_id, env: ActionResult(True, "", kind=ALREADY_RUNNING))
+        assert "tourne déjà" in c.post(f"{FICHE}/reparations/61/relancer").text and not app.launched  # un clic lance : jamais un second run
     assert "lancé" in c.post(f"{FICHE}/reparations/61/relancer").text and len(app.launched) == 1
     assert c.post(f"{FICHE}/reparations/99/relancer").status_code == 404
 
