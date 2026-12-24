@@ -1,6 +1,6 @@
 """Ce qui attend sur l'écran d'un client (cockpit), trié, un bouton par ligne : colonnes « Actions à faire » et « Injections ».
 
-Chaque ligne ouvre la carte ou le ticket où l'on agit déjà ; un DAG déjà passé ici se relance de sa ligne (Step.run), quel que soit
+Chaque ligne ouvre la carte ou le ticket où l'on agit déjà ; un DAG déjà passé ici se lance de sa ligne (Step.run), quel que soit
 son état, sauf s'il tourne ou va partir. Ce qu'attend un agent ou un enchaînement arrêté est dans la troisième colonne, « En cours ».
 Le même état des DAGs sert à préparer le lancement d'un jalon (milestone_plan) : ses DAGs dans l'ordre conseillé.
 """
@@ -31,7 +31,7 @@ class Step:
     kind: str = ""  # type d'un retour inté ↔ delivery (« Demande inté », « Retour CDP »)
     replies: tuple[Step, ...] = ()  # retours ouverts sur cette carte, montrés dessous
     ticket: bool = True  # s'ouvre dans la fenêtre des cartes ; sinon, une page
-    run: str = ""  # DAG que relance le bouton de la ligne ; `button` devient alors un lien (vide : aucun)
+    run: str = ""  # DAG que lance le bouton de la ligne ; `button` devient alors un lien (vide : aucun)
 
 
 @dataclass(frozen=True)
@@ -229,7 +229,7 @@ def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours
              Section("lancer", INJECTIONS, "", launch),  # colonne « Injections » : tout est montré, elle défile
              Section("verts", INJECTIONS, "", noted + close)]
     lines = {s.run for section in found for s in section.steps}
-    found += [Section("passes", INJECTIONS, f"déjà passés sur {stack}, à relancer au besoin", _others(d, everything, launched, lines, stack), shown=0),
+    found += [Section("passes", INJECTIONS, f"déjà passés sur {stack}", _others(d, everything, launched, lines, stack), shown=0),
               Section("creer", INJECTIONS, "", create)]
     return [s for s in found if s.steps]
 

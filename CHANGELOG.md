@@ -16,6 +16,8 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 - « Injections » (cockpit) : **« Relancer » au bout de la ligne de tout DAG déjà passé**, vert ou en échec, sur l'environnement de l'écran, après l'aperçu et la confirmation. Le lien vers l'erreur ou le suivi passe sous le nom. Seul un DAG qui tourne, ou qui attend son tour dans un enchaînement, n'a que « Suivre »
 - Sous ces lignes, **« déjà passés »** déplie tous les autres DAGs du client, injections terminées dans Notion et autres jalons compris, chacun avec « Relancer ». « Relancer » aussi sur la carte d'un suivi, et sur toute réparation finie
 - **Plus d'état « à vérifier »** : un DAG vert reste vert, avec ce que relève son compte rendu à côté. Dans « Lancer le jalon », une remarque ne change plus le verdict : le DAG est « Prêt ». « Pas coché » dit ceux que Jarvis ne coche pas d'avance, parce qu'une ressource nécessaire est bloquée ou qu'un run lui échappe ; ils se cochent à la main
+- Correction : **le bouton d'une ligne s'appelle « Lancer » partout**, que le DAG soit déjà passé ou non ; de même sur la carte d'un suivi et sur une réparation finie
+- Correction : une page ouverte avant une mise à jour de Jarvis recevait des boutons qui ne faisaient rien. **Elle se recharge maintenant seule**, sans couper une saisie ni fermer une carte ; un clic qui ne peut pas partir le dit
 
 ## [0.19.1] · 2026-12-23
 

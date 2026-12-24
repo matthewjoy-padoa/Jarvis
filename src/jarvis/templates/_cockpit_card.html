@@ -374,7 +374,7 @@
   <div class="ticket-actions"><a class="btn-primary" href="/agents/suivis/{{ item.id }}">Ouvrir le suivi : journal et rapport de fin</a>
     {% if can_relaunch %}<form class="dag-form" hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" data-dag-form>
       <input type="hidden" name="dag_id" value="{{ item.dag_id }}"><input type="hidden" name="padoa_env" value="{{ item.padoa_env }}"><input type="hidden" name="card" value="{{ item.card }}">
-      <button type="submit" class="secondary">Relancer sur {{ item.padoa_env }}</button></form>{% endif %}</div>
+      <button type="submit" class="secondary">Lancer sur {{ item.padoa_env }}</button></form>{% endif %}</div>
   <div class="dag-out"></div>
 {% endcall %}
 <section class="ticket-section">

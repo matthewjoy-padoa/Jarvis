@@ -167,7 +167,7 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 .ck-next-scroll { max-height: 70vh; overflow-y: auto; }
 .ck-next-more > summary { padding: 8px 20px 8px 38px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; cursor: pointer; }
 .ck-next-more > summary:hover { color: var(--accent); }
-/* « Relancer » au bout d'une ligne : un formulaire, avec la pastille des autres boutons. */
+/* « Lancer » un DAG déjà passé, au bout d'une ligne : un formulaire, avec la pastille des autres boutons. */
 .ck-relaunch { flex: none; margin: 0; }
 .ck-relaunch .ck-go { min-height: 0; box-shadow: none; cursor: pointer; }
 .ck-next .ck-row:has(> .ck-relaunch) small { white-space: normal; }  /* ce que relève son dernier run se lit en entier */
@@ -267,8 +267,8 @@ a.ck-running::before { content: ""; width: 7px; height: 7px; border-radius: 50%;
 @keyframes ck-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { a.ck-running::before, .dg-row[data-state="run"] [data-dg-dot] { animation: none; } }
 /* « Lancer » : le geste principal d'une ligne d'injection, plein et avec son triangle ; le même en grand dans la carte. */
-a.ck-run, .ck-launch button.ck-run { gap: 6px; border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
-a.ck-run:hover, .ck-launch button.ck-run:hover:not(:disabled) { border-color: var(--accent); color: var(--on-accent); filter: brightness(1.1); }
+a.ck-run, .ck-relaunch .ck-run, .ck-launch button.ck-run { gap: 6px; border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
+a.ck-run:hover, .ck-relaunch .ck-run:hover:not(:disabled), .ck-launch button.ck-run:hover:not(:disabled) { border-color: var(--accent); color: var(--on-accent); filter: brightness(1.1); }
 .ck-run .ic { width: 11px; height: 11px; margin: 0; fill: currentColor; stroke: none; }
 /* Colonne « Injections » rangée par jalon inté : le choix, la ligne d'un jalon, « + n autres lignes ». */
 /* Outils de la colonne Injections, sur une ligne : le choix du jalon à gauche (il se raccourcit s'il manque de la place), le lancement à droite. */

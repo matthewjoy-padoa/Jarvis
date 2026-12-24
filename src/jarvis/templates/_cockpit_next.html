@@ -1,7 +1,7 @@
 {# Les lignes triées d'une colonne de l'écran d'un client, « Actions à faire » ou « Injections » (next_steps.sections), relues
    toutes les 10 secondes (GET /deploiements/<client>/a-faire/<colonne>). Une ligne, un bouton. Chaque sorte montre ses
    premières lignes ; le reste se déplie, et reste ouvert malgré la relecture (data-keep-open).
-   Un DAG déjà passé se relance de sa ligne (Step.run) : aperçu et confirmation de dag.js, résultat dans #ck-relaunch-out ;
+   Un DAG déjà passé se lance de sa ligne (Step.run) : aperçu et confirmation de dag.js, résultat dans #ck-relaunch-out ;
    la liste se relit aussitôt.
    Contexte : d, next_env (l'environnement de l'écran), steps ({colonne: [next_steps.Section]}), next_column, next_notes, next_query (« Moi » et jalon choisis), next_oob. #}
 {% import "_icons.html" as ic %}
@@ -13,7 +13,7 @@
   <span class="ck-row-text"><a {% if s.ticket %}data-ticket {% endif %}href="{{ s.href }}">{{ s.title }}</a><small>{% if s.kind %}{{ bits.kind(s.kind) }} {% endif %}{% if s.due %}<b class="ck-due{{ ' is-late' if s.late }}">{{ s.due.strftime("%d/%m") }}</b> · {% endif %}{% if s.run and s.button %}<a {% if s.ticket %}data-ticket {% endif %}href="{{ s.href }}">{{ s.button }}</a> · {% endif %}{{ s.sub }}{% if s.at %} · {{ s.at | quand }}{% endif %}</small></span>
   {% if s.run %}{# hx-swap : sans lui, celui de la liste (outerHTML) #}<form class="dag-form ck-relaunch" hx-post="/actions/injection/{{ d.slug }}" hx-target="#ck-relaunch-out" hx-swap="innerHTML" data-dag-form>
     <input type="hidden" name="dag_id" value="{{ s.run }}"><input type="hidden" name="padoa_env" value="{{ next_env }}"><input type="hidden" name="card" value="{{ s.title }}">
-    <button type="submit" class="ck-go" aria-label="Relancer : {{ s.title }}" title="Relancer {{ s.run }} sur {{ next_env }} : Jarvis montre d'abord ce qui va partir">Relancer</button></form>
+    <button type="submit" class="ck-go ck-run" aria-label="Lancer : {{ s.title }}" title="Lancer {{ s.run }} sur {{ next_env }} : Jarvis montre d'abord ce qui va partir">{{ ic.icon("play") }}Lancer</button></form>
   {% else %}<a {% if s.ticket %}data-ticket {% endif %}class="ck-go{{ ' ck-run' if key == 'lancer' }}{{ ' ck-create' if key == 'creer' }}" href="{{ s.href }}" aria-label="{{ s.button }} : {{ s.title }}">{% if key == "lancer" %}{{ ic.icon("play") }}{% endif %}{{ s.button }}</a>{% endif %}
 </li>
 {% for r in s.replies %}{{ step_row(r, key, nested=true) }}{% endfor %}

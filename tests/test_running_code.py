@@ -67,6 +67,16 @@ def test_the_version_is_read_from_pyproject_on_disk(tmp_path):
     assert running_code.version(tmp_path) == ""  # illisible
 
 
+def test_a_page_opened_before_an_update_can_tell_it_is_outdated(monkeypatch):
+    """La page porte le code qui l'a écrite, chaque réponse celui qui tourne : base.html les compare et recharge la page."""
+    monkeypatch.setattr(main, "_code_started", "1111111aaaa")
+    monkeypatch.setitem(main.templates.env.globals, "jarvis_commit", "1111111")
+    opened = app.get("/")
+    assert '<meta name="jarvis-code" content="1111111">' in opened.text and opened.headers["X-Jarvis-Code"] == "1111111"
+    monkeypatch.setattr(main, "_code_started", "2222222bbbb")  # mis à jour et redémarré, page toujours ouverte
+    assert app.get("/jarvis/demarrage").headers["X-Jarvis-Code"] == "2222222"
+
+
 def test_every_page_says_jarvis_must_be_restarted_until_it_is(monkeypatch):
     newer, disk = [""], ["0.2.0"]
     monkeypatch.setattr(main, "_code_started", "1111111aaaa")
