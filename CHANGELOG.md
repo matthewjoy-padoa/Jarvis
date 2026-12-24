@@ -12,6 +12,7 @@ Pour une PR qui monte le numéro :
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
 ## [0.20.1] · 2026-12-24
+- Correction : **Jarvis.app** n'ouvre plus la page d'un autre programme qui occupe le port de Jarvis sur le Mac (l'aperçu d'un autre projet sur le même port, qui répondait « Error code: 404 » à toutes les pages). L'écran de chargement nomme ce programme (« c'est Python (PID …) qui y répond, pas Jarvis ») et Jarvis s'ouvre tout seul dès qu'il est arrêté. Le tunnel ne lit plus la page de ce programme comme la liste des ports des bases. Il faut refabriquer l'app (`deploy/mac/jarvis-app.sh`).
 
 - Cockpit : **« Lancer » lance, tout de suite**. Plus de fenêtre de confirmation ni de carte à ouvrir : un clic au bout d'une ligne fait partir le DAG sur l'environnement de l'écran, déjà passé ou non. De même sur la carte d'une ressource, d'un suivi, pour un groupe, dans le rapport d'une réparation et pour un enchaînement de « Tous les DAGs ». La prod demande toujours de taper PROD
 - **« Lancer le jalon »** : le bouton de la carte n'est plus jamais inerte. Quand tous les DAGs du jalon sont déjà verts, ils sont cochés d'avance, et le bouton les relance

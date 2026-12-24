@@ -189,14 +189,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
     func retryNow() { FileManager.default.createFile(atPath: retryFile.path, contents: nil) }
 
     /// Page d'attente, puis la page demandée dès que Jarvis répond (tunnel pas encore ouvert, coupure, Jarvis relancé).
+    /// Sa réponse à lui (/jarvis/demarrage : {"boot": …}), pas une réponse quelconque : un autre programme peut servir
+    /// son port sur le poste (l'aperçu d'un autre projet), et sa page d'erreur s'ouvrait à la place de Jarvis.
     func waitForJarvis() {
         guard probe == nil else { return }
         webView.loadHTMLString(waitingPage(), baseURL: nil)
         probe = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
-            var request = URLRequest(url: home, timeoutInterval: 2)
-            request.httpMethod = "HEAD"
-            URLSession.shared.dataTask(with: request) { _, response, _ in
-                guard response is HTTPURLResponse else { return }
+            let request = URLRequest(url: home.appendingPathComponent("jarvis/demarrage"), timeoutInterval: 2)
+            URLSession.shared.dataTask(with: request) { data, response, _ in
+                guard (response as? HTTPURLResponse)?.statusCode == 200, let data,
+                      (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["boot"] != nil else { return }
                 DispatchQueue.main.async {
                     // La dernière étape reste lisible un instant avant la page.
                     guard self.probe != nil, Date().timeIntervalSince(self.lastStep) > 1.2 else { return }
