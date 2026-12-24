@@ -294,7 +294,7 @@
 {% call column("injections", "Injections", next_notes.injections, "", fiche ~ "/dags", "Tous les DAGs : voir, lancer, enchaîner") %}
   {{ injection_segments() }}
   {{ milestone_tools(milestone, d.injection_cards | length > 0) }}
-  <div class="dag-out" id="ck-relaunch-out" role="status"></div>{# ce que donne « Relancer » : hors de la liste, qui se relit #}
+  <div class="dag-out" id="ck-relaunch-out" role="status"></div>{# ce que donne « Lancer » au bout d'une ligne : hors de la liste, qui se relit #}
   {# défile dans la colonne : un client peut avoir plus de cent ressources. Hors du bloc relu toutes les 10 s, pour garder sa place #}
   <div class="ck-next-scroll" tabindex="0" role="region" aria-label="Ressources à injecter">{% with next_column = "injections" %}{% include "_cockpit_next.html" %}{% endwith %}</div>
   {{ groups_part(milestone.todo if milestone else lines) }}

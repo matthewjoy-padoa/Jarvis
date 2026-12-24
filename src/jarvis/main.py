@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from fastapi import BackgroundTasks, FastAPI, Form, HTTPException, Query, Request, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from starlette.datastructures import Headers
+from starlette.datastructures import Headers, MutableHeaders
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 
@@ -394,8 +394,23 @@ class SameOriginOnly:
         await self.app(scope, receive, send)
 
 
+class SaysItsCode:
+    """Dit dans chaque réponse quel code tourne (X-Jarvis-Code) : une page ouverte avant une mise à jour se recharge (base.html)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        async def named(message):
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["X-Jarvis-Code"] = _code_started[:7]
+            await send(message)
+        await self.app(scope, receive, named if scope["type"] == "http" else send)
+
+
 app = FastAPI(title="Jarvis", lifespan=lifespan)
 app.add_middleware(SameOriginOnly)
+app.add_middleware(SaysItsCode)
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 # Choix d'affichage de ce navigateur, connus de tous les gabarits, fragments htmx compris : `plain`, la vue classique (cookie
 # STYLE_COOKIE) ; `still`, animations coupées (MOTION_COOKIE). Un gabarit relu sur le disque avant la relance, par un processus
@@ -2287,7 +2302,7 @@ def _repairs_card(d: Deployment, ref: str) -> dict | None:
 
 @app.post("/deploiements/{slug}/reparations/{agent}/relancer", response_class=HTMLResponse)
 def repair_verify(request: Request, slug: str, agent: int):
-    """« Relancer le DAG » : celui d'une réparation, une fois sa cause réglée (dans le code ou ailleurs)."""
+    """« Lancer le DAG » : celui d'une réparation, une fois sa cause réglée (dans le code ou ailleurs)."""
     d, repair = _repair_of(slug, agent)
     return _repair_section(request, d, agent, ActionResult(*_verify_repair(repair)))
 
