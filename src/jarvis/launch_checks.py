@@ -220,7 +220,8 @@ def check(d: Deployment, entries: list, states: dict, needs: dict, stack: str, m
     """Le verdict de chaque DAG (entries, dans l'ordre de lancement). seen : les aperçus d'Airflow (previews) ; sans eux, seul
     ce que Jarvis sait déjà est regardé (contrôle refait au moment du lancement, main.chain_start). loading(client) : pourquoi
     ses DAGs manquent (AirflowSource.loading), demandé seulement si l'un d'eux est refusé, une fois par client. Cochés
-    d'avance : tous ceux qui peuvent partir et ne sont pas déjà verts, dans la limite d'un enchaînement. milestone : le numéro
+    d'avance : tous ceux qui peuvent partir et ne sont pas déjà verts, dans la limite d'un enchaînement ; s'il n'y en a aucun, les verts :
+    « Lancer » relance le jalon. milestone : le numéro
     du jalon lancé."""
     running, needed, asked = [e for e in states.values() if _runs_here(e, stack)], dag_page.all_needs(needs), {}
 
@@ -238,10 +239,11 @@ def check(d: Deployment, entries: list, states: dict, needs: dict, stack: str, m
             _airflow_says(line, seen[entry.dag_id], why)
         _needs_say(line, d, before, states, needs, wants, milestone)
         _last_run_says(line, d, stack, mappings)
-        line.checked = not problem and not line.blocked and not line.held and entry.state != "ok" and limit > 0
-        limit -= line.checked
         lines.append(line)
         before |= {r: line for r in entry.resources}
+    free = [] if problem else [line for line in lines if not line.blocked and not line.held]
+    for line in ([line for line in free if line.entry.state != "ok"] or free)[:limit]:
+        line.checked = True
     return Checks(lines, problem)
 
 

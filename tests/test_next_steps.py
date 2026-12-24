@@ -197,26 +197,32 @@ def test_a_launched_dag_keeps_its_line_with_its_state(client):
 
 def relaunch_forms(html: str) -> dict[str, str]:
     """{DAG: environnement} de chaque « Lancer » direct de la page."""
-    return dict(re.findall(r'data-dag-form>\s*<input type="hidden" name="dag_id" value="([^"]+)"><input type="hidden" name="padoa_env" value="([^"]+)"', html))
+    return dict(re.findall(r'ck-relaunch"[^>]*>\s*<input type="hidden" name="dag_id" value="([^"]+)"><input type="hidden" name="padoa_env" value="([^"]+)"', html))
 
 
 def test_any_dag_already_run_here_can_be_launched_again(client, monkeypatch):
     launched = []
     monkeypatch.setattr(main.airflow, "trigger_dag", lambda dag_id, env, *a, **k: launched.append((dag_id, env)) or ActionResult(True, "parti", simulated=False))
-    main.dag_watch.watches.append(run(11, "vaccine", "vert", env="recette"))  # jamais passé sur snap : sa ligne ouvre la carte
+    main.dag_watch.watches.append(run(11, "vaccine", "vert", env="recette"))  # jamais passé sur snap, et au jalon 2 : pas de ligne ici
     page = client.get(PAGE).text
     forms = {k: v for k, v in relaunch_forms(page).items() if k.startswith("etl-")}
-    assert forms == {"etl-employee": "snap", "etl-firm": "snap", "etl-visit_histo": "snap"}  # firm : terminée dans Notion ; visit_histo : autre jalon
+    assert forms == {"etl-contract": "snap", "etl-employee": "snap", "etl-firm": "snap", "etl-visit_histo": "snap"}  # contract : jamais lancé ; firm : terminée dans Notion ; visit_histo : autre jalon
     assert 'hx-target="#ck-relaunch-out" hx-swap="innerHTML"' in page  # la liste se remplace entière : sans cela, le message aussi
-    assert 'data-keep-open="a-faire-passes"' in page and 'id="ck-relaunch-out"' in page.split('id="ck-next-injections"', 1)[0]
+    assert 'data-keep-open="a-faire-passes"' in page and "data-dag-form" not in re.search(r'<form class="dag-form ck-relaunch"[^>]*>', page)[0]  # sans confirmation
+    alone = client.get(f"{PAGE}/a-faire/injections").text  # une page plus ancienne, sans cette zone, la reçoit avec la liste
+    assert re.search(r'id="ck-relaunch-out"[^>]* hx-preserve></div>', alone)
     client.post("/actions/injection/acme", data={"dag_id": "etl-firm", "padoa_env": "snap", "card": "firm"})
     assert launched == [("etl-firm", "snap")]
+    monkeypatch.setattr(main.airflow, "preview", lambda dag_id, env: ActionResult(True, "", kind=ALREADY_RUNNING))
+    refused = client.post("/actions/injection/acme", data={"dag_id": "etl-firm", "padoa_env": "snap"}).text  # second clic, ou lancé hors de Jarvis
+    assert "etl-firm tourne déjà" in client.post("/actions/dag/etl-firm", data={"padoa_env": "snap"}).text
+    assert "etl-firm tourne déjà" in refused and launched == [("etl-firm", "snap")]
 
 
 def test_a_dag_that_runs_or_waits_its_turn_is_not_launched_again(client):
     main.dag_watch.watches.insert(0, run(9, "firm", "suivi en cours"))
     main.dag_chains.chains.append(DagChain(7, "acme", "Acme", "snap", [Step("etl-firm", "en cours", 9), Step("etl-employee")], datetime.now()))
-    assert set(relaunch_forms(client.get(EVERY).text)) == {"etl-visit_histo"}
+    assert set(relaunch_forms(client.get(EVERY).text)) == {"etl-contract", "etl-vaccine", "etl-visit_histo"}
     assert "Lancer sur snap" not in client.get(f"{PAGE}/carte/suivi/9").text and "Lancer sur snap" in client.get(f"{PAGE}/carte/suivi/2").text
 
 
@@ -313,7 +319,7 @@ def test_the_milestone_card_opens_at_once_then_checks_its_dags_in_the_advised_or
     assert verdicts(client) == {"etl-employee": ("Déjà vert", False, True, []), "etl-contract": ("Prêt", True, True, [])}
     assert sorted(asked) == [("etl-contract", "snap"), ("etl-employee", "snap")]
     checked = client.get(f"{PAGE}/jalon/1/verifications?stack=snap").text
-    assert "Lancer les DAGs cochés sur snap" in checked and "Réparer seul" in checked and "ordre conseillé par" in checked and "1 prêt<" in checked
+    assert "</svg>Lancer sur snap</button>" in checked and "Réparer seul" in checked and "ordre conseillé par" in checked and "1 prêt<" in checked
     second = client.get(f"{PAGE}/carte/lancer-jalon/2", headers={"HX-Request": "true"}).text
     assert "med_tag" in second and f"{PAGE}/carte/creer-dags/2" in second  # sans DAG : dit, avec de quoi le créer
     assert client.get(f"{PAGE}/carte/lancer-jalon/99").status_code == client.get(f"{PAGE}/jalon/99/verifications?stack=snap").status_code == 404
@@ -485,9 +491,11 @@ def test_a_run_that_cannot_be_followed_does_not_drop_its_dag(client, chain, monk
     assert chain == ["etl-employee"]
 
 
-def test_nothing_is_launched_without_a_confirmation(client):
+def test_launching_a_milestone_asks_nothing_and_always_launches_something(client):
     form = re.search(r'<form class="dag-form ck-launch"[^>]*>', client.get(f"{PAGE}/jalon/1/verifications?stack=snap").text)[0]
-    assert 'hx-confirm="Lancer les DAGs cochés sur snap' in form and 'hx-disinherit="hx-confirm"' in form  # ses autres boutons ont la leur, ou aucune
+    assert "hx-confirm" not in form
+    main.dag_watch.watches.append(run(12, "contract", "vert"))  # tout le jalon est vert : coché quand même, pour le relancer
+    assert {k: v[:2] for k, v in verdicts(client).items()} == {"etl-employee": ("Déjà vert", True), "etl-contract": ("Déjà vert", True)}
 
 
 def test_a_missing_need_can_be_launched_before(client):

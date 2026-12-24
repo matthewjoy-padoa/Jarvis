@@ -64,7 +64,7 @@
   <div class="ticket-actions">
     <a data-ticket class="btn-link" href="{{ card_url(d.slug, 'agent', r.agent) }}">{{ "Suivre l'agent" if not r.ended_at else "Répondre à l'agent" }}</a>
     {% if r.ended_at and not busy and not (row.after and row.after.running) %}
-    <form class="dag-form" hx-post="{{ fiche }}/reparations/{{ r.agent }}/relancer" hx-target="closest section" hx-swap="outerHTML" hx-disabled-elt="find button" hx-confirm="Lancer {{ r.dag_id }} sur {{ r.padoa_env }} ? Le clone de l'orchestrator est exécuté tel qu'il est.">
+    <form class="dag-form" hx-post="{{ fiche }}/reparations/{{ r.agent }}/relancer" hx-target="closest section" hx-swap="outerHTML" hx-disabled-elt="find button">
       <button type="submit" class="secondary">Lancer le DAG</button>
     </form>
     {% endif %}

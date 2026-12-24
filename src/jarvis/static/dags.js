@@ -1,5 +1,5 @@
 // Page « Tous les DAGs » (dags.html) : filtres et recherche sur la liste, et enchaînement des DAGs cochés, dans l'ordre
-// des coches. Le lancement d'un DAG seul reste celui de dag.js (aperçu, confirmation) ; ici, rien ne part tout seul.
+// des coches. Le lancement d'un DAG seul reste celui de dag.js (un clic, aperçu seulement pour la prod) ; ici, rien ne part tout seul.
 (function () {
   const root = document.querySelector("[data-dags]");
   if (!root) return;

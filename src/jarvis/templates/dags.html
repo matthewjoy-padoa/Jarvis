@@ -61,8 +61,7 @@
       <p class="dg-none muted" data-dg-none hidden>Aucun DAG ne correspond à ces filtres.</p>
     </section>
     <aside class="dg-side">
-      <form id="dg-chain" class="dg-chain" hx-post="/actions/chaine/{{ d.slug }}" hx-target="#dg-out" data-dg-chain
-            hx-confirm="Lancer ces DAGs à la suite sur {{ stack }} ? Chacun part quand le précédent finit vert.">
+      <form id="dg-chain" class="dg-chain" hx-post="/actions/chaine/{{ d.slug }}" hx-target="#dg-out" hx-disabled-elt="find [data-dg-go]" data-dg-chain>
         <input type="hidden" name="ordre" value=""><input type="hidden" name="padoa_env" value="{{ stack }}">
         <header><strong>À lancer à la suite</strong><span class="muted" data-dg-count>aucun DAG coché</span><button type="button" class="btn-link" data-dg-clear hidden>Tout décocher</button></header>
         <ol class="dg-steps" data-dg-steps></ol>

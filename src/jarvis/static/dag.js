@@ -23,14 +23,12 @@ async function confirmLaunch(form) {
     window.alert(`Jarvis : ${dag} ne peut pas être lancé sur ${env}.\n\n${preview.text}`);
     return false;
   }
-  // Ce que la page a relevé d'inhabituel pour ce lancement (data-dag-warn : un DAG de groupe traite toutes ses ressources).
-  const warn = form.dataset.dagWarn ? `\n\nÀ savoir avant de lancer :\n- ${form.dataset.dagWarn.split(" | ").join("\n- ")}` : "";
   if (env === "prod") {
-    const typed = window.prompt(`Jarvis : lancement sur la PROD.\n\n${preview.text}${warn}\n\nTape PROD pour confirmer.`);
+    const typed = window.prompt(`Jarvis : lancement sur la PROD.\n\n${preview.text}\n\nTape PROD pour confirmer.`);
     if (typed === null) return false;
     form.setAttribute("hx-headers", JSON.stringify({ "HX-Prompt": typed }));
   } else {
-    if (!window.confirm(`Jarvis : je lance ce DAG ?\n\n${preview.text}${warn}`)) return false;
+    if (!window.confirm(`Jarvis : je lance ce DAG ?\n\n${preview.text}`)) return false;
     form.removeAttribute("hx-headers");
   }
   return true;
@@ -39,15 +37,12 @@ async function confirmLaunch(form) {
 document.addEventListener("htmx:confirm", async (e) => {
   const form = e.target.closest && e.target.closest("[data-dag-form]");
   if (!form || e.target !== form) return;
+  if (document.documentElement.dataset.interface === "cockpit" && form.elements.padoa_env.value !== "prod") return;  // cockpit : « Lancer » lance
   e.preventDefault();
-  form.dataset.launching = "";  // la liste qui le porte attend pour se relire (plus bas)
+  form.dataset.launching = "";  // la page ne se recharge pas pendant ce temps (base.html)
   let go = false;
   try { go = await confirmLaunch(form); } finally { if (!go) delete form.dataset.launching; }
   if (go) e.detail.issueRequest(true);
-});
-// Une liste relue toutes les 10 s ne remplace pas un lancement en préparation : htmx n'enverrait rien d'un formulaire retiré de la page.
-document.addEventListener("htmx:beforeSwap", (e) => {
-  if (e.detail.target?.matches?.(".ck-next") && e.detail.target.querySelector("form[data-launching]")) e.detail.shouldSwap = false;
 });
 document.addEventListener("htmx:afterRequest", (e) => { if (e.target.dataset) delete e.target.dataset.launching; });
 // La stack prod se voit : la ligne passe en alerte quand on la choisit.

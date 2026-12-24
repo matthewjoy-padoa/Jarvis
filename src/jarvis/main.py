@@ -27,7 +27,7 @@ from jarvis.models import (ACTION_STATUSES, DONE, IN_PROGRESS, INJECTION_STATUSE
                                actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
 from jarvis import bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, duplicates, env_file, first_launch, history, launch_checks, log_mask, next_steps, repairs, report, shell, sync_notion
 from jarvis.search import Index, christmas
-from jarvis.sources import ActionResult
+from jarvis.sources import ALREADY_RUNNING, ActionResult
 from jarvis.sources import brochures
 from jarvis.sources import dags as dag_catalogue
 from jarvis.sources.airflow import CONFIRM_PROD, PADOA_ENVS, AirflowSource
@@ -2304,7 +2304,7 @@ def _repairs_card(d: Deployment, ref: str) -> dict | None:
 def repair_verify(request: Request, slug: str, agent: int):
     """« Lancer le DAG » : celui d'une réparation, une fois sa cause réglée (dans le code ou ailleurs)."""
     d, repair = _repair_of(slug, agent)
-    return _repair_section(request, d, agent, ActionResult(*_verify_repair(repair)))
+    return _repair_section(request, d, agent, _runs_already(repair.dag_id, repair.padoa_env) or ActionResult(*_verify_repair(repair)))
 
 
 def _repair_of(slug: str, agent: int) -> tuple:
@@ -2897,10 +2897,17 @@ def _launch_watched(dag_id: str, padoa_env: str, d: Deployment | None = None, ca
     return result, w
 
 
+def _runs_already(dag_id: str, padoa_env: str) -> ActionResult | None:
+    """Refus de lancer un DAG dont un run est en cours : air.py en lancerait un second. La prod, elle, l'a vu dans l'aperçu."""
+    if padoa_env == "prod" or airflow.preview(dag_id, padoa_env).kind != ALREADY_RUNNING:
+        return None
+    return ActionResult(False, f"{dag_id} tourne déjà : attends la fin de son run avant de le relancer.", simulated=False)
+
+
 @app.post("/actions/dag/{dag_id}", response_class=HTMLResponse)
 def trigger_dag(request: Request, dag_id: str, padoa_env: str = Form(...)):
     """DAG d'une ressource de la fiche, sur la stack choisie : jamais de stack par défaut (Airflow prendrait la sienne)."""
-    return _result(request, _launch(dag_id, padoa_env))
+    return _result(request, _runs_already(dag_id, padoa_env) or _launch(dag_id, padoa_env))
 
 
 @app.get("/dags/source", response_class=HTMLResponse)
@@ -2938,20 +2945,20 @@ def _dag_resources(d: Deployment, dag_id: str) -> set[str]:
 def trigger_injection(request: Request, slug: str, dag_id: str = Form(...), padoa_env: str = Form(...), card: str = Form("")):
     """Lance le DAG choisi pour une carte d'injection, sur la stack choisie (padoa_env)."""
     d = _get(slug)
-    if not dag_catalogue.known_dag(d.orchestrator, dag_id):
+    if not dag_catalogue.known_dag(d.orchestrator, dag_id) and dag_id not in {r.dag_id for r in d.resources}:
         return _result(request, ActionResult(False, f"{dag_id} n'est pas un DAG de {d.client} dans le catalogue.", simulated=False))
     typed_prod = request.headers.get("HX-Prompt", "").strip() == CONFIRM_PROD
     if padoa_env == "prod" and "prod" in PADOA_ENVS and not typed_prod:
         return _result(request, ActionResult(False, f"Lancement en prod annulé : tape {CONFIRM_PROD} pour confirmer.", simulated=False))
     # Deux DAGs ne chargent pas la même ressource en même temps sur le même environnement : un DAG de groupe et l'ETL d'une
-    # de ses ressources, ou deux groupes qui se recouvrent. Le même DAG relancé pendant son run est déjà refusé par l'aperçu.
+    # de ses ressources, ou deux groupes qui se recouvrent.
     treated = _dag_resources(d, dag_id)
     for w in dag_watch.watches:
         shared = sorted(treated & _dag_resources(d, w.dag_id)) if w.running and w.slug == d.slug and w.padoa_env == padoa_env and w.dag_id != dag_id else []
         if shared:
             return _result(request, ActionResult(False, f"{w.dag_id} tourne déjà sur {padoa_env} et traite aussi {', '.join(shared)} : attends sa fin (suivi #{w.id}) "
                                                         "avant de lancer celui-ci.", simulated=False))
-    return _result(request, _launch(dag_id, padoa_env, d, card, prod_authorized=padoa_env == "prod" and typed_prod))
+    return _result(request, _runs_already(dag_id, padoa_env) or _launch(dag_id, padoa_env, d, card, prod_authorized=padoa_env == "prod" and typed_prod))
 
 
 @app.post("/actions/chaine/{slug}", response_class=HTMLResponse)

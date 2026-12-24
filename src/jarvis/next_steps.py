@@ -194,7 +194,7 @@ def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours
         if e.state == "run" and e.dag_id not in live:
             live[e.dag_id] = Live("en cours, lancé hors de Jarvis", "", IN_PROGRESS, 0)
     shown: set[str] = set()  # DAGs lancés dont une ressource à faire a dit où ils en sont
-    own_dag = {r.name for r in d.resources if r.dag_id}  # DAG nommé dans la fiche, sans être au catalogue
+    own_dag = {r.name: r.dag_id for r in d.resources if r.dag_id}  # DAG nommé dans la fiche, sans être au catalogue
 
     def follow(dag_id: str, title: str, what: str, card: str = "") -> tuple[int, Step]:
         """La ligne d'un DAG lancé ; card : ce qu'elle ouvre tant qu'il n'a pas de suivi."""
@@ -217,7 +217,9 @@ def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours
         elif green := [e for e in of if e.state == "ok"]:
             close.append(Step(resource, f"{label} · vert sur {stack}, pas encore terminé dans Notion", "", card, IN_PROGRESS, run=min(green, key=_kind_rank).dag_id))
         else:
-            launch.append(Step(resource, f"{label} · pas encore lancé sur {stack}", "Lancer", card))
+            best = [e.dag_id for e in dags_of(states, resource)] or [own_dag[resource]]
+            only = best[0] if len(best) == 1 else ""  # plusieurs DAGs au choix : sa carte les propose
+            launch.append(Step(resource, f"{label} · pas encore lancé sur {stack}", "" if only else "Lancer", card, run=only))
     for dag_id in live.keys() - shown:  # lancé sur une ressource déjà terminée dans Notion : il garde aussi sa ligne
         e = states[dag_id]
         following.append(follow(dag_id, e.name, e.kind_label))

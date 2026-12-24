@@ -48,7 +48,7 @@
 {% endmacro %}
 
 {# « Lancer » au bout d'une ligne d'injection : ouvre la carte de la ressource, où se choisissent le DAG et la stack. #}
-{% macro launch(card, line="", hidden=false) %}<a data-ticket class="ck-go ck-run"{% if line %} data-ck-line="{{ line }}"{% endif %}{{ " hidden" if hidden }} href="{{ card }}" title="Choisir le DAG et la stack, puis lancer : rien ne part sans confirmation">{{ ic.icon("play") }}Lancer</a>{% endmacro %}
+{% macro launch(card, line="", hidden=false) %}<a data-ticket class="ck-go ck-run"{% if line %} data-ck-line="{{ line }}"{% endif %}{{ " hidden" if hidden }} href="{{ card }}" title="Choisir le DAG et la stack, puis lancer">{{ ic.icon("play") }}Lancer</a>{% endmacro %}
 {# Ce qu'on peut faire d'une ressource, au bout de sa ligne : lancer son DAG ; sans DAG, le créer sur la branche du clone
    orchestrator (rappelée dans l'info-bulle et dans la carte) quand Jarvis lit ce clone et connaît le client dans l'orchestrator. #}
 {% macro line_action(card, has_dag, resources) -%}
@@ -80,8 +80,8 @@
 
 {# Partie « Groupes » de la colonne « Injections » (cockpit.resource_groups) : une ligne par groupe de ressources de
    l'orchestrator, comme un DAG : son nom, où en sont ses ressources, et « Lancer » (son ETL de groupe, sur l'environnement
-   de l'écran ; aperçu et confirmation de dag.js comme tout lancement). Ce qu'il faut savoir avant (cockpit.group_risks :
-   le groupe traite toutes ses ressources) est compté sur la ligne, détaillé au survol et répété dans la confirmation. #}
+   de l'écran, d'un clic). Ce qu'il faut savoir avant (cockpit.group_risks :
+   le groupe traite toutes ses ressources) est compté sur la ligne et détaillé au survol. #}
 {% macro group_rows(found) %}
 {% for g in found %}
 {% set busy = g.resources | select("in", running_resources) | list | length > 0 %}
@@ -93,10 +93,9 @@
     <small>{{ n(g.resources | length, "ressource") }} · {{ tally(g.counts) }}{% if risks %} · <span class="ck-group-check" title="{{ risks | join(' · ') }}">{{ n(risks | length, "remarque") }}</span>{% endif %}</small>
   </span>
   <span class="ck-go ck-running ck-group-busy" data-ck-line="{{ g.resources | join(' ') }}"{{ " hidden" if not busy }} title="Un DAG d'une ressource de ce groupe tourne en ce moment dans Airflow">En cours</span>
-  <form class="dag-form ck-group-run" data-ck-line="{{ g.resources | join(' ') }}"{{ " hidden" if busy }} hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" data-dag-form
-        data-dag-warn="{{ risks | join(' | ') }}">
+  <form class="dag-form ck-group-run" data-ck-line="{{ g.resources | join(' ') }}"{{ " hidden" if busy }} hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" data-dag-form>
     <input type="hidden" name="dag_id" value="{{ g.dag.dag_id }}"><input type="hidden" name="padoa_env" value="{{ page_env }}"><input type="hidden" name="card" value="groupe {{ g.name }}">
-    <button type="submit" class="ck-go ck-run" title="Lancer {{ g.dag.dag_id }} sur {{ page_env }} : ses {{ g.resources | length }} ressources, dans l'ordre de leurs dépendances. Jarvis montre d'abord ce qui va partir">{{ ic.icon("play") }}Lancer</button>
+    <button type="submit" class="ck-go ck-run" title="Lancer {{ g.dag.dag_id }} sur {{ page_env }} : ses {{ g.resources | length }} ressources, dans l'ordre de leurs dépendances">{{ ic.icon("play") }}Lancer</button>
   </form>
   <div class="dag-out"></div>
 </li>
@@ -294,7 +293,6 @@
 {% call column("injections", "Injections", next_notes.injections, "", fiche ~ "/dags", "Tous les DAGs : voir, lancer, enchaîner") %}
   {{ injection_segments() }}
   {{ milestone_tools(milestone, d.injection_cards | length > 0) }}
-  <div class="dag-out" id="ck-relaunch-out" role="status"></div>{# ce que donne « Lancer » au bout d'une ligne : hors de la liste, qui se relit #}
   {# défile dans la colonne : un client peut avoir plus de cent ressources. Hors du bloc relu toutes les 10 s, pour garder sa place #}
   <div class="ck-next-scroll" tabindex="0" role="region" aria-label="Ressources à injecter">{% with next_column = "injections" %}{% include "_cockpit_next.html" %}{% endwith %}</div>
   {{ groups_part(milestone.todo if milestone else lines) }}
