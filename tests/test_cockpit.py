@@ -1396,7 +1396,15 @@ def test_the_branch_button_shows_the_clone_branch_and_moves_it_only_when_nothing
     agent = AgentRun(id=5, slug="_libre", client="Libre", subject="x", branch="", prompt="", started_at=datetime(2026, 11, 12, 9, 0), status="en cours")
     monkeypatch.setattr(main.claude, "runs", [agent])
     assert "Pas maintenant : un agent travaille dans le clone." in c.post("/dags/branche", data={"branche": "demo-jalon-2"}).text
+    # Le volet affiché pendant que l'agent travaille se relit seul : rien de neuf tant qu'il travaille, puis son menu, rallumé
+    blocked = c.get(f"/dags/branche?retour={FICHE}").text
+    waiting = "/dags/branche?retour=/deploiements/client-demo&amp;attente=un%20agent%20travaille%20dans%20le%20clone"
+    assert f'hx-get="{waiting}" hx-trigger="every 5s" hx-target="closest .ck-menu" hx-select=".ck-menu"' in blocked
+    again = waiting.replace("&amp;", "&")
+    assert c.get(again).status_code == 204
     monkeypatch.setattr(main.claude, "runs", [])
+    freed = c.get(again)
+    assert freed.status_code == 200 and 'class="ck-menu"' in freed.text and "Pas de changement maintenant" not in freed.text and " disabled" not in freed.text
     assert "Jarvis ne place pas le clone sur main" in c.post("/dags/branche", data={"branche": "main"}).text
     assert "Donne un nom de branche." in c.post("/dags/branche", data={"branche": "  "}).text and not moved
 
