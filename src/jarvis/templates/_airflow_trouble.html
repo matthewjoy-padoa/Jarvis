@@ -1,0 +1,33 @@
+{# Ce qui empêche Airflow (ou Jarvis) de lire les DAGs d'un client, en haut de « Injections » et de « Tous les DAGs »
+   (main.airflow_trouble) : combien de ses DAGs manquent, la ligne de code en cause, puis les fichiers et les DAGs touchés.
+   En rouge pour une panne, en gris si Airflow relit ses fichiers ou si le client n'y est pas actif. Vide quand tout est chargé ; se relit toutes les 10 secondes, pour apparaître et disparaître sans recharger la page.
+   Attend : d, trouble (import_errors.Trouble ou None), catalogue_error (échec de lecture du clone par Jarvis), airflow_url. #}
+<div class="ck-trouble-slot" role="status" hx-get="/deploiements/{{ d.slug }}/airflow/chargement" hx-trigger="every 10s [!document.hidden]" hx-swap="outerHTML">
+{% if trouble or catalogue_error %}
+<div class="ck-trouble{{ ' is-calm' if trouble and not (trouble.causes or trouble.stopped or catalogue_error) }}">
+  {% if trouble %}
+  {% set gone = trouble.missing | length %}
+  <strong>{% if not trouble.total %}Airflow n'arrive pas à charger tous ses DAGs
+    {%- elif gone == trouble.total and gone > 1 %}Airflow n'a chargé aucun des {{ gone }} DAGs de ce client
+    {%- elif gone == trouble.total %}Airflow n'a pas chargé le DAG de ce client
+    {%- else %}Airflow n'a pas chargé {{ gone }} des {{ trouble.total }} DAGs de ce client
+    {%- endif %}</strong>
+  {% for c in trouble.causes[:3] %}
+  <p>{% if c.where %}<code>{{ c.where }}</code> {% endif %}<span class="ck-trouble-message">{{ c.message }}</span> <span class="muted">· {{ c.files | length }} fichier{{ "s" if c.files | length > 1 }} de DAG</span></p>
+  {% endfor %}
+  {% if trouble.causes | length > 3 %}<p class="muted">+ {{ trouble.causes | length - 3 }} autre{{ "s" if trouble.causes | length > 4 }} erreur{{ "s" if trouble.causes | length > 4 }}, dans le détail</p>{% endif %}
+  {% if trouble.stopped %}<p>Le programme d'Airflow qui lit les DAGs (dag-processor) est arrêté : rien de nouveau ne se charge tant qu'il n'est pas relancé.</p>{% endif %}
+  {% if trouble.inactive %}<p>{{ trouble.inactive | join(", ") }} : pas dans les clients actifs d'Airflow (Variable <code>active_clients</code>).</p>{% endif %}
+  {% if not (trouble.causes or trouble.inactive or trouble.stopped) %}<p class="muted">Aucune erreur signalée : Airflow est sans doute en train de relire ses fichiers.</p>{% endif %}
+  <details data-keep-open="airflow-chargement"><summary>Voir le détail</summary>
+    {% for c in trouble.causes %}
+    <p>{% if trouble.causes | length > 1 %}<span class="ck-trouble-message">{{ c.message }}</span><br>{% endif %}<b>Fichiers :</b> {{ c.files | join(", ") }}</p>
+    {% endfor %}
+    {% if trouble.missing %}<p><b>DAGs manquants :</b> {{ trouble.missing | join(", ") }}</p>{% endif %}
+    <p><a href="{{ airflow_url }}" target="_blank" rel="noopener">Ouvrir Airflow</a></p>
+  </details>
+  {% endif %}
+  {% if catalogue_error %}<p><b>Jarvis n'a pas pu relire les DAGs de ton clone</b> : la liste affichée date d'avant. <span class="ck-trouble-message">{{ catalogue_error }}</span></p>{% endif %}
+</div>
+{% endif %}
+</div>

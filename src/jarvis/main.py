@@ -1960,6 +1960,17 @@ def all_dags(request: Request, slug: str):
     return page if d.archived else _remember(page, slug)
 
 
+@app.get("/deploiements/{slug}/airflow/chargement", response_class=HTMLResponse)
+def airflow_trouble(request: Request, slug: str):
+    """Pourquoi des DAGs de ce client manquent dans Airflow (fichiers qui ne se lisent plus, client inactif…), ou dans la liste
+    de Jarvis. Demandé par la page une fois affichée, puis toutes les 10 secondes : Airflow ne retarde pas l'écran."""
+    d = _get(slug)
+    trouble = airflow.trouble(d.orchestrator, [e.dag_id for e in dag_page.entries(d)])
+    return templates.TemplateResponse(request, "_airflow_trouble.html", {
+        "d": d, "trouble": trouble, "airflow_url": airflow.base_url,
+        "catalogue_error": dag_source.status(dag_catalogue.CATALOGUE).get("error", "") if d.orchestrator else ""})
+
+
 @app.get("/deploiements/{slug}/dags/etats")
 def dag_states(slug: str):
     """État du dernier run de chaque DAG du client, relu par la page « Tous les DAGs » toutes les dix secondes :

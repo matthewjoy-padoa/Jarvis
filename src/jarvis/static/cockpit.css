@@ -174,6 +174,15 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 .ck-next .ck-row:has(> .ck-relaunch) small a { color: var(--accent); }
 #ck-relaunch-out:not(:empty) { position: sticky; top: 0; z-index: 1; padding: 4px 20px 10px; background: var(--surface); }  /* visible même si la liste a défilé */
 #ck-relaunch-out .result { margin: 0; font-size: 12.5px; }
+/* Des DAGs manquent dans Airflow (_airflow_trouble.html), en haut de « Injections » et de « Tous les DAGs ». */
+.ck-trouble { margin: 0 20px 12px; padding: 10px 14px; border: 1px solid var(--st-ko); border-radius: 10px; background: color-mix(in srgb, var(--st-ko) 8%, transparent); font-size: 12.5px; line-height: 18px; overflow-wrap: anywhere; }
+.ck-trouble.is-calm { border-color: var(--border); background: none; }
+.ck-trouble strong { display: block; font-size: 13px; }
+.ck-trouble p { margin: 4px 0 0; }
+.ck-trouble code { font-weight: 600; }
+.ck-trouble summary { margin-top: 6px; color: var(--accent); font-weight: 600; cursor: pointer; }
+.ck-trouble a { color: var(--accent); font-weight: 600; }
+.dg .ck-trouble { margin: 0 0 14px; }
 .ck-view-switch { margin: 0; padding: 10px var(--ck-gutter) 0; font-size: 12px; }
 /* Carte « Lancer le jalon » : ses DAGs dans l'ordre, à cocher. */
 .ck-plan { flex: 1 1 100%; margin: 0; padding: 0; list-style: none; counter-reset: plan; }

@@ -11,6 +11,11 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.20.2] · 2026-12-28
+
+- Cockpit : quand des DAGs du client manquent dans Airflow, un encart en haut d'« Injections » et de « Tous les DAGs » dit **pourquoi** : combien de DAGs manquent, la ligne de code et l'erreur en cause (une seule fois, même si elle bloque trente fichiers), un client absent des clients actifs, ou le programme d'Airflow qui lit les DAGs arrêté. Il apparaît et disparaît seul. Il dit aussi quand Jarvis n'a pas pu relire les DAGs du clone et garde l'ancienne liste
+- Correction : la liste des clients actifs d'Airflow est lue comme le fait l'orchestrator ; écrite sans guillemets ou vide, elle passait pour illisible ou sans client
+
 ## [0.20.1] · 2026-12-24
 - Correction : le volet **« Branche »** ne reste plus bloqué sur « Pas de changement maintenant : un agent travaille dans le clone » une fois l'agent fini. Chargé avec l'écran, il se relit seul toutes les 5 s tant que le clone sert, puis rallume ses boutons, sans se fermer ni recharger la page
 - Correction : **Jarvis.app** n'ouvre plus la page d'un autre programme qui occupe le port de Jarvis sur le Mac (l'aperçu d'un autre projet sur le même port, qui répondait « Error code: 404 » à toutes les pages). L'écran de chargement nomme ce programme (« c'est Python (PID …) qui y répond, pas Jarvis ») et Jarvis s'ouvre tout seul dès qu'il est arrêté. Le tunnel ne lit plus la page de ce programme comme la liste des ports des bases. Il faut refabriquer l'app (`deploy/mac/jarvis-app.sh`).
