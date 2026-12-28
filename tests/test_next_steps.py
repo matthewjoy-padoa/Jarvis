@@ -207,7 +207,7 @@ def test_any_dag_already_run_here_can_be_launched_again(client, monkeypatch):
     page = client.get(PAGE).text
     forms = {k: v for k, v in relaunch_forms(page).items() if k.startswith("etl-")}
     assert forms == {"etl-contract": "snap", "etl-employee": "snap", "etl-firm": "snap", "etl-visit_histo": "snap"}  # contract : jamais lancé ; firm : terminée dans Notion ; visit_histo : autre jalon
-    assert 'hx-target="#ck-relaunch-out" hx-swap="innerHTML"' in page  # la liste se remplace entière : sans cela, le message aussi
+    assert 'hx-target="#ck-relaunch-out" hx-swap="beforeend"' in page  # à la suite d'un DAG qui attend l'ouverture de la base
     assert 'data-keep-open="a-faire-passes"' in page and "data-dag-form" not in re.search(r'<form class="dag-form ck-relaunch"[^>]*>', page)[0]  # sans confirmation
     alone = client.get(f"{PAGE}/a-faire/injections").text  # une page plus ancienne, sans cette zone, la reçoit avec la liste
     assert re.search(r'id="ck-relaunch-out"[^>]* hx-preserve></div>', alone)

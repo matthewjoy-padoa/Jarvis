@@ -71,6 +71,13 @@ Sur la fiche d'un client, **« Ouvrir la base »** ouvre le tunnel vers sa base 
 
 Jarvis ne réécrit pas le script : il lance `tools/connect_db.sh` du clone `integration-db-builder` (`DB_BUILDER_DIR`, cherché sur la machine au premier lancement). Il faut donc ce clone, `vault` et `docker` sur la machine de Jarvis. Rien de la sortie du script n'est gardé : les identifiants de la base ne passent ni par la page ni par un fichier. « Ouverte » se lit sur le port : un tunnel ouvert à la main sur le même port s'affiche de la même façon.
 
+**Avant chaque lancement de DAG**, Jarvis vérifie que cette base répond. Fermée, rien ne part et il propose :
+
+- **« Ouvrir la base et lancer »** : ouvre le tunnel, te donne le lien Vault si besoin, puis lance le DAG dès que la base répond. Garde la page ouverte jusque-là ; « Annuler » renonce à ce lancement, pas à l'ouverture.
+- **« Lancer quand même »** : pour un DAG qui n'en a pas besoin. Un enchaînement lancé ainsi ne la vérifie plus en route.
+
+Un enchaînement vérifie la base avant chacun de ses DAGs : si elle s'est fermée, il s'arrête sur « base fermée » et « Relancer et continuer » le reprend. En prod, rien ne part tout seul : ouvre la base, puis relance. Un client sans base renseignée le dit aussi.
+
 ## Lancer Airflow
 
 Sur l'écran d'un client (cockpit), dans la barre de l'étape, **« Lancer Airflow »** démarre l'Airflow local de l'orchestrator, comme tu le ferais dans un terminal.

@@ -9,7 +9,7 @@
 {% set alone = watches | rejectattr("id", "in", chained) | list %}
 {% set outside = dags_running | rejectattr("dag_id", "in", watches | map(attribute="dag_id") | list) | list %}
 {% set dag_count = chains | length + alone | length + outside | length %}
-<div id="ck-running" data-running="{{ running_resources | sort | join(' ') }}" hx-get="/deploiements/{{ d.slug }}/en-cours?retours={{ running_extra }}" hx-trigger="every 5s" hx-swap="outerHTML">
+<div id="ck-running" data-running="{{ running_resources | sort | join(' ') }}" hx-get="/deploiements/{{ d.slug }}/en-cours?retours={{ running_extra }}" hx-trigger="every 5s [!document.querySelector('#ck-running .base-first')]" hx-swap="outerHTML">
   <ul>
     {# Un agent qui attend quelque chose de toi (agent_needs, main._agent_need) : en tête et en couleur. Une autorisation
        (il travaille et demande à faire quelque chose) ou une réponse (il a fini sur une question) ; sa carte y répond. #}
@@ -26,15 +26,16 @@
        arrêté repart, la suite après lui) ou passer outre. #}
     {% for c in to_validate %}
     {% set stopped = c.stopped_step %}
+    {% set why = "pas un problème de code" if stopped.repair_run in outside_code and not c.base_closed else stopped.status %}
     <li class="ck-row ck-paused">
       <span class="ck-dot key g-todo" aria-hidden="true"></span>
       <span class="ck-row-text">
-        {% if stopped.repair_run %}<a data-ticket href="{{ card_url(d.slug, 'agent', stopped.repair_run) }}">Enchaînement #{{ c.id }} · {{ stopped.dag_id }} : {{ 'pas un problème de code' if stopped.repair_run in outside_code else 'réparation à valider' }}</a>
-        {% else %}<span>Enchaînement #{{ c.id }} · {{ stopped.dag_id }} : {{ 'pas un problème de code' if stopped.repair_run in outside_code else 'réparation à valider' }}</span>{% endif %}
+        {% if stopped.repair_run %}<a data-ticket href="{{ card_url(d.slug, 'agent', stopped.repair_run) }}">Enchaînement #{{ c.id }} · {{ stopped.dag_id }} : {{ why }}</a>
+        {% else %}<span>Enchaînement #{{ c.id }} · {{ stopped.dag_id }} : {{ why }}</span>{% endif %}
         <small>{{ stopped.message }}{% if c.left %} · reste : {{ c.left | join(", ") }}{% endif %}</small>
       </span>
       <div class="ck-paused-actions">
-        {% if c.left %}
+        {% if c.left and not c.base_closed %}
         <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/continuer" hx-target="closest li" hx-swap="innerHTML"
               hx-confirm="Continuer l'enchaînement #{{ c.id }} sans relancer {{ stopped.dag_id }} ? Les DAGs restants partent dans l'ordre : {{ c.left | join(', ') }}.">
           <button type="submit" class="ck-paused-skip" title="Passer outre : lancer la suite sans relancer {{ stopped.dag_id }}">Passer outre</button>

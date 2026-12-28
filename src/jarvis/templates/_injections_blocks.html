@@ -88,7 +88,7 @@
     <div class="inj-what"><span class="res-name"><code class="res">{{ r.name }}</code></span> <span class="inj-state">{{ r.status }}{% if r.note %} · {{ r.note }}{% endif %}</span></div>
     <span class="inj-go">
       {% if r.dag_id %}<form class="dag-form" hx-post="/actions/dag/{{ r.dag_id }}" hx-target="#{{ out }}" data-dag-form>
-        <input type="hidden" name="dag_id" value="{{ r.dag_id }}">
+        <input type="hidden" name="dag_id" value="{{ r.dag_id }}"><input type="hidden" name="slug" value="{{ d.slug }}">
         <input type="hidden" name="padoa_env" value="{{ padoa_envs[0] }}" data-inj-env>
         <button type="submit" title="{{ r.dag_id }}">Lancer</button></form>{% endif %}
       <button class="secondary" hx-post="/actions/claude/{{ d.slug }}/{{ r.name }}" hx-target="#{{ out }}" hx-confirm="Lancer Claude sur {{ r.name }} ?">Claude</button>

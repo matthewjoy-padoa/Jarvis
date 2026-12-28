@@ -52,7 +52,7 @@
           <label class="dg-check" title="Ajouter à l'enchaînement"><input type="checkbox" name="dag_id" value="{{ e.dag_id }}" form="dg-chain" aria-label="Enchaîner {{ e.kind_label }} {{ e.name }}"><span class="dg-rank" aria-hidden="true"></span></label>
           <span class="ck-dot key g-{{ dots[e.state] }}" data-dg-dot title="{{ e.state_note }}"></span>
           <button type="button" class="dg-name" hx-get="{{ fiche }}/dags/detail?dag_id={{ e.dag_id | urlencode }}&stack={{ stack }}" hx-target="#dg-detail" title="{{ e.dag_id }}"><code>{{ e.name }}</code><small>{{ e.kind_label }}</small></button>
-          <form class="dag-form dg-run" hx-post="/actions/injection/{{ d.slug }}" hx-target="#dg-out" data-dag-form>
+          <form class="dag-form dg-run" hx-post="/actions/injection/{{ d.slug }}" hx-target="#dg-out" hx-swap="beforeend" data-dag-form>
             <input type="hidden" name="dag_id" value="{{ e.dag_id }}"><input type="hidden" name="padoa_env" value="{{ stack }}"><input type="hidden" name="card" value="{{ e.card }}">
             <button type="submit" class="dg-play" aria-label="Lancer {{ e.kind_label }} {{ e.name }} sur {{ stack }}" title="Lancer seul sur {{ stack }}">{{ ic.icon("play") }}</button>
           </form>
@@ -62,7 +62,7 @@
       <p class="dg-none muted" data-dg-none hidden>Aucun DAG ne correspond à ces filtres.</p>
     </section>
     <aside class="dg-side">
-      <form id="dg-chain" class="dg-chain" hx-post="/actions/chaine/{{ d.slug }}" hx-target="#dg-out" hx-disabled-elt="find [data-dg-go]" data-dg-chain>
+      <form id="dg-chain" class="dg-chain" hx-post="/actions/chaine/{{ d.slug }}" hx-target="#dg-out" hx-swap="beforeend" hx-disabled-elt="find [data-dg-go]" data-dg-chain>
         <input type="hidden" name="ordre" value=""><input type="hidden" name="padoa_env" value="{{ stack }}">
         <header><strong>À lancer à la suite</strong><span class="muted" data-dg-count>aucun DAG coché</span><button type="button" class="btn-link" data-dg-clear hidden>Tout décocher</button></header>
         <ol class="dg-steps" data-dg-steps></ol>
@@ -84,7 +84,7 @@
         {% include "_chain_repair.html" %}{# attend : source, protected_branches #}
         <button type="submit" class="ck-run dg-go" data-dg-go disabled>{{ ic.icon("play") }}<span data-dg-go-label>Lancer à la suite sur {{ stack }}</span></button>
       </form>
-      <div id="dg-out" class="dag-out"></div>
+      <div id="dg-out" class="dag-out" data-results></div>
       <div id="dg-detail" class="dg-detail"><p class="muted">Clique sur le nom d'un DAG pour voir ses derniers runs et le lancer seul.</p></div>
     </aside>
   </div>

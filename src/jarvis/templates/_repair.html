@@ -16,6 +16,7 @@
   {% if r.raised_url %}<p class="muted">Écrit sur <a href="{{ r.raised_url }}" target="_blank" rel="noopener">la carte Notion ↗</a>, {{ r.raised_at | quand }}.</p>{% endif %}
   {% set busy = r.agent in working %}
   {% if result %}{% include "_action_result.html" %}{% endif %}
+  {% if base_ask %}{% include "_base_first.html" %}{% endif %}
   {% if busy %}<p class="ck-repair-todo" role="status" hx-get="{{ fiche }}/reparations/{{ r.agent }}" hx-trigger="every 3s" hx-target="closest section" hx-swap="outerHTML">
     {{- "L'agent écrit les requêtes de vérification : elles s'affichent ici dès qu'il a fini." if r.agent in asking else "L'agent travaille : la suite s'affiche ici dès qu'il a fini." }}</p>{% endif %}
   {% if row.undecided and not busy %}

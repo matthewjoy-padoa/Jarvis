@@ -21,7 +21,6 @@
     button.dataset.idle = button.innerHTML;
     button.textContent = "En cours";
     button.classList.replace("ck-run", "ck-running");
-    if (e.target.matches(".ck-relaunch")) document.getElementById("ck-relaunch-out")?.replaceChildren();  // le refus d'avant
   });
   document.addEventListener("htmx:afterRequest", (e) => {
     const form = launcher(e), button = form?.querySelector("button[data-idle]");

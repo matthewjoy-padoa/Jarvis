@@ -231,7 +231,7 @@
   </form>
   {% elif resource and resource.dag_id %}
   <form class="dag-form ck-launch" hx-post="/actions/dag/{{ resource.dag_id }}" hx-target="next .dag-out" data-dag-form>
-    <input type="hidden" name="dag_id" value="{{ resource.dag_id }}">
+    <input type="hidden" name="dag_id" value="{{ resource.dag_id }}"><input type="hidden" name="slug" value="{{ d.slug }}">
     <span class="ck-launch-fixed">DAG <code>{{ resource.dag_id }}</code></span>
     {{ stack_field() }}
   </form>

@@ -100,6 +100,19 @@ def listening(port: int) -> bool:
         return False
 
 
+HELLO, ANSWER_TIMEOUT = bytes.fromhex("0000000804d2162f"), 3  # « parles-tu TLS ? », premier message permis par Postgres : ni identifiant, ni requête
+
+
+def answers(port: int) -> bool:
+    """La base répond au bout du tunnel. Un port ouvert ne suffit pas : docker le garde ouvert même quand le tunnel est mort."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=ANSWER_TIMEOUT) as s:
+            s.sendall(HELLO)
+            return bool(s.recv(1))
+    except OSError:
+        return False
+
+
 @dataclass
 class State:
     """Où en est le tunnel d'un client. status : « fermé », « ouverture », « vault » (connexion attendue : login_url),
