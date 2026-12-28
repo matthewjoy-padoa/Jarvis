@@ -138,6 +138,11 @@
 {% endif %}
 {% endmacro %}
 
+{# Ce qui empêche Airflow de charger les DAGs du client : lu une fois l'écran affiché (_airflow_trouble.html). #}
+{% macro airflow_trouble() %}
+{% if d.orchestrator and not d.archived %}<div hx-get="/deploiements/{{ d.slug }}/airflow/chargement" hx-trigger="load" hx-swap="outerHTML"></div>{% endif %}
+{% endmacro %}
+
 {# Outils des injections, au-dessus de leur liste : le jalon à montrer, le lancement d'un jalon entier (launchable :
    next_steps.current_milestone). #}
 {% macro milestone_tools(picked, cards_read) %}
@@ -291,6 +296,7 @@
   {% with next_column = "actions" %}{% include "_cockpit_next.html" %}{% endwith %}
 {% endcall %}
 {% call column("injections", "Injections", next_notes.injections, "", fiche ~ "/dags", "Tous les DAGs : voir, lancer, enchaîner") %}
+  {{ airflow_trouble() }}
   {{ injection_segments() }}
   {{ milestone_tools(milestone, d.injection_cards | length > 0) }}
   {# défile dans la colonne : un client peut avoir plus de cent ressources. Hors du bloc relu toutes les 10 s, pour garder sa place #}
@@ -330,6 +336,7 @@
                (n(picked.todo | length, "ligne") ~ " à faire · " ~ picked.counts.done ~ "/" ~ picked.cards | length ~ " cartes terminées") if picked else n(counts.done, "terminée") ~ " sur " ~ total,
                "" if shown_lines or (d.resources and not cards_read) else ("Plus rien à faire dans ce jalon." if picked else "Aucune injection ne t'attend." if cards_read else "Aucune carte d'injection lue dans Notion."),
                fiche ~ "/dags", "Tous les DAGs : voir, lancer, enchaîner") %}
+  {{ airflow_trouble() }}
   {{ injection_segments() }}
   {{ milestone_tools(picked, cards_read) }}
   <ul>

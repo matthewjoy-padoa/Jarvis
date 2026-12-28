@@ -603,7 +603,7 @@ def test_a_milestone_with_one_dag_left_can_be_launched_but_never_in_prod(client,
     assert [r.dag_id for r in fake_airflow.runs] == ["etl-contract"]
 
 
-@pytest.mark.parametrize("raw, active", [('["acme", "autre"]', True), ("['autre']", False), ("pas une liste", None)])
+@pytest.mark.parametrize("raw, active", [('["acme", "autre"]', True), ("['autre']", False), ("[acme, autre]", True), ("", True), ("[]", False)])
 def test_airflow_says_why_a_dag_is_missing(raw, active):
     def answer(request):
         if request.url.path.endswith("/variables/active_clients"):

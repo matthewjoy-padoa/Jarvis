@@ -12,8 +12,6 @@ Actif dès que AIRFLOW_BASE_URL, AIRFLOW_USER et AIRFLOW_PASSWORD sont renseign�
 sinon aucun DAG n'est lancé et le message dit quoi régler.
 """
 
-import ast
-import json
 import os
 import re
 import subprocess
@@ -27,7 +25,7 @@ import time
 import httpx
 
 from jarvis.config import child_environment, data_dir, secret
-from jarvis.sources import ALREADY_RUNNING, MISSING, ActionResult
+from jarvis.sources import ALREADY_RUNNING, MISSING, ActionResult, import_errors
 
 # Stacks proposées. La prod existe côté orchestrator mais est désactivée ici (décision du 2026-11-05) :
 # pour la réactiver, l'ajouter à cette liste (la confirmation « PROD » à taper est déjà en place).
@@ -99,14 +97,29 @@ class Loading:
     broken: list[str]  # fichiers de DAG en erreur d'import, depuis dags/
 
 
+class Kept:
+    """Une lecture d'Airflow gardée RUNS_KEPT secondes, un échec aussi : plusieurs parties d'une page qui se relisent ensemble
+    n'interrogent Airflow qu'une fois. Une seule valeur gardée : celle du client affiché."""
+
+    def __init__(self):
+        self._lock, self._key, self._at, self._value = threading.Lock(), None, 0.0, None
+
+    def get(self, key: tuple, read):
+        with self._lock:
+            now = time.monotonic()
+            if key != self._key or now - self._at >= RUNS_KEPT:
+                self._value = read(*key)
+                self._key, self._at = key, now
+            return self._value
+
+
 class AirflowSource:
     def __init__(self, base_url: str, user: str = "", password: str = "", transport: httpx.BaseTransport | None = None):
         self.base_url = base_url.rstrip("/")
         self.live = bool(base_url and user and password)
         self.user, self.password = user, password  # transmis à air.py par l'environnement, jamais affichés
         self.runs: list[DagRun] = []
-        self._last_runs_lock = threading.Lock()  # plusieurs parties d'une page se relisent ensemble : une seule interroge Airflow
-        self._last_runs: dict[tuple, tuple[float, dict]] = {}  # dernier relevé des runs (last_runs), gardé quelques secondes
+        self._last_runs, self._trouble = Kept(), Kept()
         self.http = httpx.Client(base_url=f"{self.base_url}/api/v2", auth=TokenAuth(self.base_url, user, password), timeout=20, transport=transport) if self.live else None
 
     @classmethod
@@ -191,29 +204,78 @@ class AirflowSource:
         return self._log(dag_id, padoa_env, client, card, ActionResult(
             True, f"{dag_id} lancé sur {padoa_env} (run {run.group(1)}){warnings}", simulated=False, run_id=run.group(1)))
 
+    def _import_errors(self) -> list[dict]:
+        """Les fichiers de DAG qu'Airflow n'arrive pas à lire, avec leur trace."""
+        r = self.http.get("/importErrors", params={"limit": 100}, timeout=RUNS_TIMEOUT)
+        r.raise_for_status()
+        return r.json().get("import_errors") or []
+
+    def _is_active(self, customer: str) -> bool | None:
+        """Airflow génère-t-il les DAGs de ce client ? Même règle que l'orchestrator (dag_params/utils.py, is_active_client) :
+        une Variable active_clients vide les laisse tous, sinon le client doit être dans son texte. None : pas lu."""
+        try:
+            r = self.http.get("/variables/active_clients", timeout=RUNS_TIMEOUT)
+            if r.status_code == 404:
+                return True
+            r.raise_for_status()
+            named = r.json().get("value")
+        except (httpx.HTTPError, ValueError):
+            return None
+        return not named or customer in str(named)
+
     def loading(self, customer: str) -> Loading:
         """Pourquoi un DAG de ce client manque dans Airflow : le client est-il dans la Variable active_clients, et quels
         fichiers de DAG sont en erreur d'import (leur nom seulement, pas la trace). Lecture seule."""
-        active, broken = None, []
         if not self.live:
             return Loading(None, [])
         try:
-            r = self.http.get("/variables/active_clients", timeout=RUNS_TIMEOUT)
-            r.raise_for_status()
-            raw = r.json().get("value") or "[]"
-            try:
-                active = customer in json.loads(raw)
-            except ValueError:
-                active = customer in ast.literal_eval(raw)
-        except (httpx.HTTPError, ValueError, SyntaxError, TypeError):
-            pass
-        try:
-            r = self.http.get("/importErrors", params={"limit": 100}, timeout=RUNS_TIMEOUT)
-            r.raise_for_status()
-            broken = sorted({str(e.get("filename") or "").rsplit("/dags/", 1)[-1] for e in r.json().get("import_errors") or []} - {""})
+            broken = sorted({import_errors.short_name(str(e.get("filename") or "")) for e in self._import_errors()} - {""})
         except (httpx.HTTPError, ValueError):
-            pass
-        return Loading(active, broken)
+            broken = []
+        return Loading(self._is_active(customer), broken)
+
+    def trouble(self, customers: list[str], dag_ids: list[str]) -> import_errors.Trouble | None:
+        """Ce qui empêche Airflow de charger les DAGs de ces clients (dag_ids : ceux du catalogue) ; None si rien ne leur
+        manque, ou si Airflow ne répond pas. Une erreur qui ne touche aucun de leurs DAGs n'est pas dite. Lecture seule,
+        gardée RUNS_KEPT secondes."""
+        if not self.live or not customers:
+            return None
+        return self._trouble.get((tuple(sorted(customers)), tuple(sorted(dag_ids))), self._read_trouble)
+
+    def _read_trouble(self, customers: tuple[str, ...], dag_ids: tuple[str, ...]) -> import_errors.Trouble | None:
+        try:
+            loaded = {dag_id for customer in customers for dag_id in self._loaded(customer)}
+            missing = tuple(x for x in dag_ids if x not in loaded)
+            if dag_ids and not missing:
+                return None
+            inactive = tuple(c for c in customers if self._is_active(c) is False)
+            # aucun client actif : cela suffit à expliquer l'absence de leurs DAGs, une erreur ailleurs n'y est pour rien
+            causes = import_errors.causes(self._import_errors()) if len(inactive) < len(customers) else ()
+        except (httpx.HTTPError, ValueError, KeyError):
+            return None
+        stopped = self._processor_stopped()
+        return import_errors.Trouble(causes, missing, len(dag_ids), inactive, stopped) if causes or missing or stopped else None
+
+    def _processor_stopped(self) -> bool:
+        """Le programme d'Airflow qui lit les fichiers de DAG est arrêté ; False si Airflow ne le dit pas."""
+        try:
+            r = self.http.get("/monitor/health", timeout=RUNS_TIMEOUT)
+            r.raise_for_status()
+            return (r.json().get("dag_processor") or {}).get("status") == "unhealthy"
+        except (httpx.HTTPError, ValueError):
+            return False
+
+    def _loaded(self, customer: str) -> set[str]:
+        """Les DAGs de ce client qu'Airflow a chargés, et dont le fichier se lit encore."""
+        found = set()
+        for page in range(RUNS_PAGES):
+            r = self.http.get("/dags", timeout=RUNS_TIMEOUT, params={"dag_id_pattern": customer, "limit": RUNS_PAGE, "offset": page * RUNS_PAGE})
+            r.raise_for_status()
+            dags = r.json().get("dags") or []
+            found |= {x["dag_id"] for x in dags if not x.get("has_import_errors") and not x.get("is_stale")}
+            if len(dags) < RUNS_PAGE:
+                break
+        return found
 
     def source_database(self, customer: str) -> str:
         """La base que lit l'extraction de ce client (sa connexion <client>_old_software_db) ; "" si Airflow ne la donne pas."""
@@ -241,29 +303,23 @@ class AirflowSource:
         RUNS_PAGES lots au plus) et gardé RUNS_KEPT secondes. None : Airflow non configuré ou injoignable."""
         if not self.live or not dag_ids:
             return None
-        with self._last_runs_lock:
-            return self._read_last_runs(tuple(sorted(dag_ids)))
+        return self._last_runs.get(tuple(sorted(dag_ids)), self._read_last_runs)
 
-    def _read_last_runs(self, key: tuple[str, ...]) -> dict[str, dict] | None:
-        now = time.monotonic()
-        kept = self._last_runs.get(key)
-        if kept and now - kept[0] < RUNS_KEPT:
-            return kept[1]
+    def _read_last_runs(self, *dag_ids: str) -> dict[str, dict] | None:
         found: dict[str, dict] = {}
         try:
             for page in range(RUNS_PAGES):
                 r = self.http.post("/dags/~/dagRuns/list", timeout=RUNS_TIMEOUT, json={
-                    "dag_ids": list(key), "order_by": "-run_after", "page_limit": RUNS_PAGE, "page_offset": page * RUNS_PAGE})
+                    "dag_ids": list(dag_ids), "order_by": "-run_after", "page_limit": RUNS_PAGE, "page_offset": page * RUNS_PAGE})
                 r.raise_for_status()
                 runs = r.json().get("dag_runs") or []
                 for run in runs:
                     found.setdefault(run["dag_id"], {"state": run.get("state") or "", "run_id": run.get("dag_run_id") or "",
                                                     "env": (run.get("conf") or {}).get("padoa_env", "")})
-                if len(runs) < RUNS_PAGE or len(found) == len(key):
+                if len(runs) < RUNS_PAGE or len(found) == len(dag_ids):
                     break
         except (httpx.HTTPError, ValueError, KeyError):
-            found = None
-        self._last_runs = {key: (now, found)}  # une seule liste gardée : celle du client affiché
+            return None
         return found
 
     def last_run_state(self, dag_id: str) -> str:

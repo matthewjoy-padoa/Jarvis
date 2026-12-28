@@ -1103,8 +1103,9 @@ def test_the_last_run_of_every_dag_is_read_from_airflow_in_batches_and_kept_a_fe
     assert calls[0]["dag_ids"] == ["a", "b", "c"] and calls[0]["order_by"] == "-run_after" and calls[0]["page_limit"] == airflow_source.RUNS_PAGE
     assert source.last_runs(["a", "b", "c"]) is found and len(calls) == 1  # gardé quelques secondes : pas de nouvel appel
     assert AirflowSource("", "", "").last_runs(["a"]) is None and source.last_runs([]) is None  # non configuré, ou rien à lire
-    down = AirflowSource("http://airflow.test", "u", "p", transport=httpx.MockTransport(lambda r: httpx.Response(503)))
-    assert down.last_runs(["a"]) is None and down._last_runs  # injoignable : None, gardé aussi pour ne pas ralentir chaque page
+    tried = []
+    down = AirflowSource("http://airflow.test", "u", "p", transport=httpx.MockTransport(lambda r: tried.append(r.url.path) or httpx.Response(503)))
+    assert down.last_runs(["a"]) is None and (once := len(tried)) and down.last_runs(["a"]) is None and len(tried) == once  # injoignable : None, gardé aussi pour ne pas ralentir chaque page
 
 
 # ------------------------------------------------------------ Réparation automatique d'un enchaînement (« Réparer seul »)

@@ -24,6 +24,7 @@
       </span>
     </span>
   </header>
+  {% if d.orchestrator and not d.archived %}<div hx-get="{{ fiche }}/airflow/chargement" hx-trigger="load" hx-swap="outerHTML"></div>{% endif %}
   {% if not entries %}
   <p class="dg-empty muted">Aucun DAG au catalogue pour {{ d.client }}{% if not d.orchestrator %} : ce client n'a pas de clé dans l'orchestrator (Configuration){% endif %}.</p>
   {% else %}
