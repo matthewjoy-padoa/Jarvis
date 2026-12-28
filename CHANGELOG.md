@@ -11,6 +11,11 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.21.0] · 2026-12-28
+
+- Avant de lancer un DAG, Jarvis vérifie que **la base du client répond**. Sinon rien ne part, et il propose **« Ouvrir la base et lancer »** : le tunnel s'ouvre (avec le lien Vault si besoin), puis le DAG part tout seul. « Lancer quand même » reste possible. Vaut pour un DAG seul, un groupe, un jalon, un enchaînement et la relance d'une réparation. Base ouverte : un clic lance, comme avant
+- Un enchaînement dont la base se ferme en route s'arrête sur « base fermée », avec « Relancer et continuer »
+
 ## [0.20.2] · 2026-12-28
 
 - Cockpit : quand des DAGs du client manquent dans Airflow, un encart en haut d'« Injections » et de « Tous les DAGs » dit **pourquoi** : combien de DAGs manquent, la ligne de code et l'erreur en cause (une seule fois, même si elle bloque trente fichiers), un client absent des clients actifs, ou le programme d'Airflow qui lit les DAGs arrêté. Il apparaît et disparaît seul. Il dit aussi quand Jarvis n'a pas pu relire les DAGs du clone et garde l'ancienne liste

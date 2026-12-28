@@ -79,8 +79,9 @@
       const box = document.createElement("div");
       box.innerHTML = await r.text();  // fragment _action_result.html du serveur
       box.querySelectorAll("svg").forEach((svg) => svg.remove());  // l'icône « Simulation » n'est pas du texte
-      const result = box.querySelector(".result");
-      line(result ? result.textContent.replace(/\s+/g, " ").trim() : `Réponse ${r.status}`, (result && result.classList.contains("ok") ? "t-ok" : "t-ko") + " t-wrap");
+      const result = box.querySelector(".result, .base-first p");
+      const closed = box.querySelector(".base-first") ? " Rien n'est parti d'ici : relance une fois la base ouverte, depuis l'écran du client." : "";
+      line(result ? result.textContent.replace(/\s+/g, " ").trim() + closed : `Réponse ${r.status}`, (result && result.classList.contains("ok") ? "t-ok" : "t-ko") + " t-wrap");
       if (r.headers.get("HX-Refresh") === "true") { line("Rechargement de la page…", "t-dim"); save(); setTimeout(() => location.reload(), 1200); }
     } catch (e) {
       line("Jarvis ne répond pas : " + e.message, "t-ko");

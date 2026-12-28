@@ -14,7 +14,7 @@
   {% endfor %}
 </ul>
 {% else %}<p class="muted">Jamais lancé depuis Jarvis.</p>{% endif %}
-<form class="dag-form dg-alone" hx-post="/actions/injection/{{ d.slug }}" hx-target="#dg-out" data-dag-form>
+<form class="dag-form dg-alone" hx-post="/actions/injection/{{ d.slug }}" hx-target="#dg-out" hx-swap="beforeend" data-dag-form>
   <input type="hidden" name="dag_id" value="{{ e.dag_id }}"><input type="hidden" name="padoa_env" value="{{ stack }}"><input type="hidden" name="card" value="{{ e.card }}">
   <button type="submit" class="ck-run">{{ ic.icon("play") }}Lancer seul sur {{ stack }}</button>
 </form>

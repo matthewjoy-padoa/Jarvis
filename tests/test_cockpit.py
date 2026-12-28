@@ -297,7 +297,7 @@ def test_agents_and_dag_watches_have_their_row_their_card_and_their_place_in_the
     assert "PR ouverte · retour R-02" in running and "2 relance(s) automatique(s)" in running
     # La liste se relit seule toutes les 5 secondes : un DAG lancé depuis une carte y apparaît sans recharger. Un enchaînement
     # y tient en une ligne (son étape en cours, la suite), et le suivi de cette étape n'est pas répété dessous.
-    assert f'hx-get="{FICHE}/en-cours?retours=1" hx-trigger="every 5s"' in running  # un ticket avec retour est montré au-dessus, à cette étape
+    assert f'hx-get="{FICHE}/en-cours?retours=1" hx-trigger="every 5s [!document.querySelector(\'#ck-running .base-first\')]"' in running  # un ticket avec retour est montré au-dessus, à cette étape
     assert 'id="ck-en_cours-note">2 agents (1 t&#39;attend), 1 DAG, 1 ticket avec retour<' in running
     from jarvis.sources.dag_chain import DagChain, Step
     chain = DagChain(id=2, slug="client-demo", client="Client Démo", padoa_env="integration", started_at=datetime(2026, 11, 12, 9, 0),
@@ -332,7 +332,7 @@ def test_agents_and_dag_watches_have_their_row_their_card_and_their_place_in_the
     stop_card = card(c, "suivi", 9).text
     assert "Enchaînement #4" in stop_card and "Continuer l'enchaînement" in stop_card.replace("&#39;", "'") and "<code>dag_e</code>" in stop_card
     resumed = []
-    monkeypatch.setattr(main.dag_chains, "resume", lambda chain_id: resumed.append(chain_id) or (True, "Enchaînement #4 repris sur integration : dag_e → dag_f."))
+    monkeypatch.setattr(main.dag_chains, "resume", lambda chain_id, without_base=False: resumed.append(chain_id) or (True, "Enchaînement #4 repris sur integration : dag_e → dag_f."))
     assert "repris sur integration : dag_e → dag_f" in c.post("/agents/chaines/4/continuer").text and resumed == [4]
     assert c.post("/agents/chaines/99/continuer").status_code == 404
     assert 'hx-post="/agents/chaines/4/abandonner"' in paused and ">Ne pas continuer<" in paused
@@ -887,7 +887,7 @@ def test_all_dags_page_lists_every_dag_to_filter_launch_and_chain(demo_today, mo
     assert "data-dg-advice" not in page  # catalogue sans dépendances entre ressources : aucun ordre conseillé (test suivant)
     assert [r[0] for r in rows] == [e.dag_id for e in found] and rows[3] == ("demo_tl_visit_histo", "transform_and_load", "ko", J4)
     assert page.count('name="dag_id" value="demo_tl_visit_histo" form="dg-chain"') == 1  # sa case : enchaînement, dans l'ordre des coches
-    assert page.count(f'hx-post="/actions/injection/client-demo" hx-target="#dg-out" data-dag-form') == 6 and page.count('name="padoa_env" value="recette"') == 7
+    assert page.count(f'hx-post="/actions/injection/client-demo" hx-target="#dg-out" hx-swap="beforeend" data-dag-form') == 6 and page.count('name="padoa_env" value="recette"') == 7
     assert f'id="dg-chain" class="dg-chain" hx-post="/actions/chaine/client-demo"' in page and '/static/dags.js' in page
     chain = re.search(r'<form id="dg-chain"[^>]*>', page)[0]
     assert "hx-confirm" not in chain and 'hx-disabled-elt="find [data-dg-go]"' in chain  # un clic lance ; un double clic, une seule fois
@@ -1287,7 +1287,7 @@ def test_the_chain_form_offers_to_repair_alone_and_passes_it_on(demo_today, monk
     assert '<input type="checkbox" name="reparer" value="true"> Réparer seul' in page
     started = []
     chain = SimpleNamespace(id=3, steps=[SimpleNamespace(dag_id="demo_etl_firm", message="")], group="in_progress", status="en cours")
-    monkeypatch.setattr(main.dag_chains, "start", lambda slug, client, env, dags, repair=False: started.append(repair) or chain)
+    monkeypatch.setattr(main.dag_chains, "start", lambda slug, client, env, dags, repair=False, without_base=False: started.append(repair) or chain)
     data = {"padoa_env": "snap", "dag_id": ["demo_etl_firm", "demo_etl_site"], "ordre": "demo_etl_firm,demo_etl_site"}
     assert "réparation automatique" not in c.post("/actions/chaine/client-demo", data=data).text
     assert "réparation automatique : un DAG en échec est confié à un agent (2 tentatives au plus), puis relancé" in c.post("/actions/chaine/client-demo", data={**data, "reparer": "true"}).text

@@ -13,8 +13,9 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Annotated
 
-from fastapi import BackgroundTasks, FastAPI, Form, HTTPException, Query, Request, WebSocket
+from fastapi import BackgroundTasks, Depends, FastAPI, Form, HTTPException, Query, Request, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers, MutableHeaders
@@ -81,6 +82,7 @@ claude.on_end = lambda run: (_agent_ended(run), _prepare_checks(run.id))  # fin 
 claude.on_resume = lambda run: _agent_resumed(run)
 dag_chains.repair_started = lambda run_id: _repair_recheck(run_id)
 dag_chains.get_watch = lambda watch_id: dag_watch.get(watch_id)  # un run déjà parti qu'un enchaînement attend
+dag_chains.refuse = lambda chain, step: "" if chain.without_base else _base_check(fiches.get_deployment(chain.slug))[0]
 dag_chains.reviewer = lambda watch: _soft_issues(watch)  # un DAG vert dont le compte rendu relève des erreurs non bloquantes
 # État du clone au début de chaque réparation en cours, par numéro d'agent : sa branche et ce qui n'y était pas commité.
 # En mémoire seulement : après un redémarrage de Jarvis, le verdict ne sait plus ce qui était là avant et demande à valider.
@@ -1077,6 +1079,60 @@ def client_db_action(request: Request, slug: str, action: str = Form(""), db_nam
     if action == "enregistrer":
         return _client_db(request, slug)
     return _client_db(request, slug, databases.open(config))
+
+
+def _base_check(d: Deployment | None, opening: bool = False) -> tuple[str, client_db.State]:
+    """Pourquoi un DAG lancé maintenant ne lirait pas la base de ce client ("" : elle répond, ou rien à vérifier : Airflow
+    n'est pas réglé, ou le client n'a pas de configuration), et où en est son tunnel. opening : la demande d'abord ouverte."""
+    config = client_config.load(d.slug) if d and airflow.live else None
+    if not config:
+        return "", client_db.State()
+    if not config.db_name or not config.db_port:
+        return f"La base de {d.client} n'est pas renseignée dans Jarvis.", client_db.State()
+    state = databases.open(config) if opening else databases.state(config)  # lu une fois : la raison et l'affichage disent la même chose
+    if state.status == "ouvert" and client_db.answers(config.db_port):
+        return "", state
+    return {"erreur": f"La base de {d.client} ne s'est pas ouverte : {state.error}", "ouvert": f"La base de {d.client} ne répond plus.",
+            "fermé": f"La base de {d.client} est fermée."}.get(state.status, f"La base de {d.client} est en cours d'ouverture."), state
+
+
+async def _sent_fields(request: Request) -> list[tuple[str, str]]:
+    """La demande de lancement telle qu'envoyée, pour la renvoyer une fois la base ouverte (_base_first.html)."""
+    return [(name, value) for name, value in (await request.form()).multi_items() if name != "base" and isinstance(value, str)]
+
+
+Sent = Annotated[list, Depends(_sent_fields)]
+WITHOUT_BASE, OPEN_BASE, CANCEL_BASE = "sans", "ouvrir", "annuler"  # choix du bloc _base_first.html ; « attendre » : il se renvoie seul
+
+
+def _base_first(request: Request, d: Deployment | None, base: str, sent: list, prod: bool = False) -> dict | None:
+    """Avant tout lancement : None si la base du client répond (ou si la personne lance sans elle), le DAG peut partir ; sinon
+    de quoi proposer de l'ouvrir puis de lancer (_base_first.html)."""
+    if base == WITHOUT_BASE:
+        return None
+    reason, state = _base_check(d)
+    if not reason:
+        return None
+    config = client_config.load(d.slug)
+    known = bool(config.db_name and config.db_port)
+    if base == OPEN_BASE and known and not prod:
+        reason, state = _base_check(d, opening=True)
+    return {"client": d.client, "slug": d.slug, "reason": reason, "db": state, "known": known, "prod": prod,
+            "url": request.url.path, "fields": sent}
+
+
+def _base_answer(request: Request, d: Deployment | None, base: str, sent: list, prod: bool = False) -> HTMLResponse | None:
+    """La réponse à rendre au lieu de lancer, quand la base n'est pas prête (None : lancer). Le bouton « Base » de l'écran suit."""
+    if base == CANCEL_BASE:  # ce lancement seulement : la base continue de s'ouvrir, un autre DAG peut l'attendre
+        return HTMLResponse("")
+    ask = _base_first(request, d, base, sent, prod)
+    return templates.TemplateResponse(request, "_base_first.html", {"base_ask": ask},
+                                      headers={"HX-Trigger": "jarvis-base"} if base == OPEN_BASE else None) if ask else None
+
+
+def _chain_base_answer(request: Request, chain, base: str, sent: list) -> HTMLResponse | None:
+    """Comme _base_answer, avant de reprendre un enchaînement ; lancé sans la base, il ne la redemande pas."""
+    return None if chain.without_base else _base_answer(request, fiches.get_deployment(chain.slug), base, sent)
 
 
 @app.post("/clients/{slug}/archiver")
@@ -2286,13 +2342,14 @@ def _repair_report(run) -> str:
     return report_of(next(told, run.summary))
 
 
-def _repair_section(request: Request, d: Deployment, agent: int, result: ActionResult | None = None) -> HTMLResponse:
-    """La partie du rapport de cette réparation, seule ; result : ce que vient de donner une action. Tant que son agent
+def _repair_section(request: Request, d: Deployment, agent: int, result: ActionResult | None = None, base_ask: dict | None = None) -> HTMLResponse:
+    """La partie du rapport de cette réparation, seule ; result : ce que vient de donner une action ; base_ask : la base du
+    client à ouvrir avant de lancer (_base_first). Tant que son agent
     travaille, elle se relit seule, et le bandeau de ses autorisations avec elle."""
     context = _repairs_card(d, "")
     row, before = next(x for x in context["repaired"] if agent in {r.repair.agent for r in (x[0], *x[1])})
     response = templates.TemplateResponse(request, "_repair.html", {**context, "d": d, "fiche": f"/deploiements/{d.slug}", "row": row, "before": before,
-                                                                         "result": result if result and result.message else None})
+                                                                         "result": result if result and result.message else None, "base_ask": base_ask})
     return _discussion_opened(response, result) if result else response
 
 
@@ -2312,10 +2369,16 @@ def _repairs_card(d: Deployment, ref: str) -> dict | None:
 
 
 @app.post("/deploiements/{slug}/reparations/{agent}/relancer", response_class=HTMLResponse)
-def repair_verify(request: Request, slug: str, agent: int):
+def repair_verify(request: Request, sent: Sent, slug: str, agent: int, base: str = Form("")):
     """« Lancer le DAG » : celui d'une réparation, une fois sa cause réglée (dans le code ou ailleurs)."""
     d, repair = _repair_of(slug, agent)
-    return _repair_section(request, d, agent, _runs_already(repair.dag_id, repair.padoa_env) or ActionResult(*_verify_repair(repair)))
+    if base and (waiting := _base_answer(request, d, base, sent)):
+        return waiting
+    if not base and (ask := _base_first(request, d, base, sent)):
+        return _repair_section(request, d, agent, base_ask=ask)
+    result = _runs_already(repair.dag_id, repair.padoa_env) or ActionResult(*_verify_repair(repair, without_base=base == WITHOUT_BASE), simulated=False)
+    # venu du bloc, le résultat prend sa place seul : la partie, elle, garde la requête ou le commentaire en cours de frappe
+    return _result(request, result) if base else _repair_section(request, d, agent, result)
 
 
 def _repair_of(slug: str, agent: int) -> tuple:
@@ -2929,8 +2992,10 @@ def _launched(request: Request, result: ActionResult, padoa_env: str, on_button:
 
 
 @app.post("/actions/dag/{dag_id}", response_class=HTMLResponse)
-def trigger_dag(request: Request, dag_id: str, padoa_env: str = Form(...)):
-    """DAG d'une ressource de la fiche, sur la stack choisie : jamais de stack par défaut (Airflow prendrait la sienne)."""
+def trigger_dag(request: Request, sent: Sent, dag_id: str, padoa_env: str = Form(...), slug: str = Form(""), base: str = Form("")):
+    """DAG d'une ressource de la fiche (slug : son client), sur la stack choisie : jamais de stack par défaut (Airflow prendrait la sienne)."""
+    if waiting := _base_answer(request, fiches.get_deployment(slug) if slug else None, base, sent, prod=padoa_env == "prod"):
+        return waiting
     return _launched(request, _runs_already(dag_id, padoa_env) or _launch(dag_id, padoa_env), padoa_env)
 
 
@@ -2966,9 +3031,10 @@ def _dag_resources(d: Deployment, dag_id: str) -> set[str]:
 
 
 @app.post("/actions/injection/{slug}", response_class=HTMLResponse)
-def trigger_injection(request: Request, slug: str, dag_id: str = Form(...), padoa_env: str = Form(...), card: str = Form(""),
-                      sur_le_bouton: bool = Form(False)):
-    """Lance le DAG choisi pour une carte d'injection, sur la stack choisie (padoa_env). sur_le_bouton : voir _launched."""
+def trigger_injection(request: Request, sent: Sent, slug: str, dag_id: str = Form(...), padoa_env: str = Form(...), card: str = Form(""),
+                      sur_le_bouton: bool = Form(False), base: str = Form("")):
+    """Lance le DAG choisi pour une carte d'injection, sur la stack choisie (padoa_env). sur_le_bouton : voir _launched ;
+    base : ce que la personne a choisi quand la base du client n'était pas prête (_base_first)."""
     d = _get(slug)
     if not dag_catalogue.known_dag(d.orchestrator, dag_id) and dag_id not in {r.dag_id for r in d.resources}:
         return _result(request, ActionResult(False, f"{dag_id} n'est pas un DAG de {d.client} dans le catalogue.", simulated=False))
@@ -2983,13 +3049,15 @@ def trigger_injection(request: Request, slug: str, dag_id: str = Form(...), pado
         if shared:
             return _result(request, ActionResult(False, f"{w.dag_id} tourne déjà sur {padoa_env} et traite aussi {', '.join(shared)} : attends sa fin (suivi #{w.id}) "
                                                         "avant de lancer celui-ci.", simulated=False))
+    if waiting := _base_answer(request, d, base, sent, prod=padoa_env == "prod"):
+        return waiting
     result = _runs_already(dag_id, padoa_env) or _launch(dag_id, padoa_env, d, card, prod_authorized=padoa_env == "prod" and typed_prod)
     return _launched(request, result, padoa_env, sur_le_bouton)
 
 
 @app.post("/actions/chaine/{slug}", response_class=HTMLResponse)
-def chain_start(request: Request, slug: str, padoa_env: str = Form(...), dag_id: list[str] = Form([]), ordre: str = Form(""), reparer: bool = Form(False),
-                jalon: str = Form("")):
+def chain_start(request: Request, sent: Sent, slug: str, padoa_env: str = Form(...), dag_id: list[str] = Form([]), ordre: str = Form(""), reparer: bool = Form(False),
+                jalon: str = Form(""), base: str = Form("")):
     """Enchaînement : les DAG cochés, dans l'ordre des clics (« ordre »), sinon dans celui de la liste. Jamais en prod.
     jalon : demandé par la carte « Lancer le jalon » de ce numéro : il peut ne rester qu'un DAG à lancer, et les runs
     en cours qui gênent sont attendus d'abord (relus maintenant : un DAG a pu démarrer depuis l'ouverture de la carte).
@@ -3005,10 +3073,12 @@ def chain_start(request: Request, slug: str, padoa_env: str = Form(...), dag_id:
                else next((f"{x} n'est pas un DAG de {d.client} dans le catalogue." for x in dag_ids if not dag_catalogue.known_dag(d.orchestrator, x)), ""))
     if problem:
         return _result(request, ActionResult(False, problem, simulated=False))
+    if waiting := _base_answer(request, d, base, sent):
+        return waiting
     steps = _with_waits(d, padoa_env, dag_ids) if jalon else [Step(x) for x in dag_ids]
     if len(steps) > MAX_STEPS:
         return _result(request, ActionResult(False, f"Pas plus de {MAX_STEPS} DAG par enchaînement, avec ceux dont il attend la fin.", simulated=False))
-    chain = dag_chains.start(d.slug, d.client, padoa_env, steps, repair=reparer)
+    chain = dag_chains.start(d.slug, d.client, padoa_env, steps, repair=reparer, without_base=base == WITHOUT_BASE)
     first = chain.steps[0]
     if chain.group == "ko":
         return _result(request, ActionResult(False, f"Enchaînement #{chain.id} {chain.status} · {first.dag_id} : {first.message}", simulated=False))
@@ -3018,20 +3088,24 @@ def chain_start(request: Request, slug: str, padoa_env: str = Form(...), dag_id:
 
 
 @app.post("/agents/chaines/{chain_id}/continuer", response_class=HTMLResponse)
-def chain_resume(request: Request, chain_id: int):
+def chain_resume(request: Request, sent: Sent, chain_id: int, base: str = Form("")):
     """Continue un enchaînement arrêté : ses DAGs non lancés repartent, sans relancer celui qui l'a arrêté (on passe outre)."""
-    if not dag_chains.get(chain_id):
+    if not (chain := dag_chains.get(chain_id)):
         raise HTTPException(404, f"Enchaînement #{chain_id} inconnu")
-    ok, message = dag_chains.resume(chain_id)
+    if waiting := _chain_base_answer(request, chain, base, sent):
+        return waiting
+    ok, message = dag_chains.resume(chain_id, without_base=base == WITHOUT_BASE)
     return _result(request, ActionResult(ok, message, simulated=False))
 
 
 @app.post("/agents/chaines/{chain_id}/relancer", response_class=HTMLResponse)
-def chain_rerun(request: Request, chain_id: int):
+def chain_rerun(request: Request, sent: Sent, chain_id: int, base: str = Form("")):
     """Relance le DAG sur lequel l'enchaînement s'est arrêté, puis continue : après une réparation validée ou faite à la main."""
-    if not dag_chains.get(chain_id):
+    if not (chain := dag_chains.get(chain_id)):
         raise HTTPException(404, f"Enchaînement #{chain_id} inconnu")
-    ok, message = dag_chains.rerun(chain_id)
+    if waiting := _chain_base_answer(request, chain, base, sent):
+        return waiting
+    ok, message = dag_chains.rerun(chain_id, without_base=base == WITHOUT_BASE)
     return _result(request, ActionResult(ok, message, simulated=False))
 
 
@@ -3228,13 +3302,17 @@ def _followup_ended(run) -> None:
     _repair_concluded(run, kind, cause, base, loose)
 
 
-def _verify_repair(repair) -> tuple[bool, str]:
+def _verify_repair(repair, without_base: bool = False) -> tuple[bool, str]:
     """Relance le DAG d'une réparation, sur le même environnement de test : l'enchaînement arrêté dessus repart, sinon le DAG
     seul. Renvoie (relancé, ce qu'on en dit)."""
+    chain = next((c for c in dag_chains.chains if c.to_validate and c.stopped_step.repair_run == repair.agent), None)
+    without_base = without_base or bool(chain and chain.without_base)
     if repair.padoa_env not in _test_stacks():
         ok, message = False, f"pas de relance automatique sur {repair.padoa_env}"
-    elif (chain := next((c for c in dag_chains.chains if c.to_validate and c.stopped_step.repair_run == repair.agent), None)):
-        ok, message = dag_chains.rerun(chain.id)
+    elif not without_base and (closed := _base_check(fiches.get_deployment(repair.slug))[0]):
+        ok, message = False, closed  # personne à qui demander ici : « Lancer le DAG » le proposera
+    elif chain:
+        ok, message = dag_chains.rerun(chain.id, without_base)
     else:
         result, _ = _launch_watched(repair.dag_id, repair.padoa_env, fiches.get_deployment(repair.slug), f"Vérification de la réparation #{repair.agent}")
         ok, message = result.ok, result.message

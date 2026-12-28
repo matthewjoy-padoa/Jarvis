@@ -1,0 +1,30 @@
+{# Un DAG demandé alors que la base du client ne répond pas (main._base_first) : l'ouvrir puis le lancer, ou le lancer quand même.
+   Tient dans la zone de résultat du bouton « Lancer ». Chaque bouton renvoie la demande de départ, telle quelle (fields), à la
+   même adresse (url), avec le choix fait (base). Pendant l'ouverture, elle est renvoyée toutes les 2 s : dès que la base
+   répond, le DAG part et son résultat prend la place de ce bloc. Une seule demande à la fois (hx-sync), jamais deux
+   lancements ; une demande ratée (réseau coupé, Jarvis relancé) est refaite à la suivante.
+   Attend : base_ask (main._base_first) : client, slug, reason (pourquoi ce n'est pas prêt), db (client_db.State), known (la base est
+   renseignée), prod (rien ne part tout seul : PROD est redemandé), url, fields. #}
+{% set a = base_ask %}
+{% set dags = a.fields | selectattr(0, "equalto", "dag_id") | map(attribute=1) | list %}
+{% set opening = a.db.busy and not a.prod %}
+<div class="base-first{{ ' is-opening' if opening }}" role="status" hx-target="closest .base-first" hx-swap="outerHTML">
+  {% for name, value in a.fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+  {% macro choice(value) %}hx-post="{{ a.url }}" hx-include="closest .base-first" hx-vals='{"base": "{{ value }}"}'{% endmacro %}
+  {% if opening %}
+  <p {{ choice("attendre") }} hx-trigger="every 2s" hx-sync="this:drop">{% if a.db.status == "vault" %}Connecte-toi à Vault pour ouvrir la base de {{ a.client }} : {% else %}Ouverture de la base de {{ a.client }}… {% endif %}{% if dags | length == 1 %}<code>{{ dags[0] }}</code>{% else %}le lancement{% endif %} partira tout seul dès qu'elle répond.</p>
+  <div class="base-first-actions">
+    {% if a.db.status == "vault" %}<a class="btn-link" href="{{ a.db.login_url }}" target="_blank" rel="noopener">Se connecter à Vault ↗</a>{% endif %}
+    <button type="button" class="secondary" {{ choice("annuler") }}>Annuler</button>
+  </div>
+  {% else %}
+  <p class="result ko">{{ a.reason }}</p>
+  <div class="base-first-actions">
+    {% if a.known and a.prod %}<small class="muted">Ouvre-la depuis l'écran du client, puis relance.</small>
+    {% elif a.known %}<button type="button" {{ choice("ouvrir") }} hx-disabled-elt="this">Ouvrir la base et lancer</button>
+    {% else %}<a class="btn-link" href="/clients/{{ a.slug }}/configuration#base">Renseigner la base</a>{% endif %}
+    <button type="button" class="secondary" {{ choice("sans") }}{% if a.prod %} hx-prompt="Lancement sur la PROD sans la base. Tape PROD pour confirmer."{% endif %} hx-disabled-elt="this">Lancer quand même</button>
+    <button type="button" class="btn-link" {{ choice("annuler") }}>Annuler</button>
+  </div>
+  {% endif %}
+</div>

@@ -54,7 +54,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="/static/style.css?v=224">
+  <link rel="stylesheet" href="/static/style.css?v=225">
   {% if plain %}<link rel="stylesheet" href="/static/sobre.css?v=14">{% endif %}
   {% if cockpit %}<link rel="stylesheet" href="/static/cockpit.css?v=54">{% endif %}
   <script src="https://unpkg.com/htmx.org@1.9.12" defer></script>
@@ -66,13 +66,13 @@
   {% if intecg %}<script src="/static/booster.js?v=3" defer></script>{% endif %}
   <script src="/static/drawer.js?v=7" defer></script>
   <script src="/static/palette.js?v=7" defer></script>
-  <script src="/static/console.js?v=4" defer></script>
+  <script src="/static/console.js?v=5" defer></script>
   <script src="/static/notes.js?v=8" defer></script>
   <script src="/static/claude.js?v=6" defer></script>
-  <script src="/static/errors.js?v=4" defer></script>
+  <script src="/static/errors.js?v=5" defer></script>
   <script src="/static/shell.js?v=2" defer></script>
   <script src="/static/plaquettes.js?v=1" defer></script>
-  {% if cockpit %}<script src="/static/todo.js?v=1" defer></script><script src="/static/cockpit.js?v=2" defer></script>{% endif %}
+  {% if cockpit %}<script src="/static/todo.js?v=1" defer></script><script src="/static/cockpit.js?v=3" defer></script>{% endif %}
 </head>
 <body{% if current %} data-current-client="{{ current.client }}"{% endif %}>
   {% import "_icons.html" as ic %}

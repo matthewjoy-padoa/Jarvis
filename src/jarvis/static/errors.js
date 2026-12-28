@@ -24,8 +24,14 @@
       ? `Non pris en compte : ${detail}.`.replace(/\.\.$/, ".")
       : `Non pris en compte : Jarvis a répondu par une erreur (${xhr.status}). Recharge la page.`;
   }
+  // Vide une zone de résultat, sauf d'un DAG qui attend l'ouverture de la base (_base_first.html) : l'effacer l'annulerait.
+  const empty = (zone) => [...zone.childNodes].forEach((old) => { if (!old.matches?.(".is-opening")) old.remove(); });
   document.addEventListener("htmx:beforeRequest", (e) => {
-    if (writes(e)) clear(e.detail.elt, e.detail.target);
+    if (!writes(e)) return;
+    const { elt, target } = e.detail;
+    // [data-results] : zone partagée par plusieurs boutons, chaque réponse s'y ajoute (hx-swap="beforeend") ; la précédente s'en va
+    if (target?.matches("[data-results]") && !target.contains(elt)) empty(target);
+    clear(elt, target);
   });
   document.addEventListener("htmx:afterRequest", (e) => {
     if (e.detail.successful || !writes(e) || !e.detail.elt?.isConnected) return;
@@ -38,7 +44,7 @@
     }
     const [where, before, output] = spot(e.detail.elt, e.detail.target);
     if (!where) return;
-    if (output) where.replaceChildren();  // zone de résultat : le message remplace l'ancien résultat
+    if (output) empty(where);  // zone de résultat : le message remplace l'ancien résultat
     else where.querySelectorAll(":scope > .request-error").forEach((p) => p.remove());
     const p = document.createElement("p");
     p.className = "result ko request-error";

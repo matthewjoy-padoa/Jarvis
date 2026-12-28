@@ -142,7 +142,7 @@ def test_the_base_button_of_a_client_page(app, builder, monkeypatch):
     assert "Ouverture de la base" in app.post("/clients/acme/base", data={"action": "ouvrir"}).text
     _until(main.databases, client_config.load("acme"), "vault")
     asked = app.get("/clients/acme/base").text
-    assert 'href="https://coffre.test/auth?state=abc"' in asked and 'hx-trigger="every 2s"' in asked and "Se connecter à Vault" in asked
+    assert 'href="https://coffre.test/auth?state=abc"' in asked and 'hx-trigger="every 2s, jarvis-base from:body"' in asked and "Se connecter à Vault" in asked
     monkeypatch.setattr(client_db.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "", ""))
     assert "Ouvrir la base" in app.post("/clients/acme/base", data={"action": "couper"}).text
     assert app.post("/clients/inconnu/base", data={"action": "ouvrir"}).status_code == 404

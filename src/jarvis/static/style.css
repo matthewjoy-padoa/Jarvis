@@ -78,6 +78,11 @@ th { font-size: 12px; color: var(--muted); font-weight: 600; }
 button { font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
 button.secondary { background: transparent; color: var(--accent); }
 .result { margin: 6px 0 0; font-size: 12px; }
+/* Base du client à ouvrir avant de lancer un DAG (_base_first.html) */
+.base-first { display: grid; gap: 8px; margin-top: 6px; font-size: 12.5px; }
+.base-first p { margin: 0; }
+.base-first-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.base-first-actions button { padding: 5px 11px; font-size: 12.5px; }
 .result.ok { color: var(--ok); } .result.ko { color: var(--danger); }
 .plain { list-style: none; padding: 0; } .plain li { padding: 4px 0; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }

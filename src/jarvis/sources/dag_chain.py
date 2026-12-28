@@ -30,6 +30,7 @@ log = logging.getLogger(__name__)
 WAITING, RUNNING, GREEN, SIMULATED, SKIPPED = "en attente", "en cours", "vert", "simulé", "non lancé"
 REPAIRING = "en réparation"  # en échec, un agent de réparation travaille : la chaîne attend sa fin
 TO_VALIDATE = "réparation à valider"  # l'agent a fini sans que Jarvis puisse relancer seul : à toi de voir
+BASE_CLOSED = "base fermée"  # pas lancé : la base du client ne répondait plus (ChainRunner.refuse) ; on l'ouvre et on relance
 ENDED = "fini, non vert"  # run attendu seulement pour ne pas se chevaucher : son échec n'empêche pas la suite
 INCOMPLETE = "vert mais incomplet"  # ce qu'écrit le suivi (air.py) dans son résumé pour un run vert dont des tâches ont échoué
 STEP_STATUSES = {WAITING: TODO, RUNNING: IN_PROGRESS, REPAIRING: IN_PROGRESS, GREEN: DONE, SIMULATED: DONE, ENDED: TODO}  # tout autre état (échec, arrêté…) : KO
@@ -71,6 +72,7 @@ class DagChain:
     simulated: bool = False
     resumed: int = 0  # nombre de reprises après un arrêt (resume)
     abandoned: bool = False  # « Ne pas continuer » : on renonce à la suite, la chaîne n'attend plus de décision (abandon)
+    without_base: bool = False  # « Lancer quand même » : ses DAGs partent même si la base du client est fermée
     repair: bool = False  # « Réparer seul » : un DAG en échec est confié à un agent avant d'arrêter la chaîne
 
     @property
@@ -108,9 +110,14 @@ class DagChain:
 
     @property
     def to_validate(self) -> bool:
-        """Arrêtée sur une réparation que Jarvis n'a pas pu conclure seul : on peut relancer le DAG et continuer."""
+        """Arrêtée sur une réparation que Jarvis n'a pas pu conclure seul, ou parce que la base du client s'est fermée : on peut relancer le DAG et continuer."""
         step = self.stopped_step
-        return bool(step) and step.status == TO_VALIDATE and not self.abandoned and self.rerunnable
+        return bool(step) and step.status in (TO_VALIDATE, BASE_CLOSED) and not self.abandoned and self.rerunnable
+
+    @property
+    def base_closed(self) -> bool:
+        """Arrêtée parce que la base du client ne répondait plus : le DAG n'est pas parti, il n'y a rien à passer outre."""
+        return bool(self.stopped_step) and self.stopped_step.status == BASE_CLOSED
 
     @property
     def rerunnable(self) -> bool:
@@ -132,6 +139,7 @@ class ChainRunner:
         # reviewer(suivi) → ce que le compte rendu d'un run vert relève de réparable ("" : rien) : main._soft_issues
         self.reviewer = None
         self.get_watch = None  # get_watch(numéro) → suivi : où en est un run déjà parti qu'une étape attend (Step.adopted)
+        self.refuse = None  # refuse(chaîne, étape) → ce qui interdit de lancer cette étape maintenant ("" : rien) : main._base_check
         self._preparing: set[int] = set()  # id() des étapes dont la fiche d'erreur est en préparation, dans ce processus
         self.notifications = notifications
         self._lock = threading.RLock()
@@ -154,11 +162,12 @@ class ChainRunner:
     def get(self, chain_id: int) -> DagChain | None:
         return next((c for c in self.chains if c.id == chain_id), None)
 
-    def start(self, slug: str, client: str, padoa_env: str, steps: "list[str | Step]", repair: bool = False) -> DagChain:
+    def start(self, slug: str, client: str, padoa_env: str, steps: "list[str | Step]", repair: bool = False,
+              without_base: bool = False) -> DagChain:
         """steps : les DAGs à lancer, ou des étapes déjà préparées (Step.adopted : un run en cours à attendre)."""
         with self._lock:
             chain = DagChain(max((c.id for c in self.chains), default=0) + 1, slug, client, padoa_env,
-                             [s if isinstance(s, Step) else Step(s) for s in steps], datetime.now(), repair=repair)
+                             [s if isinstance(s, Step) else Step(s) for s in steps], datetime.now(), repair=repair, without_base=without_base)
             self.chains.insert(0, chain)
             self._advance(chain)
         return chain
@@ -178,6 +187,9 @@ class ChainRunner:
                         break  # la suite viendra de watch_ended, comme pour un run lancé par la chaîne
                     self._waited(chain, n, step, seen)
                     continue
+                if self.refuse and (why := self.refuse(chain, step)):
+                    self._stop_at(chain, n, step, BASE_CLOSED, why)
+                    break
                 result, watch = self.launch(step.dag_id, chain.padoa_env, chain.slug, f"{STEP_CARD}{chain.id}, étape {n}")
                 if not result.ok:
                     self._stop_at(chain, n, step, "non lancé : refusé", result.message)
@@ -302,7 +314,7 @@ class ChainRunner:
                 self._stop_at(chain, chain.steps.index(step) + 1, step, TO_VALIDATE, why)
                 self._save()
 
-    def rerun(self, chain_id: int) -> tuple[bool, str]:
+    def rerun(self, chain_id: int, without_base: bool = False) -> tuple[bool, str]:
         """Relance le DAG sur lequel la chaîne s'est arrêtée, puis continue : après une réparation validée, ou un correctif
         fait à la main. Renvoie (fait, ce qu'on en dit)."""
         with self._lock:
@@ -319,6 +331,7 @@ class ChainRunner:
                 if s.status == SKIPPED:
                     s.status = WAITING
             chain.status, chain.ended_at, chain.resumed, chain.abandoned = "en cours", None, chain.resumed + 1, False
+            chain.without_base |= without_base
             self._advance(chain)
             if chain.group == KO:
                 return False, f"Enchaînement #{chain.id} {chain.status}."
@@ -337,7 +350,7 @@ class ChainRunner:
                         self._waited(chain, chain.steps.index(step) + 1, step, None)
                         self._advance(chain) if chain.running else self._save()
 
-    def resume(self, chain_id: int) -> tuple[bool, str]:
+    def resume(self, chain_id: int, without_base: bool = False) -> tuple[bool, str]:
         """Continue une chaîne arrêtée : ses DAGs non lancés repartent, dans l'ordre ; le DAG qui l'a arrêtée n'est pas
         relancé (on passe outre). Renvoie (fait, ce qu'on en dit)."""
         with self._lock:
@@ -351,6 +364,7 @@ class ChainRunner:
                 if s.status == SKIPPED:
                     s.status = WAITING
             chain.status, chain.ended_at, chain.resumed, chain.abandoned = "en cours", None, chain.resumed + 1, False
+            chain.without_base |= without_base
             self._advance(chain)
             if chain.group == KO:  # la reprise n'a pas pu lancer le DAG suivant
                 return False, f"Enchaînement #{chain.id} {chain.status}."
