@@ -31,7 +31,9 @@
     {% endif %}
     <h2>Changer de branche</h2>
     {% endif %}
-    {% if busy %}<p class="muted ck-branch-note">Pas de changement maintenant : {{ busy }}.</p>{% endif %}
+    {# Le volet est chargé une fois avec l'écran : tant que le clone sert, il se relit toutes les 5 s (rien tant que la raison ne
+       change pas), puis son contenu se remplace sans fermer le menu, boutons rallumés. #}
+    {% if busy %}<p class="muted ck-branch-note" hx-get="/dags/branche?retour={{ retour | urlencode }}&amp;attente={{ busy | urlencode }}" hx-trigger="every 5s" hx-target="closest .ck-menu" hx-select=".ck-menu" hx-swap="outerHTML">Pas de changement maintenant : {{ busy }}.</p>{% endif %}
     {% for b in branches %}
     <form hx-post="/dags/branche" hx-target="closest .ck-branch-pick" hx-swap="outerHTML">
       <input type="hidden" name="branche" value="{{ b }}"><input type="hidden" name="retour" value="{{ retour }}">

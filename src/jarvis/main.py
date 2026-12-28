@@ -2534,8 +2534,11 @@ def _branch_pick(request: Request, retour: str, result: ActionResult | None = No
 
 
 @app.get("/dags/branche", response_class=HTMLResponse)
-def branch_pick(request: Request, retour: str = "/"):
-    """Bouton « Branche » de l'écran d'un client et de « Tous les DAGs », chargé à part : il interroge git."""
+def branch_pick(request: Request, retour: str = "/", attente: str = ""):
+    """Bouton « Branche » de l'écran d'un client et de « Tous les DAGs », chargé à part : il interroge git. attente : la raison
+    pour laquelle le volet affiché est bloqué ; tant qu'elle n'a pas changé, rien de neuf (204), git n'est pas interrogé."""
+    if attente and _branch_busy() == attente:
+        return Response(status_code=204)
     return _branch_pick(request, retour)
 
 
