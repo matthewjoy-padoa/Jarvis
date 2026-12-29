@@ -199,9 +199,45 @@
     }));
     // Page ouverte avant une mise à jour : ses listes recevraient des boutons qu'elle ne sait pas faire marcher. Dès qu'une
     // réponse vient d'un autre code, elle se recharge ; elle attend si une carte est ouverte, un lancement en préparation, ou
-    // une saisie commencée.
-    const inUse = () => document.querySelector(".drawer:not([hidden]), form[data-launching]")
-      || [...document.querySelectorAll("textarea, input:not([type=hidden])")].some((el) => el === document.activeElement || el.value !== el.defaultValue || el.checked !== el.defaultChecked);
+    // une saisie commencée. Ne comptent pas : ce que filters.js remet tout seul (.toolbar), la palette et la console, et un champ
+    // que htmx vient d'enregistrer (note) ; sans quoi la page attendrait pour toujours.
+    let typedAt = 0;
+    document.addEventListener("input", () => { typedAt = Date.now(); }, true);
+    document.addEventListener("htmx:afterRequest", (e) => {
+      const { elt, successful, requestConfig } = e.detail;
+      if (successful && requestConfig?.verb !== "get" && elt.matches?.("textarea, input:not([type=checkbox], [type=radio], [type=file])") && elt.name in requestConfig.parameters) elt.defaultValue = requestConfig.parameters[elt.name];
+    });
+    const inUse = () => Date.now() - typedAt < 3000 || document.querySelector(".drawer:not([hidden]), form[data-launching], form.htmx-request, dialog[open], .base-first.is-opening")
+      || [...document.querySelectorAll("textarea, input:not([type=hidden])")].some((el) => !el.closest(".toolbar, .palette, #term") && (el.value !== el.defaultValue || el.checked !== el.defaultChecked));
+    // Rechargement voulu par Jarvis (synchro finie, DAG créé, étape changée) : tout de suite, ou dès que la page n'est plus en
+    // cours d'utilisation ; en attendant, elle le dit en haut.
+    let reloading = false;
+    function reloadWhenFree() {
+      if (reloading) return;
+      reloading = true;
+      const attempt = () => {
+        if (!inUse()) return location.reload();
+        if (!document.querySelector(".reload-wait")) {
+          const note = document.createElement("p");
+          note.className = "result ok reload-wait";
+          note.setAttribute("role", "status");
+          note.style.cssText = "position: sticky; top: calc(var(--topbar-h, 0px) + .5rem); z-index: 5; margin: 0; padding: .4rem 1rem; background: var(--surface)";
+          note.textContent = "Du nouveau est arrivé : la page se rechargera dès que tu auras fini (message à envoyer ou à effacer, carte à fermer, lancement en attente).";
+          document.querySelector("main").prepend(note);
+        }
+        setTimeout(attempt, 1000);
+      };
+      attempt();
+    }
+    // HX-Refresh en réponse à une relecture (GET) : htmx rechargerait aussitôt, saisie comprise. Retenu, sans perdre le morceau
+    // reçu avec (une autorisation demandée entre-temps) ; vide, l'ancien reste. De même après « Rafraîchir » ; une autre action, elle, recharge.
+    document.addEventListener("htmx:beforeOnLoad", (e) => {
+      const { xhr, requestConfig } = e.detail, reread = requestConfig.verb === "get" || requestConfig.elt?.matches?.(".sync-btn");
+      if (!reread || xhr.getResponseHeader("HX-Refresh") !== "true" || !inUse()) return;
+      if (xhr.responseText.trim()) xhr.getResponseHeader = (name) => name === "HX-Refresh" ? null : XMLHttpRequest.prototype.getResponseHeader.call(xhr, name);
+      else e.preventDefault();
+      reloadWhenFree();
+    });
     document.addEventListener("htmx:beforeSwap", (e) => {
       const page = document.querySelector("meta[name=jarvis-code]").content, running = e.detail.xhr.getResponseHeader("X-Jarvis-Code");
       if (!running || running === page || e.detail.requestConfig.verb !== "get" || inUse()) return;
@@ -222,10 +258,20 @@
       if (keptOpen.size) document.querySelectorAll("details[data-keep-open]").forEach((d) => { if (keptOpen.has(d.dataset.keepOpen)) d.open = true; });
       keptOpen = new Set();
     });
+    // [data-keep-scroll="clé"] dans un morceau relu (journal d'un run) : il garde son défilement, ou reste calé en bas.
+    let scrolled = {};
+    document.addEventListener("htmx:beforeSwap", (e) => {
+      scrolled = Object.fromEntries([...e.detail.target.querySelectorAll("[data-keep-scroll]")].filter((el) => el.scrollTop > 0)
+        .map((el) => [el.dataset.keepScroll, el.scrollHeight - el.scrollTop - el.clientHeight < 8 ? Infinity : el.scrollTop]));
+    });
+    document.addEventListener("htmx:afterSwap", () => {
+      Object.entries(scrolled).forEach(([key, top]) => document.querySelectorAll(`[data-keep-scroll="${key}"]`).forEach((el) => { el.scrollTop = Math.min(top, el.scrollHeight); }));
+      scrolled = {};
+    });
     // Synchro réussie : le message reste visible quelques secondes, puis la page se recharge avec les données.
     document.addEventListener("htmx:afterSwap", () => document.querySelectorAll("[data-reload-after]:not([data-armed])").forEach((el) => {
       el.dataset.armed = "1";
-      setTimeout(() => location.reload(), Number(el.dataset.reloadAfter) * 1000);
+      setTimeout(reloadWhenFree, Number(el.dataset.reloadAfter) * 1000);
     }));
     // Bouton « Rafraîchir » : il se remplit avec l'avancement de la synchro (état posé par _sync_status.html sous le bouton),
     // affiche « ✓ Synchro terminée » à la fin, et revient à la normale après un échec (le message reste dessous).

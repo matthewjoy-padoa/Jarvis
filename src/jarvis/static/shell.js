@@ -96,9 +96,12 @@
     if (tab) select(tab.dataset.termTab);
   });
   // Rouverte sur l'onglet Shell après un changement de page : nouvelle session (l'ancienne s'est fermée avec la page).
-  new MutationObserver(() => {
+  // Vérifié aussi tout de suite : console.js a déjà pu la rouvrir, avant que ce script ne regarde.
+  const reopen = () => {
     let last = "";
     try { last = sessionStorage.getItem(TAB) || ""; } catch (e) {}
     if (!term.hidden && last === "shell" && pane.hidden) select("shell");
-  }).observe(term, { attributes: true, attributeFilter: ["hidden"] });
+  };
+  new MutationObserver(reopen).observe(term, { attributes: true, attributeFilter: ["hidden"] });
+  reopen();
 })();

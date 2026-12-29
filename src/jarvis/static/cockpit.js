@@ -10,7 +10,12 @@
       button.hidden = button.classList.contains("ck-running") !== busy;
     });
   }
-  document.addEventListener("htmx:afterSettle", (e) => { if (e.target.id === "ck-running") sync(e.target); });
+  document.addEventListener("htmx:afterSettle", (e) => {
+    if (e.target.id !== "ck-running") return;
+    sync(e.target);
+    // « Continuer » accepté : la liste relue montre l'enchaînement reparti, le message a servi. Un refus reste, lui.
+    document.querySelectorAll("#ck-running-out > .result.ok").forEach((done) => done.remove());
+  });
 
   // « Lancer » au bout d'une ligne ou d'un groupe : le bouton dit « En cours » dès le clic. Réponse vide : le DAG est parti.
   // Sinon (refus, erreur), le texte s'affiche et le bouton redevient « Lancer ».

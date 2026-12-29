@@ -1,5 +1,6 @@
 """Bouton « Base » de la fiche d'un client : tunnel vers sa base, ouvert par le script de connexion de l'équipe."""
 
+import re
 import socket
 import subprocess
 import time
@@ -164,10 +165,10 @@ def test_the_first_click_asks_for_the_base_then_remembers_it(app, builder, monke
     first = app.get("/clients/acme/base").text
     assert "Ouvrir la base" in first and "showModal()" in first and "hx-post" not in first.split("<dialog")[0]  # le clic ouvre la fenêtre
     assert "Enregistrer et ouvrir" in first and f'value="{client_config.DB_FIRST_PORT}"' in first and "client-db-edit" not in first
-    assert 'hx-on::load="this.showModal()"' not in first  # fermée tant qu'on ne clique pas
+    assert 'hx-on::load=' not in first  # fermée tant qu'on ne clique pas
     assert 'name="db_name" value="integration-db-acme-cnpg"' in first and "vérifie-le" in first  # nom habituel proposé, pas imposé
     refused = app.post("/clients/acme/base", data={"action": "ouvrir", "db_name": "Base Acme", "db_port": "15440"}).text
-    assert "un nom en minuscules" in refused and 'value="Base Acme"' in refused and 'hx-on::load="this.showModal()"' in refused
+    assert "un nom en minuscules" in refused and 'value="Base Acme"' in refused and re.search(r'<span class="client-db"[^>]* hx-on::load="this.querySelector\(\'dialog\'\).showModal\(\)"', refused)
     assert not main.databases._runs and client_config.load("acme").db_name == ""  # rien de lancé, rien d'écrit
     port = _free_port()
     assert "Ouverture de la base" in app.post("/clients/acme/base", data={"action": "ouvrir", "db_name": " base-acme-1 ", "db_port": str(port)}).text

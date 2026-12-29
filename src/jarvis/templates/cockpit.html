@@ -160,7 +160,7 @@
     </div>
   </details>
   {% endif %}
-  {% if launchable and not d.archived %}<a data-ticket class="ck-go ck-run" href="{{ card_url(d.slug, 'lancer-jalon', launchable.ref) }}" title="{{ launchable.label }} : ses DAGs dans l'ordre, à lancer à la suite sur {{ page_env }}. La carte montre ce qui part, rien n'est lancé avant">{{ ic.icon("play") }}Lancer {{ "le jalon " ~ launchable.number if launchable.number is not none else "ce jalon" }}</a>{% endif %}
+  {% if launchable and not d.archived %}<a data-ticket class="ck-go ck-run" href="{{ card_url(d.slug, 'lancer-jalon', launchable.ref) }}?stack={{ page_env }}" title="{{ launchable.label }} : ses DAGs dans l'ordre, à lancer à la suite sur {{ page_env }}. La carte montre ce qui part, rien n'est lancé avant">{{ ic.icon("play") }}Lancer {{ "le jalon " ~ launchable.number if launchable.number is not none else "ce jalon" }}</a>{% endif %}
 </div>
 {% endmacro %}
 

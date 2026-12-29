@@ -25,6 +25,14 @@
     input.setAttribute("aria-activedescendant", selected.id);
     if (scroll) selected.scrollIntoView({ block: "nearest" });
   }
+  // Résultats affichés : pour quelle recherche (shownFor). Entrée tapée avant qu'ils ne suivent la frappe : gardée (early),
+  // et appliquée à leur arrivée, au lieu d'ouvrir le premier résultat de la recherche d'avant.
+  let shownFor = null, early = null;
+  function activate(newTab) {
+    const link = !selected.dataset.palAction && !selected.dataset.palFillInput && !selected.matches("[hx-get], [hx-post]");
+    if (newTab && link) { remember(selected); window.open(selected.href, "_blank", "noopener"); }
+    else selected.click();
+  }
   function move(step) {
     const all = items();
     if (!all.length) return;
@@ -101,6 +109,7 @@
   function close() {
     if (palette.hidden) return;
     palette.hidden = true;
+    early = null;
     document.documentElement.classList.remove("palette-open");
     if (lastFocus && document.contains(lastFocus)) lastFocus.focus();
   }
@@ -118,6 +127,12 @@
     all.forEach((item, n) => { item.id = "pal-item-" + n; });
     results.scrollTop = 0;
     select(all[0]);
+    shownFor = e.detail.requestConfig?.parameters?.q ?? input.value;
+    if (early && shownFor === input.value) {
+      const { newTab } = early;
+      early = null;
+      if (selected && !selected.matches("[hx-post]")) { activate(newTab); return; }  // une commande qui agit attend une Entrée faite sous les yeux
+    }
     results.querySelector("[autofocus]")?.focus();  // formulaire de lancement : le bouton « Lancer » prend la main
   });
   results.addEventListener("mousemove", (e) => {
@@ -142,15 +157,15 @@
     if (item.hasAttribute("data-ticket") && !(e.metaKey || e.ctrlKey || e.shiftKey)) close();  // drawer.js prend le relais du clic
   });
 
-  input.addEventListener("input", consoleMode);
+  input.addEventListener("input", () => { early = null; consoleMode(); });
   input.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown" || (e.key === "Tab" && !e.shiftKey)) { e.preventDefault(); move(1); }
     else if (e.key === "ArrowUp" || (e.key === "Tab" && e.shiftKey)) { e.preventDefault(); move(-1); }
-    else if (e.key === "Enter" && !e.isComposing && selected) {
+    else if (e.key === "Enter" && !e.isComposing) {
       e.preventDefault();
-      const link = !selected.dataset.palAction && !selected.dataset.palFillInput && !selected.matches("[hx-get], [hx-post]");
-      if ((e.metaKey || e.ctrlKey) && link) { remember(selected); window.open(selected.href, "_blank", "noopener"); }
-      else selected.click();
+      const newTab = e.metaKey || e.ctrlKey;
+      if (input.value !== shownFor) early = { newTab };
+      else if (selected) activate(newTab);
     }
   });
 
