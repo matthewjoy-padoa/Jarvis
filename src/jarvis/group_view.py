@@ -60,6 +60,7 @@ class Group:
     progress: dict | None = None  # avancement de son run en cours (_cockpit_bits.html, dag_progress)
     around: str = ""  # échec d'une tâche qui n'est à aucune ressource (connexions, compte rendu…)
     remarks: list[str] = field(default_factory=list)  # à savoir avant de le lancer (cockpit.group_risks)
+    failed: list[int] = field(default_factory=list)  # suivis de ses runs en erreur (le sien, ceux de ses ressources) : « Proposer une solution »
 
     @property
     def missing(self) -> list[str]:
@@ -201,12 +202,16 @@ def _group(d: Deployment, found: dict, states: dict, active: dict, needs: dict, 
     following = next((x.href for x in ([alive] if alive else [active[r.dag_id] for r in resources if r.dag_id in active]) if x.href), "")
     last = cockpit.card_url(d.slug, "suivi", run.watch.id) if run and run.watch else ""
     lost = [step(t["task"]) for t in tasks_of.get("", ()) if t["state"] in FAILED]
+    # ses runs en erreur suivis par Jarvis : celui de son DAG s'il compte encore, puis ceux des DAGs de ses ressources
+    failed_runs = [e.watch.id for e in ([run] if run and from_group else []) + [dag_page.latest(dags_of.get((found["customer"], r.name), [])) for r in resources]
+                   if e and e.state in ("ko", "warn") and e.watch]
     return Group(
         found["groupe"], key, resources, IN_PROGRESS if busy else KO if failed else DONE if count["ok"] == len(resources) else TODO, text,
         None if busy else max([r.at for r in resources if r.at] + ([run.at] if from_group and run.at else []), default=None), launch, not own_dags, busy, following or last, own_dags[1:],
         cockpit.card_url(d.slug, "groupe", key) if can_create and not own_dags else "",
         unread=bool(run) and is_open and tasks is None, progress=(run.watch.progress if run.watch else None) or _progress(tasks, everything) if tasks and run.state == "run" else None,
         around=f"Hors des ressources, en échec : {short(lost)}" if lost else "",
+        failed=list(dict.fromkeys(failed_runs)),
         remarks=cockpit.group_risks(d, names if own_dags else [r.name for r in resources if r.dag_id], not own_dags or own_dags[0].kind == "etl_group", needs) if is_open and not busy else [])
 
 

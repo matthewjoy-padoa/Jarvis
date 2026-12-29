@@ -2492,3 +2492,7 @@ main > #update-note + h1 { margin-top: 0; }
 .ck-stop:hover:not(:disabled) { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); }
 .rf-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin: 12px 2px; font-size: 13px; }
 .rf-foot form { margin: 0; }
+
+/* « Proposer une solution » (_cockpit_bits.solve) : le temps de préparer les fiches d'erreur, le bouton le dit */
+.ck-solve { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 8px; }
+.ck-solve-wait { display: none; } .ck-solve.htmx-request .ck-solve-wait { display: inline; }

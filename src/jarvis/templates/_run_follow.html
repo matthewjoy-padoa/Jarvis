@@ -43,6 +43,7 @@
       {% if full %}<div><dt>Run</dt><dd><code>{{ w.run_id }}</code></dd></div>{% endif %}
     </dl>
     {% if w.running and w.padoa_env != "prod" %}{{ run_bits.stop_dag("/agents/suivis/" ~ w.id ~ "/arreter-dag", w.dag_id, w.padoa_env, "#rf-out-" ~ w.id, chain=chain_stopped, label="Arrêter le DAG") }}{% endif %}
+    {% if not w.running %}{{ run_bits.solve(w.slug, [w.id], "le suivi de " ~ w.dag_id) }}{% endif %}
     <div class="dag-out" id="rf-out-{{ w.id }}" role="status" hx-preserve></div>
   </section>
   <section class="ticket-section">

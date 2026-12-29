@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 import signal
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 from datetime import date, datetime, timedelta
@@ -30,7 +31,7 @@ from jarvis import client_config
 from jarvis.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
 from jarvis.models import (ACTION_STATUSES, DONE, GROUP_LABELS, IN_PROGRESS, INJECTION_STATUSES, KO, TODO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
                                actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
-from jarvis import bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, duplicates, env_file, first_launch, group_view, history, launch_checks, log_mask, next_steps, rail, repairs, resource_runs, run_follow, report, shell, sync_notion
+from jarvis import bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, dag_solution, duplicates, env_file, first_launch, group_view, history, launch_checks, log_mask, next_steps, rail, repairs, resource_runs, run_follow, report, shell, sync_notion
 from jarvis.search import Index, christmas
 from jarvis.sources import ALREADY_RUNNING, ActionResult
 from jarvis.sources import brochures
@@ -543,6 +544,8 @@ templates.env.filters["quand_iso"] = when_iso
 templates.env.filters["md"] = md
 templates.env.filters["md_inline"] = md_inline
 templates.env.globals["status_group"] = lambda s: status_group(s, INJECTION_STATUSES)
+# « Proposer une solution » (_cockpit_bits.solve) : parmi ces suivis, ceux d'un run fini en erreur
+templates.env.globals["failed_runs"] = lambda ids: [i for i in dict.fromkeys(ids) if i and dag_solution.failed(dag_watch.get(int(i)))]
 templates.env.globals["kanban_columns"] = kanban_columns
 templates.env.globals["actions_by_urgency"] = actions_by_urgency  # tableau des actions : retards en tête
 templates.env.globals["due_gap"] = due_gap
@@ -1608,7 +1611,7 @@ def agent_stop(run_id: int):
 # --- page Claude : parler à un agent comme dans une messagerie ---------------------------------------------------------
 # Agents que Jarvis lance depuis l'écran d'un client (création de DAG, analyse des DAGs) : suivis sur cet écran, colonne
 # « En cours », où ils sont mis en avant quand ils attendent une autorisation ou une réponse. Jamais sur la page Claude.
-CLIENT_CATEGORIES = (dag_creation.CATEGORY, dag_report.CATEGORY, dag_repair.CATEGORY, launch_checks.CATEGORY)
+CLIENT_CATEGORIES = (dag_creation.CATEGORY, dag_report.CATEGORY, dag_repair.CATEGORY, launch_checks.CATEGORY, dag_solution.CATEGORY)
 QUESTION_SHOWN = timedelta(hours=24)  # un de ces agents fini sur une question reste mis en avant ce temps-là dans « En cours »
 
 
@@ -2881,6 +2884,38 @@ def dag_report_start(request: Request, slug: str, padoa_env: str = Form(...)):
         return _result(request, ActionResult(False, f"Rien à analyser sur {padoa_env} : aucun run suivi n'y a d'erreur ni d'incohérence.", simulated=False))
     with _report_starting:
         result = _start_dag_report(d, padoa_env, problems)
+    return _discussion_opened(_result(request, result), result)
+
+
+_solution_starting = threading.Lock()  # préparer les fiches prend jusqu'à quelques minutes : un second clic attend, puis voit le premier
+
+
+@app.post("/deploiements/{slug}/solution", response_class=HTMLResponse)
+def dag_solution_start(request: Request, slug: str, suivis: str = Form(...), origine: str = Form("")):
+    """« Proposer une solution » : un agent lit la fiche d'erreur et le rapport de fin masqués de ces runs en échec (un run,
+    les DAGs en échec d'un groupe ou d'un enchaînement), puis le code, et propose une cause et une solution. Il ne modifie
+    rien et ne lance rien (dag_solution.py)."""
+    d = _get(slug)
+    ids = [int(x) for x in suivis.split(",") if x.strip().isdecimal()]
+    watches = [w for w in (dag_watch.get(i) for i in dict.fromkeys(ids)) if w and w.slug == d.slug and dag_solution.failed(w)]
+    if not watches:
+        return _result(request, ActionResult(False, "Aucun run fini en erreur à analyser : relance la page, il a peut-être été relancé depuis.", simulated=False))
+    watches = watches[:dag_solution.MAX_RUNS]
+    title = dag_solution.title(d, watches)
+    with _solution_starting:
+        if working := next((r for r in claude.runs if r.running and r.about == d.slug and r.category == dag_solution.CATEGORY and r.title == title), None):
+            return _result(request, ActionResult(False, f"Un agent cherche déjà une solution pour ces erreurs (#{working.id}) : il est dans « En cours ».", simulated=False))
+        repo = claude.orchestrator_dir
+        with ThreadPoolExecutor(max_workers=4) as pool:  # une fiche par run : lecture des logs par l'API d'Airflow, puis masquage
+            prepared = list(pool.map(lambda w: dag_repair.prepare(w.dag_id, w.run_id, repo, dag_watch.state_dir, dag_watch.airflow_env), watches))
+        items = [(w, sheet, report) for w, (sheet, report) in zip(watches, prepared)]
+        result = claude.launch_about(dag_solution.brief(d, items, origine.strip()[:80]), title, d.slug, dag_solution.CATEGORY,
+                                     dag_report.read_grants(dag_watch.state_dir / dag_errors.MASKED))
+    if result.ok:
+        missing = sum(1 for _, sheet, _ in items if not sheet)
+        result = ActionResult(True, f"Agent lancé sur {len(items)} run(s) en échec : il lit leurs fiches d'erreur masquées et le code, sans rien modifier, "
+                                    "puis propose une cause et une solution. Suis-le dans « En cours »."
+                                    + (f" {missing} fiche(s) n'ont pas pu être écrites : il le dira." if missing else ""), result.simulated, result.run_id)
     return _discussion_opened(_result(request, result), result)
 
 

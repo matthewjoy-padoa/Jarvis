@@ -113,3 +113,19 @@
 <p class="ticket-run"{% if href %} data-ticket-card{% endif %}><span class="badge g-{{ group }}">{{ status }}</span>
   {% if href %}<a data-ticket href="{{ href }}">{{ title }}</a>{% else %}{{ title }}{% endif %}{% if note %} <span class="muted">· {{ note }}</span>{% endif %}</p>
 {% endmacro %}
+
+{# « Proposer une solution » aux erreurs de ces runs (ids : leurs suivis) : un agent lit leurs fiches d'erreur masquées et le
+   code, puis propose une cause et une solution, sans rien modifier (main.dag_solution_start). Rien si aucun n'est en erreur. #}
+{% macro solve(slug, ids, origin="") -%}
+{% set found = failed_runs(ids) %}
+{% if found %}
+<form class="dag-form ck-solve" hx-post="/deploiements/{{ slug }}/solution" hx-target="next .ck-solve-out" hx-disabled-elt="find button"
+      hx-indicator="this">
+  <input type="hidden" name="suivis" value="{{ found | join(',') }}"><input type="hidden" name="origine" value="{{ origin }}">
+  <button type="submit" class="ck-go" title="Un agent lit les fiches d'erreur masquées et le code de l'orchestrator, puis propose une cause et une solution. Il ne modifie rien et ne lance rien.">
+    Proposer une solution{% if found | length > 1 %} aux {{ found | length }} erreurs{% endif %}</button>
+  <small class="ck-solve-wait muted">Préparation des fiches d'erreur…</small>
+</form>
+<div class="ck-solve-out" role="status"></div>
+{% endif %}
+{%- endmacro %}

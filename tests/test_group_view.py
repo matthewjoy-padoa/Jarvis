@@ -101,6 +101,7 @@ def test_an_open_group_tells_where_each_resource_is_in_its_run(grouped):
                             ("ko", "location", "3. arrêtée : une tâche avant elle a échoué · Notion : À faire")]
     assert '/carte/ressource/zone"' in shown and '/carte/ressource/center"' not in shown  # inconnue de Notion : pas de carte à ouvrir
     assert "déjà terminée, le groupe la réinjecte" in shown  # à savoir avant de le lancer
+    assert "Proposer une solution" not in shown  # run lancé hors de Jarvis : pas de fiche d'erreur à donner à un agent
     grouped.tasks = tasks(zone=OK, center=OK, location=OK) + [{"task": "reporting.send_to_slack", "state": "failed", "start": ""}]
     assert "Hors des ressources, en échec : send_to_slack" in grouped.get(f"{VIEW}&ouvert=acme.administratif").text
     grouped.tasks = None  # Airflow ne répond pas
