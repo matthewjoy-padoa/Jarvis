@@ -16,7 +16,7 @@
       <ul class="hbars">
         {% for label, n in run.token_parts %}
         <li title="{{ label }} : {{ '{:,}'.format(n).replace(',', ' ') }} tokens"><span class="hbar-label">{{ label }}</span>
-          <span class="hbar-track"><span class="hbar" style="width: {{ (100 * n / run.tokens) | round(1) }}%"></span></span>
+          <span class="hbar-track"><span class="hbar" style="width: {{ (100 * n / run.tokens) | round(1) if run.tokens else 0 }}%"></span></span>
           <span class="hbar-value">{{ n | tokens }}</span></li>
         {% endfor %}
       </ul>
@@ -39,7 +39,7 @@
   <form class="toolbar" hx-post="/agents/{{ run.id }}/relancer" hx-target="#relaunch-out-{{ run.id }}" hx-disabled-elt="find button"
         hx-confirm="Relancer l'agent #{{ run.id }} avec le même brief{{ (', sur la branche ' ~ run.branch) if run.branch }} ?">
     <button type="submit">Relancer l'agent</button>
-    <span class="muted">{% if run.chat %}La discussion reprend sa session, avec ton dernier message.{% else %}Même brief, même branche : l'agent repart sur cette fiche et reprend le worktree là où il s'est arrêté.{% endif %}</span>
+    <span class="muted">{% if run.chat and run.session_id %}La discussion reprend sa session, avec ton dernier message.{% elif run.chat %}La discussion repart de ta demande, dans une nouvelle session.{% else %}Même brief, même branche : l'agent repart sur cette fiche et reprend le worktree là où il s'est arrêté.{% endif %}</span>
     <div id="relaunch-out-{{ run.id }}"></div>
   </form>
   {% elif relaunch %}<p class="muted">Relancé dans <a href="/agents/{{ relaunch.id }}">l'agent #{{ relaunch.id }}</a>.</p>{% endif %}

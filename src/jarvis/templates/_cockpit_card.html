@@ -22,16 +22,7 @@
   <select name="padoa_env" aria-label="Stack cible" data-view-key="dags.stack">{% for e in padoa_envs %}<option value="{{ e }}"{{ " selected" if e == stack }}>{{ e }}</option>{% endfor %}</select></label>
 <button type="submit" class="ck-run">{{ ic.icon("play") }}Lancer le DAG</button>
 {% endmacro %}
-{# Ce que tu as déjà autorisé aux discussions de cette sorte (ClaudeRunner.kept) : permis d'avance aux suivantes, jusqu'à « Oublier ». #}
-{% macro kept_line() %}
-{% if kept %}
-<form class="ck-kept" hx-post="{{ fiche }}/autorisations/oublier" hx-target="this" hx-swap="outerHTML">
-  <input type="hidden" name="sorte" value="{{ kept_for }}">
-  <small class="muted">Déjà autorisé pour ces discussions, sans redemander : {{ kept | join(", ") }}.</small>
-  <button type="submit" class="btn-link" title="La prochaine discussion redemandera">Oublier</button>
-</form>
-{% endif %}
-{% endmacro %}
+{% macro kept_line() %}{% include "_kept_grants.html" %}{% endmacro %}
 <article class="ticket ck-card">
 
 {# Créer le DAG d'une ressource ou d'un groupe : la branche, puis une discussion Claude (dag_creation.py). mappings : proposer
@@ -191,6 +182,7 @@
   <p class="muted">Chaque DAG confié à un agent : d'où venait l'erreur, ce qui a changé, et ce que montre la relance.</p>
 {% endcall %}
 {% include "_cockpit_asks.html" %}
+{{ kept_line() }}
 {% for row, before in repaired %}{% include "_repair.html" %}
 {% else %}<section class="ticket-section"><p class="muted">Aucun DAG de {{ d.client }} n'a encore été confié à un agent de réparation.</p></section>{% endfor %}
 
@@ -372,6 +364,7 @@
   <div class="md">{{ item.report | md }}</div>
 </section>
 {% endif %}
+{{ kept_line() }}
 {% if own and not item.running %}
 <section class="ticket-section{{ ' ck-needs' if need == 'question' }}">
   <h3>{{ "Lui répondre" if need == "question" else "Lui écrire" }}</h3>
