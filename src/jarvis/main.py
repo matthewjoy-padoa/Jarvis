@@ -7,6 +7,7 @@ import random
 import re
 import secrets
 from contextlib import asynccontextmanager
+import signal
 import threading
 import time
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
@@ -106,8 +107,16 @@ _refresh_lock = threading.Lock()  # un seul rafraîchissement Notion à la fois
 log = logging.getLogger("uvicorn.error")  # mêmes lignes que celles de uvicorn
 
 
+def _stop_on_hangup() -> None:
+    """Terminal fermé ou session tmux tuée (SIGHUP) : Jarvis s'arrête comme avec Ctrl-C, en passant par la fin de lifespan. Ses
+    agents ont leur propre groupe de process et ne reçoivent pas ce signal. Lancé avec nohup, il continue de l'ignorer."""
+    if threading.current_thread() is threading.main_thread() and signal.getsignal(signal.SIGHUP) == signal.SIG_DFL:
+        signal.signal(signal.SIGHUP, lambda *_: os.kill(os.getpid(), signal.SIGTERM))
+
+
 @asynccontextmanager
 async def lifespan(_app):
+    _stop_on_hangup()
     # Au lancement : Airflow et Notion sont-ils vraiment joignables ? (une lecture chacun, dans le terminal de Jarvis)
     checks = await asyncio.gather(
         asyncio.to_thread(connections.airflow_status, airflow),
@@ -126,6 +135,7 @@ async def lifespan(_app):
     pusher.cancel()
     preparing.cancel()
     databases.shutdown()  # une ouverture de base qui attend Vault : son script survivrait à Jarvis
+    claude.shutdown()  # les agents ont leur propre groupe de process : sans ça, ils survivraient à Jarvis
     dag_watch.shutdown()  # à l'arrêt (rechargement compris) : coupe les air.py, que le Jarvis suivant reprendra
     running_code.exec_if_requested()  # bouton « Redémarrer » : le processus se relance lui-même, ici, une fois tout arrêté
 
@@ -1984,7 +1994,8 @@ def milestone_checks(request: Request, slug: str, ref: str, stack: str, avec: li
     plan, checks = _launch_checks(d, group, stack, avec)
     return templates.TemplateResponse(request, "_cockpit_launch.html", {
         "d": d, "ref": ref, "stack": stack, "added": avec, "airflow_url": airflow.base_url, "plan": plan, "checks": checks, "colors": launch_checks.COLORS, "at": datetime.now(),
-        "source": dag_source.status(dag_catalogue.CATALOGUE), "protected_branches": dag_creation.PROTECTED})
+        "source": dag_source.status(dag_catalogue.CATALOGUE), "protected_branches": dag_creation.PROTECTED,
+        "kept": _kept(launch_checks.CATEGORY), "kept_for": launch_checks.CATEGORY})
 
 
 def _follow(d: Deployment, entry, stack: str) -> int | None:
@@ -2053,7 +2064,13 @@ def _agent_card(d: Deployment, ref: str) -> dict | None:
         return None
     own = bool(run.chat) and run.category in CLIENT_CATEGORIES  # lancé depuis cet écran : tout se fait dans sa carte
     return {"item": run, "can_reply": claude.can_reply(run, claude.follow_up(run.id)), "own": own, "need": _agent_need(run),
-            "progress": _progress(run) if own and run.running else None}
+            "progress": _progress(run) if own and run.running else None, "kept": _kept(run.category) if own else [], "kept_for": run.category}
+
+
+def _kept(category: str) -> list[str]:
+    """Ce que tu as déjà autorisé aux agents de cette sorte et qui vaut pour le prochain (« Oublier » le retire). Une
+    réparation ne reprend pas les règles à risque : elles n'y figurent pas."""
+    return claude.kept_labels(category, dag_repair.NOT_KEPT if category == dag_repair.CATEGORY else ())
 
 
 def _dag_reports(d: Deployment) -> list:
@@ -2475,6 +2492,7 @@ def _repairs_card(d: Deployment, ref: str) -> dict | None:
     """Carte « Rapport des réparations » : par DAG, d'où venait l'erreur, ce qui a changé et ce qu'a donné la relance."""
     return {"repaired": repairs.by_dag(_repair_rows(d.slug)), "reports": {r.id: _repair_report(r) for r in [*claude.archived(), *claude.runs] if r.category == dag_repair.CATEGORY},
             "working": {r.id for r in claude.runs if r.running}, "asking": _asking, "repair_tickets": lambda r: _repair_tickets(d, r.dag_id), "raise_text": _raise_text,
+            "kept": _kept(dag_repair.CATEGORY), "kept_for": dag_repair.CATEGORY,
             "commits_of": lambda r: dag_repair.titles(claude.orchestrator_dir, r.commits), "patch_of": lambda r: dag_repair.patch(claude.orchestrator_dir, r.commits)}
 
 

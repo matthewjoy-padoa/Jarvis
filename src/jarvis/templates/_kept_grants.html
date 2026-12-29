@@ -1,0 +1,9 @@
+{# Ce que tu as déjà autorisé aux discussions de cette sorte (ClaudeRunner.kept) : permis d'avance aux suivantes, jusqu'à
+   « Oublier ». Contexte : kept (en clair), kept_for (la sorte), fiche. #}
+{% if kept %}
+<form class="ck-kept" hx-post="{{ fiche }}/autorisations/oublier" hx-target="this" hx-swap="outerHTML">
+  <input type="hidden" name="sorte" value="{{ kept_for }}">
+  <small class="muted">Déjà autorisé pour ces discussions, sans redemander : {{ kept | join(", ") }}.</small>
+  <button type="submit" class="btn-link" title="La prochaine discussion redemandera">Oublier</button>
+</form>
+{% endif %}

@@ -2,17 +2,23 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+import threading
 import time
+from dataclasses import asdict
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from jarvis.sources.claude_runner import (Ask, FREE_KEY, INSTRUCTION, RESUME_INSTRUCTION, WAITING, AgentRun, ClaudeRunner, agent_branch,
                                                agent_questions, answer_text, chosen_answer, find_pr, final_status, session_folders, session_grants, session_groups,
-                                               free_subject, read_log, report_of, split_questions, thread)
+                                               free_subject, read_log, read_tokens, report_of, split_questions, thread)
+from jarvis.safe_write import write_json
+from jarvis.sources import claude_runner
 from jarvis.sources.notifications import NotificationStore
 
 from conftest import instant_agents
@@ -99,8 +105,17 @@ def _runner(repo: Path, claude: Path, tmp_path: Path, **kw) -> ClaudeRunner:
                         claude_bin=str(claude), add_dirs=(tmp_path / "vault",), **kw)
 
 
-def _wait(runner: ClaudeRunner, run_id: int, timeout: float = 20) -> None:
+PATIENCE = 60  # secondes laissées à un vrai process sur une machine chargée ; l'attente finit dès que la condition est vraie
+
+
+def _until(condition, timeout: float = PATIENCE) -> bool:
     end = time.time() + timeout
+    while not (met := condition()) and time.time() < end:
+        time.sleep(0.05)
+    return bool(met)
+
+
+def _wait(runner: ClaudeRunner, run_id: int) -> None:
     # Fin complète : statut final ET notification de CE passage envoyée (finished() enregistre l'état avant de notifier).
     # Après une reprise, la notification du passage d'avant existe déjà : l'accepter rendait la main avant l'enregistrement.
     def done() -> bool:
@@ -110,9 +125,7 @@ def _wait(runner: ClaudeRunner, run_id: int, timeout: float = 20) -> None:
             saved = json.loads(runner.state_file.read_text()) if runner.state_file.is_file() else []
             return not run.running and any(i["id"] == run_id and i["status"] == run.status and i["unread"] for i in saved)
         return not run.running and (not runner.notifications or any(n.key == key for n in runner.notifications.all()))
-    while not done() and time.time() < end:
-        time.sleep(0.05)
-    assert done(), "l'agent ne s'est pas terminé"
+    assert _until(done), "l'agent ne s'est pas terminé"
 
 
 def test_real_agent_runs_in_its_own_worktree_and_finds_the_pr(repo, fake_claude, tmp_path, monkeypatch):
@@ -156,9 +169,7 @@ def test_agent_can_be_stopped_and_relaunch_reuses_worktree(repo, fake_claude, tm
     monkeypatch.setenv("FAKE_MODE", "slow")
     runner = _runner(repo, fake_claude, tmp_path)
     runner.launch_retour(D, R, prompt="x")
-    end = time.time() + 10
-    while not runner._procs.get(1) and time.time() < end:
-        time.sleep(0.05)
+    _until(lambda: runner._procs.get(1))
     again = runner.launch_retour(D, R, prompt="y")
     assert not again.ok and "déjà sur la branche" in again.message
     assert runner.stop(1)
@@ -519,9 +530,7 @@ def test_a_discussion_opened_by_jarvis_remembers_what_was_allowed(repo, fake_cla
     runner = _runner(repo, fake_claude, tmp_path)
     assert runner.launch_about("Crée le DAG de firm.", "Créer le DAG · Acme · firm", "acme", "création DAG").ok
     run = runner.get(1)
-    end = time.time() + 20
-    while not runner.pending(run) and time.time() < end:
-        time.sleep(0.05)
+    _until(lambda: runner.pending(run))
     (ask,) = runner.pending(run)
     assert run.remembers and runner.answer(1, ask.id, "oui").ok
     _wait(runner, 1)
@@ -534,8 +543,7 @@ def test_a_discussion_opened_by_jarvis_remembers_what_was_allowed(repo, fake_cla
     assert runner.launch_about("Crée le DAG de visit_histo.", "Créer le DAG · Acme · visit_histo", "acme", "création DAG", ("mcp__lecture",)).ok
     again = runner.get(2)
     assert again.grants == ["mcp__lecture", "Bash(git commit *)"] and again.permission_mode == ""
-    while not runner.pending(again) and time.time() < end + 20:
-        time.sleep(0.05)
+    _until(lambda: runner.pending(again))
     assert json.loads((repo / "argv.json").read_text())["argv"][-3:] == ["--allowedTools", "mcp__lecture", "Bash(git commit *)"]
     assert runner.answer(2, runner.pending(again)[0].id, "non").ok
     _wait(runner, 2)
@@ -554,9 +562,7 @@ def test_a_discussion_asks_before_acting_and_the_answer_goes_back_to_claude(repo
     runner = _runner(repo, fake_claude, tmp_path)
 
     def asked(run):
-        end = time.time() + 20
-        while not runner.pending(run) and time.time() < end:
-            time.sleep(0.05)
+        _until(lambda: runner.pending(run))
         (ask,) = runner.pending(run)
         return ask
 
@@ -565,9 +571,7 @@ def test_a_discussion_asks_before_acting_and_the_answer_goes_back_to_claude(repo
     ask = asked(run)
     assert (ask.tool, ask.title, ask.target, ask.detail) == ("Bash", "lancer une commande", "Commiter le correctif", "git commit -m essai")
     assert ask.always == "Toujours autoriser Bash(git commit *)" and run.running
-    end = time.time() + 5
-    while not any("autorisation" in n.key for n in runner.notifications.all()) and time.time() < end:
-        time.sleep(0.05)
+    _until(lambda: any("autorisation" in n.key for n in runner.notifications.all()))
     told = next(n for n in runner.notifications.all() if "autorisation" in n.key)
     assert told.title == "Claude demande une autorisation · Commite le correctif" and told.link == "/claude/1" and "lancer une commande" in told.detail
     assert not runner.answer(1, "../agents", "oui").ok and not runner.answer(99, ask.id, "oui").ok and runner.pending(run)  # seule une demande déposée se répond
@@ -938,3 +942,395 @@ def test_an_agent_can_be_renamed_and_pinned_and_a_pinned_agent_is_never_tidied_a
     assert [r.id for r in runner.runs] == [1]  # épinglé : reste ; l'autre, fini depuis plus de 30 jours, est archivé
     assert runner.rename(2, "Archivé renommé").title == "Archivé renommé" and runner.archived()[0].name == "Archivé renommé"
     assert ClaudeRunner(tmp_path, tmp_path / "agents").get(1).pinned  # gardé au redémarrage
+
+
+# --- fiabilité : numéros, arrêts, process, sessions perdues, journaux abîmés ---------------------------------------------------
+
+def _claude(tmp_path: Path, body: str) -> Path:
+    """Un faux claude au comportement choisi : body, après la lecture du brief (brief) ; say écrit un évènement du journal."""
+    script = tmp_path / "claude_fait_main.py"
+    script.write_text("import json, os, signal, subprocess, sys, time\nbrief = sys.stdin.read()\n"
+                      "def say(e): print(json.dumps(e, ensure_ascii=False), flush=True)\n" + body)
+    launcher = tmp_path / "claude-fait-main"
+    launcher.write_text(f"#!/bin/sh\nexec {sys.executable} {script} \"$@\"\n")
+    launcher.chmod(0o755)
+    return launcher
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+ECHO = "say({'type': 'result', 'subtype': 'success', 'session_id': 's1', 'result': brief})\n"
+
+
+def test_an_archived_number_is_never_used_again(repo, tmp_path):
+    """Le journal et les réparations se retrouvent par le numéro de l'agent : resservi, il écrasait le journal de l'archive."""
+    runner = _runner(repo, _claude(tmp_path, ECHO), tmp_path)
+    runner.launch_free("Première")
+    _wait(runner, 1)
+    assert runner.archive(1).ok
+    assert runner.launch_free("Seconde").run_id == "2"
+    _wait(runner, 2)
+    assert "Première" in runner.log_path(runner.find(1)).read_text() and runner.find(1).subject == "Première"
+
+
+def test_numbers_already_shared_by_two_agents_lose_nothing(tmp_path):
+    """Historique d'avant : le numéro 1 suivi et aux archives. Rien n'est renuméroté ni perdu, et leur journal commun n'est
+    pas effacé tant que l'agent récent en a besoin."""
+    now, state = datetime(2026, 11, 24, 9), tmp_path / "agents"
+    runner = instant_agents(ClaudeRunner(tmp_path, state))
+    recent = AgentRun(1, FREE_KEY, "Libre", "Récent", "", "x", now, "terminé", ended_at=now)
+    old = AgentRun(1, FREE_KEY, "Libre", "Ancien", "", "x", now - timedelta(days=100), "terminé", ended_at=now - timedelta(days=100), archived_at=now)
+    runner.runs = [recent]
+    runner._save(), runner._save_archive([old])
+    runner = instant_agents(ClaudeRunner(tmp_path, state))
+    runner.log_path(recent).write_text("{}\n")
+    runner.tidy(now, force=True)
+    assert runner.log_path(recent).exists()
+    refused = runner.unarchive(1)
+    assert not refused.ok and "porte déjà le numéro 1" in refused.message
+    assert [r.subject for r in runner.runs] == ["Récent"] and [r.subject for r in runner.archived()] == ["Ancien"]
+    assert runner.launch_free("Suivant").run_id == "2"
+
+
+def test_a_stopped_agent_that_succeeds_later_is_done(repo, fake_claude, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "slow")
+    runner = _runner(repo, fake_claude, tmp_path)
+    runner.launch_retour(D, R, prompt="x")
+    _until(lambda: runner._procs.get(1))
+    assert runner.stop(1)
+    _wait(runner, 1)
+    assert runner.get(1).status == "arrêté"
+    monkeypatch.setenv("FAKE_MODE", "ok")
+    assert runner.relaunch(1).ok
+    _wait(runner, 1)
+    assert runner.get(1).status == "terminé"
+
+
+def test_an_agent_stopped_while_it_gets_ready_never_starts(repo, fake_claude, tmp_path, monkeypatch):
+    runner, ready = _runner(repo, fake_claude, tmp_path), threading.Event()
+    prepare = runner.prepare_worktree
+    monkeypatch.setattr(runner, "prepare_worktree", lambda branch: (ready.wait(PATIENCE), prepare(branch))[1])
+    runner.launch_retour(D, R, prompt="x")
+    assert runner.get(1).status == "préparation" and runner.stop(1)
+    ready.set()
+    _wait(runner, 1)
+    assert runner.get(1).status == "arrêté" and not (Path(runner.get(1).worktree) / "argv.json").exists()
+
+
+def test_pages_open_when_claude_code_counted_no_token(monkeypatch):
+    """Agent arrêté avant son premier tour (clé refusée, quota atteint) : Claude Code annonce 0 token partout. Sa page, son
+    journal et le bilan de la page Agents s'ouvrent quand même, barres vides."""
+    from fastapi.testclient import TestClient
+
+    from jarvis import main
+
+    run = AgentRun(1, "client-demo", "Client Démo", "retour R-01", "fix-r-01", "brief", datetime(2026, 11, 17, 9), "échec",
+                   ended_at=datetime(2026, 11, 17, 9, 1))
+    read_tokens(run, {"usage": {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}})
+    assert run.tokens == 0
+    monkeypatch.setattr(main.claude, "runs", [run])
+    monkeypatch.setattr(main.claude, "archived", lambda: [])
+    client = TestClient(main.app, raise_server_exceptions=False)
+    for path in ("/agents/1", "/agents/1/journal", "/agents"):
+        page = client.get(path)
+        assert page.status_code == 200 and "<strong>0</strong> tokens au total" in page.text and 'style="width: 0%"' in page.text
+
+
+def _asking(monkeypatch, tmp_path, category: str):
+    """L'app avec une discussion ouverte pour client-demo, qui demande une commande dont l'autorisation déborde la demande."""
+    from fastapi.testclient import TestClient
+
+    from jarvis import main
+
+    runner = instant_agents(ClaudeRunner(tmp_path, tmp_path / "agents"))
+    runner.folders = lambda: [tmp_path]
+    run = AgentRun(1, FREE_KEY, "Libre", "Agent", "", "x", datetime.now(), "en cours", about="client-demo", category=category)
+    runner.runs = [run]
+    runner.asks_dir(run).mkdir(parents=True)
+    (runner.asks_dir(run) / "a1.json").write_text(json.dumps({
+        "tool": "Bash", "input": {"command": "rm -f brouillon.txt"},
+        "suggestions": [{"type": "addRules", "behavior": "allow", "rules": [{"toolName": "Bash", "ruleContent": "rm *"}]}]}))
+    monkeypatch.setattr(main, "claude", runner)
+    return TestClient(main.app), runner
+
+
+def test_the_rule_kept_by_an_authorisation_is_shown_next_to_its_button(monkeypatch, tmp_path):
+    """« Autoriser » retient une règle souvent plus large que la commande demandée : elle se lit avant de cliquer."""
+    client, _ = _asking(monkeypatch, tmp_path, "création DAG")
+    for page in ("/deploiements/client-demo/autorisations", "/claude/1/fil"):
+        assert "<code>Bash(rm *)</code>" in client.get(page).text, page
+
+
+@pytest.mark.parametrize("category", ["déblocage DAG", "réparation DAG"])
+def test_what_repair_and_unblocking_agents_may_do_is_shown_and_can_be_forgotten(monkeypatch, tmp_path, category):
+    client, runner = _asking(monkeypatch, tmp_path, category)
+    runner._keep_for(category, False, ["Bash(uv lock *)", "Bash(git push *)"])
+    pages = ["/deploiements/client-demo/carte/agent/1"] + (["/deploiements/client-demo/carte/reparations/tous"] if category == "réparation DAG" else [])
+    for page in pages:
+        text = client.get(page).text
+        assert "Bash(uv lock *)" in text and f'name="sorte" value="{category}"' in text
+        assert ("Bash(git push *)" in text) == (category == "déblocage DAG")  # une réparation ne reprend jamais cette règle
+    client.post("/deploiements/client-demo/autorisations/oublier", data={"sorte": category})
+    assert runner.kept(category)["rules"] == [] and "autorisations/oublier" not in client.get(pages[0]).text
+
+
+def test_the_launch_card_shows_what_unblocking_agents_may_do(monkeypatch, tmp_path):
+    from jarvis import main
+
+    monkeypatch.setattr(main.claude, "kept_labels", lambda category, forbid=(): ["Bash(uv lock *)"] if category == "déblocage DAG" else [])
+    page = main.templates.env.get_template("_cockpit_launch.html").render(
+        d=D, ref="1", stack="snap", added=[], plan=SimpleNamespace(ordered=True), checks=SimpleNamespace(counts={}, problem="", lines=[], launchable=False),
+        colors={}, at=datetime.now(), kept=main._kept("déblocage DAG"), kept_for="déblocage DAG")
+    assert "Bash(uv lock *)" in page and 'hx-post="/deploiements/acme/autorisations/oublier"' in page
+
+
+def test_no_discussion_may_read_the_airflow_logs(repo, tmp_path):
+    """Dans le clone de l'orchestrator : tout dossier logs. Ailleurs : logs/ et celui de l'orchestrator, mais pas un
+    sous-dossier « logs » du code."""
+    runner = ClaudeRunner(repo, tmp_path / "agents")
+
+    def denied(**fields) -> list[str]:
+        command = runner.build_command("", AgentRun(1, FREE_KEY, "Libre", "x", "", "x", datetime.now(), "en cours", **fields))
+        rest = command[command.index("--disallowedTools") + 1:]
+        return rest[:rest.index("--allowedTools")] if "--allowedTools" in rest else rest
+
+    for category in ("discussion", "rapport DAG", "création DAG", "déblocage DAG"):
+        assert denied(category=category) == ["Read(logs/**)", "Read(**/logs/**)"]
+    assert denied(denied=["Read(logs/**)", "Bash(curl *)"], grants=["Bash(ls *)"]) == ["Read(logs/**)", "Read(**/logs/**)", "Bash(curl *)"]
+    assert denied(workdir=str(tmp_path)) == ["Read(logs/**)", f"Read(/{repo.resolve()}/logs/**)"]
+
+
+def test_a_discussion_whose_session_is_gone_starts_again_from_its_story(repo, tmp_path):
+    """Claude Code efface ses anciennes sessions : --resume échouait alors à chaque message, sans fin."""
+    runner = _runner(repo, _claude(tmp_path, """
+if "--resume" in sys.argv:
+    print("No conversation found with session ID: s1", file=sys.stderr)
+    sys.exit(1)
+""" + ECHO), tmp_path)
+    runner.launch_free("Question de départ")
+    _wait(runner, 1)
+    run = runner.get(1)
+    for again in (lambda: runner.relaunch(1), lambda: runner.say(1, "Un autre message")):
+        run.session_id, run.summary = "s1", "Compte rendu utile"
+        runner.say(1, "Message perdu")
+        _wait(runner, 1)
+        assert run.status == "échec" and "n'a plus la session" in run.summary and not run.session_id
+        assert again().ok
+        _wait(runner, 1)
+        assert run.status == "terminé" and "Question de départ" in run.summary and "Compte rendu utile" in run.summary
+        assert ("Message perdu" in run.summary) != ("Un autre message" in run.summary)
+
+
+def test_the_branch_of_an_archived_agent_is_not_given_to_another_ticket(repo, tmp_path):
+    class First(R):
+        id, resource, ligne = "R-1", "visits", "Dates de visite fausses"
+
+    class Second(R):
+        id, resource, ligne = "R-2", "visits", "Dates de visite fausses"
+
+    runner = instant_agents(ClaudeRunner(repo, tmp_path / "agents"))
+    runner.launch_retour(D, First, prompt="x")
+    first, second = runner.get(1).branch, runner.retour_branch(D, Second)
+    assert runner.archive(1).ok and first != second
+    assert runner.retour_branch(D, Second) == second and runner.retour_branch(D, First) == first
+
+
+def test_an_agent_whose_worktree_was_deleted_by_hand_gets_a_new_one(repo, fake_claude, tmp_path):
+    runner = _runner(repo, fake_claude, tmp_path)
+    runner.launch_retour(D, R, prompt="x")
+    _wait(runner, 1)
+    shutil.rmtree(runner.get(1).worktree)
+    assert runner.say(1, "Continue").ok
+    _wait(runner, 1)
+    assert runner.get(1).status == "terminé" and Path(runner.get(1).worktree).is_dir()
+
+
+CHILD = """
+child = subprocess.Popen(["sleep", "300"])
+open(os.environ["PIDS"], "w").write(f"{os.getpid()} {child.pid}")
+time.sleep(300)
+"""
+
+
+def _pids(path: Path) -> list[int]:
+    _until(lambda: path.is_file() and len(path.read_text().split()) == 2)
+    return [int(x) for x in path.read_text().split()]
+
+
+@pytest.mark.parametrize("deaf", [False, True])
+def test_stopping_an_agent_stops_what_it_launched(repo, tmp_path, monkeypatch, deaf):
+    """deaf : claude n'obéit pas à SIGINT, son groupe est tué ; sinon il finit, et ce qu'il laisse derrière lui est arrêté."""
+    monkeypatch.setenv("PIDS", str(tmp_path / "pids"))
+    monkeypatch.setattr(ClaudeRunner._interrupt, "__defaults__", (1,))  # au lieu de 30 s
+    runner = _runner(repo, _claude(tmp_path, ("signal.signal(signal.SIGINT, signal.SIG_IGN)\n" if deaf else "") + CHILD), tmp_path)
+    runner.launch_free("x")
+    claude, child = _pids(tmp_path / "pids")
+    assert os.getpgid(claude) == claude == os.getpgid(child) == runner.get(1).pid
+    runner.stop(1)
+    _wait(runner, 1)
+    assert runner.get(1).status == "arrêté" and runner.get(1).pid is None
+    assert _until(lambda: not _alive(claude) and not _alive(child))
+
+
+def test_agents_stop_with_jarvis_and_are_interrupted_at_the_next_start(repo, tmp_path, monkeypatch):
+    monkeypatch.setenv("PIDS", str(tmp_path / "pids"))
+    runner = _runner(repo, _claude(tmp_path, CHILD), tmp_path)
+    ended = []
+    runner.on_end = ended.append
+    runner.launch_free("x")
+    pids = _pids(tmp_path / "pids")
+    runner.shutdown()
+    assert _until(lambda: not any(map(_alive, pids))) and not ended  # rien ne repart d'ici : le Jarvis suivant s'en charge
+    run = _runner(repo, tmp_path / "claude", tmp_path).get(1)
+    assert run.status == "interrompu" and run.summary == "Jarvis a redémarré pendant que l'agent travaillait."
+
+
+def test_jarvis_stops_its_agents_before_it_restarts_in_place():
+    """Fin de lifespan : le redémarrage remplace le process (os.exec), rien de ce qui le suit ne tourne."""
+    import inspect
+
+    from jarvis import main
+
+    end = inspect.getsource(main.lifespan).partition("yield")[2]
+    assert 0 < end.index("claude.shutdown()") < end.index("exec_if_requested()")
+
+
+def _orphan(tmp_path: Path, **noted) -> tuple[subprocess.Popen, AgentRun]:
+    """Un claude resté seul après la mort de Jarvis, et sa fiche relue par le Jarvis suivant ; noted : ce que la fiche dit d'autre."""
+    script = tmp_path / "claude_seul.py"
+    script.write_text("import time\ntime.sleep(300)\n")
+    proc = subprocess.Popen([sys.executable, str(script)], start_new_session=True)
+    fields = {"pid": proc.pid, "pid_at": datetime.now(), "jarvis_pid": os.getpid(), **noted}
+    state = tmp_path / "agents"
+    state.mkdir()
+    write_json(state / "agents.json", [asdict(AgentRun(1, FREE_KEY, "Libre", "x", "", "x", datetime.now(), "en cours", **fields))], default=datetime.isoformat)
+    return proc, ClaudeRunner(tmp_path, state).get(1)
+
+
+def test_a_claude_left_alone_by_a_crash_is_stopped_at_the_next_start(tmp_path):
+    proc, run = _orphan(tmp_path)
+    assert proc.wait(PATIENCE) is not None and run.status == "interrompu" and "a été arrêté" in run.summary
+
+
+@pytest.mark.parametrize("noted, said", [
+    ({"pid_at": datetime(2026, 1, 1)}, "n'en est pas sûr"),  # numéro repris par un autre claude, le tien peut-être
+    ({"jarvis_pid": None}, "n'en est pas sûr"),
+    ({"jarvis_pid": "parent"}, "Un autre Jarvis encore ouvert"),
+])
+def test_a_process_that_may_not_be_ours_is_never_killed(tmp_path, monkeypatch, noted, said):
+    if noted.get("jarvis_pid") == "parent":  # le Jarvis qui l'a lancé vit encore, et ce n'est pas celui qui charge la fiche
+        real = os.getpid()
+        noted = {"jarvis_pid": real}
+        monkeypatch.setattr(claude_runner.os, "getpid", lambda: real + 1)
+    elif "jarvis_pid" in noted:  # ps illisible
+        monkeypatch.setattr(claude_runner, "process_of", lambda pid: None)
+    proc, run = _orphan(tmp_path, **noted)
+    try:
+        assert proc.poll() is None and run.status == "interrompu" and said in run.summary and str(proc.pid if "sûr" in said else real) in run.summary
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def test_a_line_separator_inside_a_text_does_not_cut_the_result(repo, tmp_path):
+    """U+2028 et U+0085 sont permis tels quels dans du JSON : str.splitlines y coupait la ligne du résultat."""
+    runner = _runner(repo, _claude(tmp_path, "say({'type': 'result', 'subtype': 'success', 'session_id': 's1', 'result': 'un\\u2028deux\\x85trois'})\n"), tmp_path)
+    runner.launch_free("x")
+    _wait(runner, 1)
+    assert runner.get(1).summary == "un\u2028deux\x85trois" and runner.get(1).session_id == "s1"
+
+
+def test_an_unreadable_end_is_a_failure_not_an_agent_at_work_forever(repo, tmp_path):
+    runner = _runner(repo, _claude(tmp_path, "say({'type': 'result', 'subtype': 'success', 'result': {'inattendu': 1}})\n"), tmp_path)
+    runner.launch_free("x")
+    _wait(runner, 1)
+    assert runner.get(1).status == "échec" and "illisible" in runner.get(1).summary
+
+
+def test_a_claude_no_longer_followed_is_stopped(repo, tmp_path, monkeypatch):
+    """Une erreur pendant le suivi (ici, le fichier des notifications) ne laisse pas claude travailler sans que rien ne le dise."""
+    monkeypatch.setenv("PIDS", str(tmp_path / "pids"))
+    runner = _runner(repo, _claude(tmp_path, CHILD), tmp_path)
+
+    def broken(run, proc):
+        _pids(tmp_path / "pids")
+        raise OSError("disque plein")
+
+    monkeypatch.setattr(runner, "_wait", broken)
+    runner.launch_free("x")
+    _wait(runner, 1)
+    assert runner.get(1).status == "échec" and not any(map(_alive, _pids(tmp_path / "pids")))
+
+
+@pytest.mark.parametrize("content, kept", [("null", 0), ('{"id": 1}', 0), ("[1, GOOD]", 1), ('[{"id": 1}, GOOD]', 1)])
+def test_a_damaged_history_never_stops_jarvis_and_keeps_the_good_agents(tmp_path, content, kept):
+    good = json.dumps(asdict(AgentRun(7, "acme", "Acme", "s", "b", "x", datetime(2026, 11, 1), "terminé")), default=datetime.isoformat)
+    (tmp_path / "agents.json").write_text(content.replace("GOOD", good))
+    assert [r.id for r in ClaudeRunner(tmp_path, tmp_path).runs] == [7] * kept
+    assert len(list(tmp_path.glob("agents.illisible-*"))) == 1  # l'original reste à côté
+    ClaudeRunner(tmp_path, tmp_path)
+    assert len(list(tmp_path.glob("agents.illisible-*"))) == 1
+
+
+def test_an_authorisation_shows_everything_a_connector_would_send():
+    ask = Ask("1", "mcp__messagerie__envoyer", {"content": "Bonjour", "channel": "equipe", "description": "Prévenir"})
+    assert ask.target == "Prévenir" and '"channel": "equipe"' in ask.detail and "Bonjour" in ask.detail
+    assert '"description": "Efface tout"' in Ask("1", "mcp__web", {"url": "https://exemple.test", "description": "Efface tout"}).detail
+    assert "toutes les occurrences" in Ask("1", "Edit", {"file_path": "a.py", "old_string": "x", "new_string": "y", "replace_all": True}).detail
+    assert Ask("1", "Write", {"file_path": "a.py", "content": "une\ndeux"}).detail == "une\ndeux"
+
+
+def test_an_interrupted_agent_counts_its_work_not_the_night(tmp_path):
+    began = datetime.now() - timedelta(days=3)
+    runner = ClaudeRunner(tmp_path, tmp_path / "agents")
+    for n in (1, 2):
+        runner.runs.append(AgentRun(n, "acme", "Acme", f"s{n}", f"b{n}", "x", began, "en cours"))
+    runner._save()
+    runner.log_path(runner.get(1)).write_text("{}\n")
+    last = (began + timedelta(minutes=10)).timestamp()
+    os.utime(runner.log_path(runner.get(1)), (last, last))
+    after = ClaudeRunner(tmp_path, tmp_path / "agents")
+    assert round(after.get(1).duration.total_seconds()) == 600 and after.get(2).duration == timedelta()  # 2 : coupé avant d'écrire
+
+
+def test_a_log_erased_then_written_again_is_erased_in_its_turn(repo, tmp_path):
+    runner = _runner(repo, _claude(tmp_path, ECHO), tmp_path)
+    runner.launch_free("x")
+    _wait(runner, 1)
+    run = runner.get(1)
+    run.pinned, run.ended_at = True, run.ended_at - timedelta(days=100)
+    runner.tidy(force=True)
+    assert run.log_removed
+    runner.say(1, "Suite")
+    _wait(runner, 1)
+    assert not run.log_removed and runner.log_path(run).exists()
+
+
+def test_a_log_cut_in_the_middle_of_a_line_keeps_its_passages_apart(repo, tmp_path):
+    runner = _runner(repo, _claude(tmp_path, "say({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'fait : ' + brief}]}})\n" + ECHO
+                                   + "sys.stdout.write('{\"type\": \"sys')\n"), tmp_path)
+    runner.launch_free("un")
+    _wait(runner, 1)
+    runner.say(1, "deux")
+    _wait(runner, 1)
+    run = runner.get(1)
+    assert [[text for kind, text in t.steps if kind == "texte"] for t in thread(run, read_log(runner.log_path(run))) if t.role == "claude"] == [["fait : un"], ["fait : deux"]]
+
+
+def test_bytes_that_are_not_text_do_not_shift_where_a_passage_starts(repo, tmp_path):
+    runner = _runner(repo, _claude(tmp_path, """
+if brief == "deux":
+    sys.exit(1)
+sys.stdout.buffer.write(b"\\xff" * 400 + b"\\n")
+""" + ECHO), tmp_path)
+    runner.launch_free("un")
+    _wait(runner, 1)
+    runner.say(1, "deux")
+    _wait(runner, 1)
+    assert runner.get(1).status == "échec" and runner.get(1).summary.startswith("Code de sortie 1")  # pas le compte rendu d'avant
