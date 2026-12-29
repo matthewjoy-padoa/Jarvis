@@ -73,7 +73,7 @@
 {% macro line_rows(pairs) %}
 {% for b, exchanges in pairs %}
 {% set card = card_url(d.slug, "ressource", (b.resources or [b.id])[0]) %}
-{{ bits.row(b.cards[0].group, b.label, tally(b.counts), line_action(card, dags_for(d.orchestrator, b.resources) | length > 0, b.resources), card, ticket=true) }}
+{{ bits.row(b.cards[0].group, b.label, tally(b.counts), line_action(card, own_dags_for(d.orchestrator, b.resources) | length > 0, b.resources), card, ticket=true) }}
 {{ exchange_rows(exchanges) }}
 {% endfor %}
 {% endmacro %}
@@ -352,7 +352,7 @@
     <li class="ck-more"><a data-ticket href="{{ card_url(d.slug, 'jalon-inte', picked.ref) }}">{% if more > 0 %}+ {{ more }} autre{{ "s" if more > 1 }} ligne{{ "s" if more > 1 }} · {% endif %}Tout le jalon : {{ n(picked.cards | length, "carte") }}</a></li>
     {% elif not cards_read %}{% for r in d.resources[:shown_rows] %}
     {% set card = card_url(d.slug, "ressource", r.name) %}
-    {{ bits.row(r.group, r.name, r.status, line_action(card, r.dag_id or dags_for(d.orchestrator, [r.name]), [r.name]), card, ticket=true) }}
+    {{ bits.row(r.group, r.name, r.status, line_action(card, own_dag_id(d, r.name) or own_dags_for(d.orchestrator, [r.name]), [r.name]), card, ticket=true) }}
     {% endfor %}{% endif %}
   </ul>
   {{ groups_part(shown_lines) }}

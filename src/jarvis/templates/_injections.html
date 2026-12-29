@@ -30,7 +30,7 @@
   <tbody>
   {% for d in deployments %}
   {% for a in d.injection_cards %}
-    {% set choices = dags_for(d.orchestrator, a.resources) %}
+    {% set choices = own_dags_for(d.orchestrator, a.resources) %}
     <tr data-group="{{ a.group }}">
       {% if show_client %}<td><a href="/deploiements/{{ d.slug }}/injections">{{ d.client }}</a></td>{% endif %}
       <td>{% if a.notion_url %}<a href="{{ a.notion_url }}" target="_blank" rel="noopener">{{ a.title }}</a>{% else %}{{ a.title }}{% endif %}</td>
@@ -45,7 +45,7 @@
           <button type="submit" class="secondary">Lancer</button>
         </form>
         <div class="dag-out"></div>
-        {% elif a.resources %}<span class="muted" title="Aucun DAG de {{ d.orchestrator | join(', ') or d.client }} ne traite ces ressources dans dags/config_deployment.py">aucun DAG{% if not d.orchestrator %} (client absent de l'orchestrator){% endif %}</span>
+        {% elif a.resources %}<span class="muted" title="Aucun DAG de {{ d.orchestrator | join(', ') or d.client }} ne traite seulement ces ressources dans dags/config_deployment.py">aucun DAG à elle{% if not d.orchestrator %} (client absent de l'orchestrator){% endif %}</span>
         {% else %}<span class="muted">—</span>{% endif %}
       </td>
     </tr>
@@ -58,7 +58,7 @@
       <td><code class="res">{{ r.name }}</code></td>
       <td class="actions">
         {% set out = "out-" ~ d.slug ~ "-" ~ r.name %}
-        {% if r.dag_id %}
+        {% if own_dag_id(d, r.name) %}
         <form class="dag-form" hx-post="/actions/dag/{{ r.dag_id }}" hx-target="#{{ out }}" data-dag-form>
           <input type="hidden" name="dag_id" value="{{ r.dag_id }}"><input type="hidden" name="slug" value="{{ d.slug }}">
           <select name="padoa_env" aria-label="Stack cible">{% for e in padoa_envs %}<option value="{{ e }}">{{ e }}</option>{% endfor %}</select>

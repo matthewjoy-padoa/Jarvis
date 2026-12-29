@@ -2487,5 +2487,8 @@ main > h1:first-child { margin-top: 0; }
 .rf-events li + li { border-top: 1px solid var(--border); }
 .rf-report .md, .rf-events { max-height: 360px; overflow: auto; }
 .rf-report td:not(:first-child), .rf-report th:not(:first-child) { text-align: right; }
+.ck-stop-form { margin: 0; }
+.ck-stop { min-height: 28px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--danger); font-size: 12px; font-weight: 500; }
+.ck-stop:hover:not(:disabled) { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); }
 .rf-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin: 12px 2px; font-size: 13px; }
 .rf-foot form { margin: 0; }

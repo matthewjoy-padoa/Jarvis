@@ -12,7 +12,7 @@
   <span class="muted count-label"></span>
 </div>
 {# Champ « dag_id » d'un formulaire de ligne : caché s'il n'y a qu'un DAG ; sinon une liste courte (« ETL », « Transform &
-   load », « ETL groupe … ») qui montre celui qui part, le premier proposé. inside_group : la ligne nomme déjà le groupe ;
+   load ») qui montre celui qui part, le premier proposé. inside_group : la ligne nomme déjà le groupe ;
    customers : les clients orchestrator de la fiche (s'il y en a plusieurs, chaque DAG dit le sien). #}
 {% macro dag_field(choices, customers, inside_group=false) %}
 {% if choices | length > 1 %}<select name="dag_id" class="dag-pick" aria-label="DAG à lancer">{% for c in choices %}<option value="{{ c.dag_id }}" title="{{ c.dag_id }}">{{ c.short.replace(" groupe " ~ c.groupe, "") if inside_group else c.short }}{% if customers | length > 1 %} ({{ c.customer }}){% endif %}</option>{% endfor %}</select>
@@ -47,9 +47,10 @@
 {% if d.injection_lines or d.resources %}
 <ul class="inj-list">
 {% for b in d.injection_lines %}
-  {% set choices = dags_for(d.orchestrator, b.resources) %}
+  {% set choices = own_dags_for(d.orchestrator, b.resources) %}{# jamais celui d'un groupe : il injecterait aussi les autres #}
   {% set worst = b.cards[0] %}{# cartes triées : la plus en retard d'abord #}
-  {% set runs = runs_of(choices) %}
+  {% set all_choices = dags_for(d.orchestrator, b.resources) %}
+  {% set runs = runs_of(all_choices) %}
   <li class="inj-row" id="{{ d.slug }}-{{ b.id }}" data-group="{{ worst.group }}">
     <span class="key g-{{ worst.group }}" aria-hidden="true"></span>
     <details class="inj-what">
@@ -76,6 +77,7 @@
       {{ dag_field(choices, d.orchestrator) }}
       <button type="submit" title="{{ choices[0].label }}">Lancer</button>
     </form>
+    {% elif all_choices %}<span class="muted inj-go" title="« Lancer » d'ici n'injecterait pas que {{ b.label }} : lance le groupe de sa ligne, sous les ressources">seulement par son groupe</span>
     {% elif b.resources %}<span class="muted inj-go" title="Aucun DAG de {{ d.orchestrator | join(', ') or d.client }} ne traite {{ b.label }} dans dags/config_deployment.py">aucun DAG{% if not d.orchestrator %} (client absent de l'orchestrator){% endif %}</span>
     {% else %}<span class="muted inj-go" title="Ces cartes n'ont pas de ressource liée dans Notion (ni sur la carte, ni sur sa carte Bible)">pas de ressource liée</span>{% endif %}
     <div class="dag-out"></div>
@@ -87,7 +89,7 @@
     <span class="key g-{{ r.group }}" aria-hidden="true"></span>
     <div class="inj-what"><span class="res-name"><code class="res">{{ r.name }}</code></span> <span class="inj-state">{{ r.status }}{% if r.note %} · {{ r.note }}{% endif %}</span></div>
     <span class="inj-go">
-      {% if r.dag_id %}<form class="dag-form" hx-post="/actions/dag/{{ r.dag_id }}" hx-target="#{{ out }}" data-dag-form>
+      {% if own_dag_id(d, r.name) %}<form class="dag-form" hx-post="/actions/dag/{{ r.dag_id }}" hx-target="#{{ out }}" data-dag-form>
         <input type="hidden" name="dag_id" value="{{ r.dag_id }}"><input type="hidden" name="slug" value="{{ d.slug }}">
         <input type="hidden" name="padoa_env" value="{{ padoa_envs[0] }}" data-inj-env>
         <button type="submit" title="{{ r.dag_id }}">Lancer</button></form>{% endif %}

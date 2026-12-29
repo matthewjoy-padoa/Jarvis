@@ -1,4 +1,5 @@
 {% import "_icons.html" as ic %}
+{% import "_cockpit_bits.html" as bits %}
 {# Onglet DAG de la page Agents : une carte par run lancé depuis Jarvis (sources/dag_board.py). Attend : cards.
    Une carte dit qui, quoi, où (client, DAG, stack), où ça en est (état, durée), ce qui s'est passé (dernière nouvelle du
    suivi, relances automatiques) et mène au suivi. Un enchaînement est une seule carte, avec ses étapes.
@@ -40,9 +41,12 @@
       {% if c.card and c.slug %}<a href="/deploiements/{{ c.slug }}/injections">{{ c.card }}</a>{% elif c.card %}<span>{{ c.card }}</span>{% endif %}
       {% if c.clears %}<span class="run-clears">{{ ic.icon("sync") }} {{ c.clears }} relance{{ "s" if c.clears > 1 }} automatique{{ "s" if c.clears > 1 }}</span>{% endif %}
       {% if c.report %}<a href="{{ suivi }}">Rapport de fin</a>{% elif suivi %}<a href="{{ suivi }}">Journal du suivi</a>{% endif %}
+      {% if c.running and c.watch_id and c.padoa_env != "prod" and (not c.steps or c.steps | selectattr("watch_id", "equalto", c.watch_id) | selectattr("status", "equalto", "en cours") | list) %}
+      {{ bits.stop_dag("/agents/suivis/" ~ c.watch_id ~ "/arreter-dag", (c.steps | selectattr("watch_id", "equalto", c.watch_id) | first).dag_id if c.steps else c.dag_id, c.padoa_env, "next .dag-out", chain=c.chain_id, label="Arrêter le DAG", cls="secondary") }}{% endif %}
       {% if c.running and c.chain_id %}<form method="post" action="/agents/chaines/{{ c.chain_id }}/arreter"><button type="submit" class="secondary" title="Le run en cours continue ; les DAG suivants ne partent pas">Arrêter la chaîne</button></form>
       {% elif c.running and c.watch_id %}<form method="post" action="/agents/suivis/{{ c.watch_id }}/arreter" onsubmit="return confirm('Arrêter le suivi #{{ c.watch_id }} ? Le run continue dans Airflow, sans relances automatiques.')"><button type="submit" class="secondary">Arrêter le suivi</button></form>{% endif %}
     </footer>
+    <div class="dag-out"></div>
   </article>
   {% endfor %}
   </div>

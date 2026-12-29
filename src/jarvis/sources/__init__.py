@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 
 MISSING, ALREADY_RUNNING = "missing", "running"  # ActionResult.kind d'un aperçu de DAG : absent d'Airflow ; un de ses runs est en cours
+UNCONFIRMED = "non confirmé"  # ActionResult.kind d'un arrêt de run demandé à Airflow, sans réponse : il est peut-être arrêté
 
 
 @dataclass

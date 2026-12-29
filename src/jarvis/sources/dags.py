@@ -75,6 +75,11 @@ def dags_for(customers: list[str], resources: list[str] | None = None, path: Pat
     return sorted(choices, key=lambda c: (TYPE_ORDER.get(c.type, 9), c.customer, c.dag_id))
 
 
+def own_dags_for(customers: list[str], resources: list[str]) -> list[DagChoice]:
+    """Leurs propres DAGs, sans ceux des groupes qui les contiennent : « Lancer » sur une ressource n'en injecte jamais d'autres."""
+    return [c for c in dags_for(customers, resources) if not c.groupe]
+
+
 def groups_for(customers: list[str], path: Path | None = None) -> list[dict]:
     """Groupes de ressources des clients orchestrator, d'après leurs DAG de groupe :
     {groupe, customer, resources, dags: [DagChoice]} (l'ETL du groupe d'abord, puis son transform & load)."""

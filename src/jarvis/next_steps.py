@@ -3,12 +3,12 @@
 Chaque ligne ouvre la carte ou le ticket où l'on agit déjà ; un DAG déjà passé ici se lance de sa ligne (Step.run), quel que soit
 son état, sauf s'il tourne ou va partir. Ce qu'attend un agent ou un enchaînement arrêté est dans la troisième colonne, « En cours ».
 « Injections » ne montre que des ressources : les DAGs de groupe ont leur vue (group_view.py). Une ressource que son groupe vient de
-traiter dit quand même où elle en est.
+traiter dit quand même où elle en est, mais ne lance jamais ce groupe : sans DAG à elle, sa ligne propose de le créer.
 Le même état des DAGs sert à préparer le lancement d'un jalon (milestone_plan) : ses DAGs dans l'ordre conseillé.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import date, datetime
 
 from jarvis import cockpit, dag_page, dag_report
@@ -192,6 +192,7 @@ def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours
 
     launched = live or {}
     # un DAG de groupe n'a jamais sa propre ligne ici (il a sa vue) : il ne sert qu'à dire où en est une ressource
+    groups = {k for k, e in states.items() if e.is_group}
     own_states = everything = {k: e for k, e in states.items() if not e.is_group}  # everything : tous jalons compris
     report_lines = [line for line in report_lines if not line.entry.is_group]
     if narrowed:
@@ -209,37 +210,41 @@ def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours
         if e.state == "run" and e.dag_id not in live:
             live[e.dag_id] = Live("en cours, lancé hors de Jarvis", "", IN_PROGRESS, 0, running=True)
     shown: set[str] = set()  # DAGs lancés dont une ressource à faire a dit où ils en sont
-    own_dag = {r.name: r.dag_id for r in d.resources if r.dag_id}  # DAG nommé dans la fiche, sans être au catalogue
+    own_dag = {r.name: r.dag_id for r in d.resources if r.dag_id and r.dag_id not in groups}  # DAG nommé dans la fiche, sans être au catalogue
 
-    def follow(dag_id: str, title: str, what: str, card: str = "", run: str = "") -> tuple[int, Step]:
-        """La ligne d'un DAG lancé ; card : ce qu'elle ouvre tant qu'il n'a pas de suivi ; run : le DAG à relancer, si ce n'est pas lui."""
+    def follow(dag_id: str, title: str, what: str, card: str = "", run: str | None = None) -> tuple[int, Step]:
+        """La ligne d'un DAG lancé ; card : ce qu'elle ouvre tant qu'il n'a pas de suivi ; run : le DAG à relancer, si ce n'est pas lui (vide : aucun)."""
         x = live[dag_id]
         again = x.stopped_on == stack  # arrêté sur un autre environnement : le relancer partirait sur celui de l'écran
-        button = ("En cours" if x.running else "Suivre") if not again else "Voir le suivi" if x.href else ""
-        return x.rank, Step(title, f"{x.text} · {what}", button, x.href or card or f"/deploiements/{d.slug}/dags", x.group, ticket=bool(x.href or card), run=(run or dag_id) if again else "", running=x.running)
+        run = dag_id if run is None else run
+        button = ("En cours" if x.running else "Suivre") if not again else "Voir le suivi" if x.href else "" if run else "Ouvrir"
+        return x.rank, Step(title, f"{x.text} · {what}", button, x.href or card or f"/deploiements/{d.slug}/dags", x.group, ticket=bool(x.href or card), run=run if again else "", running=x.running)
 
     for resource, label in _resources_to_do(d, milestones).items():
         card, of = cockpit.card_url(d.slug, "ressource", resource), [e for e in dags if resource in e.resources]
         best, newest = dags_of(states, resource), dag_page.latest(of)
-        first = best[0] if best else None  # celui que lance sa ligne : le sien, sinon celui de son groupe
-        if not of and resource not in own_dag:
+        first = best[0].dag_id if best else own_dag.get(resource, "")  # celui que lance sa ligne : le sien, jamais celui de son groupe
+        if not of and not first:
             if can_create:
                 create.append(Step(resource, f"{label} · pas encore de DAG", "Créer le DAG", card))
         elif lives := [e.dag_id for e in of if e.dag_id in live]:
             shown.update(lives)
             followed = states[min(lives, key=lambda dag_id: live[dag_id].rank)]
-            again, what = (first, f"{followed.name} · {label}") if followed.is_group else (followed, label)
-            following.append(follow(followed.dag_id, resource, what, card, again.dag_id))
+            again, what = (first, f"{followed.name} · {label}") if followed.is_group else (followed.dag_id, label)
+            following.append(follow(followed.dag_id, resource, what, card, again))
         elif resource in told or any(e.state in ("ko", "warn") and not e.is_group for e in of):
             continue  # plus haut avec son erreur
         elif newest and newest.state in ("ko", "warn", "lost"):  # son groupe : l'échec est peut-être celui d'une autre ressource, la ligne le nomme
             failures.append(Step(resource, f"{newest.name} : {dag_page.STATES[newest.state].lower()} · {stack}", "Voir l'erreur" if newest.watch else "Voir",
-                                 group=dag_report.GROUPS[newest.state], at=newest.at, run=first.dag_id, **_run_link(d, newest.watch)))
+                                 group=dag_report.GROUPS[newest.state], at=newest.at, run=first, **_run_link(d, newest.watch)))
         elif newest:  # vert : le sien qui l'est, sinon celui qu'elle lance d'habitude
-            green = min((e for e in of if e.state == "ok" and not e.is_group), key=_kind_rank, default=first)
-            close.append(Step(resource, f"{label} · vert sur {stack}, pas encore terminé dans Notion", "", card, IN_PROGRESS, run=green.dag_id))
+            green = min((e for e in of if e.state == "ok" and not e.is_group), key=_kind_rank, default=None)
+            run = green.dag_id if green else first
+            close.append(Step(resource, f"{label} · vert sur {stack}, pas encore terminé dans Notion", "" if run else "Ouvrir", card, IN_PROGRESS, run=run))
+        elif not first:  # seul son groupe la traite : il se lance de sa vue, pas d'ici
+            create.append(Step(resource, f"{label} · pas de DAG à elle, seulement celui du {min(of, key=_kind_rank).name}", "Créer le DAG" if can_create else "Ouvrir", card))
         else:
-            choices = [e.dag_id for e in best] or [own_dag[resource]]
+            choices = [e.dag_id for e in best] or [first]
             only = choices[0] if len(choices) == 1 else ""  # plusieurs DAGs au choix : sa carte les propose
             launch.append(Step(resource, f"{label} · pas encore lancé sur {stack}", "" if only else "Lancer", card, run=only))
     for dag_id in (live.keys() & own_states.keys()) - shown:  # lancé sur une ressource déjà terminée dans Notion : il garde aussi sa ligne
@@ -253,8 +258,6 @@ def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours
              Section("lancer", INJECTIONS, "", launch),  # colonne « Injections » : tout est montré, elle défile
              Section(UNLINKED, INJECTIONS, "", unlinked),
              Section("verts", INJECTIONS, "", noted + close)]
-    for section in found:  # une ressource sans DAG à elle se lance par son groupe : la ligne le dit, les autres partent avec
-        section.steps = [replace(s, sub=f"{s.sub} · « Lancer » lance tout le {states[s.run].name}") if s.run in states and states[s.run].is_group else s for s in section.steps]
     lines = {s.run for section in found for s in section.steps}
     found += [Section("passes", INJECTIONS, f"déjà passés sur {stack}", _others(d, everything, launched, lines, stack), shown=0),
               Section("creer", INJECTIONS, "", create)]
@@ -287,8 +290,9 @@ def _kind_rank(e: dag_page.DagEntry) -> int:
 
 
 def dags_of(states: dict, resource: str) -> list[dag_page.DagEntry]:
-    """Les DAGs à lancer pour cette ressource : ceux de la sorte la plus complète (l'ETL s'il existe). Jamais le CED."""
-    of = [e for e in states.values() if resource in e.resources and e.kind != dag_page.CED]
+    """Les DAGs à lancer pour cette ressource : ceux de la sorte la plus complète (l'ETL s'il existe). Jamais le CED, ni celui
+    d'un groupe, qui injecterait aussi les autres."""
+    of = [e for e in states.values() if resource in e.resources and e.kind != dag_page.CED and not e.is_group]
     best = min(map(_kind_rank, of), default=None)
     return [e for e in of if _kind_rank(e) == best]
 
