@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.26.1] · 2026-12-29
+
+- **Moi / Tous** : « Moi » ne renvoie plus aux Réglages, Jarvis te reconnaît à l'adresse git de la machine (« Ma todo » aussi). Il ne réduit plus que les actions : tes cartes avec toutes leurs sous-tâches, même celles des autres, et tes sous-tâches sous les cartes des autres. Les injections restent toutes affichées
+
 ## [0.26.0] · 2026-12-29
 
 - **Lancer le jalon** : depuis la vue « Groupes », ce sont les DAGs des groupes du jalon qui partent, plus ceux des ressources. Chacun passe après les groupes dont il a besoin ; quand deux groupes ont besoin l'un de l'autre, le premier est celui à qui il manque le moins. Un groupe déjà compris dans un autre n'est pas lancé en plus, et une ressource sans DAG de groupe garde le sien. La carte dit, pour chaque groupe, ce qu'il injecte en plus du jalon. La vue « Ressources » ne lance toujours que les DAGs des ressources
