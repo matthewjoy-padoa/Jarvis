@@ -32,8 +32,8 @@
     {% endif %}
   </details>
   {% if g.busy %}{% if g.href %}<a data-ticket class="ck-go ck-running" href="{{ g.href }}">En cours</a>{% else %}<a class="ck-go ck-running" href="/deploiements/{{ d.slug }}/dags">En cours</a>{% endif %}
-  {% elif g.create %}<a data-ticket class="ck-go ck-create" href="{{ g.create }}" aria-label="Créer le DAG : {{ g.name }}">Créer le DAG</a>
-  {% elif g.launch %}{{ bits.launch(d.slug, next_env, g.launch, "groupe " ~ g.name) }}{% endif %}
+  {% elif g.create %}{{ bits.create_dag(d.slug, "groupe:" ~ g.key, "groupe " ~ g.name, g.create, "liste", dag_build(d, ["groupe:" ~ g.key])) }}
+  {% elif g.launch %}{{ bits.launch(d.slug, next_env, g.launch, "groupe " ~ g.name, born=dag_born(d, "groupe:" ~ g.key)) }}{% endif %}
 </li>
 {% endmacro %}
 {% set v = next_groups %}

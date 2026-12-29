@@ -177,23 +177,18 @@ def test_injections_tab_shows_the_local_clone_and_regenerates(source, monkeypatc
     assert done.headers.get("HX-Refresh") == "true" and "DAGs de ton clone local : <code>main</code>" in done.text
 
 
-def test_during_a_dag_creation_the_client_screen_follows_the_clone_and_reloads_as_soon_as_the_dag_exists(source, repo, monkeypatch):
-    """Pendant une création de DAG, chaque relecture du bandeau de l'écran du client (toutes les 3 s) relève le clone, sans
-    attendre le relevé de chaque minute : la liste est régénérée dès que le fichier change, et l'écran se recharge dès
-    qu'elle est prête (« Créer le DAG » y devient « Lancer »)."""
+def test_during_a_dag_creation_the_button_follows_the_clone(source, repo, monkeypatch):
+    """Pendant une création de DAG, chaque relecture de son bouton relève le clone, sans attendre le relevé de chaque minute : la
+    liste est régénérée dès que le fichier change, et le bouton devient « Lancer » quand elle est prête."""
     monkeypatch.setattr(main, "dag_source", source)
     monkeypatch.setattr(dag_catalogue, "LOCAL", source.target)
-    before = generated(source)
-    seen = status(source)["commit"]
-    client, url = TestClient(main.app), "/deploiements/client-demo/autorisations"
-    quiet = client.get(url, params={"creation": 1, "vu": seen})  # rien n'a changé : pas de rechargement, et la page cesse de relire
-    assert "HX-Refresh" not in quiet.headers and 'data-live=""' in quiet.text
+    before, seen = generated(source), status(source)["commit"]
+    monkeypatch.setattr(main, "_dag_build", lambda d, names: main.dag_creation.Build("run", 1, 3))
+    client, url = TestClient(main.app), "/deploiements/client-demo/creation-dag"
     (repo / "dags.txt").write_text(" ".join([*before, "acme-uegar-etl-nouveau"]))  # Claude vient d'ajouter le DAG, sans committer
-    assert "HX-Refresh" not in client.get(url, params={"vu": seen}).headers and not source.running  # sans création suivie, le clone n'est pas relevé
-    reading = client.get(url, params={"creation": 1, "vu": seen})  # relecture suivante : relevé, la génération part
-    assert reading.headers.get("HX-Refresh") == "true" or ('data-live="1"' in reading.text and "Jarvis relit les DAGs" in reading.text)
+    monkeypatch.setattr(main._clone_read, "at", main.time.monotonic())  # relevé à l'instant pour un autre bouton : pas deux fois
+    assert client.get(url, params={"nom": "amt_task", "etat": "run"}).status_code == 204 and not source.running and status(source)["commit"] == seen
+    monkeypatch.setattr(main._clone_read, "at", -10.0)
+    assert client.get(url, params={"nom": "amt_task", "etat": "run"}).status_code == 204  # sans changement : la barre continue seule
     wait(source)
-    ready = client.get(url, params={"creation": 1, "vu": seen})
-    assert ready.headers.get("HX-Refresh") == "true" and status(source)["commit"] != seen
-    assert "acme-uegar-etl-nouveau" in json.loads(source.target.read_text())["clients"]["acme-uegar"]["dags"]
-    assert "HX-Refresh" not in client.get(url, params={"creation": 1, "vu": seen, "carte": 1}).headers  # la carte laisse l'écran se recharger
+    assert status(source)["commit"] != seen and "acme-uegar-etl-nouveau" in json.loads(source.target.read_text())["clients"]["acme-uegar"]["dags"]

@@ -253,7 +253,7 @@ def test_creating_a_dag_does_not_move_a_busy_clone(clone, demo_today, monkeypatc
     main.dag_chains.chains.append(DagChain(1, "client-demo", "Client Démo", "snap", [Step("d", "en cours", 1)], datetime.now()))
     assert "Pas maintenant : un enchaînement est en cours" in page.post("autre") and not page.asked
     assert git(clone.repo, "branch", "--show-current").strip() == "travail"
-    assert "Discussion ouverte" in page.post("travail")  # le clone ne bouge pas : rien ne l'empêche
+    assert "Création du DAG…" in page.post("travail")  # le clone ne bouge pas : rien ne l'empêche
 
 
 def test_no_dag_is_created_while_a_repair_agent_edits_the_clone(clone, demo_today, monkeypatch, tmp_path):
