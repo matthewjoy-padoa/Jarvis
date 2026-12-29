@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from itertools import groupby
 from urllib.parse import quote
 
 from jarvis import dag_report, group_view
@@ -22,7 +23,8 @@ STAGES = ("Extraction", "Transformation", "Nettoyage", "Comparaison avec la base
 STATES = {"success": "vert", "skipped": "sautée", "removed": "retirée", "failed": "en échec", BLOCKED: "pas lancée : une tâche avant elle a échoué", "queued": "en file"}
 COLORS = {**group_view.COLORS, "none": "other", "wait": "other", "blocked": "other"}  # en rouge : ce qui a échoué, pas ce qui en découle
 CAUSE = re.compile(r"^❌ .+? · (?P<task>\S+) : (?P<why>.+)$", re.S)  # notification d'air.watch pour une tâche qu'il ne relance pas
-RELAUNCH = re.compile(r"^Clear (?P<task>\S+) \((?P<n>\d+)/(?P<limit>\d+)\) : (?P<why>.*)$")
+RELAUNCH = re.compile(rf"^{CLEAR}(?P<task>\S+) \((?P<n>\d+)/(?P<limit>\d+)\) :\s*(?P<why>.*)$")
+START = re.compile(r"^Suivi de .+ \(relances max (?P<limit>\d+) par tâche, toutes les (?P<every>\d+) s\)$")  # première ligne d'air.watch
 
 
 @dataclass
@@ -50,9 +52,9 @@ class Follow:
     now: str = ""  # ce qui tourne, en clair
     broken: list[tuple[str, Part]] = field(default_factory=list)  # (où, tâche en échec)
     before: timedelta | None = None  # durée du dernier run vert du même DAG sur le même environnement
-    events: list[str] = field(default_factory=list)  # relances et alertes, dans l'ordre
+    events: list[str] = field(default_factory=list)  # le journal du suivi, ligne par ligne, en clair
     remarks: list[str] = field(default_factory=list)  # run fini : ce qu'il faut regarder (dag_report.notes)
-    report: list[tuple[str, str, bool]] = field(default_factory=list)  # (titre, Markdown, déplié) de chaque partie du rapport de fin
+    report: list[tuple[str, str]] = field(default_factory=list)  # (titre, Markdown) de chaque partie du rapport de fin
     url: str = ""  # le run dans Airflow
 
 
@@ -79,7 +81,7 @@ def _label(task: dict) -> str:
 
 def _task(tasks: list[dict], over: bool, causes: dict[str, str], url: str) -> Part:
     """Une tâche ; plusieurs entrées : elle est découpée en lots."""
-    first, name = tasks[0], group_view.step(tasks[0])
+    first, name = tasks[0], group_view.step(tasks[0]["task"])
     state, _ = group_view.from_tasks(tasks, over)
     failed = [t for t in tasks if t["state"] in FAILED]
     if len(tasks) > 1:
@@ -156,23 +158,31 @@ def _failures(parts: list[Part], where: tuple[str, ...] = ()) -> list[tuple[str,
 
 
 def told(log: str) -> tuple[dict[str, str], list[str]]:
-    """Ce que dit le journal du suivi : la cause de chaque tâche en échec qu'il ne relance pas, et ses relances et alertes, dans
-    l'ordre. L'issue du run n'y est pas : l'écran la dit déjà."""
-    causes, events = {}, []
-    for line in log.splitlines():
-        if line.startswith(NOTIF):
-            if not (msg := str((payload(line, NOTIF) or {}).get("msg", ""))):
-                continue
+    """Ce que dit le journal du suivi : la cause de chaque tâche en échec qu'il ne relance pas, et toutes ses lignes, dites en
+    clair, dans l'ordre ; une ligne répétée d'affilée est comptée (« × 12 »). Le rapport de fin, que le journal recopie, a sa place à l'écran (dag_report.sections)."""
+    causes, events, in_report = {}, [], False
+    for line in filter(None, map(str.strip, log.splitlines())):
+        if (m := START.match(line)):
+            in_report = False
+            events.append(f"{'Suivi repris' if events else 'Suivi démarré'} : {m['limit']} relance(s) au plus par tâche, vérifié toutes les {m['every']} s")
+        elif line.startswith("## "):
+            in_report = True  # le rapport recopié, jusqu'à une éventuelle reprise du suivi
+        elif in_report:
+            continue
+        elif line.startswith(NOTIF.strip()):
+            msg = str((payload(line, NOTIF) or {}).get("msg", ""))
             if (m := CAUSE.match(msg)):
                 why, _, error = m["why"].partition(". Va voir : ")
                 causes[m["task"]] = f"{error} ({why})" if error else why
-            elif not msg.startswith(("✅", "⚠️", "❌")):
+                msg = f"❌ {group_view.step(m['task'])} en échec : {causes[m['task']]}"
+            if msg:
                 events.append(msg)
-        elif line.startswith(CLEAR) and (m := RELAUNCH.match(line)):
-            events.append(f"↻ {m['task'].rsplit('.', 1)[-1]} relancée ({m['n']}/{m['limit']})" + (f" : {m['why']}" if m["why"] else ""))
-        elif line.startswith("Tunnel rétabli"):
-            events.append(line.strip())
-    return causes, events
+        elif (m := RELAUNCH.match(line)):
+            events.append(f"↻ {group_view.step(m['task'])} relancée ({m['n']}/{m['limit']})" + (f" : {m['why']}" if m["why"] else ""))
+        else:
+            events.append(line)
+    repeated = [(text, len(list(same))) for text, same in groupby(events)]
+    return causes, [f"{text} × {n}" if n > 1 else text for text, n in repeated]
 
 
 def _now(parts: list[Part]) -> str:

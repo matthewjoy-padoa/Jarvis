@@ -56,7 +56,8 @@ def test_a_group_run_shows_its_resources_then_their_stages():
     follow = run_follow.build(run(dag="acme-etl_group-base"), [], tasks, ["firm", "firm_info"], False, log, "", "http://airflow.test/")
     assert [p.name for p in follow.parts] == ["Préparation", "firm", "firm_info", "inconnue"]  # celle que le catalogue ignore est montrée aussi
     assert [p.color for p in follow.parts[2].parts] == ["done", "ko", "other"]  # rouge : ce qui a échoué, pas ce qui en découle
-    assert follow.now == "inconnue · Nettoyage" and follow.events == ["↻ transform relancée (1/3) : disque plein"]
+    assert follow.now == "inconnue · Nettoyage" and follow.events == [
+        "❌ clean en échec : KeyError: 'x' (erreur de code/données, pas de relance)", "↻ transform relancée (1/3) : disque plein", "❌ etl_group-base en échec · voir le rapport"]
     [(where, task)] = follow.broken
     assert (where, task.name, task.why) == ("firm_info · Nettoyage", "clean", "KeyError: 'x' (erreur de code/données, pas de relance)")
     assert task.url == f"http://airflow.test/dags/acme-etl_group-base/runs/manual__2026-12-29T09%3A00%3A00%2B00%3A00/tasks/{GROUP}.transform_and_load_firm_info.clean"
@@ -88,10 +89,18 @@ def test_the_last_green_run_of_the_same_dag_gives_the_usual_time():
 
 def test_the_end_report_is_cut_into_parts():
     report = "## ✅ x\n- Run\n\n### Volumétrie injectée (loader) · 12 créations · 3 mises à jour\n| resource | create |\n|---|---:|\n| firm | 12 |\n\n### Tâches les plus longues\n| a |\n|---|\n\n⚠️ Tâches en échec : `x`"
-    injected, longest = dag_report.sections(report)
-    assert injected[0] == "Injecté · 12 créations · 3 mises à jour" and injected[2] and "| firm | 12 |" in injected[1]
-    assert longest[0] == "Tâches les plus longues" and not longest[2] and "Tâches en échec" not in longest[1]
-    assert dag_report.sections("") == [] and dag_report.sections("rien à découper") == [("Rapport de fin", "rien à découper", True)]
+    head, injected, longest, failed = dag_report.sections(report)
+    assert head == ("Le run", "- Run") and failed == ("Tâches en échec", "`x`")
+    assert injected[0] == "Injecté · 12 créations · 3 mises à jour" and "| firm | 12 |" in injected[1]
+    assert longest[0] == "Tâches les plus longues" and "Tâches en échec" not in longest[1]
+    assert dag_report.sections("") == [] and dag_report.sections("rien à découper") == [("Le run", "rien à découper")]
+
+
+def test_the_journal_is_said_in_plain_words_without_the_report_it_copies():
+    start = "Suivi de etl-firm / r (relances max 3 par tâche, toutes les 60 s)"
+    log = "\n".join([start, "Vague de 2 batchs en parallèle", start, "Erreur API : 500", "Erreur API : 500", notif("✅ etl-firm vert"), "## ✅ etl-firm", "| firm | 12 |"])
+    assert run_follow.told(log) == ({}, ["Suivi démarré : 3 relance(s) au plus par tâche, vérifié toutes les 60 s", "Vague de 2 batchs en parallèle",
+                                         "Suivi repris : 3 relance(s) au plus par tâche, vérifié toutes les 60 s", "Erreur API : 500 × 2", "✅ etl-firm vert"])
 
 
 @pytest.fixture
@@ -103,28 +112,35 @@ def followed(demo_today, monkeypatch):
 
     def show(status: str, page: str = f"{FICHE}/carte/suivi/7", env: str = "snap", **extra) -> str:
         monkeypatch.setattr(main.dag_watch, "watches", [replace(watch(7, 0, status, slug="client-demo", **extra), padoa_env=env)])
-        return in_cockpit().get(page, headers={"HX-Request": "true"}).text
+        return in_cockpit().get(page, headers={"HX-Request": "true"} if "/carte/" in page else {}).text
     seen["show"] = show
     return seen
 
 
-def test_the_card_follows_a_run_then_stops_reading_it(followed):
+def test_the_card_sums_up_a_run_then_stops_reading_it(followed):
+    followed["log"] = "Suivi démarré\nClear load (1/3) : OOM"
     live = followed["show"]("suivi en cours")
     assert f'hx-get="{FICHE}/carte/suivi/7" hx-trigger="every 5s' in live and "closest('.drawer[hidden]')" in live.replace("&#39;", "'") and 'aria-valuenow="5"' in live and "<strong>5/11 tâches</strong> · maintenant : Transformation" in live
-    assert "<strong>Extraction</strong>" in live and "Arrêter le suivi" in live and "Résultat" not in live
-    followed["report"] = "### Volumétrie injectée (loader) · 12 créations\n| resource | create |\n|---|---:|\n| firm | 12 |"
-    done = followed["show"]("vert", summary="✅ firm vert")
-    assert "every 5s" not in done and "Injecté · 12 créations" in done and "<td>firm</td>" in done and "Arrêter le suivi" not in done
+    assert "<strong>Extraction</strong>" in live and "Dernière nouvelle : ↻ load relancée (1/3) : OOM" in live and 'href="/agents/suivis/7">Voir le suivi complet' in live
+    followed["report"] = "### Volumétrie injectée (loader) · 12 créations"
+    done = followed["show"]("vert", summary="✅ firm vert · 12 créés", clears=2)
+    assert "every 5s" not in done and "✅ firm vert · 12 créés" in done and "<dt>Relances automatiques</dt><dd>2</dd>" in done
+    assert "<details" not in done and "Rapport de fin" not in done and "Journal du suivi" not in done  # le détail est sur la page
     assert followed["asked"] == [False, True]
     assert '<span class="badge">snap</span>' in done and '<span class="badge g-ko">prod</span>' in followed["show"]("vert", env="prod")
     followed["show"]("arrêté")
     assert followed["asked"][-1] is False  # suivi arrêté par la personne : le run continue peut-être
 
 
-def test_the_page_shows_the_same_follow_and_refreshes_only_itself(followed):
+def test_the_page_shows_everything_and_refreshes_only_itself(followed):
     page = followed["show"]("suivi en cours", "/agents/suivis/7")
-    assert 'hx-get="/agents/suivis/7/journal"' in page and "<strong>Extraction</strong>" in page
-    assert "Airflow n'a pas encore donné" not in page
+    assert 'hx-get="/agents/suivis/7/journal"' in page and "<strong>Extraction</strong>" in page and "Arrêter le suivi" in page
+    assert "Airflow n'a pas encore donné" not in page and "Rapport de fin" not in page and "<dt>Run</dt><dd><code>r</code></dd>" in page
+    followed["report"] = "### Volumétrie injectée (loader) · 12 créations\n| resource | create |\n|---|---:|\n| firm | 12 |"
+    followed["log"] = "Clear load (1/3) : OOM\n" + notif("✅ firm vert")
+    done = followed["show"]("vert", "/agents/suivis/7")
+    assert "/journal" not in done and "Arrêter le suivi" not in done and "Injecté · 12 créations" in done and "<td>firm</td>" in done
+    assert done.index("<li>✅ firm vert</li>") < done.index("<li>↻ load relancée") and "Texte brut" in done
     followed["tasks"] = None
     assert "Airflow n'a pas encore donné les tâches" in followed["show"]("suivi en cours", "/agents/suivis/7/journal").replace("&#39;", "'")
     assert "injoignable, ou run effacé" in followed["show"]("vert")

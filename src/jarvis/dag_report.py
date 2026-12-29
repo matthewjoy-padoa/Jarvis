@@ -26,7 +26,6 @@ FAILED_TASKS = re.compile(r"^⚠️ Tâches en échec : (?P<tasks>.+)$", re.M)
 LOST_LOGS = "Logs introuvables"
 COMPARE = re.compile(r"^### Compare and identify\n(?P<rows>(?:\|.*\n?)+)", re.M)
 SECTIONS = {"Volumétrie injectée (loader)": "Injecté", "Compare and identify": "Comparaison avec la base", "Cleaner": "Nettoyage"}  # titres d'air.build_report
-SHOWN = ("Injecté", "Comparaison avec la base")  # sections du rapport montrées dépliées
 NOT_LINKED_MANDATORY = 3  # colonne « not linked mandatory » d'une ligne du tableau du compare (après la ressource)
 
 
@@ -103,17 +102,16 @@ class Line:
         return self.state in ("ko", "warn") or (self.state == "ok" and self.incoherent)
 
 
-def sections(text: str) -> list[tuple[str, str, bool]]:
-    """Le rapport de fin (air.build_report), partie par partie. Un rapport sans partie est rendu tel quel, déplié."""
+def sections(text: str) -> list[tuple[str, str]]:
+    """Le rapport de fin (air.build_report), partie par partie : (titre, Markdown). Rien n'en est laissé de côté, sauf sa
+    première ligne (DAG, environnement, issue), que l'écran dit déjà."""
+    text = FAILED_TASKS.sub(r"### Tâches en échec\n\g<tasks>", re.sub(r"\A## .*\n", "", text))
     head, *found = re.split(r"^### ", text, flags=re.M)
-    if not found:
-        return [("Rapport de fin", head, True)] if head.strip() else []
-    parts = []
+    parts = [("Le run", head.strip())] if head.strip() else []
     for part in found:
         title, _, body = part.partition("\n")
         name, dot, rest = title.partition(" · ")
-        name = SECTIONS.get(name, name)
-        parts.append((name + dot + rest, FAILED_TASKS.sub("", body).strip(), name in SHOWN))
+        parts.append((SECTIONS.get(name, name) + dot + rest, body.strip()))
     return parts
 
 

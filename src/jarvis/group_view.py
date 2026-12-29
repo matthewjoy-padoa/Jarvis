@@ -100,8 +100,9 @@ def resources_in(tasks: list[dict]) -> set[str]:
     return {block.removeprefix(prefix) for t in tasks for block in t["task"].split(".")[:-1] if block.startswith(prefix)}
 
 
-def step(task: dict) -> str:
-    return task["task"].rsplit(".", 1)[-1]
+def step(task_id: str) -> str:
+    """Le nom court d'une tâche, sans ses blocs."""
+    return task_id.rsplit(".", 1)[-1]
 
 
 def from_tasks(tasks: list[dict], over: bool) -> tuple[str, str]:
@@ -109,7 +110,7 @@ def from_tasks(tasks: list[dict], over: bool) -> tuple[str, str]:
     states = Counter(t["state"] for t in tasks)
     done = sum(states[s] for s in FINISHED)
     count = f"{done}/{len(tasks)} tâches"
-    if failed := [step(t) for t in tasks if t["state"] in FAILED]:
+    if failed := [step(t["task"]) for t in tasks if t["state"] in FAILED]:
         return "ko", f"en échec : {short(failed)}"
     if states[BLOCKED]:
         return "blocked", "arrêtée : une tâche avant elle a échoué"
@@ -117,7 +118,7 @@ def from_tasks(tasks: list[dict], over: bool) -> tuple[str, str]:
         return ("ok", "vert") if states["success"] else ("none", "sautée")
     if over:
         return "none", f"pas finie · {count}"
-    if active := [step(t) for t in tasks if t["state"] in RUNNING]:
+    if active := [step(t["task"]) for t in tasks if t["state"] in RUNNING]:
         return "run", f"en cours : {short(active)} · {count}"
     if any(t["state"] in AFTER_FAILURE for t in tasks):
         return "run", f"nouvel essai prévu · {count}"
@@ -126,7 +127,7 @@ def from_tasks(tasks: list[dict], over: bool) -> tuple[str, str]:
 
 def _progress(tasks: list[dict], resources: set[str]) -> dict:
     """L'avancement d'un run, au format de air.progress ; les échecs sont dits sur la ligne de leur ressource."""
-    label = lambda t: " · ".join(filter(None, (owner(t["task"], resources), step(t))))
+    label = lambda t: " · ".join(filter(None, (owner(t["task"], resources), step(t["task"]))))
     active = [t for t in tasks if t["state"] in RUNNING]
     finished = sum(t["state"] in FINISHED for t in tasks)
     stuck = sum(t["state"] in FAILED or t["state"] == BLOCKED for t in tasks)
@@ -190,7 +191,7 @@ def _group(d: Deployment, found: dict, states: dict, active: dict, needs: dict, 
     launch = [own_dags[0].dag_id] if own_dags else list(dict.fromkeys(r.dag_id for r in resources if r.dag_id))
     following = next((x.href for x in ([alive] if alive else [active[r.dag_id] for r in resources if r.dag_id in active]) if x.href), "")
     last = cockpit.card_url(d.slug, "suivi", run.watch.id) if run and run.watch else ""
-    lost = [step(t) for t in by_resource.get("", ()) if t["state"] in FAILED]
+    lost = [step(t["task"]) for t in by_resource.get("", ()) if t["state"] in FAILED]
     return Group(
         found["groupe"], key, resources, IN_PROGRESS if busy else KO if failed else DONE if count["ok"] == len(resources) else TODO, text,
         None if busy else max([r.at for r in resources if r.at] + ([run.at] if from_group and run.at else []), default=None), launch, not own_dags, busy, following or last, own_dags[1:],

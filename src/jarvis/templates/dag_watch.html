@@ -5,7 +5,7 @@
 <div class="page-head">
   <h1>Suivi #{{ w.id }} · {{ w.client }}</h1>
 </div>
-<p><code>{{ w.dag_id }}</code>{% if w.card %} · <a href="/deploiements/{{ w.slug }}/injections">{{ w.card }}</a>{% endif %}</p>
+<p><code>{{ w.dag_id }}</code></p>
 {% include "_run_follow.html" %}
-<p class="muted">Jarvis relance seul les tâches en échec passager (disque plein, délai, connexion, mémoire) ; une erreur SQL ou Python n'est jamais relancée. Run <code>{{ w.run_id }}</code>.</p>
+<p class="muted">Jarvis relance seul les tâches en échec passager (disque plein, délai, connexion, mémoire), par vagues pour les lots ; une erreur SQL ou Python n'est jamais relancée et te notifie aussitôt.</p>
 {% endblock %}

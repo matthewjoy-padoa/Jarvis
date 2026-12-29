@@ -13,7 +13,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 ## [0.23.0] · 2026-12-29
 
-- **Un vrai suivi de run** : « Voir le suivi » montre le déroulé du DAG étape par étape (préparation, extraction, transformation, nettoyage, comparaison, injection, fin ; ressource par ressource pour un groupe), en direct, chaque étape dépliable jusqu'à ses tâches, avec état et durée. En tête : l'avancement, ce qui tourne maintenant, la durée du dernier run vert, et la tâche en échec avec sa cause et son lien Airflow. À la fin : ce qui a été injecté et ce qu'il faut regarder. La page du suivi (Agents → DAG) montre la même chose
+- **Un vrai suivi de run** : « Voir le suivi » ouvre une carte qui résume le run (avancement, échec et sa cause, état de chaque étape), et « Voir le suivi complet » la page qui a tout : le déroulé du DAG étape par étape (préparation, extraction, transformation, nettoyage, comparaison, injection, fin ; ressource par ressource pour un groupe), en direct, chaque étape dépliable jusqu'à ses tâches, avec état et durée. En tête : l'avancement, ce qui tourne maintenant, la durée du dernier run vert, et la tâche en échec avec sa cause et son lien Airflow. À la fin : le rapport complet, partie par partie. Dessous : carte, heures de départ et de fin, relances, identifiant du run et journal du suivi, en clair. Les runs d'« Agents → DAG » et de « Tous les DAGs », et les notifications d'un DAG, ouvrent la même carte
 
 ## [0.22.0] · 2026-12-29
 

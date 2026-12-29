@@ -2459,7 +2459,13 @@ main > h1:first-child { margin-top: 0; }
 .rf-facts { flex: 1; min-width: 0; color: var(--muted); font-size: 12.5px; text-align: right; overflow-wrap: anywhere; }
 .rf-part ol { margin: 0 0 6px 5px; padding-left: 14px; border-left: 1px solid var(--border); }
 .rf-task { padding-block: 5px; }
-.rf-events li { padding: 5px 0; font-size: 13px; overflow-wrap: anywhere; }
+.ck-card .rf-task { padding: 7px 0; }  /* le résumé : rien à déplier, pas de place pour une flèche */
+.rf-infos { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 18px; margin: 12px 0 6px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 13px; }
+.rf-infos dt { color: var(--muted); font-size: 12px; }
+.rf-infos dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+.rf-events li { padding: 6px 0; font-size: 13px; overflow-wrap: anywhere; }
+.rf-events li + li { border-top: 1px solid var(--border); }
+.rf-report .md, .rf-events { max-height: 360px; overflow: auto; }
 .rf-report td:not(:first-child), .rf-report th:not(:first-child) { text-align: right; }
 .rf-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin: 12px 2px; font-size: 13px; }
 .rf-foot form { margin: 0; }

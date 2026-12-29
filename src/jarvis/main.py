@@ -1561,14 +1561,18 @@ def _follow_context(w) -> dict:
 
 @app.get("/agents/suivis/{watch_id}", response_class=HTMLResponse)
 def dag_watch_detail(request: Request, watch_id: int):
-    """Suivi d'un run lancé depuis Jarvis, en page entière : son déroulé, son résultat, son journal (run_follow.py)."""
-    return _render(request, "dag_watch.html", "/agents", refresh=True, **_watch_context(watch_id))
+    """Suivi d'un run lancé depuis Jarvis (run_follow.py). Ouvert dans la fenêtre de drawer.js (htmx) : la carte qui le résume ;
+    sinon, ou si son client n'a plus de fiche, tout : son déroulé, son rapport de fin, son journal."""
+    if request.headers.get("HX-Request"):
+        w = _watch_or_404(watch_id)
+        return cockpit_card(request, w.slug, "suivi", str(w.id)) if fiches.get_deployment(w.slug) else dag_watch_journal(request, watch_id)
+    return _render(request, "dag_watch.html", "/agents", full=True, **_watch_context(watch_id))
 
 
 @app.get("/agents/suivis/{watch_id}/journal", response_class=HTMLResponse)
 def dag_watch_journal(request: Request, watch_id: int):
     """Relu toutes les 5 s par la page du suivi tant qu'il tourne."""
-    return templates.TemplateResponse(request, "_run_follow.html", _watch_context(watch_id) | {"refresh": True})
+    return templates.TemplateResponse(request, "_run_follow.html", _watch_context(watch_id) | {"full": True})
 
 
 @app.post("/agents/suivis/{watch_id}/arreter")
