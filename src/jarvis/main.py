@@ -26,7 +26,7 @@ from jarvis import client_config
 from jarvis.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
 from jarvis.models import (ACTION_STATUSES, DONE, IN_PROGRESS, INJECTION_STATUSES, KO, TODO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
                                actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
-from jarvis import bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, duplicates, env_file, first_launch, history, launch_checks, log_mask, next_steps, repairs, report, shell, sync_notion
+from jarvis import bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, duplicates, env_file, first_launch, group_view, history, launch_checks, log_mask, next_steps, repairs, report, shell, sync_notion
 from jarvis.search import Index, christmas
 from jarvis.sources import ALREADY_RUNNING, ActionResult
 from jarvis.sources import brochures
@@ -1633,7 +1633,8 @@ def _cockpit_scope(request: Request, d: Deployment, etape: str) -> SimpleNamespa
     outdated = picked and picked.done and "jalon" not in request.query_params  # gardé par le navigateur, fini depuis
     if listed and views["jalon"] != ALL_MILESTONES and (not picked or outdated):
         picked = next_steps.current_milestone(milestones)
-    return SimpleNamespace(shown=shown, real=real, listed=listed, jalon=picked.ref if picked else ALL_MILESTONES, views=views, who=who, by_ticket=by_ticket, tickets=cockpit.tickets(d, by_ticket, who),
+    groups = listed and bool(d.orchestrator) and _views(request, "cockpit", "injections")["injections"] == "groupes"  # colonne « Injections » : vue « Groupes »
+    return SimpleNamespace(shown=shown, real=real, listed=listed, groups=groups, jalon=picked.ref if picked else ALL_MILESTONES, views=views, who=who, by_ticket=by_ticket, tickets=cockpit.tickets(d, by_ticket, who),
                            milestones=milestones, picked=picked, stack=_page_stack(request, d))
 
 
@@ -1673,40 +1674,47 @@ def _live_dags(d: Deployment, chains: dict[str, list]) -> dict[str, next_steps.L
     return {dag_id: x for dag_id, x in (found | alone).items() if x}
 
 
-def _next_steps(request: Request, d: Deployment, etape: str, scope: SimpleNamespace, column: str = "") -> dict:
+def _next_steps(request: Request, d: Deployment, etape: str, scope: SimpleNamespace, column: str = "", opened: list[str] | None = None) -> dict:
     """Colonnes « Actions à faire » et « Injections » d'un client (_cockpit_next.html, next_steps.py). column : la seule à
-    préparer ; celle des actions ne lit ni Airflow ni les rapports. steps vaut None quand l'écran garde ses colonnes d'avant : étape non triée (Stage.listed), ou vue « colonnes » choisie (pastille « cockpit.vue »)."""
+    préparer ; celle des actions ne lit ni Airflow ni les rapports. steps vaut None quand l'écran garde ses colonnes d'avant : étape non triée (Stage.listed), ou vue « colonnes » choisie (pastille « cockpit.vue »).
+    opened : les groupes dépliés de la vue « Groupes »."""
     stage = cockpit.STAGES[scope.shown]
     if not scope.listed:
-        return {"steps": None}
+        return {"steps": None, "next_groups": None}
     with_dags, chains = column != next_steps.ACTIONS, _client_chains(d)
     source = dag_source.status(dag_catalogue.CATALOGUE)
+    can_create = bool(d.orchestrator and source.get("local") and source.get("label"))
+    states = next_steps.dag_states(d, dag_watch.watches, airflow.last_runs, scope.stack) if with_dags else {}
+    live = _live_dags(d, chains) if with_dags else {}
     steps = next_steps.sections(
         d, tickets=scope.tickets, exchanges_of=scope.by_ticket, loose=cockpit.loose_exchanges(d, scope.who),
         milestones=[scope.picked] if scope.picked else scope.milestones,
         retours=cockpit.mine(cockpit.open_first(d.open_retours), scope.who) if "retours" in stage.columns else [],
-        states=next_steps.dag_states(d, dag_watch.watches, airflow.last_runs, scope.stack) if with_dags else {},
-        report_lines=dag_report.lines(d, dag_watch.watches, dag_watch.report, scope.stack) if with_dags else [],
-        busy={s.dag_id for some in chains.values() for c in some for s in c.steps}, live=_live_dags(d, chains) if with_dags else {}, stack=scope.stack,
-        can_create=bool(d.orchestrator and source.get("local") and source.get("label")), ticket_url=ticket_url,
+        states=states,
+        report_lines=dag_report.lines(d, dag_watch.watches, dag_watch.report, scope.stack) if with_dags and not scope.groups else [],  # la vue « Groupes » ne montre pas ces lignes
+        busy={s.dag_id for some in chains.values() for c in some for s in c.steps}, live=live, stack=scope.stack,
+        can_create=can_create, ticket_url=ticket_url,
         narrowed=bool(scope.who or scope.picked))
     counts = d.injection_groups
     by_column = {column: [s for s in steps if s.column == column] for column in (next_steps.ACTIONS, next_steps.INJECTIONS)}
     todo, replies = next_steps.tally(by_column[next_steps.ACTIONS])
-    return {"steps": by_column, "next_env": scope.stack,
+    groups = group_view.build(d, dag_catalogue.all_groups(d.orchestrator), states, live, dag_catalogue.dependencies(), scope.stack, airflow.run_tasks,
+                              scope.picked, opened or (), can_create) if with_dags and scope.groups else None
+    return {"steps": by_column, "next_env": scope.stack, "next_groups": groups, "next_milestone": scope.picked,
             "next_notes": {next_steps.ACTIONS: f"{todo} à faire" + (f", dont {replies} retour{'s' if replies > 1 else ''}" if replies else ""),
                            next_steps.INJECTIONS: f"{counts[DONE]} terminée{'s' if counts[DONE] > 1 else ''} sur {sum(counts.values())}"},
             "next_query": urlencode({"vue": "a-faire", "etape": etape,  # la vue affichée, quoi que dise le cookie : sinon la page se rechargerait sans fin
-                                     "qui": scope.views["qui"], "jalon": scope.jalon})}  # le jalon affiché, même fini entre-temps
+                                     "qui": scope.views["qui"], "jalon": scope.jalon, "injections": "groupes" if scope.groups else "ressources"})}  # le jalon affiché, même fini entre-temps
 
 
 @app.get("/deploiements/{slug}/a-faire/{column}", response_class=HTMLResponse)
-def client_next_steps(request: Request, slug: str, column: str, etape: str = ""):
-    """Lignes de « Actions à faire » ou d'« Injections » (next_steps), relues par la page toutes les 10 secondes."""
+def client_next_steps(request: Request, slug: str, column: str, etape: str = "", ouvert: Annotated[list[str] | None, Query()] = None):
+    """Lignes de « Actions à faire » ou d'« Injections » (next_steps), relues par la page toutes les 10 secondes. ouvert : les
+    groupes dépliés de la vue « Groupes » (group_view)."""
     d = _get(slug)
     if column not in (next_steps.ACTIONS, next_steps.INJECTIONS):
         raise HTTPException(404, f"Colonne inconnue : {column}")
-    found = _next_steps(request, d, etape, _cockpit_scope(request, d, etape), column)
+    found = _next_steps(request, d, etape, _cockpit_scope(request, d, etape), column, ouvert)
     if found["steps"] is None:  # le projet a changé d'étape depuis l'affichage : la page se remet à jour
         return HTMLResponse("", headers={"HX-Refresh": "true"})
     return templates.TemplateResponse(request, "_cockpit_next.html", {"d": d, **found, "next_column": column, "next_oob": True})
@@ -1833,15 +1841,31 @@ def _resource_card(d: Deployment, ref: str) -> dict | None:
     # de l'étape du projet proposée d'abord (cockpit.airflow_env). Sans DAG : la création, sur la branche du clone (dag_creation).
     choices, source = dag_catalogue.dags_for(d.orchestrator, [ref]), dag_source.status(dag_catalogue.CATALOGUE)
     has_dag = bool(choices or (resource and resource.dag_id))
-    return {"block": block, "resource": resource, "choices": choices, "source": source,
-            "creation_problem": dag_creation.problem(d, ref, dag_report.resources(d), source, has_dag),
-            "proposed_branch": dag_creation.proposed_branch(d, ref),
-            "default_branch": dag_creation.default_branch(d, ref, source.get("label", "")),
-            "kept": claude.kept_labels(dag_creation.CATEGORY), "kept_for": dag_creation.CATEGORY,
-            "creation": next((r for r in claude.runs if r.about == d.slug and r.category == dag_creation.CATEGORY and r.title and dag_creation.title(d, ref).startswith(r.title)), None),
+    return {"block": block, "resource": resource, "choices": choices,
+            **_creation_context(d, ref, dag_creation.problem(d, ref, dag_report.resources(d), source, has_dag), source),
             "retours": [r for r in d.open_retours if r.resource == ref],
             "padoa_envs": _test_stacks(), "stack": cockpit.airflow_env(cockpit.STAGES[cockpit.stage_index(d)]),
             "card_groups": cockpit.by_milestone(block["cards"]) if block else []}
+
+
+def _find_group(d: Deployment, key: str) -> dict | None:
+    return next((g for g in dag_catalogue.all_groups(d.orchestrator) if group_view.key_of(g) == key), None)
+
+
+def _creation_context(d: Deployment, name: str, problem: str, source: dict) -> dict:
+    """Ce que montre une carte qui propose de créer un DAG : pour une ressource, ou pour un groupe (« groupe <nom> »)."""
+    return {"source": source, "creation_problem": problem, "proposed_branch": dag_creation.proposed_branch(d, name),
+            "default_branch": dag_creation.default_branch(d, name, source.get("label", "")),
+            "kept": claude.kept_labels(dag_creation.CATEGORY), "kept_for": dag_creation.CATEGORY,
+            "creation": next((r for r in claude.runs if r.about == d.slug and r.category == dag_creation.CATEGORY and r.title and dag_creation.title(d, name).startswith(r.title)), None)}
+
+
+def _group_card(d: Deployment, ref: str) -> dict | None:
+    """Carte d'un groupe de ressources sans DAG à lui (vue « Groupes ») : le créer, comme celui d'une ressource."""
+    if not (group := _find_group(d, ref)):
+        return None
+    source = dag_source.status(dag_catalogue.CATALOGUE)
+    return {"group": group, **_creation_context(d, f"groupe {group['groupe']}", dag_creation.group_problem(d, group, source), source)}
 
 
 def _injection_milestone_card(d: Deployment, ref: str) -> dict | None:
@@ -2223,15 +2247,19 @@ def _creation_ended(run) -> None:
 
 
 def _create_dags(request: Request, d: Deployment, resources: list[str], branche: str, mappings: bool = False,
-                 mapping: "list[str] | None" = None) -> HTMLResponse:
+                 mapping: "list[str] | None" = None, group: str = "") -> HTMLResponse:
     """Ouvre une seule discussion Claude qui ajoute les DAGs manquants de ces ressources, dans le clone de l'orchestrator, sur
     la branche choisie dans la carte : Jarvis la crée à partir de celle où se trouve le clone, ou s'y place si elle existe ;
     vide, ou le nom de la branche actuelle : le clone reste où il est. Claude ne committe pas : à sa fin, Jarvis envoie le
     DAG sur la PR de la branche (_creation_ended). mappings : Jarvis écrit
-    d'abord, sur cette branche, les mappings cochés (mapping) de ces ressources ; un échec est dit, sans empêcher les DAGs."""
+    d'abord, sur cette branche, les mappings cochés (mapping) de ces ressources ; un échec est dit, sans empêcher les DAGs.
+    group : la clé du groupe dont on crée le DAG, au lieu de ceux de ressources."""
     source, known = dag_source.status(dag_catalogue.CATALOGUE), dag_report.resources(d)
     resources = list(dict.fromkeys(resources))
-    problem = "Coche au moins une ressource." if not resources else next(filter(None, (dag_creation.problem(d, r, known, source, _has_dag(d, r)) for r in resources)), "")
+    wanted = _find_group(d, group) if group else None
+    if wanted:
+        resources = [f"groupe {wanted['groupe']}"]
+    problem = dag_creation.group_problem(d, wanted, source) if group else "Coche au moins une ressource." if not resources else next(filter(None, (dag_creation.problem(d, r, known, source, _has_dag(d, r)) for r in resources)), "")
     if problem:
         return _result(request, ActionResult(False, problem, simulated=False))
     branch = branche.strip() or source["label"]
@@ -2245,12 +2273,12 @@ def _create_dags(request: Request, d: Deployment, resources: list[str], branche:
     done, trouble = _write_mappings(d, resources, mapping or []) if writing else ("", "")
     written = branch_pr.read(repo, _own_mappings(repo, d)) if done else {}
     wrote = f" Mappings : {done}." if done else f" Mappings non écrits : {trouble}" if trouble else ""
-    result = claude.launch_about(dag_creation.brief(d, resources, branch, commit, bool(done)), dag_creation.title(d, resources), d.slug, dag_creation.CATEGORY)
+    result = claude.launch_about(dag_creation.brief(d, resources, branch, commit, bool(done), wanted), dag_creation.title(d, resources), d.slug, dag_creation.CATEGORY)
     if result.ok and result.run_id:
         _creation_starts[int(result.run_id)] = _Creation(branch, d, resources, before, {f: c for f, c in written.items() if c != before.get(f)})
         if (run := claude.get(int(result.run_id))) and not run.running:  # déjà fini : sa fin est passée avant cette ligne
             _creation_ended(run)
-    what = f"le DAG de {resources[0]}" if len(resources) == 1 else f"les {len(resources)} DAGs ({', '.join(resources)})"
+    what = f"le DAG du {resources[0]}" if wanted else f"le DAG de {resources[0]}" if len(resources) == 1 else f"les {len(resources)} DAGs ({', '.join(resources)})"
     if result.ok:
         result = ActionResult(True, f"Discussion ouverte : Claude ajoute {what} {where}.{wrote} "
                                     "S'il a besoin d'une autorisation, il la demande ici même ; ce que tu as déjà autorisé n'est pas redemandé.", result.simulated, result.run_id)
@@ -2265,6 +2293,12 @@ def dag_creation_start(request: Request, slug: str, resource: str, branche: str 
                        mapping: list[str] = Form(default=[])):
     """Crée le DAG manquant d'une ressource (bouton de sa carte) : voir _create_dags."""
     return _create_dags(request, _get(slug), [resource], branche, mappings, mapping)
+
+
+@app.post("/deploiements/{slug}/creer-dag-groupe/{key}", response_class=HTMLResponse)
+def group_dag_creation_start(request: Request, slug: str, key: str, branche: str = Form("")):
+    """Crée le DAG d'un groupe de ressources (bouton de sa carte) : voir _create_dags."""
+    return _create_dags(request, _get(slug), [], branche, group=key)
 
 
 @app.post("/deploiements/{slug}/creer-dags", response_class=HTMLResponse)
@@ -2469,7 +2503,7 @@ def repair_raise(request: Request, slug: str, agent: int, carte: str = Form(""),
 # Sortes de carte du cockpit, chacune avec ce qu'elle montre (None : la référence ne désigne rien chez ce client). Un retour
 # ou une action ont déjà leur fenêtre : le ticket.
 CARDS = {"etape": _stage_card, "jalon": _milestone_card, "jalon-inte": _injection_milestone_card,
-         "lancer-jalon": _milestone_launch_card, "ressource": _resource_card,
+         "lancer-jalon": _milestone_launch_card, "ressource": _resource_card, "groupe": _group_card,
          "rapport-dags": _dag_report_card, "reparations": _repairs_card, "creer-dags": _dags_creation_card,
          "regle": _listed_card(lambda d: d.regles),
          "remontee": _listed_card(lambda d: d.remontees), "agent": _agent_card, "suivi": _watch_card}
@@ -3057,10 +3091,11 @@ def trigger_injection(request: Request, sent: Sent, slug: str, dag_id: str = For
 
 @app.post("/actions/chaine/{slug}", response_class=HTMLResponse)
 def chain_start(request: Request, sent: Sent, slug: str, padoa_env: str = Form(...), dag_id: list[str] = Form([]), ordre: str = Form(""), reparer: bool = Form(False),
-                jalon: str = Form(""), base: str = Form("")):
+                jalon: str = Form(""), sur_le_bouton: bool = Form(False), base: str = Form("")):
     """Enchaînement : les DAG cochés, dans l'ordre des clics (« ordre »), sinon dans celui de la liste. Jamais en prod.
     jalon : demandé par la carte « Lancer le jalon » de ce numéro : il peut ne rester qu'un DAG à lancer, et les runs
     en cours qui gênent sont attendus d'abord (relus maintenant : un DAG a pu démarrer depuis l'ouverture de la carte).
+    sur_le_bouton : le bouton dit déjà « En cours » (cockpit.js), rien à ajouter.
     reparer (« Réparer seul ») : un DAG en échec est confié à un agent de réparation avant d'arrêter la chaîne (dag_repair)."""
     d = _get(slug)
     wanted = [x for x in ordre.split(",") if x]
@@ -3082,6 +3117,8 @@ def chain_start(request: Request, sent: Sent, slug: str, padoa_env: str = Form(.
     first = chain.steps[0]
     if chain.group == "ko":
         return _result(request, ActionResult(False, f"Enchaînement #{chain.id} {chain.status} · {first.dag_id} : {first.message}", simulated=False))
+    if sur_le_bouton and not chain.simulated:
+        return HTMLResponse("")
     repair = (f" · réparation automatique : un DAG en échec est confié à un agent ({dag_repair.MAX_REPAIRS} tentatives au plus), puis relancé" if reparer else "")
     return _result(request, ActionResult(True, f"Enchaînement #{chain.id} lancé sur {padoa_env} : chaque DAG part quand le précédent finit vert"
                                                f" · {' → '.join(f'fin de {s.dag_id}' if s.adopted else s.dag_id for s in steps)}{repair} · à suivre dans « En cours » et dans Agents → DAG", simulated=False))

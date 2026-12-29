@@ -170,10 +170,29 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 /* « Lancer » un DAG déjà passé, au bout d'une ligne : un formulaire, avec la pastille des autres boutons. */
 .ck-relaunch { flex: none; margin: 0; }
 .ck-relaunch .ck-go { min-height: 0; box-shadow: none; cursor: pointer; }
-.ck-next .ck-row:has(> .ck-relaunch) small { white-space: normal; }  /* ce que relève son dernier run se lit en entier */
+#ck-next-injections .ck-row small { white-space: normal; }  /* où en est la ressource, et par quel groupe, se lit en entier */
 .ck-next .ck-row:has(> .ck-relaunch) small a { color: var(--accent); }
 #ck-relaunch-out:not(:empty) { position: sticky; top: 0; z-index: 1; padding: 4px 20px 10px; background: var(--surface); }  /* visible même si la liste a défilé */
 #ck-relaunch-out .result { margin: 0; font-size: 12.5px; }
+/* Vue « Groupes » (_cockpit_groups.html) : chaque groupe se déplie sur ses ressources. La colonne est étroite : le texte
+   prend toute la largeur, sous le bouton posé en haut à droite ; la flèche est à sa gauche. */
+.ck-col .ck-inj-view { align-self: flex-start; margin: 0 20px 12px; }
+.ck-next .ck-grp { position: relative; align-items: flex-start; }
+.ck-next .ck-grp > .ck-dot { margin-top: 8px; }
+.ck-next .ck-grp > .ck-go, .ck-next .ck-grp > .ck-relaunch { position: absolute; top: 9px; right: 20px; }
+.ck-grp > details > summary { padding-right: 0; }
+.ck-grp > details > summary::after { top: 6px; right: 112px; }
+.ck-grp .ck-chain-title { min-height: 24px; padding-right: 130px; color: var(--text); font-weight: 600; line-height: 24px; overflow-wrap: anywhere; }
+.ck-next .ck-grp small { white-space: normal; }
+.ck-next .ck-grp > details:not([open]) > summary > .ck-grp-names { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ck-grp .ck-chain-steps { margin-top: 10px; padding-left: 0; }
+.ck-next .ck-grp .ck-chain-steps > .ck-row { align-items: flex-start; padding: 5px 0; }
+.ck-next .ck-grp .ck-chain-steps .ck-dot { margin-top: 6px; }
+.ck-row-text .ck-grp-note { display: block; margin-top: 4px; }
+.ck-row-text .ck-grp-note.is-ko { color: var(--st-ko); }
+.ck-row-text .ck-grp-note.is-todo { color: var(--st-todo); }
+.ck-grp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.ck-next .ck-grp-actions .ck-relaunch .ck-go { width: auto; padding: 0 12px; }
 /* Des DAGs manquent dans Airflow (_airflow_trouble.html), en haut de « Injections » et de « Tous les DAGs ». */
 .ck-trouble { margin: 0 20px 12px; padding: 10px 14px; border: 1px solid var(--st-ko); border-radius: 10px; background: color-mix(in srgb, var(--st-ko) 8%, transparent); font-size: 12.5px; line-height: 18px; overflow-wrap: anywhere; }
 .ck-trouble.is-calm { border-color: var(--border); background: none; }

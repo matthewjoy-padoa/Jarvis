@@ -19,6 +19,7 @@ import threading
 import sys
 from dataclasses import dataclass
 from datetime import datetime
+from urllib.parse import quote
 
 import time
 
@@ -42,6 +43,8 @@ PREVIEW_END = "(aperçu"  # dernière ligne de l'aperçu (« relancer avec --yes
 
 RUNS_PAGE, RUNS_PAGES = 100, 5  # dernier run de chaque DAG : runs lus par lot, et nombre de lots au plus
 RUNS_TIMEOUT = 4  # s : une page n'attend pas Airflow plus longtemps
+TASKS_PAGES = 30  # tâches d'un run : lots de RUNS_PAGE lus au plus ; au-delà, le détail n'est pas montré
+TASKS_KEPT = 60  # s pendant lesquelles les tâches d'un run fini sont gardées (il peut être repris) ; en cours : RUNS_KEPT
 RUNS_KEPT = 8  # s pendant lesquelles ce relevé est gardé (un échec aussi : un Airflow éteint ne ralentit qu'une page sur quelques-unes)
 
 
@@ -120,6 +123,8 @@ class AirflowSource:
         self.user, self.password = user, password  # transmis à air.py par l'environnement, jamais affichés
         self.runs: list[DagRun] = []
         self._last_runs, self._trouble = Kept(), Kept()
+        self._tasks: dict[tuple[str, str], tuple[float, bool, list[dict] | None]] = {}  # (DAG, run) → (lu à, run fini, ses tâches)
+        self._silent_until = 0.0  # Airflow injoignable : aucune tâche demandée d'ici là, chaque groupe déplié attendrait RUNS_TIMEOUT
         self.http = httpx.Client(base_url=f"{self.base_url}/api/v2", auth=TokenAuth(self.base_url, user, password), timeout=20, transport=transport) if self.live else None
 
     @classmethod
@@ -298,8 +303,8 @@ class AirflowSource:
         return ActionResult(ok, f"{customer} est dans les clients actifs d'Airflow. Laisse-lui le temps de charger ses DAGs, puis revérifie." if ok else text, simulated=False)
 
     def last_runs(self, dag_ids: list[str]) -> dict[str, dict] | None:
-        """Dernier run de chaque DAG d'après Airflow, lancé d'ici ou non : {dag_id: {"state", "run_id", "env"}} (state :
-        success, failed, running, queued ; env : la stack du run). Lu par lots (RUNS_PAGE runs, les plus récents d'abord,
+        """Dernier run de chaque DAG d'après Airflow, lancé d'ici ou non : {dag_id: {"state", "run_id", "env", "at"}} (state :
+        success, failed, running, queued ; env : la stack du run ; at : son départ, en ISO). Lu par lots (RUNS_PAGE runs, les plus récents d'abord,
         RUNS_PAGES lots au plus) et gardé RUNS_KEPT secondes. None : Airflow non configuré ou injoignable."""
         if not self.live or not dag_ids:
             return None
@@ -315,12 +320,48 @@ class AirflowSource:
                 runs = r.json().get("dag_runs") or []
                 for run in runs:
                     found.setdefault(run["dag_id"], {"state": run.get("state") or "", "run_id": run.get("dag_run_id") or "",
-                                                    "env": (run.get("conf") or {}).get("padoa_env", "")})
+                                                    "env": (run.get("conf") or {}).get("padoa_env", ""),
+                                                    "at": run.get("start_date") or run.get("run_after") or ""})
                 if len(runs) < RUNS_PAGE or len(found) == len(dag_ids):
                     break
+        except httpx.TransportError:
+            self._silent_until = time.monotonic() + RUNS_KEPT  # run_tasks n'attend pas une seconde fois
+            return None
         except (httpx.HTTPError, ValueError, KeyError):
             return None
         return found
+
+    def run_tasks(self, dag_id: str, run_id: str, over: bool) -> list[dict] | None:
+        """Les tâches d'un run et leur état : [{"task", "state", "start"}], une entrée par lot pour une tâche découpée. Jamais
+        leurs logs. over : le run est fini, sa lecture est gardée plus longtemps. None : pas lu."""
+        if not self.live or not run_id:
+            return None
+        now = time.monotonic()
+        at, was_over, found = self._tasks.get((dag_id, run_id), (0.0, False, None))
+        if at and was_over == over and now - at < (TASKS_KEPT if over and found is not None else RUNS_KEPT):
+            return found
+        if now < self._silent_until:
+            return None
+        found = self._read_tasks(dag_id, run_id)
+        self._tasks = {k: v for k, v in self._tasks.items() if now - v[0] < TASKS_KEPT} | {(dag_id, run_id): (now, over, found)}
+        return found
+
+    def _read_tasks(self, dag_id: str, run_id: str) -> list[dict] | None:
+        found: list[dict] = []
+        try:
+            for page in range(TASKS_PAGES):
+                r = self.http.get(f"/dags/{quote(dag_id, safe='')}/dagRuns/{quote(run_id, safe='')}/taskInstances", timeout=RUNS_TIMEOUT,
+                                  params={"limit": RUNS_PAGE, "offset": page * RUNS_PAGE})
+                r.raise_for_status()
+                tasks = r.json().get("task_instances") or []
+                found += [{"task": t["task_id"], "state": t.get("state") or "", "start": t.get("start_date") or ""} for t in tasks]
+                if len(tasks) < RUNS_PAGE:
+                    return found
+        except httpx.TransportError:
+            self._silent_until = time.monotonic() + RUNS_KEPT
+        except (httpx.HTTPError, ValueError, KeyError):
+            pass
+        return None
 
     def last_run_state(self, dag_id: str) -> str:
         if not self.live:

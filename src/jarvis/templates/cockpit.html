@@ -299,9 +299,15 @@
   {{ airflow_trouble() }}
   {{ injection_segments() }}
   {{ milestone_tools(milestone, d.injection_cards | length > 0) }}
+  {% if d.orchestrator %}
+  {% set view_url = fiche ~ "?" ~ stage_query ~ who_query ~ "jalon=" ~ jalon ~ "&injections=" %}
+  <span class="segmented ck-seg ck-inj-view" role="group" aria-label="Vue des injections">
+    <a href="{{ view_url }}ressources" class="{{ 'active' if not next_groups }}" data-view="cockpit.injections:ressources">Ressources</a>
+    <a href="{{ view_url }}groupes" class="{{ 'active' if next_groups }}" data-view="cockpit.injections:groupes" title="Les groupes de ressources de l'orchestrator, à lancer d'un coup">Groupes</a>
+  </span>
+  {% endif %}
   {# défile dans la colonne : un client peut avoir plus de cent ressources. Hors du bloc relu toutes les 10 s, pour garder sa place #}
   <div class="ck-next-scroll" tabindex="0" role="region" aria-label="Ressources à injecter">{% with next_column = "injections" %}{% include "_cockpit_next.html" %}{% endwith %}</div>
-  {{ groups_part(milestone.todo if milestone else lines) }}
   {{ injection_links() }}
 {% endcall %}
 {{ running_column() }}

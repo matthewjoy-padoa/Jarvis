@@ -211,7 +211,7 @@ def _last_run_says(line: Line, d: Deployment, stack: str, mappings: list) -> Non
                                fix=Fix(SEE, "Voir les mappings", (str(missing[0].watch.id),))))
     if entry.kind == "transform_and_load":
         line.notes.append(Note("pas d'ETL, seulement un transform & load : rien n'est extrait, il relit les fichiers du dernier extract"))
-    elif "group" in entry.kind:  # sans les dépendances : _needs_say les regarde, en tenant compte du reste du jalon
+    elif entry.is_group:  # sans les dépendances : _needs_say les regarde, en tenant compte du reste du jalon
         line.notes += [Note(risk) for risk in cockpit.group_risks(d, entry.resources, entry.kind == "etl_group", {})]
 
 

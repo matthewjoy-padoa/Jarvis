@@ -11,6 +11,12 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.22.0] · 2026-12-29
+
+- Cockpit, colonne « Injections » : une vue **« Groupes »** à côté de « Ressources ». Elle liste **tous** les groupes applicables au client, ceux que l'orchestrator définit pour lui ou son logiciel (`administratif`, `firm_base`, `ressource_a_1`…), ceux du jalon affiché d'abord, avec « Lancer » au bout. Déplié, un groupe montre ses ressources dans l'ordre, comme les étapes d'un enchaînement : verte, en cours (quelle tâche), en échec (quelle tâche), arrêtée par un échec avant elle. Le choix de la vue est gardé
+- La vue « Ressources » ne montre plus les DAGs de groupe, qui ont la leur. Une ressource à faire garde son état quand c'est son groupe qui a tourné (« en cours » ou « en échec », avec le nom du groupe), et « Lancer » y lance son propre DAG ; si elle n'en a pas, il lance tout le groupe et la ligne le dit
+- Un groupe sans DAG à lui propose **« Créer le DAG »**, comme une ressource : la branche se choisit dans sa carte, Claude ajoute la déclaration, et elle part sur la PR de la branche. En attendant, son détail permet de lancer à la suite les DAGs de ses ressources, dans l'ordre de leurs dépendances (un enchaînement va maintenant jusqu'à 30 DAGs)
+
 ## [0.21.0] · 2026-12-28
 
 - Avant de lancer un DAG, Jarvis vérifie que **la base du client répond**. Sinon rien ne part, et il propose **« Ouvrir la base et lancer »** : le tunnel s'ouvre (avec le lien Vault si besoin), puis le DAG part tout seul. « Lancer quand même » reste possible. Vaut pour un DAG seul, un groupe, un jalon, un enchaînement et la relance d'une réparation. Base ouverte : un clic lance, comme avant

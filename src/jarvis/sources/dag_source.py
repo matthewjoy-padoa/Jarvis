@@ -26,7 +26,7 @@ from jarvis.config import PROJECT_ROOT, child_environment
 from jarvis.sources import dags as dag_catalogue
 
 # Ce que le générateur écrit a changé : un catalogue d'un autre format est régénéré, même pour la même version du clone.
-FORMAT = 2  # 2 : dépendances entre ressources (« dependances »), pour l'ordre conseillé d'un enchaînement
+FORMAT = 3  # 2 : dépendances entre ressources (« dependances »), pour l'ordre conseillé d'un enchaînement ; 3 : tous les groupes d'un client (« groupes »)
 GENERATOR = PROJECT_ROOT / "sync" / "dags" / "generer_catalogue.py"  # Python et paquets : son en-tête « /// script »
 GENERATE_TIMEOUT_S = 15 * 60  # premier passage : uv télécharge Python 3.12 et les paquets
 

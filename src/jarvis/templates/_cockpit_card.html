@@ -34,6 +34,25 @@
 {% endmacro %}
 <article class="ticket ck-card">
 
+{# Créer le DAG d'une ressource ou d'un groupe : la branche, puis une discussion Claude (dag_creation.py). mappings : proposer
+   d'écrire aussi ceux de la ressource `ref`. #}
+{% macro creation_form(name, post, mappings=false) %}
+  {% if creation_problem %}<p class="muted">{{ creation_problem | reglages }}</p>
+  {% else %}
+  <form class="dag-form ck-launch" hx-post="{{ fiche }}/{{ post }}" hx-target="next .dag-out"
+        hx-confirm="Ouvrir une discussion Claude qui crée le DAG {{ 'du' if kind == 'groupe' else 'de' }} {{ name }} sur la branche indiquée ? Si ce n'est pas celle de ton clone ({{ source.label }}), Jarvis l'y place d'abord. Ce que tu lui as déjà autorisé ne sera pas redemandé.">
+    {% if mappings %}<div class="ck-mappings" hx-get="{{ fiche }}/mappings?ressource={{ ref | urlencode }}" hx-target="this" hx-confirm="unset" hx-trigger="load"><p class="muted">Lecture des mappings dans ton clone…</p></div>{% endif %}
+    <label class="ck-branch">Branche où créer le DAG
+      <input type="text" name="branche" value="{{ default_branch }}" required spellcheck="false" autocomplete="off" autocapitalize="off" list="ck-branch-names"
+             pattern="[A-Za-z0-9][A-Za-z0-9._\/\-]*" title="Nom de branche git : lettres, chiffres, . _ / -" aria-describedby="ck-branch-hint"></label>
+    <datalist id="ck-branch-names"><option value="{{ source.label }}"><option value="{{ proposed_branch }}"></datalist>
+    <button type="submit" class="ck-run">Créer le DAG</button>
+    <small class="muted ck-launch-hint" id="ck-branch-hint">{% if default_branch == source.label %}Par défaut <code>{{ source.label }}</code>, la branche où se trouve ton clone : rien ne bouge. Écris un autre nom (par exemple <code>{{ proposed_branch }}</code>) pour que Jarvis crée cette branche à partir d'elle{% else %}Ton clone est sur <code>{{ source.label }}</code>, où on ne crée pas de DAG directement : Jarvis crée cette branche à partir d'elle{% endif %} ; si elle existe déjà, le clone s'y place. À la fin, le DAG part en commit sur la PR de la branche, sans tes modifications en cours. Ce que tu lui autorises une fois reste permis, pour cette discussion et pour les prochaines créations.</small>
+  </form>
+  {% endif %}
+  {{ kept_line() }}
+  {% if creation %}<p class="ck-launch"><a data-ticket href="{{ card_url(d.slug, 'agent', creation.id) }}">Création déjà demandée {{ creation.started_at | quand }} : {{ creation.status }}</a></p>{% endif %}
+{% endmacro %}
 {% if kind == "etape" %}
 {% set states = {"past": ("Terminée", "done"), "current": ("En cours", "in_progress"), "future": ("À venir", "other")} %}
 {% call head("Étape " ~ (report.index + 1) ~ " sur " ~ stages | length, report.stage.label) %}
@@ -214,6 +233,18 @@
   {% endfor %}
 </section>
 
+{% elif kind == "groupe" %}
+{% call head("Groupe de ressources", group.groupe) %}
+  <p class="muted ck-launch">{{ group.resources | join(", ") }}</p>
+  {% if group.dags %}<p class="muted">{{ creation_problem | reglages }}</p>
+  {% else %}
+  <p class="muted ck-launch">L'orchestrator définit ce groupe pour {{ d.client }}, mais son DAG n'est pas déclaré{% if source.local and source.label %} sur la branche <code>{{ source.label }}</code> de ton clone (<code>{{ source.commit }}</code>){% endif %}.</p>
+  {{ creation_form("groupe " ~ group.groupe, "creer-dag-groupe/" ~ (ref | urlencode)) }}
+  {% endif %}
+  <div class="dag-out"></div>
+  {% include "_cockpit_asks.html" %}
+{% endcall %}
+
 {% elif kind == "ressource" %}
 {% call head("Injection", block.label if block else resource.name) %}
   <div class="ticket-badges">
@@ -239,21 +270,7 @@
   {# Aucun DAG : le créer, par défaut sur la branche où se trouve le clone de l'orchestrator ; un autre nom, et Jarvis crée
      cette branche à partir de l'actuelle (dag_creation.place_on_branch). Sur main, c'est un nouveau nom qui est proposé. #}
   <p class="muted ck-launch">Aucun DAG ne traite cette ressource{% if source.local and source.label %} sur la branche <code>{{ source.label }}</code> de ton clone orchestrator (<code>{{ source.commit }}</code>){% endif %} : rien à lancer d'ici.</p>
-  {% if creation_problem %}<p class="muted">{{ creation_problem | reglages }}</p>
-  {% else %}
-  <form class="dag-form ck-launch" hx-post="{{ fiche }}/creer-dag/{{ ref }}" hx-target="next .dag-out"
-        hx-confirm="Ouvrir une discussion Claude qui crée le DAG de {{ ref }} sur la branche indiquée ? Si ce n'est pas celle de ton clone ({{ source.label }}), Jarvis l'y place d'abord. Ce que tu lui as déjà autorisé ne sera pas redemandé.">
-    <div class="ck-mappings" hx-get="{{ fiche }}/mappings?ressource={{ ref | urlencode }}" hx-target="this" hx-confirm="unset" hx-trigger="load"><p class="muted">Lecture des mappings dans ton clone…</p></div>
-    <label class="ck-branch">Branche où créer le DAG
-      <input type="text" name="branche" value="{{ default_branch }}" required spellcheck="false" autocomplete="off" autocapitalize="off" list="ck-branch-names"
-             pattern="[A-Za-z0-9][A-Za-z0-9._\/\-]*" title="Nom de branche git : lettres, chiffres, . _ / -" aria-describedby="ck-branch-hint"></label>
-    <datalist id="ck-branch-names"><option value="{{ source.label }}"><option value="{{ proposed_branch }}"></datalist>
-    <button type="submit" class="ck-run">Créer le DAG</button>
-    <small class="muted ck-launch-hint" id="ck-branch-hint">{% if default_branch == source.label %}Par défaut <code>{{ source.label }}</code>, la branche où se trouve ton clone : rien ne bouge. Écris un autre nom (par exemple <code>{{ proposed_branch }}</code>) pour que Jarvis crée cette branche à partir d'elle{% else %}Ton clone est sur <code>{{ source.label }}</code>, où on ne crée pas de DAG directement : Jarvis crée cette branche à partir d'elle{% endif %} ; si elle existe déjà, le clone s'y place. À la fin, le DAG part en commit sur la PR de la branche, sans tes modifications en cours. Ce que tu lui autorises une fois reste permis, pour cette discussion et pour les prochaines créations.</small>
-  </form>
-  {% endif %}
-  {{ kept_line() }}
-  {% if creation %}<p class="ck-launch"><a data-ticket href="{{ card_url(d.slug, 'agent', creation.id) }}">Création déjà demandée {{ creation.started_at | quand }} : {{ creation.status }}</a></p>{% endif %}
+  {{ creation_form(ref, "creer-dag/" ~ ref, mappings=true) }}
   {% endif %}
   <div class="dag-out"></div>
   {% include "_cockpit_asks.html" %}
