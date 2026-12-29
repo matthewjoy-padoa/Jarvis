@@ -358,3 +358,100 @@ def test_a_client_added_before_the_orchestrator_gets_its_keys_when_the_catalogue
     main._complete_orchestrator_keys()
     assert len([n for n in main.notifications.all() if n.key.startswith("cles-orchestrator:acme:")]) == 1
     assert orchestrator_keys_of("acme1234", ["acme12-34", "acme1234_v2", "acme12345", "xacme1234"]) == ["acme12-34", "acme1234_v2"]
+
+
+# --- yaml retouché à la main, fiche sans configuration, libellés, double envoi
+
+@pytest.mark.parametrize("text", ["client: Theta: lot 2\n", "client: T\nstacks:\n\t- a\n", "- a\n", "client: \"T\n"])
+def test_an_unreadable_yaml_only_sets_its_own_client_aside(app, tmp_path, text):
+    """Un yaml mal retouché : ce client-là est nommé sur la page Clients, tout le reste marche."""
+    app.post("/clients/enregistrer", data={"client": "Acme", "page_id": PAGE}, follow_redirects=False)
+    (tmp_path / "config" / "clients" / "theta.yaml").write_text(text)
+    for url in ("/", "/clients/nouveau", "/deploiements/acme/synthese", "/jarvis/ports"):
+        assert app.get(url).status_code == 200, url
+    page = app.get("/clients")
+    assert page.status_code == 200 and "config/clients/theta.yaml" in page.text
+    assert client_config.active_slugs() == ["acme"] and list(client_config.unreadable()) == ["theta"]
+    with pytest.raises(ConfigError, match="illisible"):
+        client_config.load("theta")
+    assert "config/clients/theta.yaml" in app.get("/clients/theta/base", headers={"HX-Request": "true"}).text  # dit dans le fragment aussi
+    r = app.get("/clients/theta/configuration", follow_redirects=False)
+    assert (r.status_code, r.headers["location"]) == (303, "/clients")
+    assert app.post("/clients/theta/retirer", follow_redirects=False).status_code == 303  # il se retire quand même
+    assert client_config.unreadable() == {}
+
+
+def test_a_yaml_edited_by_hand_is_read_without_its_oddities(app, tmp_path):
+    folder = tmp_path / "config" / "clients"
+    folder.mkdir(parents=True)
+    (folder / "theta.yaml").write_text("client: Theta\norchestrator: 1234\ndrive: 5\nstacks:\n"
+                                       "  - {url: 'https://theta.test/x'}\n  - {label: Prod, url: 'https://b.test', note: à moi}\n")
+    cfg = client_config.load("theta")
+    assert cfg.orchestrator == ["1234"] and cfg.drive == []
+    assert cfg.stacks == [{"env": "", "label": "theta.test", "url": "https://theta.test/x"}, {"env": "", "label": "Prod", "url": "https://b.test"}]
+    assert app.get("/clients").status_code == 200 and app.get("/deploiements/theta/synthese").status_code == 200
+
+
+def test_a_fiche_without_configuration_can_be_retired(app, tmp_path, monkeypatch):
+    fiches = tmp_path / "data" / "deploiements"
+    monkeypatch.setenv("JARVIS_DEPLOYMENTS_DIR", str(fiches))  # jamais les fiches de demo/ : celle-ci est déplacée
+    fiches.mkdir(parents=True)
+    (fiches / "vieux.md").write_text("---\nclient: Vieux\n---\n")
+    r = app.post("/clients/vieux/retirer", follow_redirects=False)
+    assert (r.status_code, r.headers["location"]) == (303, "/clients?retire=vieux")
+    assert not (fiches / "vieux.md").exists() and len(list((fiches / "retires").glob("vieux-*.md"))) == 1
+    again = app.post("/clients/vieux/retirer", follow_redirects=False)  # double clic : la liste, pas une erreur en JSON
+    assert (again.status_code, again.headers["location"]) == (303, "/clients")
+
+
+def test_a_client_whose_dag_runs_is_not_retired(app, monkeypatch):
+    """Le tunnel de sa base est coupé au retrait : le DAG en cours échouerait."""
+    from types import SimpleNamespace
+    app.post("/clients/enregistrer", data={"client": "Acme", "page_id": PAGE}, follow_redirects=False)
+    monkeypatch.setattr(main, "dag_watch", SimpleNamespace(watches=[SimpleNamespace(running=True, slug="acme")]))
+    r = app.post("/clients/acme/retirer", follow_redirects=False)
+    assert r.status_code == 200 and "Un DAG de Acme tourne encore" in r.text and client_config.exists("acme")
+    monkeypatch.setattr(main, "dag_watch", SimpleNamespace(watches=[SimpleNamespace(running=True, slug="autre")]))
+    with monkeypatch.context() as between:  # entre deux DAGs d'un enchaînement, aucun run ne tourne
+        between.setattr(main.dag_chains, "chains", [SimpleNamespace(running=True, slug="acme")])
+        assert "tourne encore" in app.post("/clients/acme/retirer", follow_redirects=False).text
+    assert app.post("/clients/acme/retirer", follow_redirects=False).status_code == 303 and not client_config.exists("acme")
+
+
+def test_a_label_with_a_bar_survives_the_configuration_form(app):
+    app.post("/clients/enregistrer", data={"client": "Acme", "page_id": PAGE}, follow_redirects=False)
+    app.post("/clients/acme/liens", data={
+        "drive_label": "Lot 1 | Factures", "drive_url": "https://drive.google.com/a", "dashboards_label": "A|B", "dashboards_url": "https://app.notion.com/p/a",
+        "stacks_env": ["", "prod", "", "snap"], "stacks_label": ["Prod | Lyon", "Lot 1 | Lyon", "Seul", ""],
+        "stacks_url": ["https://a.test", "https://b.test", "https://c.test", "https://d.test"]}, follow_redirects=False)
+    before = client_config.load("acme")
+    assert before.drive[0]["label"] == "Lot 1 | Factures" and before.stacks[0] == {"env": "", "label": "Prod | Lyon", "url": "https://a.test"}
+    app.post("/clients/enregistrer", data={"existing_slug": "acme", "client": "Acme", "page_id": PAGE, "drive": before.drive_text,
+                                           "dashboards": before.dashboards_text, "stacks": before.stacks_text}, follow_redirects=False)
+    assert client_config.load("acme") == before  # enregistré sans rien toucher : rien ne change
+
+
+def test_links_refused_for_a_bad_notion_page_are_not_written(app, tmp_path):
+    folder = tmp_path / "config" / "clients"
+    folder.mkdir(parents=True)
+    (folder / "zeta.yaml").write_text("client: Zeta\npage_id: ''\n")
+    r = app.post("/clients/zeta/liens", data={"drive_label": "D", "drive_url": "https://drive.google.com/z"})
+    assert "Id ou adresse de page Notion" in r.text and client_config.load("zeta").drive == []
+
+
+def test_adding_twice_the_same_client_opens_it_instead_of_an_error(app, monkeypatch):
+    """Double clic sur « Ajouter le client » : le navigateur n'affiche que la seconde réponse."""
+    synced = []
+    monkeypatch.setattr(main, "_sync_new_client", lambda slug, background: synced.append(slug))
+    form = {"client": "Acme", "page_id": PAGE, "software": "Pulse"}
+    first, second = (app.post("/clients/enregistrer", data=form, follow_redirects=False) for _ in range(2))
+    assert first.headers["location"] == second.headers["location"] == "/deploiements/acme/synthese" and synced == ["acme"]
+    assert "existe déjà" in app.post("/clients/enregistrer", data=form | {"software": "Uegar"}).text  # une autre saisie n'est pas perdue sans le dire
+
+
+def test_the_clients_page_never_redirects_to_itself(app, monkeypatch):
+    def broken(request):
+        raise client_config.UnreadableConfig("Configuration illisible : corrige config/clients/theta.yaml.")
+    monkeypatch.setattr(main, "_deployments", broken)
+    r = app.get("/clients", follow_redirects=False)
+    assert r.status_code == 500 and "theta.yaml" in r.text

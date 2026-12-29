@@ -25,6 +25,7 @@
   <button type="button" class="secondary auto-sync" hx-post="/clients/{{ slug }}/base" hx-vals='{"action": "couper"}' hx-target="closest .client-db" hx-swap="outerHTML">Annuler</button>
   {% else %}
   <button type="button" class="secondary auto-sync" hx-post="/clients/{{ slug }}/base" hx-vals='{"action": "ouvrir"}' hx-target="closest .client-db" hx-swap="outerHTML" hx-disabled-elt="this" title="Ouvre le tunnel vers {{ cfg.db_name }} sur le port {{ cfg.db_port }} de la machine de Jarvis ; te demande de te connecter à Vault si besoin">{{ "Réessayer d'ouvrir la base" if db.status == "erreur" else "Ouvrir la base" }}</button>
+  {% if db.status == "erreur" %}<button type="button" class="secondary auto-sync" hx-post="/clients/{{ slug }}/base" hx-vals='{"action": "couper"}' hx-target="closest .client-db" hx-swap="outerHTML" hx-disabled-elt="this" title="Retire le tunnel resté de cet essai et oublie l'erreur">Couper</button>{% endif %}
   {% endif %}
   {% if known and not busy %}
   <button type="button" class="secondary auto-sync client-db-edit" onclick="{{ show_form }}" aria-label="Modifier la base et le port" title="Modifier la base ({{ cfg.db_name }}) ou le port ({{ cfg.db_port }})">{{ ic.icon("gear") }}</button>

@@ -17,6 +17,7 @@ PAGE = "0123456789abcdef0123456789abcdef"
 SCRIPT = r'''
 echo "args=$1 container=$CHISEL_CONTAINER_NAME port=$LOCAL_PORT" > "$FAKE_OUT"
 if [ "$FAKE_DB" = refus ]; then echo "Error making API request. Code: 403. * permission denied"; return 1; fi
+if [ "$FAKE_DB" = pris ]; then echo "docker: Error response from daemon: Bind for 0.0.0.0 failed: port is already allocated."; return 125; fi
 if [ "$FAKE_DB" = vault ]; then
   printf 'Complete the login via your OIDC provider. Launching browser to:\n\n    https://coffre.test/auth?state=abc\n\n\nWaiting for OIDC authentication to complete...\n'
   while [ ! -e "$FAKE_OUT.connecte" ]; do sleep 0.05; done
@@ -155,6 +156,7 @@ def test_the_first_click_asks_for_the_base_then_remembers_it(app, builder, monke
     dentée rouvre la même fenêtre pour les modifier."""
     monkeypatch.setenv("FAKE_DB", "vault")
     monkeypatch.setattr(main, "databases", ClientDatabases())
+    monkeypatch.setattr(client_db, "listening", lambda port: False)  # un vrai tunnel de cette machine peut tenir le premier port
     removed = []
     monkeypatch.setattr(client_db.subprocess, "run", lambda cmd, **kw: removed.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""))
     for name, end in (("Acme", "a"), ("Autre", "b")):
@@ -189,6 +191,80 @@ def test_the_first_click_asks_for_the_base_then_remembers_it(app, builder, monke
     app.post("/clients/acme/base", data={"action": "enregistrer", "db_name": "base-acme-2", "db_port": str(other)})
     assert len(removed) == 1  # rien de changé : rien de coupé
     assert "indique le nom" in app.post("/clients/acme/base", data={"action": "enregistrer", "db_name": "", "db_port": str(other)}).text
+
+
+@pytest.fixture
+def tunnel():
+    """Un port de cette machine qui répond, comme celui d'un tunnel ouvert."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen(20)
+        yield s.getsockname()[1]
+
+
+@pytest.fixture
+def cut(monkeypatch):
+    """Les bases dont le tunnel est coupé (aucun docker)."""
+    closed = []
+    monkeypatch.setattr(main, "databases", ClientDatabases())
+    monkeypatch.setattr(main.databases, "close", lambda config: closed.append((config.slug, config.db_name, config.db_port)) or State())
+    return closed
+
+
+def _saved(app, **form):
+    return app.post("/clients/enregistrer", data={"client": "Acme", "page_id": PAGE, **form}, follow_redirects=False)
+
+
+def test_retiring_a_client_cuts_its_tunnel(app, cut):
+    _saved(app, db_name="base-acme", db_port="15440")
+    app.post("/clients/acme/retirer", follow_redirects=False)
+    assert cut == [("acme", "base-acme", 15440)]  # sinon le prochain client sur ce port lirait la base d'Acme
+    _saved(app, client="Autre")
+    app.post("/clients/autre/retirer", follow_redirects=False)
+    assert len(cut) == 1  # sans base : rien à couper
+
+
+def test_changing_the_base_in_the_configuration_cuts_the_old_tunnel_only_then(app, cut):
+    _saved(app, db_name="base-acme", db_port="15440")
+    _saved(app, existing_slug="acme", db_name="base-acme", db_port="15440", software="Pulse")
+    assert cut == []  # ni le nom ni le port ne changent
+    _saved(app, existing_slug="acme", db_name="base-neuve", db_port="15440")
+    _saved(app, existing_slug="acme", db_name="base-neuve", db_port="15441")
+    _saved(app, existing_slug="acme")  # base effacée
+    assert cut == [("acme", "base-acme", 15440), ("acme", "base-neuve", 15440), ("acme", "base-neuve", 15441)]
+
+
+def test_the_proposed_port_is_not_one_that_already_answers(app, monkeypatch, tunnel):
+    monkeypatch.setattr(client_config, "DB_FIRST_PORT", tunnel)
+    _saved(app)
+    page = app.get("/clients/acme/base").text
+    assert "Ouvrir la base" in page and f'name="db_port" type="number" min="1024" max="65535" value="{tunnel}"' not in page
+
+
+def test_a_failed_opening_is_not_hidden_by_a_port_that_answers(app, builder, monkeypatch, tunnel):
+    """Port déjà pris par un autre tunnel, ou tunnel lancé sans base au bout : le port répond, la base n'est pas ouverte."""
+    monkeypatch.setenv("FAKE_DB", "pris")
+    databases, config = ClientDatabases(), _config(tunnel)
+    assert databases.state(config).status == "ouvert"  # ouvert à la main, sans essai raté : reste admis
+    databases.open(config)
+    failed = _until(databases, config, "erreur", "ouvert")
+    assert failed.status == "erreur" and "déjà pris" in failed.error
+    monkeypatch.setattr(main, "databases", databases)
+    _saved(app, slug="acme-sst", db_name=config.db_name, db_port=str(tunnel))
+    page = app.get("/clients/acme-sst/base").text
+    assert "déjà pris" in page and "Réessayer" in page and '{"action": "couper"}' in page  # « Couper » oublie l'erreur
+    monkeypatch.setattr(client_db.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "", ""))
+    assert databases.close(config).status == "ouvert"
+
+
+def test_stopping_jarvis_stops_a_script_waiting_for_vault(builder, monkeypatch):
+    monkeypatch.setenv("FAKE_DB", "vault")
+    databases, config = ClientDatabases(), _config()
+    databases.open(config)
+    _until(databases, config, "vault")
+    proc = databases._procs[config.slug]
+    databases.shutdown()
+    assert proc.wait(timeout=5) < 0
 
 
 # --- vérification SQL du rapport des réparations
