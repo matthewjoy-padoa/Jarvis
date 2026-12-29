@@ -56,6 +56,17 @@ class Milestone:
         return max(0, min(100, round(100 * (self.gap - self.delta) / self.gap)))
 
 
+def _share(part: int, total: int) -> int:
+    """Part en %, arrondie ; 100 seulement quand il ne reste rien (249 sur 250 : 99 %)."""
+    if not total:
+        return 0
+    return 100 if part == total else min(round(100 * part / total), 99)
+
+
+def _agree(count: int, singular: str, plural: str) -> str:
+    return plural if count > 1 else singular
+
+
 @dataclass
 class Split:
     """Répartition par groupe de statut : une barre segmentée et sa légende."""
@@ -80,7 +91,7 @@ class Split:
 
     @property
     def percent(self) -> int:
-        return round(100 * self.done / self.total) if self.total else 0
+        return _share(self.done, self.total)
 
     @property
     def parts(self) -> list[tuple[str, str, int, float]]:
@@ -136,8 +147,7 @@ class Runs:
 
     @property
     def success(self) -> int:
-        ended = self.green + self.failed
-        return round(100 * self.green / ended) if ended else 0
+        return _share(self.green, self.green + self.failed)
 
     def latest_lanes(self, count: int) -> list[Lane]:
         """Les `count` lignes qui ont tourné le plus récemment, laissées dans l'ordre de la frise."""
@@ -304,7 +314,7 @@ def _runs(watches, now: datetime) -> Runs:
 def _left(d: Deployment) -> list[tuple[str, int, str]]:
     rows = [("Retours de recette ouverts", len(d.open_retours), "recette"),
             ("Cartes d'injection non terminées", sum(a.group != DONE for a in d.injection_cards), "injections"),
-            ("Actions non terminées", d.open_actions, "actions"),
+            ("Actions non terminées", d.open_actions, "actions?tous=ouvertes"),
             ("Points de vigilance", len(d.vigilance), "actions")]
     return [row for row in rows if row[1]]
 
@@ -399,7 +409,7 @@ def _figures(d: Deployment, kind: str, today: date, ended: date | None, start: d
             cards,
             Figure(f"{retours.done}/{retours.total}", "retours de recette traités", f"{retours.open} encore ouvert(s)" if retours.open else "tous traités",
                    "warn" if retours.open else "ok"),
-            Figure(str(runs.total), "runs de DAG suivis", f"{runs.success} % verts · {runs.clears} relance(s) auto" if runs.total else "aucun suivi dans Jarvis"),
+            Figure(str(runs.total), _agree(runs.total, "run de DAG suivi", "runs de DAG suivis"), f"{runs.success} % verts · {runs.clears} relance(s) auto" if runs.total else "aucun suivi dans Jarvis"),
             Figure(duration_text(runs.spent) if runs.total else "—", "de runs cumulés", f"le plus long : {duration_text(runs.longest[0][1])}" if runs.longest else ""),
         ]
     freeze_day = d.milestones.get("freeze")
@@ -411,8 +421,8 @@ def _figures(d: Deployment, kind: str, today: date, ended: date | None, start: d
                "warn" if left is not None and 0 <= left < 14 else ""),
         Figure(f"J{-freeze:+d}" if freeze is not None else "—", "freeze", f"le {freeze_day:%d/%m/%Y}" if freeze_day else "date non renseignée"),
         cards,
-        Figure(str(retours.open), "retours ouverts", f"dont {retours.ko} KO" if retours.ko else f"sur {retours.total}", "ko" if retours.ko else ""),
-        Figure(str(len(d.vigilance)), "points de vigilance", "", "warn" if d.vigilance else ""),
+        Figure(str(retours.open), _agree(retours.open, "retour ouvert", "retours ouverts"), f"dont {retours.ko} KO" if retours.ko else f"sur {retours.total}", "ko" if retours.ko else ""),
+        Figure(str(len(d.vigilance)), _agree(len(d.vigilance), "point de vigilance", "points de vigilance"), "", "warn" if d.vigilance else ""),
     ]
 
 

@@ -204,7 +204,7 @@ def test_actions_table_puts_late_ones_first_and_drops_empty_columns():
     page = client.get("/actions?tous=true").text
     assert page.index("Mapping des codes AMT") < page.index("Préparer la recette 2") < page.index("extraction complète")
     assert "j de retard" in page and "<th data-filter>Injection</th>" not in page and ">Équipe</th>" in page  # la démo a des équipes, pas d'injection
-    assert "<th data-filter>Responsable</th>" in page  # une colonne renseignée reste
+    assert "<th data-filter data-multi>Responsable</th>" in page  # une colonne renseignée reste
 
 
 def test_a_done_action_is_never_active_and_a_late_one_stays():

@@ -10,6 +10,9 @@
 {%- endif -%}
 {%- endmacro %}
 
+{# Part en %, arrondie ; 100 seulement quand il ne reste rien (249 sur 250 : 99 %). #}
+{% macro share(n, total) %}{{ 100 if n == total else [(100 * n / total) | round | int, 99] | min }}{% endmacro %}
+
 {# Barre segmentée : un tout découpé par groupe de statut. Chiffre écrit dans chaque segment assez large,
    part « Terminé » en tête, légende en colonnes (pastille, libellé, nombre, %).
    thin : barre fine sans légende (lignes de tableau) ; slim : barre fine, « % terminé » en tête, légende discrète sur une ligne.
@@ -17,23 +20,23 @@
    hrefs : page à ouvrir pour un groupe donné (ex. les retours terminés, masqués par défaut). #}
 {% macro segbar(title, groups, unit="", thin=false, filter_key=None, scope={}, href=None, hrefs={}, slim=false) %}
 {% set total = groups.values() | sum %}
-{% set done_pct = ((100 * groups.get("done", 0) / total) | round | int) if total else 0 %}
+{% set done_pct = share(groups.get("done", 0), total) if total else 0 %}
 <figure class="chart segbar-chart{{ ' thin' if thin }}{{ ' slim' if slim }}"{% if filter_key %} data-filterable-chart title="Clique sur un segment pour filtrer"{% endif %}>
-  {% if title %}<figcaption><span>{{ title }} <span class="muted">· {{ total }}{{ ' ' ~ unit if unit }}</span></span>{% if total %}<span class="seg-headline"><strong>{{ done_pct }} %</strong> terminé</span>{% endif %}</figcaption>{% endif %}
+  {% if title %}<figcaption><span>{{ title }} <span class="muted">· {{ total }}{{ ' ' ~ (unit if total > 1 else unit[:-1]) if unit }}</span></span>{% if total %}<span class="seg-headline"><strong>{{ done_pct }} %</strong> terminé</span>{% endif %}</figcaption>{% endif %}
   {% if total %}
   <div class="segbar" role="img" aria-label="{{ title }} : {% for g, n in groups.items() if n %}{{ GROUP_LABELS[g] }} {{ n }}{{ ', ' if not loop.last }}{% endfor %}">
     {% for g, n in groups.items() if n %}
-    <span class="seg g-{{ g }}" style="flex-grow: {{ n }}" title="{{ GROUP_LABELS[g] }} : {{ n }} ({{ (100 * n / total) | round | int }} %)"{{ _clickable(filter_key, g, scope, hrefs.get(g, href)) }}>{% if not thin and not slim and 100 * n / total >= 7 %}<span class="seg-n">{{ n }}</span>{% endif %}</span>
+    <span class="seg g-{{ g }}" style="flex-grow: {{ n }}" title="{{ GROUP_LABELS[g] }} : {{ n }} ({{ share(n, total) }} %)"{{ _clickable(filter_key, g, scope, hrefs.get(g, href)) }}>{% if not thin and not slim and 100 * n / total >= 7 %}<span class="seg-n">{{ n }}</span>{% endif %}</span>
     {% endfor %}
   </div>
   {% if slim %}
   <ul class="legend legend-slim">
-    {% for g, n in groups.items() if n %}<li title="{{ GROUP_LABELS[g] }} : {{ n }} ({{ (100 * n / total) | round | int }} %)"{{ _clickable(filter_key, g, scope, hrefs.get(g, href)) }}><span class="key g-{{ g }}"></span><strong>{{ n }}</strong> {{ GROUP_LABELS[g] | lower if g != "ko" else "KO" }}</li>{% endfor %}
+    {% for g, n in groups.items() if n %}<li title="{{ GROUP_LABELS[g] }} : {{ n }} ({{ share(n, total) }} %)"{{ _clickable(filter_key, g, scope, hrefs.get(g, href)) }}><span class="key g-{{ g }}"></span><strong>{{ n }}</strong> {{ GROUP_LABELS[g] | lower if g != "ko" else "KO" }}</li>{% endfor %}
   </ul>
   {% elif not thin %}
   <ul class="legend legend-grid">
     {% for g, n in groups.items() %}
-    <li class="{{ 'zero' if not n }}"{{ _clickable(filter_key, g, scope, hrefs.get(g, href)) if n }}><span class="key g-{{ g }}"></span><span class="lg-label">{{ GROUP_LABELS[g] }}</span><strong>{{ n }}</strong><span class="muted">{{ ((100 * n / total) | round | int) ~ ' %' if n else '–' }}</span></li>
+    <li class="{{ 'zero' if not n }}"{{ _clickable(filter_key, g, scope, hrefs.get(g, href)) if n }}><span class="key g-{{ g }}"></span><span class="lg-label">{{ GROUP_LABELS[g] }}</span><strong>{{ n }}</strong><span class="muted">{{ share(n, total) ~ ' %' if n else '–' }}</span></li>
     {% endfor %}
   </ul>
   {% endif %}

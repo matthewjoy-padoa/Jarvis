@@ -264,3 +264,28 @@ def test_report_page_draws_the_runs_by_card(monkeypatch):
     assert "<code>demo_firm</code> <small>hors carte</small>" in page and '<i class="mk m-ko" style="left: 100.0%"' in page
     monkeypatch.setattr(main.dag_watch, "watches", [])
     assert "Les runs dans le temps" not in TestClient(main.app).get(f"{FICHE}/rapport/etat-des-lieux").text
+
+
+def test_a_share_is_full_only_when_nothing_is_left():
+    assert report.Split("Injections", {"todo": 1, "done": 249}).percent == 99
+    assert report.Split("Injections", {"todo": 0, "done": 250}).percent == 100 and report.Split("Injections", {}).percent == 0
+    assert report.Runs(total=250, green=249, failed=1).success == 99 and report.Runs(total=2, green=2).success == 100
+
+
+def test_state_page_names_the_owners_read_from_notion(monkeypatch):
+    d = deployment(actions=[Action(title="Valider les statuts", status="À faire", due=date.today(), owners=["Alex Martin", "Sam Petit"]),
+                            Action(title="Relancer", status="À faire", due=date.today())])
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
+    page = TestClient(main.app).get(f"{FICHE}/rapport/etat-des-lieux").text
+    assert "<td>Valider les statuts</td><td>Alex Martin, Sam Petit</td>" in page and "<td>Relancer</td><td>—</td>" in page
+
+
+def test_figures_agree_with_their_number():
+    d = deployment(retours=[RetourRecette("R-1", status="À faire")], actions=[Action(title="Volume", status="À faire", vigilance=True)])
+    figures = {f.label: f.value for f in report.build(d, [], report.STATE, TODAY).figures}
+    assert figures["retour ouvert"] == "1" and figures["point de vigilance"] == "1"
+
+
+def test_what_is_left_opens_the_same_actions_it_counts():
+    d = deployment(actions=[Action(title="Sans date", status="À faire"), Action(title="Firms", injection=True, status="À faire")])
+    assert ("Actions non terminées", 1, "actions?tous=ouvertes") in report.build(d, [], report.FINAL, TODAY).left

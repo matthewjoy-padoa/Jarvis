@@ -200,6 +200,11 @@ class Action:
         return status_group(self.status, ACTION_STATUSES)
 
     @property
+    def responsibles(self) -> list[str]:
+        """Ses responsables : ceux de Notion (owners), et celui d'une fiche écrite à la main (owner)."""
+        return list(dict.fromkeys(filter(None, [self.owner, *self.owners])))
+
+    @property
     def is_active(self) -> bool:
         """Action à suivre, jamais une action terminée : vigilance, date clé, échéance passée ou dans les 30 jours, ou travail en
         cours."""

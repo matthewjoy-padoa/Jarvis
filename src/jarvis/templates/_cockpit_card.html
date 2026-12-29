@@ -207,6 +207,16 @@
 </section>
 {% endif %}
 
+{% if group.unlinked %}
+<section class="ticket-section">
+  <h3>Sans ressource liée <span class="muted">· {{ group.unlinked | length }}</span></h3>
+  <p class="muted">Aucun DAG ne traite {{ "ces cartes" if group.unlinked | length > 1 else "cette carte" }} : à faire à la main, ou à relier à une ressource dans Notion.</p>
+  {% for a in group.unlinked %}
+  {{ line(a.group, a.status, a.title, ticket_url(d.slug, "action", a.ref) if a.ref else "") }}
+  {% endfor %}
+</section>
+{% endif %}
+
 {% elif kind == "jalon-inte" %}
 {% call head("Jalon inté", group.label) %}
   <div class="ticket-badges">{% for g, count in group.counts.items() if count %}<span class="badge g-{{ g }}">{{ count }} {{ group_words.get(g, g) }}</span>{% endfor %}</div>
