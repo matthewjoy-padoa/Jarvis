@@ -16,6 +16,7 @@ from jarvis.models import DONE, IN_PROGRESS, KO, TODO, Deployment
 from jarvis.sources import dags as dag_catalogue
 
 ACTIONS, INJECTIONS = "actions", "injections"  # les colonnes
+UNLINKED = "sans-ressource"  # la sorte des cartes d'injection sans ressource liée, montrée aussi dans la vue « Groupes »
 SHOWN = 3  # lignes montrées par sorte dans « Actions à faire » ; le reste se déplie, pour qu'une sorte nombreuse ne cache pas les suivantes
 
 
@@ -177,7 +178,7 @@ def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours
     opens = lambda a: {"href": ticket_url(d.slug, "action", a.ref) if a.ref else f"/deploiements/{d.slug}/actions", "ticket": bool(a.ref)}
 
     def card_step(a, replies: tuple[Step, ...] = ()) -> Step:
-        what = ("Injection", a.milestone) if a.injection else (a.status, a.owner)
+        what = ("Injection", a.milestone) if a.injection else (a.status, ", ".join(a.responsibles))
         return Step(a.title, " · ".join(filter(None, what)), "Ouvrir", group=a.group, replies=replies, **opens(a), **_due(a, today))
 
     asked = _with_replies(d, exchanges_of, loose, card_step, opens, today)
@@ -200,6 +201,8 @@ def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours
         report_lines = [line for line in report_lines if line.entry.dag_id in states]
     failures, noted, told = _failures(d, own_states, report_lines, busy, stack)
     launch, create, close, following = [], [], [], []
+    unlinked = [Step(a.title, f"{group.label} · sans ressource liée", "Ouvrir", group=a.group, **opens(a), **_due(a, today))
+                for group in milestones for a in group.unlinked]  # aucun DAG à lancer : elles s'ouvrent, comme une action
     dags = [e for e in states.values() if e.kind != dag_page.CED]  # le DAG des documents n'injecte pas la ressource
     live = {k: x for k, x in launched.items() if k in states}
     for e in dags:
@@ -248,6 +251,7 @@ def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours
              Section("recette", ACTIONS, "autres retours de recette", fixes),
              Section("suivre", INJECTIONS, "", [s for _, s in sorted(following, key=lambda x: (x[0], x[1].title))]),  # lancés : ils restent à l'écran
              Section("lancer", INJECTIONS, "", launch),  # colonne « Injections » : tout est montré, elle défile
+             Section(UNLINKED, INJECTIONS, "", unlinked),
              Section("verts", INJECTIONS, "", noted + close)]
     for section in found:  # une ressource sans DAG à elle se lance par son groupe : la ligne le dit, les autres partent avec
         section.steps = [replace(s, sub=f"{s.sub} · « Lancer » lance tout le {states[s.run].name}") if s.run in states and states[s.run].is_group else s for s in section.steps]
@@ -259,11 +263,15 @@ def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours
 
 # --- Lancer un jalon ----------------------------------------------------------------------------------------------------------
 
-def current_milestone(milestones, picked=None):
-    """Le jalon à lancer : celui que l'écran montre, sinon le premier (dans l'ordre) où il reste une injection à faire."""
-    if picked:
-        return picked if picked.todo else None
+def current_milestone(milestones):
+    """Le jalon en cours : le premier (dans l'ordre) où il reste une injection à faire."""
     return next((g for g in milestones if g.name and g.todo), None)
+
+
+def launchable_milestone(milestones, picked=None):
+    """Le jalon à lancer : celui que l'écran montre, sinon le premier où il reste une ressource à injecter. Un jalon dont
+    toutes les cartes à faire sont sans ressource liée n'a aucun DAG à lancer."""
+    return next((g for g in ([picked] if picked else milestones) if (picked or g.name) and g.to_inject), None)
 
 
 @dataclass(frozen=True)
@@ -293,7 +301,7 @@ def milestone_plan(group, states: dict, needs: dict, extra=()) -> Plan:
     ranks = dag_page.advised_ranks(entries, needs)
     order = {e.dag_id: ranks.get(e.dag_id, i) for i, e in enumerate(entries)}
     wanted, missing = {x: states[x] for x in extra if x in states}, []
-    for resource in dict.fromkeys(r for line, _ in group.todo for r in line["resources"]):
+    for resource in group.to_inject:
         found = dags_of(states, resource)
         wanted |= {e.dag_id: e for e in found}
         if not found:

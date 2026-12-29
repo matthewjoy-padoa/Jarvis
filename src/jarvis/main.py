@@ -665,9 +665,10 @@ def _views(request: Request, page: str, *keys: str) -> dict[str, str]:
 
 
 def _list_view(request: Request, page: str) -> dict:
-    """Présentation (vue) et étendue (show_all : terminés compris) d'une liste, pour son gabarit."""
+    """Présentation (vue) et étendue d'une liste, pour son gabarit : show_all, terminés compris ; only_open (actions), toutes
+    celles qui ne sont pas terminées, sans les cartes d'injection (Deployment.open_actions)."""
     views = _views(request, page, "vue", "tous")
-    return {"vue": views["vue"], "show_all": views["tous"].lower() in ("true", "1")}
+    return {"vue": views["vue"], "show_all": views["tous"].lower() in ("true", "1"), "only_open": views["tous"] == "ouvertes"}
 
 
 def _tab_view(request: Request) -> tuple[bool, list[str]]:
@@ -830,14 +831,14 @@ def today_page(request: Request):
     )
 
 
-_index: tuple[tuple, Index] | None = None  # index de la palette, refait quand une fiche, le jour ou un agent change
+_index: tuple[tuple, Index] | None = None  # index de la palette, refait quand une fiche, le catalogue des DAGs, le jour ou un agent change
 
 
 def _search_index(deployments: list[Deployment]) -> Index:
     """Les fiches sont gardées en mémoire par FicheSource : tant que ce sont les mêmes objets, l'index reste valable.
     La clé compare des id() : sûr parce que l'Index garde ces fiches en vie (self.deployments), Python ne peut pas réutiliser leurs id."""
     global _index
-    key = (tuple(id(d) for d in deployments), date.today(), tuple((r.id, r.status) for r in claude.runs))
+    key = (tuple(id(d) for d in deployments), dag_catalogue.catalogue(), date.today(), tuple((r.id, r.status) for r in claude.runs))
     if _index is None or _index[0] != key:
         _index = (key, Index(deployments, claude.runs, date.today(), PAGES + CROSS_PAGES, DEPLOYMENT_TABS, ticket_url))
     return _index[1]
@@ -1693,7 +1694,7 @@ def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "",
         lines=cockpit.injection_lines(d, by_ticket, who),
         milestones=scope.milestones, milestone=picked,  # le jalon montré ; None : tous
         jalon=scope.jalon, all_milestones=ALL_MILESTONES,  # leurs valeurs dans une adresse
-        launchable=next_steps.current_milestone(scope.milestones, picked) if d.orchestrator else None,
+        launchable=next_steps.launchable_milestone(scope.milestones, picked) if d.orchestrator else None,
         asked_elsewhere=cockpit.asked_elsewhere(cockpit.STAGES[shown], tickets, by_ticket),
         missing_dags=_missing_dags(d) if "injections" in cockpit.STAGES[shown].columns else [],
         **_client_asks(d),

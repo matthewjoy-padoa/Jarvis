@@ -1582,3 +1582,66 @@ def test_a_group_dag_runs_all_its_resources_so_each_one_is_checked_before_launch
     c.post("/actions/injection/client-demo", data={"dag_id": "demo_etl_group_medical", "padoa_env": "recette"})  # un autre environnement : rien ne se chevauche
     c.post("/actions/injection/client-demo", data={"dag_id": "demo_etl_employee", "padoa_env": "snap"})  # une autre ressource
     assert launched == ["demo_etl_group_medical", "demo_etl_employee"]
+
+
+# ---- Chiffres et textes de l'écran d'un client
+
+def test_two_milestones_with_the_same_number_each_have_their_address():
+    twin = f"{J4} bis"
+    d = Deployment(slug="x", client="X", software="Logiciel", actions=[injection("Visites", 1, "visit_histo", "À faire", J4),
+                   injection("Vaccins", 2, "vaccine_injection", "À faire", twin, owners=[ME]), injection("Adhérents", 3, "firm", "À faire", J1)])
+    refs = {g.name: g.ref for g in cockpit.injection_milestones(d, {})}
+    assert refs[J1] == "1" and refs[J4] == "4" and refs[twin] not in ("4", J4)  # une adresse « ?jalon=4 » gardée continue de marcher
+    assert re.fullmatch(r"[a-z0-9-]+", refs[twin]) and cockpit.milestone_group(d, refs[twin]).name == twin and cockpit.milestone_group(d, "4").name == J4
+    assert [g.ref for g in cockpit.injection_milestones(d, {}, ME)] == [refs[twin]]  # « Moi » ne change pas les adresses
+
+
+def test_a_client_without_dates_is_told_its_real_stage(demo_today, monkeypatch):
+    demo = main.fiches.get_deployment("client-demo")
+    ready = replace(demo, milestones={}, configured=True, notion_url="https://notion.test/x", orchestrator=["demo"], synced_at="01/11/2026 09:00")
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: ready)
+    page = in_cockpit().get(FICHE).text
+    assert "Étape 2 sur 5" in page and "sans dates, le projet reste à l'étape Construction" in page and "au cadrage" not in page
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: replace(ready, orchestrator=[]))
+    assert "sans dates, le projet reste à l'étape Cadrage" in in_cockpit().get(FICHE).text
+
+
+def test_owners_read_from_notion_show_on_the_client_screen(demo_today, monkeypatch):
+    demo = main.fiches.get_deployment("client-demo")
+    a = Action(title="Valider les statuts", status="En cours", teams=["INTE"], owners=["Alex Martin", "Inconnu (0a1b2c3d)"], notion_url=f"https://www.notion.so/x-{77:032x}")
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: replace(demo, actions=[a]))
+    assert "En cours · Alex Martin, Inconnu (0a1b2c3d)" in in_cockpit().get(f"{FICHE}?etape=construction").text
+
+
+def test_the_number_of_open_actions_is_the_number_of_lines_it_opens(demo_today, monkeypatch):
+    demo = main.fiches.get_deployment("client-demo")
+    actions = [Action(title="En cours", status="En cours", teams=["OPS"]), Action(title="Sans date", status="À faire", teams=["OPS"]),
+               Action(title="Finie", status="Terminé", teams=["OPS"]), *INJECTIONS]
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: replace(demo, actions=actions))
+    c = in_cockpit()
+    page = c.get(f"{FICHE}?etape=construction").text
+    href, count = re.search(r'href="([^"]*/actions[^"]*)"[^>]*>Toutes les équipes : (\d+) actions ouvertes', page).groups()
+    listed = c.get(href.replace("&amp;", "&")).text
+    lines = re.findall(r'<tr class="[^"]*"([^>]*data-group="[a-z_]+")>', listed)
+    assert int(count) == 2 == sum("hidden" not in line for line in lines) and len(lines) == len(actions)
+    assert 'class="active" data-view="actions.tous:ouvertes"' in listed
+    board = c.get(href.replace("&amp;", "&") + "&vue=kanban").text
+    assert sum("hidden" not in tag for tag in re.findall(r'<article class="kb-card"[^>]*>', board)) == 2
+    assert f'{FICHE}/actions?tous=ouvertes' in c.get(f"{FICHE}?etape=apres").text  # le bilan ouvre la même liste
+
+
+def test_one_card_is_not_written_in_the_plural(demo_today, monkeypatch):
+    demo = main.fiches.get_deployment("client-demo")
+    one = replace(demo, actions=[INJECTIONS[1]], retours=demo.retours[:1], injection_counts={"En cours": 1})
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: one)
+    c = in_cockpit()
+    text = lambda path: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", c.get(path).text))
+    assert "0/1 carte terminée" in text(f"{FICHE}?jalon=4") and "0/1 carte terminée" in text(f"{FICHE}?etape=cadrage")
+    summary = text(f"{FICHE}/synthese")
+    assert "· 1 carte " in summary and "· 1 retour " in summary and "1 cartes" not in summary and "1 retours" not in summary
+
+
+def test_a_bar_never_says_done_while_something_is_left():
+    bar = main.templates.env.get_template("_charts.html").module.segbar("Injections", {"todo": 1, "done": 249}, "cartes")
+    assert "<strong>99 %</strong> terminé" in bar and "100 %" not in bar and "· 250 cartes" in bar
+    assert "<strong>100 %</strong> terminé" in main.templates.env.get_template("_charts.html").module.segbar("Injections", {"todo": 0, "done": 3}, "cartes")
