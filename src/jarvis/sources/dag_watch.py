@@ -70,8 +70,13 @@ class DagWatch:
     def running(self) -> bool:
         return self.group == IN_PROGRESS
 
+    @property
+    def run_over(self) -> bool:
+        """Le run est fini. Faux aussi pour un suivi arrêté, interrompu ou sans Airflow : le run continue peut-être sans lui."""
+        return self.status in (EXIT_STATUS[0], EXIT_STATUS[1])
 
-def _payload(line: str, prefix: str) -> dict | None:
+
+def payload(line: str, prefix: str) -> dict | None:
     """JSON d'une ligne « [notif] {…} » ou « [etat] {…} » d'air.py ; None si illisible (le suivi continue)."""
     try:
         data = json.loads(line[len(prefix):])
@@ -169,7 +174,7 @@ class DagWatcher:
                 self._procs[w.id] = proc
                 for line in proc.stdout:
                     if line.startswith(ETAT):  # avancement : gardé avec le suivi, pas dans son journal (une ligne par minute)
-                        if (state := _payload(line, ETAT)) is not None:
+                        if (state := payload(line, ETAT)) is not None:
                             w.progress = state
                             self._save()
                         continue
@@ -181,7 +186,7 @@ class DagWatcher:
                         self._save()  # gardé tout de suite : un redémarrage de Jarvis ne remet pas le compte à zéro
                     if line.startswith(NOTIF):
                         notes += 1
-                        self._note(w, (_payload(line, NOTIF) or {}).get("msg", ""))
+                        self._note(w, (payload(line, NOTIF) or {}).get("msg", ""))
                 code = proc.wait()
         except Exception as e:  # noqa: BLE001 : tout échec doit finir en état visible, pas en thread mort
             w.summary, code = f"Suivi impossible : {e}", None

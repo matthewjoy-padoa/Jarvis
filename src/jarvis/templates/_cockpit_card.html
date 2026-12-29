@@ -386,23 +386,15 @@
 
 {% elif kind == "suivi" %}
 {% call head("Suivi de DAG #" ~ item.id, item.dag_id) %}
-  <div class="ticket-badges"><span class="badge {{ 'g-ko' if item.padoa_env == 'prod' }}">{{ item.padoa_env }}</span><span class="badge g-{{ item.group }}">{{ item.status }}</span></div>
-  <div class="ticket-actions"><a class="btn-primary" href="/agents/suivis/{{ item.id }}">Ouvrir le suivi : journal et rapport de fin</a>
+  {# Tant que le run tourne, la carte entière se relit : à la fin, ses boutons et son enchaînement suivent. Fenêtre fermée (cachée) : plus rien n'est demandé. #}
+  {% if item.running %}<span hx-get="{{ fiche }}/carte/suivi/{{ item.id }}" hx-trigger="every 5s [!document.hidden && !this.closest('.drawer[hidden]')]" hx-target="closest article" hx-swap="outerHTML" hidden></span>{% endif %}
+  <div class="ticket-actions"><a class="btn-primary" href="/agents/suivis/{{ item.id }}">Voir le suivi complet</a>
     {% if can_relaunch %}<form class="dag-form" hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" data-dag-form>
       <input type="hidden" name="dag_id" value="{{ item.dag_id }}"><input type="hidden" name="padoa_env" value="{{ item.padoa_env }}"><input type="hidden" name="card" value="{{ item.card }}">
       <button type="submit" class="secondary">Lancer sur {{ item.padoa_env }}</button></form>{% endif %}</div>
   <div class="dag-out"></div>
 {% endcall %}
-<section class="ticket-section">
-  <h3>Informations</h3>
-  <dl class="meta-list">
-    <dt>Lancé</dt><dd>{{ item.started_at | quand }}</dd>
-    {% if item.ended_at %}<dt>Terminé</dt><dd>{{ item.ended_at | quand }}</dd>{% endif %}
-    {% if item.card %}<dt>Carte</dt><dd>{{ item.card }}</dd>{% endif %}
-    <dt>Relances automatiques</dt><dd>{{ item.clears }}</dd>
-  </dl>
-  {% if item.summary %}<p class="ticket-text">{{ item.summary }}</p>{% endif %}
-</section>
+{% include "_run_follow.html" %}
 {# Ce run était une étape d'un enchaînement qui s'est arrêté sur lui : on peut passer outre et lancer la suite. #}
 {% if chain %}
 <section class="ticket-section">

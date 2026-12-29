@@ -73,7 +73,7 @@ class View:
     others: list[Group]
 
 
-def _short(names: list[str]) -> str:
+def short(names: list[str]) -> str:
     unique = list(dict.fromkeys(names))
     return ", ".join(unique[:NAMED]) + (f" et {len(unique) - NAMED} autre{'s' if len(unique) > NAMED + 1 else ''}" if len(unique) > NAMED else "")
 
@@ -93,25 +93,33 @@ def owner(task_id: str, resources: set[str]) -> str:
     return ""
 
 
-def _step(task: dict) -> str:
-    return task["task"].rsplit(".", 1)[-1]
+def resources_in(tasks: list[dict]) -> set[str]:
+    """Les ressources que ces tâches nomment elles-mêmes, par un bloc « transform_and_load_<ressource> ». Pas par « extract_… » :
+    l'orchestrator a aussi un bloc « extract_archive »."""
+    prefix = "transform_and_load_"
+    return {block.removeprefix(prefix) for t in tasks for block in t["task"].split(".")[:-1] if block.startswith(prefix)}
 
 
-def _from_tasks(tasks: list[dict], over: bool) -> tuple[str, str]:
+def step(task_id: str) -> str:
+    """Le nom court d'une tâche, sans ses blocs."""
+    return task_id.rsplit(".", 1)[-1]
+
+
+def from_tasks(tasks: list[dict], over: bool) -> tuple[str, str]:
     """(état, texte) d'une ressource d'après ses tâches dans le run du groupe ; over : ce run est fini."""
     states = Counter(t["state"] for t in tasks)
     done = sum(states[s] for s in FINISHED)
     count = f"{done}/{len(tasks)} tâches"
-    if failed := [_step(t) for t in tasks if t["state"] in FAILED]:
-        return "ko", f"en échec : {_short(failed)}"
+    if failed := [step(t["task"]) for t in tasks if t["state"] in FAILED]:
+        return "ko", f"en échec : {short(failed)}"
     if states[BLOCKED]:
         return "blocked", "arrêtée : une tâche avant elle a échoué"
     if done == len(tasks):
         return ("ok", "vert") if states["success"] else ("none", "sautée")
     if over:
         return "none", f"pas finie · {count}"
-    if active := [_step(t) for t in tasks if t["state"] in RUNNING]:
-        return "run", f"en cours : {_short(active)} · {count}"
+    if active := [step(t["task"]) for t in tasks if t["state"] in RUNNING]:
+        return "run", f"en cours : {short(active)} · {count}"
     if any(t["state"] in AFTER_FAILURE for t in tasks):
         return "run", f"nouvel essai prévu · {count}"
     return ("run", f"en cours · {count}") if done else ("wait", "en attente")
@@ -119,7 +127,7 @@ def _from_tasks(tasks: list[dict], over: bool) -> tuple[str, str]:
 
 def _progress(tasks: list[dict], resources: set[str]) -> dict:
     """L'avancement d'un run, au format de air.progress ; les échecs sont dits sur la ligne de leur ressource."""
-    label = lambda t: " · ".join(filter(None, (owner(t["task"], resources), _step(t))))
+    label = lambda t: " · ".join(filter(None, (owner(t["task"], resources), step(t["task"]))))
     active = [t for t in tasks if t["state"] in RUNNING]
     finished = sum(t["state"] in FINISHED for t in tasks)
     stuck = sum(t["state"] in FAILED or t["state"] == BLOCKED for t in tasks)
@@ -151,7 +159,7 @@ def _group(d: Deployment, found: dict, states: dict, active: dict, needs: dict, 
         elif run and (run.state == "run" or not own or (run.at or datetime.min) >= (own.at or datetime.min)):
             from_group += 1
             if by_resource.get(name):
-                line.state, line.text = _from_tasks(by_resource[name], run.state != "run")
+                line.state, line.text = from_tasks(by_resource[name], run.state != "run")
             elif run.state == "ok":
                 line.state, line.text = "ok", "vert"
             else:
@@ -172,7 +180,7 @@ def _group(d: Deployment, found: dict, states: dict, active: dict, needs: dict, 
     elif run and run.state == "run":
         text = "en cours, lancé hors de Jarvis"
     elif busy:
-        text = f"en cours : {_short([r.name for r in resources if r.state == 'run'] or [r.name for r in resources if r.state == 'wait'])} · {green}"
+        text = f"en cours : {short([r.name for r in resources if r.state == 'run'] or [r.name for r in resources if r.state == 'wait'])} · {green}"
     elif run and from_group == len(resources):
         text = f"{dag_page.STATES[run.state].lower() if run.state != 'ok' else 'vert'} sur {stack}"
     elif count["ok"] or broken:
@@ -183,13 +191,13 @@ def _group(d: Deployment, found: dict, states: dict, active: dict, needs: dict, 
     launch = [own_dags[0].dag_id] if own_dags else list(dict.fromkeys(r.dag_id for r in resources if r.dag_id))
     following = next((x.href for x in ([alive] if alive else [active[r.dag_id] for r in resources if r.dag_id in active]) if x.href), "")
     last = cockpit.card_url(d.slug, "suivi", run.watch.id) if run and run.watch else ""
-    lost = [_step(t) for t in by_resource.get("", ()) if t["state"] in FAILED]
+    lost = [step(t["task"]) for t in by_resource.get("", ()) if t["state"] in FAILED]
     return Group(
         found["groupe"], key, resources, IN_PROGRESS if busy else KO if failed else DONE if count["ok"] == len(resources) else TODO, text,
         None if busy else max([r.at for r in resources if r.at] + ([run.at] if from_group and run.at else []), default=None), launch, not own_dags, busy, following or last, own_dags[1:],
         cockpit.card_url(d.slug, "groupe", key) if can_create and not own_dags else "",
         unread=bool(run) and is_open and tasks is None, progress=(run.watch.progress if run.watch else None) or _progress(tasks, everything) if tasks and run.state == "run" else None,
-        around=f"Hors des ressources, en échec : {_short(lost)}" if lost else "",
+        around=f"Hors des ressources, en échec : {short(lost)}" if lost else "",
         remarks=cockpit.group_risks(d, names if own_dags else [r.name for r in resources if r.dag_id], not own_dags or own_dags[0].kind == "etl_group", needs) if is_open and not busy else [])
 
 

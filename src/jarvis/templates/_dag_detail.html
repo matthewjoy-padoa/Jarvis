@@ -10,7 +10,7 @@
 {% if e.runs %}
 <ul class="dg-runs">
   {% for w in e.runs[:runs_shown] %}
-  <li><a href="/agents/suivis/{{ w.id }}" title="Ouvrir le suivi : journal et rapport de fin"><span class="badge g-{{ w.group }}">{{ w.status }}</span><span>{{ w.started_at | quand }} · {{ w.padoa_env }}</span>{% if w.ended_at %}<span class="muted">{{ (w.ended_at - w.started_at) | duree }}</span>{% endif %}</a></li>
+  <li><a href="{{ card_url(d.slug, "suivi", w.id) }}" data-ticket title="Ouvrir le résumé du suivi"><span class="badge g-{{ w.group }}">{{ w.status }}</span><span>{{ w.started_at | quand }} · {{ w.padoa_env }}</span>{% if w.ended_at %}<span class="muted">{{ (w.ended_at - w.started_at) | duree }}</span>{% endif %}</a></li>
   {% endfor %}
 </ul>
 {% else %}<p class="muted">Jamais lancé depuis Jarvis.</p>{% endif %}

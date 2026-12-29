@@ -345,7 +345,7 @@ def test_agents_and_dag_watches_have_their_row_their_card_and_their_place_in_the
     waiting, answered, watched = card(c, "agent", 1).text, card(c, "agent", 3).text, card(c, "suivi", 7).text
     assert 'href="/agents/1#repondre">Répondre' in waiting and "Je garde les examens sans date" in waiting
     assert 'href="/agents/3">Ouvrir' in answered and "#repondre" not in answered
-    assert "dag_7" in watched and 'href="/agents/suivis/7"' in watched and "Relances automatiques" in watched
+    assert "dag_7" in watched and 'href="/agents/suivis/7"' in watched and "Étapes" in watched
     history = card(c, "etape", "recette").text
     assert "Agent #1 · retour R-01" in history and "DAG dag_7" in history and "DAG lancés" in history and "Agents lancés" in history
     assert {f"{FICHE}/carte/agent/1", f"{FICHE}/carte/suivi/7", f"{FICHE}/carte/jalon/recette_1"} <= assert_cards_open(c, history)  # l'historique ouvre ses cartes
@@ -898,7 +898,7 @@ def test_all_dags_page_lists_every_dag_to_filter_launch_and_chain(demo_today, mo
     assert 'class="active" data-view="dags.stack:integration"' in c.get(f"{FICHE}/dags?stack=integration").text
     assert 'class="active" data-view="dags.stack:recette"' in c.get(f"{FICHE}/dags?stack=prod").text  # jamais la prod d'ici
     detail = c.get(f"{FICHE}/dags/detail", params={"dag_id": "demo_tl_visit_histo", "stack": "snap"}).text
-    assert "En échec" in detail and detail.count('href="/agents/suivis/') == 2 and detail.index("suivis/31") < detail.index("suivis/30")
+    assert "En échec" in detail and detail.count(f'href="{FICHE}/carte/suivi/') == 2 and detail.count("data-ticket") == 2 and detail.index("suivi/31") < detail.index("suivi/30")
     assert "Lancer seul sur snap" in detail and 'name="padoa_env" value="snap"' in detail and J4 in detail
     never = c.get(f"{FICHE}/dags/detail", params={"dag_id": "demo_ced"}).text
     assert "Jamais lancé depuis Jarvis." in never and "Lancer seul sur integration" in never

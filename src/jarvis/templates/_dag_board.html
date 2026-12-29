@@ -14,10 +14,11 @@
   <h2>{{ heading }} <span class="muted">· {{ found | length }}</span></h2>
   <div class="run-cards">
   {% for c in found %}
+  {# Son nom ouvre le résumé du suivi dans une fenêtre (data-ticket) ; « Rapport de fin » et « Journal », la page complète. #}
   {% set suivi = ("/agents/suivis/" ~ c.watch_id) if c.watch_id else "" %}
   <article class="run-card g-{{ c.group }}" id="{{ c.key }}" data-group="{{ c.group }}" data-client="{{ c.client }}" data-stack="{{ c.padoa_env }}">
     <header>
-      <h3>{% if c.client %}<span class="run-client">{{ c.client }}</span> · {% endif %}{% if suivi and not c.steps %}<a href="{{ suivi }}" title="{{ c.dag_id }}">{{ c.title }}</a>{% else %}<span{% if c.dag_id %} title="{{ c.dag_id }}"{% endif %}>{{ c.title }}</span>{% endif %}</h3>
+      <h3>{% if c.client %}<span class="run-client">{{ c.client }}</span> · {% endif %}{% if suivi and not c.steps %}<a href="{{ suivi }}" data-ticket title="{{ c.dag_id }}">{{ c.title }}</a>{% else %}<span{% if c.dag_id %} title="{{ c.dag_id }}"{% endif %}>{{ c.title }}</span>{% endif %}</h3>
       <span class="run-tags">
         {% if c.kind %}<span class="badge">{{ c.kind }}</span>{% endif %}
         <span class="badge {{ 'g-ko' if c.padoa_env == 'prod' }}">{{ c.padoa_env }}</span>
@@ -29,7 +30,7 @@
     <ol class="run-steps" aria-label="Étapes de l'enchaînement">
       {% for s in c.steps %}
       <li class="g-{{ s.group }}"><span class="run-dot" aria-hidden="true">{{ loop.index }}</span>
-        {% if s.watch_id %}<a href="/agents/suivis/{{ s.watch_id }}" title="{{ s.dag_id }}">{{ s.name }}</a>{% else %}<span title="{{ s.dag_id }}">{{ s.name }}</span>{% endif %} <span class="muted"{% if s.message %} title="{{ s.message }}"{% endif %}>{{ s.status }}</span></li>
+        {% if s.watch_id %}<a href="/agents/suivis/{{ s.watch_id }}" data-ticket title="{{ s.dag_id }}">{{ s.name }}</a>{% else %}<span title="{{ s.dag_id }}">{{ s.name }}</span>{% endif %} <span class="muted"{% if s.message %} title="{{ s.message }}"{% endif %}>{{ s.status }}</span></li>
       {% endfor %}
     </ol>
     {% endif %}

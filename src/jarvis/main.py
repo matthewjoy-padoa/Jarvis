@@ -26,7 +26,7 @@ from jarvis import client_config
 from jarvis.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
 from jarvis.models import (ACTION_STATUSES, DONE, IN_PROGRESS, INJECTION_STATUSES, KO, TODO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
                                actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
-from jarvis import bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, duplicates, env_file, first_launch, group_view, history, launch_checks, log_mask, next_steps, repairs, report, shell, sync_notion
+from jarvis import bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, duplicates, env_file, first_launch, group_view, history, launch_checks, log_mask, next_steps, repairs, run_follow, report, shell, sync_notion
 from jarvis.search import Index, christmas
 from jarvis.sources import ALREADY_RUNNING, ActionResult
 from jarvis.sources import brochures
@@ -1548,20 +1548,31 @@ def _watch_or_404(watch_id: int):
 
 
 def _watch_context(watch_id: int) -> dict:
-    w = _watch_or_404(watch_id)
-    return {"w": w, "log": dag_watch.log(w), "report": dag_watch.report(w)}
+    return _follow_context(_watch_or_404(watch_id))
+
+
+def _follow_context(w) -> dict:
+    """Ce que montre le suivi d'un run (_run_follow.html) : son déroulé, son résultat et son journal."""
+    log, d = dag_watch.log(w), fiches.get_deployment(w.slug)
+    resources = dag_page.in_order(sorted(_dag_resources(d, w.dag_id)), dag_page.all_needs(dag_catalogue.dependencies())) if d else []
+    return {"w": w, "log": log, "f": run_follow.build(w, dag_watch.watches, airflow.run_tasks(w.dag_id, w.run_id, w.run_over), resources, w.run_over, log,
+                                                      dag_watch.report(w), airflow.base_url if airflow.live else "")}
 
 
 @app.get("/agents/suivis/{watch_id}", response_class=HTMLResponse)
 def dag_watch_detail(request: Request, watch_id: int):
-    """Suivi d'un run lancé depuis Jarvis : journal (relances, vagues, notifications) et rapport de fin d'air.py."""
-    return _render(request, "dag_watch.html", "/agents", **_watch_context(watch_id))
+    """Suivi d'un run lancé depuis Jarvis (run_follow.py). Ouvert dans la fenêtre de drawer.js (htmx) : la carte qui le résume ;
+    sinon, ou si son client n'a plus de fiche, tout : son déroulé, son rapport de fin, son journal."""
+    if request.headers.get("HX-Request"):
+        w = _watch_or_404(watch_id)
+        return cockpit_card(request, w.slug, "suivi", str(w.id)) if fiches.get_deployment(w.slug) else dag_watch_journal(request, watch_id)
+    return _render(request, "dag_watch.html", "/agents", full=True, **_watch_context(watch_id))
 
 
 @app.get("/agents/suivis/{watch_id}/journal", response_class=HTMLResponse)
 def dag_watch_journal(request: Request, watch_id: int):
-    """Rafraîchi toutes les 10 s par la page du suivi tant qu'il tourne."""
-    return templates.TemplateResponse(request, "_dag_watch_log.html", _watch_context(watch_id))
+    """Relu toutes les 5 s par la page du suivi tant qu'il tourne."""
+    return templates.TemplateResponse(request, "_run_follow.html", _watch_context(watch_id) | {"full": True})
 
 
 @app.post("/agents/suivis/{watch_id}/arreter")
@@ -2354,7 +2365,7 @@ def _watch_card(d: Deployment, ref: str) -> dict | None:
     # plusieurs enchaînements peuvent attendre ce run : d'abord celui qui l'a lancé, puis un qui attend une suite
     found = [(c, s) for c in dag_chains.chains for s in c.steps if s.watch_id == watch.id]
     chain, step = min(found, key=lambda x: (x[1].adopted, not x[0].resumable), default=(None, None))
-    return {"item": watch, "can_relaunch": not watch.running and watch.padoa_env in _test_stacks() and dag_catalogue.known_dag(d.orchestrator, watch.dag_id),
+    return {**_follow_context(watch), "item": watch, "can_relaunch": not watch.running and watch.padoa_env in _test_stacks() and dag_catalogue.known_dag(d.orchestrator, watch.dag_id),
             "chain": chain, "stopped_here": bool(chain and chain.resumable and chain.stopped_step is step)}
 
 
