@@ -76,7 +76,12 @@
     link.closest(".notif")?.classList.remove("unread");
     if (link.target === "_blank") htmx.trigger(document.body, "notifs-changed");
   });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { const p = document.getElementById("notif-panel"); if (p) p.hidden = true; } });
+  document.addEventListener("keydown", (e) => {
+    const p = document.getElementById("notif-panel");
+    if (e.key !== "Escape" || !p || p.hidden) return;
+    p.hidden = true;
+    document.querySelector(".bell")?.setAttribute("aria-expanded", "false");
+  });
 
   // Réglages → « Notifications du Mac » : état de ce navigateur et bouton d'activation. Dans le panneau de la cloche,
   // un simple lien vers ce réglage tant que la permission n'a pas été demandée.

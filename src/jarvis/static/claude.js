@@ -146,7 +146,7 @@
     else if (e.target.closest("[data-claude-close]")) close();
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !panel.hidden && panel.contains(e.target)) { e.stopPropagation(); close(); return; }
+    if (e.key === "Escape" && !panel.hidden && !root.matches(".palette-open, .drawer-open, .term-open") && (panel.contains(e.target) || e.target === document.body)) { e.stopPropagation(); close(); return; }
     const field = e.target.closest && e.target.closest("input, textarea, select, [contenteditable]");
     if (field || e.metaKey || e.ctrlKey || e.altKey || e.key !== "c") return;
     if (root.matches(".palette-open, .drawer-open, .term-open")) return;
