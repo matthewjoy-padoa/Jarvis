@@ -1,6 +1,6 @@
 {# Résultats de la palette de commandes (⌘K). Attend : r (search.Results), today. #}
 {% import "_icons.html" as ic %}
-{% set ICONS = {"client": "building", "page": "arrow", "commande": "command", "retour": "flask", "action": "flag",
+{% set ICONS = {"client": "building", "lien": "arrow", "page": "arrow", "commande": "command", "retour": "flask", "action": "flag",
                 "injection": "play", "regle": "check", "agent": "bot", "dag": "play"} %}
 {% macro hl(parts) %}{% for text, found in parts %}{% if found %}<mark>{{ text }}</mark>{% else %}{{ text }}{% endif %}{% endfor %}{% endmacro %}
 
@@ -38,7 +38,7 @@
      {%- elif i.action == "post" %} hx-post="{{ i.url }}" hx-target="#palette-out" hx-confirm="Jarvis : {{ i.title }} ?" data-pal-log="{{ i.title }}"{% endif %}>
     <span class="pal-icon k-{{ i.kind }}">{{ ic.icon(ICONS[i.kind]) }}</span>
     <span class="pal-main">
-      <span class="pal-title">{{ hl(h.title) }}{% if i.syntax %} <span class="pal-syntax">{{ i.syntax }}</span>{% endif %}{% if i.external %} <span class="muted">Notion ↗</span>{% endif %}</span>
+      <span class="pal-title">{{ hl(h.title) }}{% if i.syntax %} <span class="pal-syntax">{{ i.syntax }}</span>{% endif %}{% if i.external %} <span class="muted">{{ "↗" if i.kind == "lien" else "Notion ↗" }}</span>{% endif %}</span>
       {% if i.sub %}<span class="pal-sub">{{ hl(h.sub) }}</span>{% endif %}
       {% if h.snippet %}<span class="pal-snippet"><span class="pal-snippet-label">{{ h.snippet[0] }}</span> {{ hl(h.snippet[1]) }}</span>{% endif %}
     </span>

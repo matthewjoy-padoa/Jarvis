@@ -1,0 +1,47 @@
+{# Liens du client : une fine barre en haut de chaque page du cockpit (base.html). Une capsule par outil (Padoa, Drive,
+   Notion) : son logo, puis ses liens par leur nom, à un clic. « Modifier » ouvre une seule liste : une ligne par lien, une ligne vide où coller une adresse ; sa sorte
+   se lit dans l'adresse (main.links_by_kind). Réponse aussi de POST /clients/<client>/menu-liens, qui remplace la barre.
+   Attend : current, rail_stack (environnement de l'étape) ; après une saisie refusée : link_error, link_rows. #}
+{% import "_icons.html" as ic %}
+{% from "_dock_icons.html" import dock_icon %}
+{% macro row(r, first=false) %}
+<li class="ck-lnk-row">
+  <input type="hidden" name="role" value="{{ r.role }}"><input type="hidden" name="env" value="{{ r.env }}"><input type="hidden" name="kept" value="{{ r.kept }}">
+  <span class="ck-lnk-logo">{{ dock_icon(link_kind(r.url) if r.url else "link") }}</span>
+  <input name="label" value="{{ r.label }}" placeholder="Nom" aria-label="Nom du lien">
+  <input name="url" type="url" value="{{ r.url }}" placeholder="Colle une adresse : Drive, Notion, stack…" aria-label="Adresse du lien"{% if first %} autofocus{% endif %}>
+  <button type="button" class="ck-lnk-drop" aria-label="Retirer ce lien" title="Retirer ce lien">×</button>
+</li>
+{% endmacro %}
+{% set envs = env_links(current) %}
+{% set pages = client_pages(current) %}
+{% set saved = link_rows_of(current) %}
+<nav class="ck-lnk" id="ck-lnk" aria-label="Liens de {{ current.client }}"{% if link_error %} hx-on::load="this.querySelector('dialog').showModal()"{% endif %}>
+  {# Une capsule par outil : son logo une fois, puis ses liens. #}
+  {% if envs or current.stacks %}
+  <div class="ck-lnk-set" role="group" aria-label="Environnements Padoa"><img src="/static/padoa.png" alt="" width="17" height="17">
+    {%- for name, url in envs %}<a href="{{ url }}" target="_blank" rel="noopener"{% if name == rail_stack %} class="is-stage" title="Environnement de l'étape en cours (nouvel onglet)"{% endif %}>{{ name }}</a>{% endfor %}
+    {%- for st in current.stacks %}<a href="{{ st.url }}" target="_blank" rel="noopener" title="{{ st.label }} (nouvel onglet)">{{ st.env or st.label }}</a>{% endfor %}</div>
+  {% endif %}
+  {% set drives = pages | selectattr("url", "drive") | list %}
+  {% set notions = pages | selectattr("url", "notion") | list %}
+  {% set others = pages | rejectattr("url", "drive") | rejectattr("url", "notion") | list %}
+  {% for tool, icon, links in (("Google Drive", "drive", drives), ("Notion", "notion", notions), ("Autres liens", "link", others)) if links %}
+  <div class="ck-lnk-set" role="group" aria-label="{{ tool }}">{{ dock_icon(icon) }}
+    {%- for l in links %}<a href="{{ l.url }}" target="_blank" rel="noopener noreferrer" title="{{ l.label }} (nouvel onglet)">{{ l.label }}</a>{% endfor %}</div>
+  {% endfor %}
+  {%- if current.configured %}<button type="button" class="ck-lnk-edit" aria-label="Modifier les liens" title="Modifier les liens" onclick="this.closest('.ck-lnk').querySelector('dialog').showModal()">
+    {%- if pages or current.stacks %}{{ ic.icon("pencil") }}{% else %}{{ dock_icon("add") }}<span>Ajouter un lien</span>{% endif %}</button>{% endif %}
+  <dialog class="ck-lnk-dialog" aria-labelledby="ck-lnk-title">
+    <form hx-post="/clients/{{ current.slug }}/menu-liens" hx-target="#ck-lnk" hx-swap="outerHTML">
+      <h2 id="ck-lnk-title">Liens de {{ current.client }}</h2>
+      {% if link_error %}<p class="result ko" role="alert">{{ link_error }}</p>{% endif %}
+      <ul>{% for r in (link_rows if link_rows is defined and link_rows is not none else saved) %}{{ row(r) }}{% endfor %}{{ row({}, first=true) }}</ul>
+      <template data-blank>{{ row({}) }}</template>
+      <template data-saved>{% for r in saved %}{{ row(r) }}{% endfor %}{{ row({}, first=true) }}</template>{# ce qui est enregistré, même après une saisie refusée #}
+      {% set from_notion = current.links | rejectattr("url", "in", saved | map(attribute="url") | list) | list %}
+      {% if from_notion %}<p class="muted">{{ from_notion | map(attribute="label") | join(", ") }} : lu{{ "s" if from_notion | length > 1 }} dans la fiche Notion du client, à retirer là-bas.</p>{% endif %}
+      <div class="form-actions"><button type="submit">Enregistrer</button><button type="button" class="secondary" data-lnk-cancel>Annuler</button></div>
+    </form>
+  </dialog>
+</nav>

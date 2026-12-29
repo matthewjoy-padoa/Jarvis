@@ -1,0 +1,4 @@
+{# Bulle d'une icône du menu fermé (rail.js) : une phrase, puis quelques lignes (texte, détail à droite). Contexte : lead, rows
+   (main._menu_peek). #}
+{% if lead %}<p>{{ lead }}</p>{% endif %}
+{% if rows %}<ul>{% for text, side in rows %}<li><span>{{ text }}</span>{% if side %}<small>{{ side }}</small>{% endif %}</li>{% endfor %}</ul>{% endif %}

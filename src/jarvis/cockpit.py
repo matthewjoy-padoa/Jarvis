@@ -1,7 +1,7 @@
 """Cockpit : l'écran d'un client rangé par étape du projet (interface choisie par navigateur, cookie INTERFACE_COOKIE de main.py).
 
 L'étape se déduit de la mise en place du client puis des jalons lus dans Notion : aucun réglage. Chaque étape choisit les colonnes de l'écran, ses
-deux raccourcis et l'environnement Padoa mis en avant ; le reste de Jarvis reste joignable par le menu « ⋯ » et par ⌘K.
+deux raccourcis et l'environnement Padoa mis en avant ; le reste de Jarvis reste joignable par le menu de gauche et par ⌘K.
 Ce découpage est une proposition : tout ce qui le décide est dans STAGES (dans l'ordre du projet) et stage_index."""
 
 import hashlib
