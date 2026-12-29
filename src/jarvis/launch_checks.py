@@ -111,7 +111,7 @@ def not_loaded(entry: dag_page.DagEntry, message: str, loading) -> Note:
 def _runs_here(entry: dag_page.DagEntry, stack: str) -> bool:
     """Il tourne sur cet environnement, d'après Airflow ou d'après le suivi de Jarvis : le relevé d'Airflow a quelques secondes
     de retard, un DAG tout juste lancé n'y est pas (entry.runs : ses suivis ici, next_steps.dag_states)."""
-    return any(w.running for w in entry.runs) or entry.state == "run" and (entry.airflow is None or entry.airflow.get("env") in ("", None, stack))
+    return any(w.running for w in entry.runs) or entry.state == "run" and not entry.elsewhere(stack)
 
 
 def _runs_say(line: Line, running: list, stack: str, wants: set[str]) -> None:

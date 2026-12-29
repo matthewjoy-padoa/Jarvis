@@ -28,7 +28,7 @@ from jarvis import client_config
 from jarvis.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
 from jarvis.models import (ACTION_STATUSES, DONE, IN_PROGRESS, INJECTION_STATUSES, KO, TODO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
                                actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
-from jarvis import bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, duplicates, env_file, first_launch, group_view, history, launch_checks, log_mask, next_steps, repairs, run_follow, report, shell, sync_notion
+from jarvis import bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, duplicates, env_file, first_launch, group_view, history, launch_checks, log_mask, next_steps, repairs, resource_runs, run_follow, report, shell, sync_notion
 from jarvis.search import Index, christmas
 from jarvis.sources import ALREADY_RUNNING, ActionResult
 from jarvis.sources import brochures
@@ -1819,13 +1819,17 @@ def _next_steps(request: Request, d: Deployment, etape: str, scope: SimpleNamesp
     can_create = bool(d.orchestrator and source.get("local") and source.get("label"))
     states = next_steps.dag_states(d, dag_watch.watches, airflow.last_runs, scope.stack) if with_dags else {}
     live = _live_dags(d, chains) if with_dags else {}
+    outcomes = {}  # ce que les groupes ont donné pour chaque ressource ; la vue « Groupes » lit elle-même les siens
+    if with_dags and not scope.groups:
+        entries = [*states.values(), *resource_runs.off_catalogue(d, states, dag_watch.watches, scope.stack)]
+        outcomes = resource_runs.outcomes(entries, scope.stack, airflow.run_tasks, dag_watch.report)
     steps = next_steps.sections(
         d, tickets=scope.tickets, exchanges_of=scope.by_ticket, loose=cockpit.loose_exchanges(d, scope.who),
         milestones=[scope.picked] if scope.picked else scope.milestones,
         retours=cockpit.mine(cockpit.open_first(d.open_retours), scope.who) if "retours" in stage.columns else [],
         states=states,
         report_lines=dag_report.lines(d, dag_watch.watches, dag_watch.report, scope.stack) if with_dags and not scope.groups else [],  # la vue « Groupes » ne montre pas ces lignes
-        busy={s.dag_id for some in chains.values() for c in some for s in c.steps}, live=live, stack=scope.stack,
+        busy={s.dag_id for some in chains.values() for c in some for s in c.steps}, live=live, outcomes=outcomes, stack=scope.stack,
         can_create=can_create, ticket_url=ticket_url,
         narrowed=bool(scope.who or scope.picked))
     counts = d.injection_groups
