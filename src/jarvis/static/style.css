@@ -2447,7 +2447,7 @@ td.actions button, td.actions select, .dag-form select, .dag-form button, button
 .form-actions .btn-link, .page-head .btn-link { height: var(--ctl-lg); }
 .toolbar details.filter.multi { height: var(--ctl-md); }
 /* Titre de page à la même hauteur partout : avec ou sans encadré .page-head, avec ou sans onglets à sa droite. */
-main > h1:first-child { margin-top: 0; }
+main > #update-note + h1 { margin-top: 0; }
 .page-head > .segmented { margin: 0; }
 
 /* Avancement d'un DAG suivi, sous sa ligne de la colonne « En cours » (_cockpit_bits.html, dag_progress) */

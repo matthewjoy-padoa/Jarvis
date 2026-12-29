@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.26.3] · 2026-12-29
+
+- **Bandeau « Nouvelle version de Jarvis disponible »** : il arrive maintenant dans la minute sur toutes les pages déjà ouvertes, sans les recharger. Il pouvait aussi manquer dix minutes après chaque redémarrage, quand GitHub n'était pas encore joignable : Jarvis réessaie au bout d'une minute, garde la version déjà annoncée, et « État des systèmes » dit « non vérifié » au lieu de « à jour »
+
 ## [0.26.2] · 2026-12-29
 
 - **Un groupe lancé met à jour chacune de ses ressources** dans la vue « Ressources » de la colonne « Injections », quel que soit leur jalon : verte, en échec (avec la tâche), arrêtée, en cours ou en attente, d'après ses propres tâches dans le run du groupe et non l'issue du groupe entier. Le run le plus récent l'emporte, entre le groupe et le DAG de la ressource : un vieil échec ne reste plus affiché après un groupe vert. Les ressources d'un autre jalon, ou déjà terminées dans Notion, sont à jour sous « déjà passés ». Le résultat reste affiché quand le clone de l'orchestrator passe sur une branche qui n'a plus le DAG du groupe
