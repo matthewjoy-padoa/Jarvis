@@ -89,20 +89,14 @@ def test_one_box_ticked_beforehand_creates_what_misses(jalon):
     assert 'name="dag_id"' not in html  # jamais le DAG d'une ressource, même s'il existe
 
 
-def test_what_is_already_green_is_not_created_nor_launched_again(jalon, monkeypatch):
-    green = lambda dag_id: SimpleNamespace(slug="acme", dag_id=dag_id, padoa_env="snap", running=False, group="done", status="vert", summary="", run_id="r", started_at=datetime.now(), id=1)
+def test_dags_already_green_are_offered_and_ticked_like_the_others(jalon, monkeypatch):
+    green = lambda dag_id: SimpleNamespace(slug="acme", dag_id=dag_id, padoa_env="snap", running=False, group="done", status="vert", summary="", run_id="r", started_at=datetime.now(), ended_at=datetime.now(), clears=0, id=1)
     monkeypatch.setattr(main.dag_watch, "report", lambda w: "")
     monkeypatch.setattr(main.airflow, "last_runs", lambda dag_ids: None)
     monkeypatch.setattr(main.dag_watch, "watches", [green("etl-employee"), green("etl-contract")])
     html = card(jalon)
-    assert to_create(html) == ["planning_item"] and not ticked(html)  # le reste à faire est le DAG à créer, pas les verts
-    html = card(jalon, "groupes")
-    assert to_create(html) == ["groupe:acme.planning"] and "rien à créer : groupe base." in html
-    jalon.dags.append(DagChoice("etl-group-planning", "acme", "etl_group", "planning", ("planning_item",)))  # vue « Ressources » : passée au vert par son groupe
-    monkeypatch.setattr(main.dag_watch, "watches", [green("etl-employee"), green("etl-contract"), green("etl-group-planning")])
-    add(monkeypatch, jalon)
-    html = card(jalon)
-    assert "Créer les DAGs manquants" not in html and ticked(html) == ["etl-employee", "etl-contract"]
+    assert to_create(html) == ["planning_item"] and ticked(html) == ["etl-employee", "etl-contract"] and "Déjà vert" in html
+    assert sorted(to_create(card(jalon, "groupes"))) == ["groupe:acme.base", "groupe:acme.planning"]
 
 
 def test_on_a_protected_branch_the_card_names_the_branch_it_will_open(jalon):

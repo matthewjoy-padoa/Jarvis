@@ -347,7 +347,7 @@ def test_the_milestone_card_opens_at_once_then_checks_its_dags_in_the_advised_or
     card = client.get(f"{PAGE}/carte/lancer-jalon/1", headers={"HX-Request": "true"}).text
     assert re.findall(r"<code>([^<]+)</code>", card) == ["etl-employee", "etl-contract"]  # l'ETL, pas le transform & load ; contract a besoin d'employee
     assert f'hx-get="{PAGE}/jalon/1/verifications?stack=snap&injections=ressources" hx-trigger="load"' in card and "ck-run" not in card and not asked  # rien à lancer avant le verdict
-    assert verdicts(client) == {"etl-employee": ("Déjà vert", False, True, []), "etl-contract": ("Prêt", True, True, [])}
+    assert verdicts(client) == {"etl-employee": ("Déjà vert", True, True, []), "etl-contract": ("Prêt", True, True, [])}
     assert sorted(asked) == [("etl-contract", "snap"), ("etl-employee", "snap")]
     checked = client.get(f"{PAGE}/jalon/1/verifications?stack=snap").text
     assert "</svg>Lancer sur snap</button>" in checked and "Réparer seul" in checked and "ordre conseillé par" in checked and "1 prêt<" in checked
@@ -526,7 +526,7 @@ def test_a_run_that_cannot_be_followed_does_not_drop_its_dag(client, chain, monk
 def test_launching_a_milestone_asks_nothing_and_always_launches_something(client):
     form = re.search(r'<form class="dag-form ck-launch"[^>]*>', client.get(f"{PAGE}/jalon/1/verifications?stack=snap").text)[0]
     assert "hx-confirm" not in form
-    main.dag_watch.watches.append(run(12, "contract", "vert"))  # tout le jalon est vert : coché quand même, pour le relancer
+    main.dag_watch.watches.append(run(12, "contract", "vert"))  # déjà verts : cochés quand même
     assert {k: v[:2] for k, v in verdicts(client).items()} == {"etl-employee": ("Déjà vert", True), "etl-contract": ("Déjà vert", True)}
 
 

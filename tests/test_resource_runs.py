@@ -223,11 +223,11 @@ def both(several):
     return several
 
 
-def test_the_milestone_leaves_out_what_the_group_made_green(both):
+def test_the_milestone_says_what_the_group_made_of_each_resource(both):
     both.runs = {GROUP: seen("failed", "g", 1), "etl-location": seen("failed", "l", 5), "etl-zone": seen("success", "z", 5)}
     both.tasks = tasks(location=OK, center=OK, zone=KO)
     found = checks(both)
-    assert found["etl-location"][:2] == ("Déjà vert", False) and "par le groupe administratif : vert" in found["etl-location"][2]
+    assert found["etl-location"][:2] == ("Déjà vert", True) and "par le groupe administratif : vert" in found["etl-location"][2]
     assert "dernier run en échec" not in found["etl-location"][2]  # son vieil échec ne vaut plus
     assert found["etl-zone"][:2] == ("Prêt", True) and "par le groupe administratif : en échec : clean" in found["etl-zone"][2]
     both.runs["etl-location"] = seen("failed", "l2", .5)  # relancée seule depuis
@@ -239,7 +239,7 @@ def test_the_milestone_does_not_relaunch_what_a_running_group_is_doing(both):
     both.tasks = tasks(location=OK, center=[None] * 4, zone=["success", "running", None, None])
     found = checks(both)
     assert found["etl-zone"][:2] == ("En cours", False) and "s'en occupe en ce moment" in found["etl-zone"][2]
-    assert found["etl-location"][:2] == ("Déjà vert", False)  # rien n'est coché tant que le groupe tourne
+    assert found["etl-location"][:2] == ("Déjà vert", True)  # partira après la fin du groupe
     both.tasks = tasks(location=OK, center=OK, zone=KO[:1] + ["failed", None, None])
     assert checks(both)["etl-zone"][:2] == ("Prêt", True)  # déjà en échec dans le groupe : à relancer après lui
 
@@ -247,7 +247,7 @@ def test_the_milestone_does_not_relaunch_what_a_running_group_is_doing(both):
 def test_the_milestone_ignores_a_failed_group_without_its_tasks(both):
     both.runs = {GROUP: seen("failed", "g", 1), "etl-location": seen("success", "l", 5)}
     both.tasks = None
-    assert checks(both)["etl-location"][:2] == ("Déjà vert", False) and checks(both)["etl-zone"][:2] == ("Prêt", True)
+    assert checks(both)["etl-location"][:2] == ("Déjà vert", True) and checks(both)["etl-zone"][:2] == ("Prêt", True)
 
 
 def test_a_need_made_green_by_its_group_is_not_missing(both):
@@ -275,6 +275,6 @@ def test_a_running_group_that_left_the_branch_is_still_waited_for(both, monkeypa
     main.dag_watch.watches[:] = [watch(9, "acme-etl_group-administratif", "suivi en cours", .1)]
     both.runs, both.tasks = {}, tasks(location=OK, center=OK, zone=["success", "running", None, None])
     found = checks(both)
-    assert found["etl-zone"][:2] == ("En cours", False) and found["etl-location"][:2] == ("Déjà vert", False)
+    assert found["etl-zone"][:2] == ("En cours", False) and found["etl-location"][:2] == ("Déjà vert", True)
     steps = main._with_waits(both.d, "snap", ["etl-zone"])
     assert [(s.dag_id, s.adopted) for s in steps] == [("acme-etl_group-administratif", True), ("etl-zone", False)]

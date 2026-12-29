@@ -399,7 +399,7 @@ def _group_to_create(g: dict) -> dag_page.DagEntry:
 
 
 def milestone_plan(group, states: dict, needs: dict, extra=(), groups: list[dict] | None = None, customer: str = "") -> Plan:
-    """Les DAGs des injections à faire d'un jalon, dans l'ordre où les lancer (dag_page.launch_order), et ceux qui manquent
+    """Les DAGs des injections à faire d'un jalon (dans Notion ; le résultat de leurs derniers runs n'y change rien), dans l'ordre où les lancer (dag_page.launch_order), et ceux qui manquent
     (Plan.new). Par ressources : pour chacune, la sorte de DAG la plus complète (l'ETL s'il existe), ou son DAG à créer
     (customer : le client orchestrator où le créer). groups : ceux de l'orchestrator, quand le jalon se lance par groupes (vue
     « Groupes ») ; seuls des DAGs de groupe partent ou se créent alors, jamais celui d'une ressource. extra : des DAGs ajoutés à

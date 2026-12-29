@@ -2219,7 +2219,7 @@ def _launch_checks(d: Deployment, group, stack: str, extra=(), by_groups: bool =
     mappings = [m for e in plan.entries if e.runs for m in cockpit.missing_mappings(e.runs, dag_watch.report)]
     return plan, launch_checks.check(d, plan.entries, states, dag_catalogue.dependencies(), stack, mappings, MAX_STEPS, seen, problem, airflow.loading,
                                      group.number, by_groups, None if by_groups else _group_outcomes(d, states, stack), _off_catalogue(d, states, stack),
-                                     plan.new, group.to_inject, {e.dag_id: why for e in plan.new if (why := _cannot_create(d, e.dag_id))})
+                                     plan.new, {e.dag_id: why for e in plan.new if (why := _cannot_create(d, e.dag_id))})
 
 
 def _creation_problem(d: Deployment, name: str) -> str:
