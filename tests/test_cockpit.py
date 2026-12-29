@@ -496,8 +496,6 @@ def test_injection_cards_are_grouped_by_their_notion_milestone():
     line = next(b for b in d.injection_lines if b["label"] == "visit_histo")  # la carte d'une ressource range ses cartes par jalon
     assert [(name, [a.title for a in cards]) for name, cards in cockpit.by_milestone(line["cards"])] == [
         (J4, ["Visites anciennes", "Types de visite"]), (J12, ["Documents des visites"])]
-    d.actions[1].owners = [ME]  # « Moi » : seuls les jalons dont une ligne m'attend
-    assert [g.label for g in cockpit.injection_milestones(d, {}, ME)] == [J4]
 
 
 def test_injections_column_shows_what_is_left_to_do_in_the_chosen_milestone(demo_today, monkeypatch):
@@ -520,8 +518,8 @@ def test_injections_column_shows_what_is_left_to_do_in_the_chosen_milestone(demo
     assert "Plus rien à faire dans ce jalon." in done and "/carte/ressource/" not in done
     assert "/carte/ressource/manual_reminder" in column(c.get(f"{FICHE}?jalon=sans").text, "injections")
     assert f'href="{FICHE}?qui=moi&amp;jalon=4"' in page.text  # « Moi / Tous » garde le jalon choisi, et inversement
-    mine = column(c.get(f"{FICHE}?qui=moi&jalon=4").text, "injections")  # « Moi » : aucune de ces cartes n'est à moi, plus de jalon à choisir
-    assert "ck-jalon-pick" not in mine and "/carte/ressource/" not in mine
+    mine = column(c.get(f"{FICHE}?qui=moi&jalon=4").text, "injections")  # « Moi » ne réduit que les actions
+    assert re.findall(r'/carte/ressource/([a-z_]+)">', mine) == re.findall(r'/carte/ressource/([a-z_]+)">', chosen) and "ck-jalon-pick" in mine
     c.cookies.set("jarvis_vues", "cockpit.jalon:12")  # choix gardé par le navigateur, d'un client à l'autre
     kept = column(c.get(FICHE).text, "injections")
     assert 'class="active" data-view="cockpit.jalon:12"' in kept and re.findall(r'/carte/ressource/([a-z_]+)">', kept) == ["visit_histo"]
@@ -1064,18 +1062,19 @@ def test_tickets_and_injection_lines_follow_the_open_exchanges_and_the_me_filter
     everyone, mine = cockpit.exchanges_by_ticket(d), cockpit.exchanges_by_ticket(d, ME)
     assert {ref: titles(found) for ref, found in everyone.items()} == {
         "000002": ["Question sur le ticket clos"], "000001": ["Retour pris par Sam"], "000004": ["Retour sur l'injection"]}
-    assert set(mine) == {"000002", "000004"}  # à moi ou à personne : pas le retour que Sam a pris
+    assert mine == {}  # ni à moi, ni sous une carte à moi : même ceux que personne n'a pris
     assert titles(cockpit.tickets(d, everyone)) == ["Cadrer", "Clos"]  # un ticket clos reste tant qu'un retour l'attend ; ni injection ni retour
-    assert titles(cockpit.tickets(d, mine, ME)) == ["Clos"]
+    assert cockpit.tickets(d, mine, ME) == []
+    sam = cockpit.exchanges_by_ticket(d, "Sam Durand")  # ses cartes gardent toutes leurs sous-tâches
+    assert {ref: titles(found) for ref, found in sam.items()} == {"000001": ["Retour pris par Sam"], "000004": ["Retour sur l'injection"]}
+    assert titles(cockpit.tickets(d, sam, "Sam Durand")) == ["Cadrer"]
     teams = Deployment(slug="x", client="X", software="Logiciel", actions=[  # « À traiter » : les cartes de l'équipe inté seulement
         card("Requête inté", 11, status="En cours", teams=["INTE"]), card("Paramétrage OPS", 12, status="En cours", teams=["OPS"]),
         card("Sans équipe", 13, status="En cours"), card("Inté et OPS", 14, status="En cours", teams=["INTE", "OPS"]),
         card("Ticket OPS avec retour", 15, status="En cours", teams=["OPS"]), card("Question", 16, retour_type="Demande inté", parent_ref="00000F")])
     assert sorted(titles(cockpit.tickets(teams, cockpit.exchanges_by_ticket(teams)))) == ["Inté et OPS", "Requête inté", "Ticket OPS avec retour"]
-    lines = lambda found, me="": [(b["label"], titles(waiting)) for b, waiting in cockpit.injection_lines(d, found, me)]
+    lines = lambda found: [(b["label"], titles(waiting)) for b, waiting in cockpit.injection_lines(d, found)]
     assert lines(everyone) == [("firm", ["Retour sur l'injection"]), ("visit_histo", [])]
-    assert lines(mine, ME) == [("firm", ["Retour sur l'injection"]), ("visit_histo", [])]  # un retour à prendre, puis ma carte
-    assert lines({}, "Quelqu'un d'autre") == []
     stage = {s.key: s for s in cockpit.STAGES}
     recette, prod, found = stage["recette"], stage["mise-en-production"], cockpit.tickets(d, everyone)
     assert cockpit.asked_elsewhere(stage["construction"], found, everyone) == []  # la colonne « À traiter » les montre
@@ -1084,10 +1083,29 @@ def test_tickets_and_injection_lines_follow_the_open_exchanges_and_the_me_filter
     assert titles(cockpit.asked_elsewhere(prod, found, everyone)) == ["Clos"] and titles(cockpit.asked_elsewhere(recette, found, everyone)) == ["Cadrer", "Clos"]
 
 
-def test_me_filter_needs_my_notion_name(demo_today, monkeypatch):
+def test_the_me_button_is_always_a_filter(demo_today, monkeypatch):
     monkeypatch.delenv("JARVIS_NOTION_ME", raising=False)
-    page = in_cockpit().get(f"{FICHE}?qui=moi").text
-    assert 'href="/reglages#JARVIS_NOTION_ME"' in page and "R-03" in page  # sans nom, « Moi » renvoie aux Réglages et rien n'est filtré
+    c = in_cockpit()
+    button = lambda html: re.search(r'<a href="([^"]+)"[^>]*data-view="cockpit.qui:moi"', html)[1]
+    screen = lambda: c.get(f"{FICHE}?etape=construction&vue=a-faire&qui=moi").text
+    todo = lambda: screen().split('id="ck-next-actions"')[1].split('id="ck-next-injections"')[0]
+    assert button(c.get(FICHE).text).startswith(f"{FICHE}?")
+    assert "Renseigner mon nom" in screen() and "Préparer la recette 2" not in todo()  # pas reconnu : rien n'est à moi, et l'écran dit pourquoi
+    assert "Renseigner mon nom" in c.get(f"{FICHE}?etape=mise-en-production&qui=moi").text and "Renseigner mon nom" not in c.get(f"{FICHE}?qui=tous").text
+    monkeypatch.setattr(main.fiches, "users", lambda: {"u1": ME, "u2": "Sam Petit"})
+    monkeypatch.setattr(main, "_git_email", lambda: "alex.m@exemple.fr")
+    assert main._me() == ME and "Préparer la recette 2" in todo() and "Renseigner mon nom" not in screen()
+    monkeypatch.setenv("JARVIS_NOTION_ME", "Sam Petit")  # le réglage l'emporte
+    assert main._me() == "Sam Petit"
+
+
+@pytest.mark.parametrize("email, found", [
+    ("alex.martin@exemple.fr", "Alex Martin"), ("alex.m@exemple.fr", "Alex Martin"), ("Helene.D@exemple.fr", "Hélène Durand"), ("jean-paul.r@exemple.fr", "Jean-Paul Roy"),
+    ("sam.p@exemple.fr", ""),  # deux personnes possibles : personne
+    ("alex.mart@exemple.fr", ""), ("jean.p@exemple.fr", ""),  # un nom qui commence pareil, un prénom composé : quelqu'un d'autre
+    ("alex@exemple.fr", ""), ("inconnu.x@exemple.fr", ""), ("1234+alex@users.noreply.github.com", ""), ("", "")])
+def test_a_work_address_names_one_person_or_nobody(email, found):
+    assert cockpit.person_of(email, ["Alex Martin", "Hélène Durand", "Jean-Paul Roy", "Sam Petit", "Sam Pradel"]) == found
 
 
 def test_my_todo_panel_lists_what_waits_for_me(demo_today, monkeypatch):
@@ -1536,7 +1554,7 @@ def test_the_injections_column_has_a_groups_part_with_one_plain_line_and_one_lau
                DagChoice("demo_etl_group_tout", "demo", "etl_group", "tout", ("firm", "visit_histo", "vaccine_injection", "exposure", "note_academic", "med_tag")),
                DagChoice("demo_etl_group_ailleurs", "demo", "etl_group", "ailleurs", ("site", "zone"))]
     monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [c for c in choices if resources is None or set(c.resources) & set(resources)])
-    lines = cockpit.injection_lines(d, {}, "")
+    lines = cockpit.injection_lines(d, {})
     found = cockpit.resource_groups(lines, main.dag_catalogue.groups_for(["demo"]))
     assert [g.name for g in found] == ["medical", "tout"]  # ceux qui traitent une ressource de ces lignes ; « ailleurs » n'en traite aucune
     medical = found[0]
@@ -1646,7 +1664,6 @@ def test_two_milestones_with_the_same_number_each_have_their_address():
     refs = {g.name: g.ref for g in cockpit.injection_milestones(d, {})}
     assert refs[J1] == "1" and refs[J4] == "4" and refs[twin] not in ("4", J4)  # une adresse « ?jalon=4 » gardée continue de marcher
     assert re.fullmatch(r"[a-z0-9-]+", refs[twin]) and cockpit.milestone_group(d, refs[twin]).name == twin and cockpit.milestone_group(d, "4").name == J4
-    assert [g.ref for g in cockpit.injection_milestones(d, {}, ME)] == [refs[twin]]  # « Moi » ne change pas les adresses
 
 
 def test_a_client_without_dates_is_told_its_real_stage(demo_today, monkeypatch):

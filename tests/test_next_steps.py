@@ -108,10 +108,17 @@ def test_the_replies_made_on_a_notion_card_are_shown_under_it(client):
     assert "à faire · à prendre · sans carte" in page and "à faire · Alex" in page and '<span class="ck-kind is-ask">Demande inté</span>' in page
 
 
-def test_my_replies_are_mine_or_free(client, monkeypatch):
+def test_me_keeps_every_reply_of_my_cards_and_mine_on_the_cards_of_others(client, monkeypatch):
     monkeypatch.setattr(main, "_me", lambda: "Matthew")
-    client.d.actions = ACTIONS + [retour(20, "À moi", 8, owners=["Matthew"]), retour(21, "À Alex", 8, owners=["Alex"]), retour(23, "Libre"), retour(24, "Pris", owners=["Alex"])]
-    assert [t for b, t in rows(client.get(f"{PAGE}?qui=moi").text) if b == "Répondre"] == ["À moi", "Libre"]
+    replies = [retour(20, "À moi", 8, owners=["Matthew"]), retour(21, "À Alex", 8, owners=["Alex"]), retour(22, "À prendre", 8),
+               retour(23, "Libre"), retour(24, "Pris", owners=["Alex"]), retour(25, "Seul, à moi", owners=["Matthew"])]
+    client.d.actions = ACTIONS + replies
+    seen = lambda who: [t for b, t in rows(client.get(f"{PAGE}?qui={who}").text) if b in ("Ouvrir", "Répondre")]
+    card = next(a for a in ACTIONS if a.ref == replies[0].parent_ref)
+    assert card.title in seen("moi") and [t for t in seen("moi") if t != card.title] == ["À moi", "Seul, à moi"]  # la carte d'un autre : ma sous-tâche seulement
+    client.d.actions = [replace(a, owners=["Matthew"]) if a is card else a for a in ACTIONS] + replies
+    assert seen("moi") == [card.title, "À moi", "À Alex", "À prendre", "Seul, à moi"]  # ma carte : toutes ses sous-tâches
+    assert "Libre" in seen("tous") and "Pris" in seen("tous")
 
 
 def test_the_current_milestone_is_shown_without_a_choice(client):
@@ -269,11 +276,25 @@ def test_a_green_run_with_missing_mappings_has_one_line(client, monkeypatch):
     assert [title for _, title in rows(page)].count("employee") == 1 and "1 mapping à compléter (3 valeurs)" in page
 
 
-def test_me_keeps_only_the_dags_of_my_injections(client, monkeypatch):
+def test_me_keeps_the_ordinary_subtasks_of_my_cards(client, monkeypatch):
+    monkeypatch.setattr(main, "_me", lambda: "Matthew")
+    card = next(a for a in ACTIONS if a.title == "Préparer la recette")
+    child = lambda n, title, **more: retour(n, title, 8, retour_type="", **more)
+    client.d.actions = [replace(a, owners=["Matthew"]) if a is card else a for a in ACTIONS] + [
+        child(20, "Paramétrer", teams=["OPS"], owners=["Alex"]), child(21, "À moi aussi", teams=["INTE"], status="En cours", owners=["Matthew"]),
+        child(22, "Finie", status="Terminé")]
+    page = client.get(f"{PAGE}?qui=moi").text
+    assert [r for r in rows(page) if r[0] in ("Ouvrir", "Répondre")] == [("Ouvrir", card.title), ("Ouvrir", "Paramétrer"), ("Ouvrir", "À moi aussi")]
+    assert page.count('class="ck-row ck-sub"') == 2  # sous leur carte, une seule fois
+    assert "ticket avec retour" not in client.get(f"{PAGE}?etape=mise-en-production&qui=moi").text  # aucun retour : rien à montrer dans « En cours »
+    before = client.get(f"{PAGE}?qui=moi&vue=colonnes").text
+    assert "Paramétrer" in before and '<span class="ck-kind"></span>' not in before  # pas un retour : aucun type à dire
+
+
+def test_me_changes_nothing_in_the_injections(client, monkeypatch):
     monkeypatch.setenv("JARVIS_NOTION_ME", "Camille")
-    assert "visit_histo" not in dict(map(reversed, rows(client.get(f"{PAGE}?qui=moi").text.split('data-keep-open="a-faire-passes"')[0])))  # seulement replié en bas
-    client.d.actions = [replace(a, owners=["Camille"]) if a.resources == ["visit_histo"] else a for a in ACTIONS]
-    assert rows(client.get(f"{PAGE}?qui=moi").text) == [("Lancer", "visit_histo"), ("Lancer", "employee"), ("Lancer", "firm")]
+    injections = lambda who: client.get(f"{PAGE}/a-faire/injections?etape=construction&qui={who}").text.replace(f"qui={who}", "")
+    assert injections("moi") == injections("tous") and "visit_histo" in injections("moi")
 
 
 def test_without_injection_cards_the_resources_of_the_client_are_listed(client):
@@ -664,8 +685,8 @@ def test_the_groups_view_shows_the_cards_without_a_resource_too(client):
     assert "Reprise des plannings" not in client.get(f"{PAGE}?jalon=2&injections=groupes").text
 
 
-def test_me_keeps_only_my_cards_without_a_resource(client, monkeypatch):
+def test_me_keeps_the_injection_cards_without_a_resource(client, monkeypatch):
     monkeypatch.setattr(main, "_me", lambda: "Alex Martin")
     client.d.actions = [unlinked(30, "À moi", J1, owners=["Alex Martin"]), unlinked(31, "À Sam", J1, owners=["Sam Petit"])]
     found = [t for _, t in rows(client.get(f"{PAGE}?qui=moi&jalon=toutes").text)]
-    assert "À moi" in found and "À Sam" not in found
+    assert "À moi" in found and "À Sam" in found

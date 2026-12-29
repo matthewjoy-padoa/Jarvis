@@ -9,6 +9,7 @@ import re
 import secrets
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
+from functools import lru_cache
 import signal
 import threading
 import time
@@ -597,8 +598,14 @@ def _in_cockpit(request: Request) -> bool:
 
 
 def _me() -> str:
-    """Mon nom dans Notion (réglage JARVIS_NOTION_ME) : ce qui m'est attribué. Vide : non réglé."""
-    return os.environ.get("JARVIS_NOTION_ME", "").strip()
+    """Mon nom dans Notion : ce qui m'est attribué. Le réglage JARVIS_NOTION_ME, sinon la personne de l'annuaire que désigne
+    l'adresse git de cette machine. Vide : je ne suis pas reconnu."""
+    return os.environ.get("JARVIS_NOTION_ME", "").strip() or cockpit.person_of(_git_email(), fiches.users().values())
+
+
+@lru_cache(maxsize=1)
+def _git_email() -> str:
+    return dag_repair.git(PROJECT_ROOT, "config", "user.email").strip()
 
 
 def _me_unknown() -> bool:
@@ -1716,7 +1723,7 @@ def sources(request: Request):
 @app.get("/deploiements/{slug}")
 def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "", jalon: str = "", autorisation: int = 0):
     """Fiche d'un client : dans le cockpit, son écran par étape ; sinon l'onglet sur lequel s'ouvrent les fiches.
-    qui=moi : seulement ce qui m'attend (mes retours et actions, les retours inté ↔ delivery que personne n'a pris) ; le
+    qui=moi : « Actions à faire » réduite à ce qui est à moi, avec toutes les sous-tâches de mes cartes ; le
     choix est gardé comme les autres choix de vue (_views, pastille « cockpit.qui »). jalon=<référence> : la colonne
     « Injections » réduite aux injections à faire de ce jalon inté (pastille « cockpit.jalon », gardée d'un client à l'autre :
     les jalons portent les mêmes numéros partout)."""
@@ -1736,9 +1743,9 @@ def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "",
         **_running(d), **_next_steps(request, d, etape, scope),
         mappings=cockpit.missing_mappings([w for w in dag_watch.watches if w.slug == d.slug], dag_watch.report)
         if "mappings" in cockpit.STAGES[shown].columns else [],  # les rapports ne sont lus que pour l'écran qui les montre
-        me=_me(), me_unknown=_me_unknown(), mine_only=bool(who), is_mine=cockpit.is_mine, keep=lambda items: cockpit.mine(items, who),
-        tickets=tickets, exchanges_of=by_ticket, exchange_count=sum(len(by_ticket.get(a.ref, ())) for a in tickets),
-        lines=cockpit.injection_lines(d, by_ticket, who),
+        me=_me(), nobody=who is not None and (not who or _me_unknown()), mine_only=who is not None, is_mine=cockpit.is_mine, keep=lambda items: cockpit.mine(items, who),
+        tickets=tickets, exchanges_of=scope.nested, exchange_count=sum(len(by_ticket.get(a.ref, ())) for a in tickets),
+        lines=cockpit.injection_lines(d, scope.all_exchanges),
         milestones=scope.milestones, milestone=picked,  # le jalon montré ; None : tous
         jalon=scope.jalon, all_milestones=ALL_MILESTONES,  # leurs valeurs dans une adresse
         launchable=next_steps.launchable_milestone(scope.milestones, picked) if d.orchestrator else None,
@@ -1755,21 +1762,24 @@ ALL_MILESTONES = "toutes"  # « Tous les jalons », choisi dans le menu ; pas «
 
 def _cockpit_scope(request: Request, d: Deployment, etape: str) -> SimpleNamespace:
     """Ce que montre l'écran d'un client : son étape (shown ; real : celle du projet), et ce que gardent le filtre « Moi »
-    (who : mon nom ; vide : tout le monde) et le jalon montré (picked ; None : tous ; jalon : sa valeur dans une adresse).
+    (who : mon nom ; None : tout le monde ; il ne réduit que les actions : by_ticket, nested et tickets, jamais les
+    injections, qui prennent all_exchanges) et le jalon montré (picked ; None : tous ; jalon : sa valeur dans une adresse).
     listed : colonnes triées (next_steps), pas « Affichage d'avant ». Là, sans choix, ou quand le jalon gardé par le
     navigateur est fini, c'est le jalon en cours, le premier où il reste une injection à faire."""
     shown, real = cockpit.pick_stage(d, etape)
     views = _views(request, "cockpit", "qui", "jalon")
-    who = _me() if views["qui"] == "moi" else ""
-    by_ticket = cockpit.exchanges_by_ticket(d, who)
-    milestones = cockpit.injection_milestones(d, by_ticket, who)
+    who = _me() if views["qui"] == "moi" else None
+    all_exchanges = cockpit.exchanges_by_ticket(d)
+    by_ticket = all_exchanges if who is None else cockpit.exchanges_by_ticket(d, who)
+    nested = cockpit.subtasks_by_ticket(d, by_ticket, who)
+    milestones = cockpit.injection_milestones(d, all_exchanges)
     picked = next((g for g in milestones if g.ref == views["jalon"]), None)
     listed = cockpit.STAGES[shown].listed and (_views(request, "cockpit", "vue")["vue"] or DEFAULT_COCKPIT_VIEW) != "colonnes"
     outdated = picked and picked.done and "jalon" not in request.query_params  # gardé par le navigateur, fini depuis
     if listed and views["jalon"] != ALL_MILESTONES and (not picked or outdated):
         picked = next_steps.current_milestone(milestones)
     groups = listed and bool(d.orchestrator) and _by_groups(request)  # colonne « Injections » : vue « Groupes »
-    return SimpleNamespace(shown=shown, real=real, listed=listed, groups=groups, jalon=picked.ref if picked else ALL_MILESTONES, views=views, who=who, by_ticket=by_ticket, tickets=cockpit.tickets(d, by_ticket, who),
+    return SimpleNamespace(shown=shown, real=real, listed=listed, groups=groups, jalon=picked.ref if picked else ALL_MILESTONES, views=views, who=who, by_ticket=by_ticket, nested=nested, all_exchanges=all_exchanges, tickets=cockpit.tickets(d, nested, who),
                            milestones=milestones, picked=picked, stack=_page_stack(request, d))
 
 
@@ -1822,14 +1832,14 @@ def _next_steps(request: Request, d: Deployment, etape: str, scope: SimpleNamesp
     states = next_steps.dag_states(d, dag_watch.watches, airflow.last_runs, scope.stack) if with_dags else {}
     live = _live_dags(d, chains) if with_dags else {}
     steps = next_steps.sections(
-        d, tickets=scope.tickets, exchanges_of=scope.by_ticket, loose=cockpit.loose_exchanges(d, scope.who),
+        d, tickets=scope.tickets, exchanges_of=scope.nested, loose=cockpit.loose_exchanges(d, scope.who),
         milestones=[scope.picked] if scope.picked else scope.milestones,
         retours=cockpit.mine(cockpit.open_first(d.open_retours), scope.who) if "retours" in stage.columns else [],
         states=states,
         report_lines=dag_report.lines(d, dag_watch.watches, dag_watch.report, scope.stack) if with_dags and not scope.groups else [],  # la vue « Groupes » ne montre pas ces lignes
         busy={s.dag_id for some in chains.values() for c in some for s in c.steps}, live=live, stack=scope.stack,
         can_create=can_create, ticket_url=ticket_url,
-        narrowed=bool(scope.who or scope.picked))
+        narrowed=bool(scope.picked))
     counts = d.injection_groups
     by_column = {column: [s for s in steps if s.column == column] for column in (next_steps.ACTIONS, next_steps.INJECTIONS)}
     todo, replies = next_steps.tally(by_column[next_steps.ACTIONS])

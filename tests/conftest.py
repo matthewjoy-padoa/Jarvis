@@ -50,6 +50,13 @@ import pytest  # noqa: E402
 DEMO_TODAY = date(2026, 11, 12)
 
 
+@pytest.fixture(autouse=True)
+def no_git_email(monkeypatch):
+    """« Moi » : l'adresse git du développeur ne le fait reconnaître dans aucun test."""
+    from jarvis import main
+    monkeypatch.setattr(main, "_git_email", lambda: "")
+
+
 @pytest.fixture
 def demo_today(monkeypatch):
     """Pour un test qui lit les fiches de demo/, aux dates écrites en dur, et suppose leur déploiement à venir : l'app se
