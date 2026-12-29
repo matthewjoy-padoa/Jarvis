@@ -3668,8 +3668,15 @@ def chain_start(request: Request, sent: Sent, slug: str, padoa_env: str = Form(.
     if sur_le_bouton and not chain.simulated:
         return HTMLResponse("")
     repair = (f" · réparation automatique : un DAG en échec est confié à un agent ({dag_repair.MAX_REPAIRS} tentatives au plus), puis relancé" if reparer else "")
-    return _result(request, ActionResult(True, f"Enchaînement #{chain.id} lancé sur {padoa_env} : chaque DAG part quand le précédent finit vert"
+    said = _result(request, ActionResult(True, f"Enchaînement #{chain.id} lancé sur {padoa_env} : chaque DAG part quand le précédent finit vert"
                                                f" · {' → '.join(f'fin de {s.dag_id}' if s.adopted else s.dag_id for s in steps)}{repair} · à suivre dans « En cours » et dans Agents → DAG", simulated=False))
+    return _gone(said) if jalon else said
+
+
+def _gone(response: HTMLResponse) -> HTMLResponse:
+    """Le jalon est parti : sa carte se ferme (ck-lance, drawer.js). Un refus ne passe pas par ici, la carte le montre."""
+    response.headers["HX-Trigger"] = json.dumps({**json.loads(response.headers.get("HX-Trigger", "{}")), "ck-lance": ""})
+    return response
 
 
 def _create_then_launch(request: Request, d: Deployment, stack: str, dag_ids: list[str], new: list[str], branch: str,
@@ -3690,7 +3697,7 @@ def _create_then_launch(request: Request, d: Deployment, stack: str, dag_ids: li
     after = "mais rien ne partira tout seul" if opened.trouble else f"puis tout part dans l'ordre sur {stack}"
     response = _result(request, ActionResult(not opened.trouble, f"Enchaînement #{chain.id} : je crée d'abord {made}, {after}. À suivre dans « En cours ».{' ' + opened.said if opened.said else ''}", simulated=False))
     response.headers["HX-Trigger"] = _creation_event(opened.names)
-    return response
+    return response if opened.trouble else _gone(response)
 
 
 @app.post("/agents/chaines/{chain_id}/continuer", response_class=HTMLResponse)

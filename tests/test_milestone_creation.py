@@ -23,6 +23,7 @@ PAGE = "/deploiements/acme"
 def jalon(grouped, monkeypatch, tmp_path):  # noqa: F811
     """Jalon 1 : employee et contract ont leurs DAGs (groupe « base », sans DAG à lui), planning_item n'en a pas (groupe « planning »)."""
     c = grouped
+    c.path = tmp_path
     c.d.actions = [injection(1, "employee", J1), injection(2, "contract", J1), injection(3, "planning_item", J1)]
     c.dags = main.dag_catalogue.dags_for([])
     c.source = {"local": True, "label": "ma-branche", "commit": "abc1234", "repo": str(tmp_path), "running": "", "error": ""}
@@ -126,6 +127,7 @@ def test_the_missing_dags_are_created_then_everything_leaves_in_order(jalon, mon
     add(monkeypatch, jalon)
     monkeypatch.setattr(main.dag_catalogue, "dependencies", lambda path=None: {"contract": {"employee", "planning_item"}})
     answer = jalon.post("/actions/chaine/acme", data={"padoa_env": "snap", "jalon": "1", "creer": "1", "dag_id": ["etl-employee", "etl-contract"], "manquant": ["planning_item"], "branche": "ma-branche"})
+    assert '"ck-lance"' in answer.headers["HX-Trigger"]  # la carte se ferme
     assert "je crée d'abord planning_item" in answer.text.replace("&#39;", "'") and '"ck-creation": {"noms": ["planning_item"]}' in answer.headers["HX-Trigger"]
     (brief, title), = jalon.briefs
     assert "pour la ressource planning_item" in brief and "contract" not in brief and ("mappings", ["planning_item"], None) in jalon.waits
@@ -237,3 +239,15 @@ def test_dags_whose_mappings_could_not_be_written_do_not_leave_on_their_own(jalo
     assert not jalon.launched and chain.left == ["etl-planning_item"] and "Mappings non écrits" in chain.steps[0].message
     jalon.post(f"/agents/chaines/{chain.id}/continuer")
     assert jalon.launched == [("etl-planning_item", "snap")]
+
+
+def test_the_card_closes_only_when_the_milestone_left(jalon, monkeypatch):
+    add(monkeypatch, jalon)
+    assert re.search(r'<form [^>]*hx-post="/actions/chaine/acme"[^>]* data-closes>', card(jalon))
+    launch = lambda **data: jalon.post("/actions/chaine/acme", data={"padoa_env": "snap", **data}).headers.get("HX-Trigger", "")
+    assert "ck-lance" not in launch(jalon="1")  # rien de coché : la carte revient, avec la raison
+    monkeypatch.setattr(main, "_write_mappings", lambda d, resources, chosen: ("", "dictionnaire illisible"))
+    assert "ck-lance" not in launch(jalon="1", creer="1", manquant=["planning_item"], branche="ma-branche")  # créé, mais rien ne partira seul
+    assert "ck-lance" in launch(jalon="1", dag_id=["etl-employee"])
+    monkeypatch.setattr(main, "dag_chains", ChainRunner(jalon.path / "autres.json", main.dag_chains.launch))
+    assert "ck-lance" not in launch(dag_id=["etl-employee", "etl-contract"])  # un enchaînement lancé d'ailleurs ne ferme rien
