@@ -26,6 +26,12 @@ os.environ["INTECG_DIR"] = tempfile.mkdtemp()  # dossier vide : pas le dépôt d
 os.environ["FLOW_DIGGER_DIR"] = tempfile.mkdtemp()
 os.environ["DB_BUILDER_DIR"] = tempfile.mkdtemp()  # dossier vide : pas le script de connexion aux bases du développeur
 
+# Suite lancée en arrière-plan (« pytest & ») : le shell fait ignorer SIGINT, et les faux agents, qui en héritent, ne
+# s'arrêteraient qu'au bout du délai. Avec un gestionnaire posé ici, leurs process retrouvent le comportement normal.
+import signal  # noqa: E402
+if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+
 # Le nom d'hôte du TestClient : admis ici seulement, le code livré ne connaît que les noms locaux (main.LocalNamesOnly).
 from jarvis import shell  # noqa: E402
 shell.LOCAL_NAMES = shell.LOCAL_NAMES | {"testserver"}

@@ -78,14 +78,21 @@ def part(head: bytes | None, before: bytes | None, after: bytes, name: str) -> b
     return done.stdout
 
 
+def _check_branch(repo: Path, branch: str) -> None:
+    """Juste avant tout commit : jamais sur une branche principale, et seulement si le clone est encore sur la bonne."""
+    if blocked(branch):
+        raise Refused(f"rien n'est commité sur {branch or 'un clone sans branche'}")
+    if branch_of(repo) != branch:
+        raise Refused(f"le clone n'est plus sur {branch}")
+
+
 def commit_part(repo: Path, branch: str, before: Contents, after: Contents, message: str) -> list[str]:
     """Committe ce que Jarvis a changé entre before et after, et rien d'autre : les fichiers du clone ne bougent pas, les
     modifications en cours y restent, non commitées. Renvoie les fichiers commités (aucun : rien n'avait changé)."""
     changed = {name: content for name, content in after.items() if content is not None and content != before.get(name)}
     if not changed:
         return []
-    if branch_of(repo) != branch:
-        raise Refused(f"le clone n'est plus sur {branch}")
+    _check_branch(repo, branch)
     if _run(repo, "git", "diff", "--cached", "--quiet").returncode != 0:
         raise Refused("des fichiers sont déjà préparés pour un commit dans le clone (git add)")
     entries = {}
@@ -127,8 +134,7 @@ def unpushed(repo: Path, branch: str) -> int:
 
 def commit_files(repo: Path, branch: str, files: list[str], message: str) -> None:
     """Committe ces fichiers tels qu'ils sont dans le clone (ceux que la personne a cochés), et eux seuls."""
-    if branch_of(repo) != branch:
-        raise Refused(f"le clone n'est plus sur {branch}")
+    _check_branch(repo, branch)
     known, new = dirty(repo)
     if gone := [f for f in files if f not in known and f not in new]:
         raise Refused(f"{gone[0]} n'est plus modifié : rouvre le menu")

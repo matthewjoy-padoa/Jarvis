@@ -1,5 +1,5 @@
 {# Mappings que lisent les transforms des ressources choisies (main._mappings, dag_mappings.plan) : ce qui est prêt dans la
-   feuille inversée du client, déjà dans le code, hérité du logiciel ou sans onglet. Dans le formulaire de création d'un DAG :
+   feuille inversée du client, déjà dans le code, hérité du logiciel, sans onglet ou illisible. Dans le formulaire de création d'un DAG :
    des cases envoyées avec lui (mappings, mapping ; vu : les cases montrées, pour garder décochées à la relecture celles
    qu'on a décochées ; sans feuille inversée, « sans onglet » n'est pas coché d'office) ; alone : la partie « Mappings » de la carte d'une ressource, avec son
    bouton. Jamais le contenu d'un onglet : son nom et son nombre de lignes. #}
@@ -7,7 +7,7 @@
   {% for p in plans %}
   <div class="ck-map">
     <p class="ck-map-head"><code>{{ p.resource }}</code>
-      {% for state, group in ((states.READY, " g-done"), (states.NO_TAB, " g-todo"), (states.DECLARED, ""), (states.INHERITED, "")) if p.count(state) %}
+      {% for state, group in ((states.READY, " g-done"), (states.NO_TAB, " g-todo"), (states.UNREADABLE, " g-ko"), (states.DECLARED, ""), (states.INHERITED, "")) if p.count(state) %}
       <span class="badge{{ group }}">{{ p.count(state) }} {{ state }}{{ "s" if state == states.READY and p.count(state) > 1 }}</span>{% endfor %}</p>
     {% if p.error %}<p class="muted">Composant introuvable dans ton clone : {{ p.error }}</p>
     {% elif not p.lines %}<p class="muted">Son transform ne lit aucun mapping.</p>
@@ -17,6 +17,7 @@
       <li>{% if first[line.name] != p.resource %}<span class="muted"><code>{{ line.name }}</code> · voir <code>{{ first[line.name] }}</code></span>
         {% elif line.state == states.READY %}<input type="hidden" name="vu" value="{{ line.name }}"><label><input type="checkbox" name="mapping" value="{{ line.name }}"{{ " checked" if line.name not in unchecked }}> <code>{{ line.name }}</code> · {{ line.rows }} ligne{{ "s" if line.rows > 1 }} → <code>{{ line.target }}</code></label>
         {% elif line.state == states.NO_TAB %}<input type="hidden" name="vu" value="{{ line.name }}"><label><input type="checkbox" name="mapping" value="{{ line.name }}"{{ " checked" if found and line.name not in unchecked }}> <code>{{ line.name }}</code> · {{ "sans onglet rempli" if found else "pas de feuille inversée" }} : écrit vide <code>{}</code>{{ "" if found else " si tu le coches" }}</label>
+        {% elif line.state == states.UNREADABLE %}<code>{{ line.name }}</code> · {{ line.state }} : rien n'est écrit, corrige l'onglet dans la feuille puis inverse-la de nouveau
         {% else %}<span class="muted"><code>{{ line.name }}</code> · {{ line.state }}</span>{% endif %}</li>
       {% endfor %}
     </ul>

@@ -18,10 +18,12 @@ Jarvis ne montre d'un onglet que son nom et son nombre de lignes, jamais son con
 from __future__ import annotations
 
 import ast
+import io
 import json
 import re
 import shutil
 import subprocess
+import tokenize
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -35,6 +37,7 @@ SHEETS = ("data", "{customer}", "mapping", "reverse_mapping")  # dans le clone :
 LINE = 120  # longueur de ligne de l'orchestrator (pyproject.toml, tool.ruff)
 
 READY, DECLARED, INHERITED, NO_TAB = "prêt", "déjà dans le code", "hérité du logiciel", "sans onglet"
+UNREADABLE = "onglet illisible"  # l'onglet existe mais n'est pas un dictionnaire Python : ni copié, ni remplacé par un vide
 
 
 @dataclass(frozen=True)
@@ -49,7 +52,8 @@ class Sheets:
 class Line:
     """Un mapping lu par le transform d'une ressource. state : READY (un onglet rempli, pas encore dans le dictionnaire du
     client : à écrire dans target), DECLARED (le client l'a déjà), INHERITED (il vient du dictionnaire du logiciel et la
-    feuille n'en dit rien), NO_TAB (nulle part : le transform planterait ; écrit vide « {} » dans le dictionnaire)."""
+    feuille n'en dit rien), NO_TAB (nulle part : le transform planterait ; écrit vide « {} » dans le dictionnaire),
+    UNREADABLE (la feuille a un onglet que Jarvis ne sait pas lire : à corriger dans la feuille, rien n'est écrit)."""
     name: str
     state: str
     rows: int = 0
@@ -103,11 +107,14 @@ def read(repo: Path, version: str, customer: str, resources: list[str], generato
 
 
 def _rows(path: Path, name: str) -> int | None:
-    """Nombre de lignes d'un onglet inversé ; None si le fichier n'est pas « MAPPING_NOM = {…} » et rien d'autre."""
+    """Nombre de lignes d'un onglet inversé (0 : fichier vide) ; None s'il n'est pas « MAPPING_NOM = {…} » et rien d'autre."""
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        tree = ast.parse(text)
     except (OSError, ValueError, SyntaxError):
         return None
+    if not text.strip():
+        return 0
     if len(tree.body) != 1 or not isinstance(tree.body[0], ast.Assign) or not isinstance(tree.body[0].value, ast.Dict):
         return None
     targets = tree.body[0].targets
@@ -166,9 +173,11 @@ def plan(repo: Path, report: dict, found: Sheets | None, resources: list[str]) -
         entry = (report.get("ressources") or {}).get(resource) or {"erreur": "ressource absente du relevé"}
         p = ResourcePlan(resource, entry.get("composant", ""), entry.get("erreur", ""))
         for name in entry.get("mappings") or []:
-            rows = _rows(tabs[name], name) if name in tabs else None
+            rows = _rows(tabs[name], name) if name in tabs else 0
             if name in own:
                 p.lines.append(Line(name, DECLARED))
+            elif rows is None:
+                p.lines.append(Line(name, UNREADABLE))
             elif rows:
                 p.lines.append(Line(name, READY, rows, _target(repo, report, name, resource)))
             else:
@@ -250,6 +259,11 @@ def _known_imports(folder: Path) -> dict[str, tuple[str, str]]:
     return known
 
 
+def _comment_at(text: str, line: int) -> int | None:
+    """Colonne du commentaire de cette ligne (à partir de 1) ; None sans commentaire : un « # » dans un libellé n'en est pas un."""
+    return next((t.start[1] for t in tokenize.generate_tokens(io.StringIO(text).readline) if t.type == tokenize.COMMENT and t.start[0] == line), None)
+
+
 def _in_dictionary(text: str, dictionary: str, entries: list[str]) -> str:
     """Le fichier du dictionnaire avec ces lignes en plus : avant son accolade fermante quand il est écrit sur plusieurs
     lignes, sinon par un « DICO = {**DICO, …} » ajouté en fin de fichier."""
@@ -257,9 +271,10 @@ def _in_dictionary(text: str, dictionary: str, entries: list[str]) -> str:
     node = next((n for n in ast.parse(text).body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Dict)
                  and any(isinstance(t, ast.Name) and t.id == dictionary for t in n.targets)), None)
     if node and node.end_lineno > node.lineno and lines[node.end_lineno - 1].strip() == "}":
-        code, mark, comment = lines[node.end_lineno - 2].partition("#")  # dernière ligne sans virgule finale : l'ajouter, avant son commentaire
+        last, at = lines[node.end_lineno - 2], _comment_at(text, node.end_lineno - 1)
+        code, comment = (last, "") if at is None else (last[:at], last[at:])  # dernière ligne sans virgule finale : l'ajouter, avant son commentaire
         if code.strip() and not code.rstrip().endswith((",", "{")):
-            lines[node.end_lineno - 2] = code.rstrip() + "," + (f"  {mark}{comment}" if mark else "")
+            lines[node.end_lineno - 2] = code.rstrip() + "," + (f"  {comment}" if comment else "")
         lines[node.end_lineno - 1:node.end_lineno - 1] = [f"    {e}," for e in entries]
     else:
         lines += ["", f"{dictionary} = {{", f"    **{dictionary},", *(f"    {e}," for e in entries), "}"]

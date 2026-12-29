@@ -91,6 +91,9 @@ dag_chains.reviewer = lambda watch: _soft_issues(watch)  # un DAG vert dont le c
 _repair_starts: dict[int, tuple[str, dict[str, str]]] = {}
 # Le même relevé, avec le commit du clone, quand la personne écrit à un agent de réparation qui avait fini : (branche, commit, état).
 _repair_followups: dict[int, tuple[str, str, dict[str, str]]] = {}
+# Ce qu'un agent de réparation a lui-même laissé sans commit à la fin de son passage : {agent: {fichier: empreinte}}.
+_repair_left: dict[int, dict[str, str]] = {}
+_repair_gate = threading.Lock()  # deux DAGs qui échouent ensemble : une seule réparation part dans le clone
 _asking: set[int] = set()  # agents de réparation qui n'écrivent que leurs vérifications SQL
 repair_log = repairs.Repairs(data_dir() / "airflow" / "reparations.json")  # le rapport des réparations
 # La PR unique de chaque branche de travail : les réparations réussies et les DAGs créés y sont commités et poussés.
@@ -1051,6 +1054,8 @@ async def client_save(request: Request, background: BackgroundTasks):
         if existing and (previous := client_config.load(existing)):  # ce que le formulaire ne porte pas est gardé
             cfg = dataclasses.replace(cfg, archived=previous.archived, archived_at=previous.archived_at, auto_sync=previous.auto_sync,
                                       notion_label=previous.notion_label)  # libellé : page « Liens » seulement
+            if previous.db_name and (previous.db_name, previous.db_port) != (cfg.db_name, cfg.db_port) and _dag_runs(existing):
+                raise client_config.ConfigError(BASE_IN_USE.format(client=previous.client))
         client_config.save(cfg, new=existing is None)
     except client_config.ConfigError as e:
         return _client_form(request, _config_or_fiche(existing)[0] if existing else None, str(e), new=existing is None, form=form)
@@ -1060,6 +1065,14 @@ async def client_save(request: Request, background: BackgroundTasks):
         return RedirectResponse(f"/clients?enregistre={cfg.slug}", status_code=303)
     _sync_new_client(cfg.slug, background)  # nouveau client : ses données arrivent sans attendre la routine ni « Rafraîchir »
     return RedirectResponse(_fiche_url(request, cfg.slug), status_code=303)
+
+
+BASE_IN_USE = "Un DAG de {client} tourne encore et lit sa base : attends sa fin, ou arrête son suivi, avant de changer la base ou le port."
+
+
+def _dag_runs(slug: str) -> bool:
+    """Un DAG de ce client tourne, ou un de ses enchaînements est en cours : couper son tunnel le ferait échouer."""
+    return any(w.running and w.slug == slug for w in dag_watch.watches) or any(c.running and c.slug == slug for c in dag_chains.chains)
 
 
 def _just_added(cfg) -> bool:
@@ -1125,7 +1138,8 @@ def client_db_state(request: Request, slug: str):
 def client_db_action(request: Request, slug: str, action: str = Form(""), db_name: str = Form(""), db_port: str = Form("")):
     """Ouvre (ou relance) le tunnel vers la base du client avec le script de connexion de l'équipe, ou le coupe.
     La fenêtre du bouton envoie aussi la base et le port : au premier clic (« ouvrir » : enregistrés, puis le tunnel
-    s'ouvre) ou pour les modifier (« enregistrer » : le tunnel ouvert sur l'ancien réglage est coupé)."""
+    s'ouvre) ou pour les modifier (« enregistrer » : le tunnel ouvert sur l'ancien réglage est coupé ; refusé tant qu'un
+    DAG du client tourne)."""
     config = client_config.load(slug)
     if not config:
         raise HTTPException(404, f"Client inconnu : {slug}")
@@ -1133,6 +1147,8 @@ def client_db_action(request: Request, slug: str, action: str = Form(""), db_nam
         return _client_db(request, slug, databases.close(config))
     if db_name.strip() or action == "enregistrer" or not config.db_name:
         try:
+            if config.db_name and (db_name.strip(), db_port.strip()) != (config.db_name, str(config.db_port)) and _dag_runs(slug):
+                raise client_config.ConfigError(BASE_IN_USE.format(client=config.client))
             saved = client_config.set_database(slug, db_name, db_port)
         except client_config.ConfigError as e:
             return _client_db(request, slug, ask={"db_name": db_name.strip(), "db_port": db_port.strip(), "error": str(e)})
@@ -1225,7 +1241,7 @@ def client_retire(request: Request, slug: str):
         config = client_config.load(slug)
     except client_config.UnreadableConfig:  # il se retire quand même ; la base de son tunnel n'est plus connue
         config = None
-    if any(w.running and w.slug == slug for w in dag_watch.watches) or any(c.running and c.slug == slug for c in dag_chains.chains):
+    if _dag_runs(slug):
         cfg = config or client_config.ClientConfig.from_deployment(_get(slug))
         return _client_form(request, cfg, f"Un DAG de {cfg.client} tourne encore : attends sa fin, ou arrête son suivi, puis retire-le.", new=False)
     try:
@@ -2337,8 +2353,15 @@ def _creation_ended(run) -> None:
     if not _creation_starts.pop(run.id, None):
         return  # la même fin, vue deux fois
     message = f"[FEAT]({_customer(start.d)}) DAG : {', '.join(start.resources)}"
-    branch_prs.update_later(start.branch, start.d.slug, _customer(start.d),
-                            lambda repo: bool(branch_pr.commit_part(repo, start.branch, start.before, after, message)))
+    others = [s for s in _creation_starts.values() if s.branch == start.branch]
+
+    def commit(repo: Path) -> bool:
+        done = branch_pr.commit_part(repo, start.branch, start.before, after, message)
+        if dag_creation.DECLARATIONS in done:  # désormais commitée, cette déclaration n'est plus « en cours » pour les créations d'à côté
+            for other in others:
+                other.before[dag_creation.DECLARATIONS] = after[dag_creation.DECLARATIONS]
+        return bool(done)
+    branch_prs.update_later(start.branch, start.d.slug, _customer(start.d), commit)
 
 
 def _create_dags(request: Request, d: Deployment, resources: list[str], branche: str, mappings: bool = False,
@@ -2357,12 +2380,15 @@ def _create_dags(request: Request, d: Deployment, resources: list[str], branche:
     problem = dag_creation.group_problem(d, wanted, source) if group else "Coche au moins une ressource." if not resources else next(filter(None, (dag_creation.problem(d, r, known, source, _has_dag(d, r)) for r in resources)), "")
     if problem:
         return _result(request, ActionResult(False, problem, simulated=False))
-    branch = branche.strip() or source["label"]
+    checkout = dag_source.current()  # où est vraiment le clone : le catalogue peut dater d'une autre branche
+    here = checkout.label if checkout else source["label"]
+    branch = branche.strip() or here
     repo = Path(source.get("repo") or "")
-    where, problem = dag_creation.place_on_branch(repo, branch, source["label"])
+    busy = _clone_edited() or (_branch_busy() if branch != here and branch not in dag_creation.PROTECTED else "")
+    where, problem = ("", f"Pas maintenant : {busy}.") if busy else dag_creation.place_on_branch(repo, branch, here)
     if problem:
         return _result(request, ActionResult(False, problem, simulated=False))
-    commit = source["commit"] if branch == source["label"] else dag_creation.head(repo) or source["commit"]  # une branche rejointe a le sien
+    commit = source["commit"] if branch == here == source["label"] else dag_creation.head(repo) or source["commit"]  # une branche rejointe a le sien
     writing = bool(mappings and mapping)
     before = branch_pr.read(repo, [dag_creation.DECLARATIONS, *(_own_mappings(repo, d) if writing else [])])
     done, trouble = _write_mappings(d, resources, mapping or []) if writing else ("", "")
@@ -2378,7 +2404,7 @@ def _create_dags(request: Request, d: Deployment, resources: list[str], branche:
         result = ActionResult(True, f"Discussion ouverte : Claude ajoute {what} {where}.{wrote} "
                                     "S'il a besoin d'une autorisation, il la demande ici même ; ce que tu as déjà autorisé n'est pas redemandé.", result.simulated, result.run_id)
     else:  # la discussion n'a pas pu s'ouvrir, mais le clone a peut-être déjà changé (branche, mappings) : le dire
-        moved = f" Ton clone orchestrator est maintenant {where}." if branch != source["label"] else ""
+        moved = f" Ton clone orchestrator est maintenant {where}." if branch != here else ""
         result = ActionResult(False, f"{result.message}{moved}{wrote}", result.simulated)
     return _discussion_opened(_result(request, result), result)
 
@@ -2555,6 +2581,8 @@ def repair_accept(request: Request, slug: str, agent: int):
     l'applique et la committe, puis la même suite vient seule (_followup_ended)."""
     d, repair = _clicked_repair(request, slug, agent)
     if not repair.committed:
+        if busy := _clone_edited(but=agent):
+            return _repair_section(request, d, agent, ActionResult(False, f"Pas maintenant : {busy}."))
         result = claude.say(agent, dag_repair.APPLY)
         said = "L'agent applique la correction. Ensuite, Jarvis l'envoie sur la PR de la branche et relance le DAG." if result.ok else result.message
         return _repair_section(request, d, agent, ActionResult(result.ok, said))
@@ -2714,6 +2742,13 @@ def _airflow_local(state: airflow_local.State | None = None) -> dict:
 
 def _agent_in_clone() -> bool:
     return any(r.running and r.chat for r in claude.runs)
+
+
+def _clone_edited(but: int = 0) -> str:
+    """Un agent de réparation (autre que `but`) modifie le clone en ce moment ("" : non). Un seul à la fois : ce qu'il change
+    se lit dans les commits et les fichiers du clone, à deux chacun prendrait le travail de l'autre pour le sien."""
+    return next((f"un agent de réparation travaille dans le clone (#{r.id})" for r in claude.runs
+                 if r.running and r.category == dag_repair.CATEGORY and r.id != but and r.id not in _asking), "")
 
 
 def _branch_busy() -> str:
@@ -3373,10 +3408,14 @@ def _start_repair(chain, step, watch) -> tuple[int | None, str, str]:
         return None, "", "pas de fiche d'erreur (aucune tâche en échec lisible, ou Airflow n'a pas répondu)"
     if not getattr(chain, "running", True) or getattr(step, "status", REPAIRING) != REPAIRING:
         return None, "", "l'enchaînement a été arrêté pendant la préparation"  # écrire la fiche prend du temps : pas d'agent pour une chaîne arrêtée
-    base, before = dag_repair.head(repo), dag_repair.dirty_state(repo)
-    brief = dag_repair.brief(d, watch.dag_id, chain.padoa_env, branch, step.repairs, sheet, report, chain.id, issues=step.message if soft else "")
-    result = claude.launch_about(brief, dag_repair.title(d, watch.dag_id), d.slug, dag_repair.CATEGORY, dag_repair.grants(dag_watch.state_dir), edits=True,
-                                 denied=dag_repair.DENIED, forbid=dag_repair.NOT_KEPT)
+    with _repair_gate:
+        creating = next((r for r in claude.runs if r.running and r.category == dag_creation.CATEGORY), None)
+        if busy := _clone_edited() or ("une création de DAG est en cours dans le clone" if creating else ""):
+            return None, "", busy
+        base, before = dag_repair.head(repo), dag_repair.dirty_state(repo)
+        brief = dag_repair.brief(d, watch.dag_id, chain.padoa_env, branch, step.repairs, sheet, report, chain.id, issues=step.message if soft else "")
+        result = claude.launch_about(brief, dag_repair.title(d, watch.dag_id), d.slug, dag_repair.CATEGORY, dag_repair.grants(dag_watch.state_dir), edits=True,
+                                     denied=dag_repair.DENIED, forbid=dag_repair.NOT_KEPT)
     if not result.ok or not result.run_id:
         return None, "", result.message
     _repair_starts[int(result.run_id)] = (branch, before)
@@ -3431,7 +3470,7 @@ def _agent_ended(run) -> None:
         return
     found = next(((c, s) for c, s in dag_chains.repairing() if s.repair_run == run.id), None)
     if not found:
-        return _followup_ended(run)
+        return _followup_ended(run) if run.id in _repair_followups else _stopped_repair_ended(run)
     chain, step = found
     d = fiches.get_deployment(chain.slug)
     relaunch, note = _repair_verdict(run, step, d.orchestrator if d else [])
@@ -3442,14 +3481,48 @@ def _agent_ended(run) -> None:
         kind, cause = repairs.STOPPED, run.status
     elif not relaunch and kind in (dag_repair.FIXED, dag_repair.TRANSIENT):  # annoncé, mais Jarvis n'a pas pu s'y fier
         kind, cause = dag_repair.TO_VALIDATE, note
-    # noté avant la relance : le run de vérification est le premier qui part après
-    repo, (began, before) = claude.orchestrator_dir, _repair_starts.get(run.id, ("", None))
-    base = step.repair_base if not began or dag_repair.branch(repo) == began else ""  # les commits d'une autre branche ne sont pas les siens
-    _repair_concluded(run, kind, cause, base, dag_repair.uncommitted_changes(repo, before) if before is not None else [], told=relaunch)
+    _first_pass_concluded(run, step, kind, cause, told=relaunch)  # noté avant la relance : le run de vérification est le premier qui part après
     if dag_chains.repair_ended(run.id, relaunch, f"non réparé, l'enchaînement continue · {note}" if proceed else note, proceed):
         branch, _ = _repair_starts.pop(run.id, ("", None))
         if relaunch and branch and d and dag_repair.outcome(run.summary)[0] == dag_repair.FIXED:  # le correctif est déjà commité par l'agent
             branch_prs.update_later(branch, d.slug, _customer(d))
+
+
+def _first_pass_concluded(run, step, kind: str, cause: str, told: bool = False) -> None:
+    """Note la fin du premier passage d'un agent de réparation, d'après l'état du clone relevé à son départ."""
+    repo, (began, before) = claude.orchestrator_dir, _repair_starts.get(run.id, ("", None))
+    base = step.repair_base if not began or dag_repair.branch(repo) == began else ""  # les commits d'une autre branche ne sont pas les siens
+    _repair_concluded(run, kind, cause, base, dag_repair.uncommitted_changes(repo, before) if before is not None else [], told=told)
+    if before is not None:
+        _keep_left(run.id, before)
+
+
+def _keep_left(agent: int, before: dict[str, str]) -> None:
+    """Retient ce que l'agent laisse sans commit : les fichiers propres à son départ (before), ou déjà laissés par lui et intacts
+    depuis. Un fichier que la personne modifiait aussi n'en est pas."""
+    mine = _repair_left.get(agent, {})
+    _repair_left[agent] = {f: h for f, h in dag_repair.dirty_state(claude.orchestrator_dir).items()
+                           if f not in before or f in mine and mine[f] == before[f]}
+
+
+def _stopped_repair_ended(run) -> None:
+    """Fin d'un agent de réparation dont l'enchaînement a été arrêté à la main : son travail entre dans le rapport des
+    réparations, à valider. Rien n'est envoyé ni relancé : la personne a demandé l'arrêt."""
+    repair = repair_log.get(run.id)
+    step = next((s for c in dag_chains.chains for s in c.steps if s.repair_run == run.id), None)
+    if not repair or repair.ended_at or not step:  # sans étape : son numéro n'est pas encore noté, _repair_recheck repassera
+        return
+    d = fiches.get_deployment(repair.slug)
+    sure, note = _repair_verdict(run, step, d.orchestrator if d else [])
+    kind, cause = dag_repair.outcome(run.summary)
+    if run.group == KO:
+        kind, cause = repairs.STOPPED, run.status
+    elif kind == dag_repair.FIXED:
+        kind, cause = dag_repair.TO_VALIDATE, f"enchaînement arrêté, rien n'est envoyé ni relancé : {note}"
+    elif kind == dag_repair.TRANSIENT and not sure:
+        kind, cause = dag_repair.TO_VALIDATE, note
+    _first_pass_concluded(run, step, kind, cause)
+    _repair_starts.pop(run.id, None)
 
 
 def _keep_checks(run) -> None:
@@ -3513,6 +3586,10 @@ def _followup_ended(run) -> None:
     repo, d = claude.orchestrator_dir, fiches.get_deployment(repair.slug)
     kind, cause = dag_repair.outcome(run.summary)
     files, loose = dag_repair.committed_files(repo, base), dag_repair.uncommitted_changes(repo, before)
+    # Ce qu'il avait laissé sans commit et vient de committer n'est plus en attente, si personne n'y a touché entre-temps.
+    left, now = _repair_left.get(run.id, {}), dag_repair.dirty_state(repo) if loose else {}
+    loose = [f for f in loose if not (f in files and f not in now and f in left and left[f] == before.get(f))]
+    _keep_left(run.id, before)
     if run.group != KO and not (files or loose or dag_repair.concluded(run.summary)):
         return _keep_checks(run)  # il a seulement répondu à une question : sa conclusion, et le run qui l'a vérifiée, restent
     if run.group == KO:
@@ -3594,6 +3671,16 @@ def _reconcile_repairs() -> None:
             dag_chains.interrupt_repair(chain, step, "Jarvis a été relancé pendant la réparation : relance le DAG ou passe outre")
         elif not run.running:
             _agent_ended(run)
+    # Celles que plus aucun enchaînement n'attend (arrêté à la main) : sans ça, elles « travaillent » pour toujours.
+    waiting = {s.repair_run for _, s in dag_chains.repairing()}
+    for repair in [r for r in repair_log.items if not r.ended_at and r.agent not in waiting]:
+        run = claude.get(repair.agent)
+        if run and run.running:
+            continue
+        if run:
+            _stopped_repair_ended(run)
+        if not repair.ended_at:
+            repair_log.conclude(repair.agent, repairs.STOPPED, "Jarvis a été relancé pendant la réparation", [], "", [], [])
 
 
 @app.post("/agents/chaines/{chain_id}/abandonner", response_class=HTMLResponse)

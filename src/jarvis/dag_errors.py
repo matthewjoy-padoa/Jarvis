@@ -54,6 +54,7 @@ def _write(path: Path, text: str, vocabulary: log_mask.Vocabulary, numbers: bool
 
 
 _air_words: frozenset[str] | None = None
+NOT_REPORT_WORDS = frozenset(("arthur", "claude"))  # prénoms écrits dans air.py mais jamais dans un rapport : là, ce serait une personne
 
 
 def _report_vocabulary(vocabulary: log_mask.Vocabulary) -> log_mask.Vocabulary:
@@ -62,7 +63,7 @@ def _report_vocabulary(vocabulary: log_mask.Vocabulary) -> log_mask.Vocabulary:
     if _air_words is None:
         source = Path(__file__).with_name("air.py").read_text(encoding="utf-8")
         texts = (n.value for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Constant) and isinstance(n.value, str))
-        _air_words = frozenset(log_mask._file_vocabulary(source, "air.py")[0] | {w.casefold() for text in texts for w in log_mask.WORD.findall(text)})
+        _air_words = frozenset(log_mask._file_vocabulary(source, "air.py")[0] | {w.casefold() for text in texts for w in log_mask.WORD.findall(text)}) - NOT_REPORT_WORDS
     return log_mask.Vocabulary(vocabulary.words | _air_words, vocabulary.literals, vocabulary.exact)
 
 

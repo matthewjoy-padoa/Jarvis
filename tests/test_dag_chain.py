@@ -393,3 +393,115 @@ def test_a_green_dag_is_only_reviewed_with_the_option_and_goes_on_when_no_agent_
     chain = runner.start("acme", "Acme", "snap", DAGS, repair=True)
     end(runner, 1, "vert")
     assert chain.steps[0].status == "vert" and launch.launched == DAGS[:2]
+
+
+# ------------------------------------------------------------ Arrêt, reprise, redémarrage
+PASSED = "⚠️ vert mais incomplet : 1 tâche(s) en échec"
+
+
+def test_a_stopped_chain_waits_for_the_run_in_progress_before_going_on(tmp_path):
+    """« Continuer » pendant que l'étape d'avant l'arrêt tourne encore lançait deux DAGs ensemble, puis un troisième à la fin du premier."""
+    launch = FakeLaunch()
+    runner = ChainRunner(tmp_path / "chaines.json", launch)
+    chain = runner.start("acme", "Acme", "snap", [*DAGS, "acme-etl-site"])
+    end(runner, 1, FAILED, PASSED)
+    assert runner.resume(chain.id)[0]
+    runner.stop(chain.id)
+    assert not chain.paused and not chain.resumable  # rien à proposer tant que l'étape 2 tourne
+    done, said = runner.resume(chain.id)
+    assert not done and "acme-etl-employee tourne encore" in said and launch.launched == DAGS[:2]
+    end(runner, 2, "vert")
+    assert chain.status == "arrêtée à la main" and chain.steps[1].status == "vert" and launch.launched == DAGS[:2]  # noté, rien ne repart seul
+    assert runner.resume(chain.id)[0] and launch.launched == DAGS
+    end(runner, 3, "vert")
+    assert launch.launched == [*DAGS, "acme-etl-site"]
+
+
+def test_a_run_that_ended_while_jarvis_was_off_is_noted_on_a_stopped_chain(tmp_path):
+    launch = FakeLaunch()
+    runner = ChainRunner(tmp_path / "chaines.json", launch, repairer=lambda *a: pytest.fail("jamais de réparation après un arrêt"))
+    runner.stop(runner.start("acme", "Acme", "snap", DAGS, repair=True).id)
+    again = ChainRunner(tmp_path / "chaines.json", launch, repairer=runner.repairer)
+    again.reconcile(lambda watch_id: SimpleNamespace(id=watch_id, status=FAILED, summary="Tâche load en échec.", running=False))
+    step = again.get(1).steps[0]
+    assert (step.status, step.message) == (FAILED, "Tâche load en échec.") and launch.launched == DAGS[:1] and again.get(1).status == "arrêtée à la main"
+
+
+def test_a_step_being_launched_when_jarvis_stopped_is_never_launched_again_alone(tmp_path):
+    launch = FakeLaunch()
+    runner = ChainRunner(tmp_path / "chaines.json", launch)
+    runner.start("acme", "Acme", "snap", DAGS)
+
+    def killed(*args):
+        launch(*args)  # le run est parti dans Airflow, Jarvis meurt avant de le noter
+        raise SystemExit
+    runner.launch = killed
+    with pytest.raises(SystemExit):
+        end(runner, 1, "vert")
+    notes = NotificationStore(tmp_path / "notifications.json")
+    again = ChainRunner(tmp_path / "chaines.json", launch, notes)
+    again.reconcile(lambda watch_id: SimpleNamespace(id=watch_id, status="vert", summary="", running=False))
+    chain = again.get(1)
+    assert launch.launched == DAGS[:2]  # pas deux fois
+    assert not chain.running and chain.to_validate and [s.status for s in chain.steps] == ["vert", "lancement incertain", "non lancé"]
+    assert "regarde dans Airflow" in chain.steps[1].message and "regarde dans Airflow" in notes.all()[0].detail
+    assert again.rerun(1)[0] and launch.launched == [*DAGS[:2], DAGS[1]]  # c'est la personne qui relance
+
+
+def test_a_chain_left_with_nothing_running_is_not_stuck_after_a_restart(tmp_path):
+    launch = FakeLaunch()
+    runner = ChainRunner(tmp_path / "chaines.json", launch)
+    chain = runner.start("acme", "Acme", "snap", DAGS)
+    chain.steps[0].status, chain.steps[0].watch_id = "en attente", None
+    runner._save()
+    again = ChainRunner(tmp_path / "chaines.json", launch)
+    again.reconcile(lambda watch_id: None)
+    assert not again.get(1).running and again.get(1).to_validate and launch.launched == DAGS[:1]
+
+
+@pytest.mark.parametrize("where", ["launch", "refuse"])
+def test_an_error_while_launching_stops_the_chain_and_says_why(tmp_path, where):
+    launch = FakeLaunch()
+    runner = ChainRunner(tmp_path / "chaines.json", launch)
+    chain = runner.start("acme", "Acme", "snap", DAGS)
+
+    def boom(*args):
+        raise ValueError("configuration du client illisible")
+    setattr(runner, where, boom)
+    end(runner, 1, "vert")
+    assert chain.status == "arrêtée à l'étape 2" and "configuration du client illisible" in chain.steps[1].message and chain.steps[2].status == "non lancé"
+    assert chain.to_validate and ChainRunner(tmp_path / "chaines.json", launch).get(1).status == chain.status
+    runner.launch, runner.refuse = launch, None
+    assert runner.rerun(chain.id)[0] and launch.launched == DAGS[:2]
+
+
+def test_a_refused_launch_can_be_tried_again(tmp_path):
+    launch = FakeLaunch(refuse=DAGS[1])
+    runner = ChainRunner(tmp_path / "chaines.json", launch)
+    chain = runner.start("acme", "Acme", "snap", DAGS)
+    end(runner, 1, "vert")
+    assert chain.to_validate and chain.steps[1].message == "absent de cet Airflow"
+    launch.refuse = ""
+    assert runner.rerun(chain.id)[0] and launch.launched == DAGS[:2]
+
+
+def test_an_agent_started_while_the_chain_was_being_stopped_stays_known(tmp_path):
+    seen = []
+    runner = ChainRunner(tmp_path / "chaines.json", FakeLaunch())
+    runner.repairer = lambda chain, step, watch: (runner.stop(chain.id) and 9, "abc", "")
+    runner.repair_started = seen.append
+    chain = runner.start("acme", "Acme", "snap", DAGS, repair=True)
+    end(runner, 1, FAILED)
+    assert not chain.running and chain.steps[0].repair_run == 9 and chain.steps[0].repair_base == "abc" and seen == [9]
+
+
+def test_a_raw_log_line_kept_by_a_broken_watch_never_reaches_the_agent():
+    """Un suivi sorti en erreur garde sa dernière notification, qui cite une ligne de log : elle se lit à l'écran, pas dans un brief."""
+    from jarvis import dag_report
+    raw = "❌ etl-firm · load : erreur de code/données, pas de relance. Va voir : ValueError: doublon Marchand Elodie née le 12/03/1984"
+    watch = SimpleNamespace(id=1, summary=raw, status="en échec ou incomplet", group="ko", clears=2, running=False)
+    notes, incoherent = dag_report.notes(watch, "")
+    line = dag_report.Line(SimpleNamespace(dag_id=DAGS[0], name="firm"), watch, tuple(notes), incoherent)
+    text = dag_report.brief(Deployment(slug="acme", client="Acme", software="Uegar"), "snap", [line], lambda w: None)
+    assert raw in line.notes and "Marchand" not in text and "12/03/1984" not in text and "Va voir" not in text
+    assert DAGS[0] in text and "2 relances automatiques" in text
