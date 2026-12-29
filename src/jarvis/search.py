@@ -25,9 +25,9 @@ from functools import cached_property
 from jarvis.models import DONE, KO, Deployment
 from jarvis.sources import dags as dag_catalogue
 
-NAV = ("client", "page", "commande")  # cherchés par leur nom
+NAV = ("client", "page", "lien", "commande")  # cherchés par leur nom
 DATA = ("retour", "action", "injection", "regle", "agent")  # cherchés par leur contenu et filtrés par les mots compris
-KIND_LABELS = {"client": "Clients", "page": "Pages", "commande": "Commandes", "retour": "Retours de recette", "action": "Actions",
+KIND_LABELS = {"client": "Clients", "lien": "Liens", "page": "Pages", "commande": "Commandes", "retour": "Retours de recette", "action": "Actions",
                "injection": "Injections", "regle": "Règles", "agent": "Agents", "dag": "DAGs"}
 KIND_WORDS = {"retour": "retour", "retours": "retour", "recette": "retour", "action": "action", "actions": "action", "carte": "action",
               "cartes": "action", "injection": "injection", "injections": "injection", "regle": "regle", "regles": "regle",
@@ -310,12 +310,13 @@ VERB_LABELS = {"dag": "DAGs à lancer", "agent": "Lancer un agent sur", "rafraic
 class Index:
     """Tout ce que la palette sait trouver, préparé une fois (textes sans accents) tant que les fiches ne changent pas."""
 
-    def __init__(self, deployments: list[Deployment], runs, today: date, pages, tabs, ticket_url):
+    def __init__(self, deployments: list[Deployment], runs, today: date, pages, tabs, ticket_url, links=lambda d: []):
         self.deployments, self.today = deployments, today
         self.items = [Item("page", label, path) for path, label in pages]
         self.items += [Item("commande", title, url, action=action) for title, url, action in [_theme_command(today)] + COMMANDS]
         for d in deployments:
             self.items += _client_items(d, tabs) + _retour_items(d, today, ticket_url) + _action_items(d, today, ticket_url)
+            self.items += [Item("lien", f"{d.client} · {label}", url, sub=url.split("//", 1)[-1].split("/", 1)[0], slug=d.slug) for label, url in links(d)]
             self.items += [Item("regle", g.title, f"/deploiements/{d.slug}/regles", slug=d.slug, badge=g.status,
                                 sub=" · ".join(p for p in (d.client, g.resource_table, g.type) if p)) for g in d.regles]
         self.items += [Item("agent", f"Agent #{r.id} · {r.subject}", f"/agents/{r.id}", sub=f"{r.client} · {r.branch or 'discussion'}",

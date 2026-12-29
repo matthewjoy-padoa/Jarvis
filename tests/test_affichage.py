@@ -95,7 +95,6 @@ def test_the_top_bar_gives_way_before_overflowing():
     bar = bar[:bar.index("@media (min-width: 1980px)")]
     assert "grid-template-columns" not in bar and "flex: 0 99999 460px" in bar and ".bar-left { flex: 0 1 auto; min-width: 0; }" in bar
     assert "text-overflow: ellipsis" in rule(STYLE, ".client-chip.strong .client-name") and "min-width: 0" in rule(STYLE, ".client-switch")
-    assert "flex-shrink: 1" in rule(COCKPIT, ".ck-bar-side:first-child")
 
 
 def test_panels_stay_on_the_screen():

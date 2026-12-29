@@ -1,0 +1,6 @@
+{# Bouton Claude du menu de gauche : dit où en est Claude (claude_status) et ses réponses non lues. Rendu avec la page, puis relu par
+   claude.js (GET /claude/etat), qui n'en reprend que le contenu, la classe et le titre. #}
+{% import "_icons.html" as ic %}
+{% set busy, unread = claude_status(), claude_unread() %}
+<button type="button" class="ck-find ck-claude{{ (' is-' ~ busy.kind) if busy }}" data-claude-open aria-expanded="false" aria-controls="claude-panel"
+      {%- if busy %} data-claude-url="/claude/panneau/{{ busy.run.id }}"{% endif %} title="{{ busy.text ~ ' : ' ~ busy.run.name if busy else 'Écrire à Claude' }} (touche c)">{{ ic.claude_mark() }}<span>{{ busy.short if busy else "Écrire à Claude" }}</span>{% if unread %}<span class="ck-nav-n is-waiting">{{ unread }}<span class="sr-only"> réponse{{ "s" if unread > 1 }} non lue{{ "s" if unread > 1 }}</span></span>{% else %}<kbd>C</kbd>{% endif %}</button>

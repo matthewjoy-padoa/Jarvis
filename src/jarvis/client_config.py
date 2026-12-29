@@ -203,6 +203,24 @@ LINK_KINDS = {
 }
 
 
+def link_kind(url: str) -> str:
+    """Sorte d'un lien d'après son adresse : Drive, Notion, sinon une stack."""
+    return "drive" if is_drive(url) else "notion" if is_notion(url) else "stack"
+
+
+def links_by_kind(rows: list[dict]) -> dict[str, list[dict]]:
+    """Range des liens saisis (fenêtre « Modifier » de la barre des liens) d'après leur adresse. Le dashboard intégration garde son
+    rôle tant que son adresse reste une adresse Notion."""
+    found = {"integration": [], "drive": [], "dashboards": [], "stacks": []}
+    for row in rows:
+        if not row["url"]:
+            raise ConfigError(f"« {row['label']} » : il manque son adresse")
+        kind = {"drive": "drive", "notion": "integration" if row["role"] == "integration" else "dashboards", "stack": "stacks"}[link_kind(row["url"])]
+        # Une stack est montrée par son environnement (« prod ») : gardé tel quel, elle retrouve son libellé ; changé, c'est son nouveau nom.
+        found[kind].append(row | ({"label": row["kept"]} if row["env"] and row["label"] == row["env"] else {"env": ""}))
+    return found
+
+
 def checked_links(rows: list[dict], kind: str) -> list[dict]:
     """Liens d'une sorte (LINK_KINDS) tels que la configuration les garde, {label, url} ({env, label, url} pour une stack),
     à partir de lignes {env, label, url} (page « Liens », ou text_rows). Une ligne vide est ignorée ; ConfigError pour une

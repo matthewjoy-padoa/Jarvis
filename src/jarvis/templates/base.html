@@ -14,6 +14,7 @@
   <link rel="manifest" href="/static/manifest.json">
   <link rel="apple-touch-icon" href="/static/jarvis-192.png">
   <meta name="theme-color" content="#001235">
+  {% if cockpit %}<script>try { if (localStorage.getItem("menu-ferme")) document.documentElement.classList.add("rail-closed"); } catch (e) {}</script>{% endif %}{# menu de gauche fermé (rail.js) : posé avant l'affichage, pour que la page ne saute pas #}
   <script>
     // Thème retenu dans le navigateur ("" ou rien : Auto, suit le Mac). Du 1er au 31 décembre 2026 (heure du navigateur), Noël
     // s'impose une fois à chaque navigateur, quel que soit le thème retenu : nuit si on était en Nuit (ou en Auto sur un Mac en
@@ -54,9 +55,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="/static/style.css?v=231">
+  <link rel="stylesheet" href="/static/style.css?v=232">
   {% if plain %}<link rel="stylesheet" href="/static/sobre.css?v=15">{% endif %}
-  {% if cockpit %}<link rel="stylesheet" href="/static/cockpit.css?v=64">{% endif %}
+  {% if cockpit %}<link rel="stylesheet" href="/static/cockpit.css?v=69"><link rel="stylesheet" href="/static/menu.css?v=9">{% endif %}
   <script src="https://unpkg.com/htmx.org@1.9.12" defer></script>
   <script src="/static/filters.js?v=14" defer></script>
   <script src="/static/dag.js?v=6" defer></script>
@@ -68,18 +69,18 @@
   <script src="/static/palette.js?v=8" defer></script>
   <script src="/static/console.js?v=5" defer></script>
   <script src="/static/notes.js?v=9" defer></script>
-  <script src="/static/claude.js?v=7" defer></script>
+  <script src="/static/claude.js?v=11" defer></script>
   <script src="/static/errors.js?v=6" defer></script>
   <script src="/static/shell.js?v=3" defer></script>
   <script src="/static/plaquettes.js?v=1" defer></script>
-  {% if cockpit %}<script src="/static/todo.js?v=1" defer></script><script src="/static/cockpit.js?v=4" defer></script>{% endif %}
+  {% if cockpit %}<script src="/static/todo.js?v=1" defer></script><script src="/static/cockpit.js?v=4" defer></script><script src="/static/rail.js?v=5" defer></script><script src="/static/links.js?v=4" defer></script>{% endif %}
 </head>
 <body{% if current %} data-current-client="{{ current.client }}"{% endif %}>
   {% import "_icons.html" as ic %}
   {% set cross = cross_pages | map(attribute=0) | list %}
   {% set page_url = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}{# la page affichée : où revenir après un choix #}
   {% set to_cockpit = '/deploiements/' ~ current.slug if current else page_url %}{# où mènent les boutons « cockpit » : l'écran du client en cours #}
-  {# Interface cockpit : sa propre barre (_cockpit_bar.html), sans navigation ; le reste de la page est le même. #}
+  {# Interface cockpit : un menu à gauche (_cockpit_bar.html) à la place de la barre ; le reste de la page est le même. #}
   {% if cockpit %}{% include "_cockpit_bar.html" %}{% else %}
   <header class="topbar">
     <div class="bar-left">
@@ -159,6 +160,7 @@
       show();
     })();
   </script>
+  {% if cockpit and current and not current.archived %}{% with rail_stack = rail.stack %}{% include "_client_links.html" %}{% endwith %}{% endif %}
   <main>
   {% include "_update_note.html" %}
   {% block content %}{% endblock %}</main>
@@ -296,14 +298,21 @@
   <script>
     // Hauteur réelle du menu (elle change avec la largeur) : les onglets d'un client se collent juste dessous.
     (function () {
-      const bar = document.querySelector(".topbar"), tabs = document.querySelector(".tabs");
-      const setHeight = () => document.documentElement.style.setProperty("--topbar-h", bar.offsetHeight + "px");
+      // Ce qui reste collé en haut de la page : la barre de l'ancienne interface ; dans le cockpit, la barre des liens, ou le haut du
+      // menu sur téléphone (menu.css décide lequel des deux est « sticky »).
+      const tabs = document.querySelector(".tabs"), bars = () => [...document.querySelectorAll(".topbar, .ck-rail, .ck-lnk")];
+      const above = () => bars().reduce((sum, el) => sum + (el.matches(".topbar") || getComputedStyle(el).position === "sticky" ? el.offsetHeight : 0), 0);
+      const setHeight = () => document.documentElement.style.setProperty("--topbar-h", above() + "px");
       setHeight();
-      if ("ResizeObserver" in window) new ResizeObserver(setHeight).observe(bar);
+      if ("ResizeObserver" in window) {
+        const seen = new ResizeObserver(setHeight), watch = () => { seen.disconnect(); bars().forEach((el) => seen.observe(el)); };
+        watch();
+        document.addEventListener("htmx:afterSettle", (e) => { if (e.target.id === "ck-lnk") watch(); });  // un lien enregistré remplace la barre des liens
+      }
       if (tabs) {
         // Ombre légère sous les onglets seulement quand ils sont collés (page défilée jusqu'à eux).
         const stuck = () => tabs.classList.toggle("is-stuck",
-          window.scrollY > 0 && tabs.getBoundingClientRect().top <= bar.offsetHeight + 0.5);
+          window.scrollY > 0 && tabs.getBoundingClientRect().top <= above() + 0.5);
         window.addEventListener("scroll", stuck, { passive: true });
         stuck();
       }
@@ -350,6 +359,7 @@
      il reste déplié pour le dire et le clic l'ouvre (data-claude-url).
      Absent de /claude, qui est la même chose en grand. Logique : claude.js. #}
   {% if active != "/claude" %}
+  {% if not cockpit %}{# cockpit : le bouton est dans le menu de gauche #}
   {% set busy, unread = claude_status(), claude_unread() %}
   <button type="button" class="claude-ask{{ (' is-' ~ busy.kind) if busy }}" data-claude-open aria-expanded="false" aria-controls="claude-panel"
           {%- if busy %} data-claude-url="/claude/panneau/{{ busy.run.id }}"{% endif %}
@@ -358,6 +368,7 @@
     {% if busy %}<span class="claude-ask-text"><span class="cl-dot g-{{ busy.run.group }}{{ ' is-running' if busy.run.running }}" aria-hidden="true"></span><strong>{{ busy.text }}</strong> · {{ busy.run.name }}</span>
     {% else %}<span class="claude-ask-text">Demande à Claude…</span>{% endif %}
     <kbd>c</kbd></button>
+  {% endif %}
   <section class="claude-panel" id="claude-panel" hidden aria-label="Claude">
     <div class="claude-bar">{{ ic.claude_mark() }}<strong>Claude</strong>
       <button type="button" class="claude-bar-btn" hx-get="/claude/panneau" hx-target="#claude-body" aria-label="Nouvelle session" title="Nouvelle session">+</button>
@@ -409,7 +420,7 @@
     </div>
   </section>
   <footer class="footer muted">{% if plain %}Jarvis · outil de l'équipe Integration{% else %}Jarvis · <em>Just A Rather Very Intelligent System</em>, au service de l'équipe Integration{% endif %} · <a href="/sources">État des systèmes</a>{% if intecg %}{# InteCG (jeu de cartes de l'équipe, dépôt intecg) : ouvert dans sa propre fenêtre, avec les boosters gagnés ici à encaisser. #}{% set waiting = intecg_waiting() %} · <form method="post" action="/outils/intecg" target="intecg" class="footer-tool" data-own-window><button type="submit" title="Ouvrir InteCG, le jeu de cartes de l'équipe, dans une autre fenêtre{% if waiting %} : il y encaisse {{ waiting }} booster{{ 's' if waiting > 1 }} gagné{{ 's' if waiting > 1 }} ici{% endif %}">InteCG ↗{% if waiting %} · {{ waiting }} booster{{ 's' if waiting > 1 }} à récupérer{% endif %}</button></form>{% endif %}
-    {% if not cockpit %}{# le retour à cette interface-ci est dans la barre et le menu « ⋯ » du cockpit #}
+    {% if not cockpit %}{# le retour à cette interface-ci est dans la roue du menu du cockpit #}
     · <form method="post" action="/interface" class="footer-style"><input type="hidden" name="vers" value="{{ to_cockpit }}">
       <button type="submit" name="interface" value="cockpit" class="link-button" title="Une autre interface, pour ce navigateur : l'écran d'un client rangé par étape du projet">Ouvrir le cockpit</button></form>
     {% endif %}
@@ -428,7 +439,7 @@
     <a class="dock-btn dock-add" href="/bau/liens?vers={{ here }}" data-tip="Ajouter ou modifier les liens de l'équipe" aria-label="Ajouter ou modifier les liens de l'équipe BAU">{{ dock_icon("add") }}</a>
   </nav>
   </div>
-  {% elif not cockpit %}{# cockpit : les liens du client sont sous son nom (stacks) et dans le menu « ⋯ » #}
+  {% elif not cockpit %}{# cockpit : les liens du client sont en haut de la page (_client_links.html) #}
   <div class="dock-wrap">
   {# Environnements Padoa du client : bouton à part, au-dessus du dock ; trois adresses bâties sur le modèle PADOA_ENV_URL. #}
   <div class="dock-envs">

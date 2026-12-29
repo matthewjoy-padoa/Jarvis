@@ -161,7 +161,7 @@ def test_the_client_button_leads_back_to_the_cockpit_and_its_arrow_lists_the_oth
     c = in_cockpit()
     c.get(FICHE)
     for path in ("/accueil", "/clients", "/agents", "/reglages", f"{FICHE}/recette", f"{FICHE}/dags"):
-        bar = c.get(path).text.split('<header class="topbar ck-bar">', 1)[1].split("</header>", 1)[0]
+        bar = c.get(path).text.split('<header class="ck-rail"', 1)[1].split("</header>", 1)[0]
         assert f'<a class="ck-home" href="{FICHE}" title="Ouvrir le cockpit de Client Démo' in bar, path
         name, menu = bar.split('<details class="client-switch"', 1)
         assert 'class="client-name">Client Démo<' in name and 'aria-label="Changer de client"' in menu, path
@@ -188,17 +188,18 @@ def test_old_interface_keeps_the_cockpit_one_click_away():
     assert 'class="console-fab"' in page and 'class="dock"' in page
 
 
-def test_cockpit_bar_replaces_navigation_dock_and_floating_buttons(demo_today):
+def test_the_left_menu_replaces_navigation_dock_and_floating_buttons(demo_today):
     page = in_cockpit().get(FICHE).text
     assert 'data-interface="cockpit"' in page and "/static/cockpit.css" in page
     assert '<nav class="nav"' not in page and "console-fab" not in page and 'class="dock"' not in page
-    bar = page.split('<header class="topbar ck-bar">', 1)[1].split("</header>", 1)[0]
+    assert 'class="claude-ask' not in page  # Claude est dans le menu
+    bar = page.split('<header class="ck-rail"', 1)[1].split("</header>", 1)[0]
     for hook in ("data-client-switch", "data-palette-open", "data-notes-open", "data-console-open", 'id="notif-panel"', 'id="theme-toggle"'):
         assert hook in bar, hook
-    assert bar.count('name="interface" value="classique"') == 2 and "Revenir à l'ancienne version" in bar  # l'icône et le menu « ⋯ »
-    assert 'name="interface"' not in page.split("</header>", 1)[1]  # plus de bascule en pied de page : elle est dans la barre
-    assert f'href="{FICHE}/accompagnement"' in bar  # les onglets de la fiche, en vues en grand
-    assert 'href="/bau"' in bar and 'href="/agents"' in bar and 'href="/reglages"' in bar  # le menu « ⋯ » mène à tout le reste
+    assert bar.count('name="interface" value="classique"') == 1 and "Revenir à l'ancienne version" in bar  # dans la roue
+    assert 'name="interface"' not in page.split("</header>", 1)[1]  # plus de bascule en pied de page : elle est dans le menu
+    assert f'href="{FICHE}/injections"' in bar and 'href="/agents"' in bar and 'href="/reglages"' in bar
+    assert "data-rail-toggle" in bar  # il se ferme
 
 
 def test_client_screen_shows_the_columns_of_its_stage(demo_today):
@@ -206,7 +207,7 @@ def test_client_screen_shows_the_columns_of_its_stage(demo_today):
     page = c.get(FICHE).text  # Client Démo : recette 1 passée, freeze à venir
     assert "Étape 3 sur 5" in page and columns(page) == ["retours", "injections", "en_cours"]
     assert "J-25" in page and 'class="is-next" aria-current="step"' in page and "Recette 2" in page and "dans 5 j" in page
-    assert re.search(r'class="ck-pill is-stage" href="[^"]+"[^>]*>snap-recette ↗', page)  # l'environnement de l'étape ressort
+    assert re.search(r'<a href="[^"]+" target="_blank" rel="noopener" class="is-stage"[^>]*>snap-recette</a>', page)  # l'environnement de l'étape ressort
     assert f'data-ticket href="{FICHE}/ticket/retour/' in page  # une ligne ouvre la fenêtre du ticket
     assert f'href="{FICHE}/recette"' in page and f'href="{FICHE}/injections"' in page  # les vues en grand
     other = c.get("/deploiements/client-exemple").text  # Client Exemple : recette 1 à venir, et pas encore configuré dans Jarvis
@@ -223,11 +224,11 @@ def test_every_stage_screen_renders(demo_today, stage):
     assert ("Aperçu : le projet est à l'étape 3" in r.text) == (stage.key != "recette")
 
 
-def test_other_pages_keep_working_under_the_cockpit_bar():
+def test_other_pages_keep_working_beside_the_left_menu():
     c = in_cockpit()
     for path in ("/accueil", "/clients", "/agents", "/deadlines", "/reglages", f"{FICHE}/recette"):
         r = c.get(path)
-        assert r.status_code == 200 and '<header class="topbar ck-bar">' in r.text, path
+        assert r.status_code == 200 and '<header class="ck-rail"' in r.text and '<header class="topbar"' not in r.text, path
 
 
 def test_trying_the_cockpit_from_a_fiche_tab_opens_the_client_screen():
@@ -454,8 +455,7 @@ def test_timeline_stops_where_the_project_is_on_the_way_to_the_next_milestone(de
     assert reached(date(2026, 10, 21))["recette_2"] == 4 and reached(date(2026, 11, 17))["recette_2"] == 100  # le lendemain, le jour même
     assert reached(date(2026, 8, 1)) == {"kickoff": 0, "recette_1": 0, "recette_2": 0, "freeze": 0}  # avant le premier jalon : rien à mesurer
     page = in_cockpit().get(FICHE).text  # la démo, le 12/11 : en chemin vers la recette 2 du 17/11
-    assert re.findall(r'<li class="is-next" aria-current="step" style="--ck-reached: (\d+)%">', page) == ["82"]
-    assert page.count("--ck-reached") == 1  # les jalons passés et à venir gardent leur trait plein ou vide
+    assert re.findall(r'<ol style="--ck-reached: (\d+)%">', page) == ["82"]  # menu.css remplit d'autant le trait qui mène au prochain jalon
 
 
 J1, J4, J12 = "Jalon 1 : Adhérents", "Jalon 4 : Dossiers", "Jalon 12 : Prépa recette"
