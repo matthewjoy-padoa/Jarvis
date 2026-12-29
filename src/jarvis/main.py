@@ -30,7 +30,7 @@ from jarvis import client_config
 from jarvis.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
 from jarvis.models import (ACTION_STATUSES, DONE, IN_PROGRESS, INJECTION_STATUSES, KO, TODO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
                                actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
-from jarvis import bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, duplicates, env_file, first_launch, group_view, history, launch_checks, log_mask, next_steps, repairs, run_follow, report, shell, sync_notion
+from jarvis import bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, duplicates, env_file, first_launch, group_view, history, launch_checks, log_mask, next_steps, repairs, resource_runs, run_follow, report, shell, sync_notion
 from jarvis.search import Index, christmas
 from jarvis.sources import ALREADY_RUNNING, ActionResult
 from jarvis.sources import brochures
@@ -1819,6 +1819,16 @@ def _live_dags(d: Deployment, chains: dict[str, list]) -> dict[str, next_steps.L
     return {dag_id: x for dag_id, x in (found | alone).items() if x}
 
 
+def _off_catalogue(d: Deployment, states: dict, stack: str) -> list:
+    """Les DAGs lancés d'ici que la branche du clone n'a plus (resource_runs.off_catalogue)."""
+    return resource_runs.off_catalogue(d, states, dag_watch.watches, stack)
+
+
+def _group_outcomes(d: Deployment, states: dict, stack: str) -> dict:
+    """Ce que les groupes du client ont donné pour chaque ressource sur cet environnement (resource_runs.by_customer)."""
+    return resource_runs.by_customer([*states.values(), *_off_catalogue(d, states, stack)], stack, airflow.run_tasks, dag_watch.report)
+
+
 def _next_steps(request: Request, d: Deployment, etape: str, scope: SimpleNamespace, column: str = "", opened: list[str] | None = None) -> dict:
     """Colonnes « Actions à faire » et « Injections » d'un client (_cockpit_next.html, next_steps.py). column : la seule à
     préparer ; celle des actions ne lit ni Airflow ni les rapports. steps vaut None quand l'écran garde ses colonnes d'avant : étape non triée (Stage.listed), ou vue « colonnes » choisie (pastille « cockpit.vue »).
@@ -1831,13 +1841,16 @@ def _next_steps(request: Request, d: Deployment, etape: str, scope: SimpleNamesp
     can_create = bool(d.orchestrator and source.get("local") and source.get("label"))
     states = next_steps.dag_states(d, dag_watch.watches, airflow.last_runs, scope.stack) if with_dags else {}
     live = _live_dags(d, chains) if with_dags else {}
+    outcomes = {}  # ce que les groupes ont donné pour chaque ressource ; la vue « Groupes » lit elle-même les siens
+    if with_dags and not scope.groups:
+        outcomes = resource_runs.by_name(_group_outcomes(d, states, scope.stack))
     steps = next_steps.sections(
         d, tickets=scope.tickets, exchanges_of=scope.nested, loose=cockpit.loose_exchanges(d, scope.who),
         milestones=[scope.picked] if scope.picked else scope.milestones,
         retours=cockpit.mine(cockpit.open_first(d.open_retours), scope.who) if "retours" in stage.columns else [],
         states=states,
         report_lines=dag_report.lines(d, dag_watch.watches, dag_watch.report, scope.stack) if with_dags and not scope.groups else [],  # la vue « Groupes » ne montre pas ces lignes
-        busy={s.dag_id for some in chains.values() for c in some for s in c.steps}, live=live, stack=scope.stack,
+        busy={s.dag_id for some in chains.values() for c in some for s in c.steps}, live=live, outcomes=outcomes, stack=scope.stack,
         can_create=can_create, ticket_url=ticket_url,
         narrowed=bool(scope.picked))
     counts = d.injection_groups
@@ -2051,7 +2064,7 @@ def _launch_checks(d: Deployment, group, stack: str, extra=(), by_groups: bool =
     # DAG par DAG : missing_mappings ne garde qu'une fois un mapping relevé par plusieurs
     mappings = [m for e in plan.entries if e.runs for m in cockpit.missing_mappings(e.runs, dag_watch.report)]
     return plan, launch_checks.check(d, plan.entries, states, dag_catalogue.dependencies(), stack, mappings, MAX_STEPS, seen, problem, airflow.loading,
-                                     group.number, by_groups)
+                                     group.number, by_groups, None if by_groups else _group_outcomes(d, states, stack), _off_catalogue(d, states, stack))
 
 
 @app.get("/deploiements/{slug}/jalon/{ref}/verifications", response_class=HTMLResponse)
@@ -2084,7 +2097,8 @@ def _with_waits(d: Deployment, stack: str, dag_ids: list[str]) -> list[Step]:
     """Les étapes d'un enchaînement de ces DAGs. Un run en cours qui gêne l'un d'eux est attendu avant lui (Step.adopted) ;
     un DAG qui tourne déjà sur cet environnement est attendu, pas relancé."""
     states = next_steps.dag_states(d, dag_watch.watches, airflow.last_runs, stack)
-    checks = launch_checks.check(d, [states[x] for x in dag_ids if x in states], states, dag_catalogue.dependencies(), stack, [], MAX_STEPS)
+    checks = launch_checks.check(d, [states[x] for x in dag_ids if x in states], states, dag_catalogue.dependencies(), stack, [], MAX_STEPS,
+                                 others=_off_catalogue(d, states, stack))
     lines, steps = {line.entry.dag_id: line for line in checks.lines}, []
     needed = {x for line in checks.lines for x in line.needs_green}
     for dag_id in dag_ids:

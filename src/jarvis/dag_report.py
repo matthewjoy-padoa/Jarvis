@@ -44,13 +44,23 @@ def _s(n: int) -> str:
     return "s" if n > 1 else ""
 
 
-def unlinked_mandatory(text: str) -> int:
-    """Lignes non liées par un lien obligatoire d'après le tableau du compare d'un rapport de fin (0 sans tableau). Le run
-    peut être vert : c'est une erreur non bloquante, que la réparation automatique d'un enchaînement prend en charge."""
+def unlinked_by_resource(text: str) -> dict[str, int]:
+    """Lignes non liées par un lien obligatoire, ressource par ressource, d'après le tableau du compare d'un rapport de fin
+    (vide sans tableau)."""
     if not (m := COMPARE.search(text)):
-        return 0
+        return {}
     rows = [[c.strip() for c in row.strip("|").split("|")] for row in m["rows"].splitlines()[2:]]  # sans l'en-tête ni son trait
-    return sum(_count(r[NOT_LINKED_MANDATORY]) for r in rows if len(r) > NOT_LINKED_MANDATORY)
+    return {r[0]: _count(r[NOT_LINKED_MANDATORY]) for r in rows if len(r) > NOT_LINKED_MANDATORY}
+
+
+def unlinked_mandatory(text: str) -> int:
+    """Le total de ces lignes. Le run peut être vert : c'est une erreur non bloquante, que la réparation automatique d'un
+    enchaînement prend en charge."""
+    return sum(unlinked_by_resource(text).values())
+
+
+def unlinked_note(n: int) -> str:
+    return f"{n} ligne{_s(n)} non liée{_s(n)} (lien obligatoire)"
 
 
 def notes(watch, text: str) -> tuple[list[str], bool]:
@@ -68,7 +78,7 @@ def notes(watch, text: str) -> tuple[list[str], bool]:
         found.append(f"{len(mappings)} mapping{_s(len(mappings))} à compléter ({sum(mappings)} valeur{_s(sum(mappings))})")
     if (unlinked := unlinked_mandatory(text)):
         incoherent = True
-        found.append(f"{unlinked} ligne{_s(unlinked)} non liée{_s(unlinked)} (lien obligatoire)")
+        found.append(unlinked_note(unlinked))
     if LOST_LOGS in text:
         found.append("rapport incomplet : logs introuvables")
     if watch.clears:

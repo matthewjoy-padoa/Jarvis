@@ -11,6 +11,7 @@ from datetime import datetime
 
 from jarvis.models import DONE, IN_PROGRESS, Deployment, milestone_number
 from jarvis.sources import dags as dag_catalogue
+from jarvis.sources.dag_watch import RUN_STOPPED
 from jarvis.sources.dag_chain import INCOMPLETE  # ce qu'écrit le suivi (air.py) pour un run vert dont des tâches ont échoué
 
 CED = "ced"
@@ -106,6 +107,15 @@ class DagEntry:
         return f"Dernier run dans Airflow : {self.airflow.get('state') or 'état inconnu'}" + (f", sur {self.airflow['env']}" if self.airflow.get("env") else "") + "."
 
     @property
+    def stopped(self) -> bool:
+        """Ce run a été arrêté d'ici : Airflow note « skipped » ses tâches pas encore parties."""
+        return bool(self.watch) and self.watch.status == RUN_STOPPED
+
+    def elsewhere(self, stack: str) -> bool:
+        """Son dernier run lu dans Airflow est sur un autre environnement."""
+        return bool(self.airflow) and self.airflow.get("env") not in ("", None, stack)
+
+    @property
     def card(self) -> str:
         """« Carte » notée sur le lancement (journal des runs) : ce que traite le DAG."""
         return self.name
@@ -164,9 +174,14 @@ def all_needs(needs: dict[str, set[str]]):
     return of
 
 
+def recency(e: DagEntry) -> tuple:
+    """Quel run compte : celui qui tourne d'abord, puis le plus récent."""
+    return e.state == "run", e.at or datetime.min
+
+
 def latest(found) -> DagEntry | None:
     """Celui de ces DAGs dont le run compte : il tourne, sinon c'est le plus récent ; None : aucun n'a tourné."""
-    return max((e for e in found if e.state != "none"), key=lambda e: (e.state == "run", e.at or datetime.min), default=None)
+    return max((e for e in found if e.state != "none"), key=recency, default=None)
 
 
 def in_order(items, before) -> list:
