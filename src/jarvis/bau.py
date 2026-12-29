@@ -199,23 +199,33 @@ def links_from_rows(rows: dict[str, list[dict]]) -> Links:
                  other=checked_links(rows["other"], "other"))
 
 
-def _settings(root: Path = PROJECT_ROOT) -> dict:
-    """Contenu de config/bau.yaml (liens, synchro automatique) ; {} s'il manque ou est illisible (retouché à la main)."""
+def _read_settings(root: Path) -> dict | None:
+    """Contenu de config/bau.yaml ; {} s'il manque, None s'il est illisible (retouché à la main)."""
     import yaml
     try:
         data = yaml.safe_load(links_path(root).read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError):
+    except FileNotFoundError:
         return {}
-    return data if isinstance(data, dict) else {}
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
-def _write_settings(data: dict, root: Path = PROJECT_ROOT) -> Path:
+def _settings(root: Path = PROJECT_ROOT) -> dict:
+    """Contenu de config/bau.yaml (liens, synchro automatique) ; {} s'il manque ou est illisible."""
+    return _read_settings(root) or {}
+
+
+def _update_settings(changes: dict, root: Path = PROJECT_ROOT) -> Path:
+    """Change ces réglages, garde les autres ; ConfigError s'il est illisible : ce qu'il contient (les liens) serait perdu."""
     import yaml
     from jarvis.safe_write import write_text
     path = links_path(root)
+    if (data := _read_settings(root)) is None:
+        raise ConfigError(f"{path} est illisible (retouché à la main ?) : corrige-le ou renomme-le, rien n'a été écrit")
     path.parent.mkdir(parents=True, exist_ok=True)
     write_text(path, "# Équipe BAU (page BAU de Jarvis) : configuration locale, hors git, modifiable depuis l'app.\n"
-               + yaml.safe_dump(data, allow_unicode=True, sort_keys=False))
+               + yaml.safe_dump({**data, **changes}, allow_unicode=True, sort_keys=False))
     return path
 
 
@@ -225,7 +235,7 @@ def auto_sync(root: Path = PROJECT_ROOT) -> bool:
 
 
 def set_auto_sync(on: bool, root: Path = PROJECT_ROOT) -> None:
-    _write_settings({**_settings(root), "synchro_auto": on}, root)
+    _update_settings({"synchro_auto": on}, root)
 
 
 def load_links(root: Path = PROJECT_ROOT) -> Links:
@@ -238,7 +248,7 @@ def load_links(root: Path = PROJECT_ROOT) -> Links:
 
 def save_links(links: Links, root: Path = PROJECT_ROOT) -> Path:
     """Enregistre les liens ; le reste du fichier (synchro automatique) est gardé."""
-    return _write_settings({**_settings(root), "drive": links.drive, "notion": links.notion, "autres": links.other}, root)
+    return _update_settings({"drive": links.drive, "notion": links.notion, "autres": links.other}, root)
 
 
 # ------------------------------------------------------------------------------------------------------------ synchro

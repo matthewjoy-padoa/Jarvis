@@ -8,17 +8,19 @@
 {% set a = base_ask %}
 {% set dags = a.fields | selectattr(0, "equalto", "dag_id") | map(attribute=1) | list %}
 {% set opening = a.db.busy and not a.prod %}
+{% set env = a.fields | selectattr(0, "equalto", "padoa_env") | map(attribute=1) | first %}{# dit où le DAG partira : la liste « Stack » d'une carte a pu changer depuis #}
 <div class="base-first{{ ' is-opening' if opening }}" role="status" hx-target="closest .base-first" hx-swap="outerHTML">
   {% for name, value in a.fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
   {% macro choice(value) %}hx-post="{{ a.url }}" hx-include="closest .base-first" hx-vals='{"base": "{{ value }}"}'{% endmacro %}
+  {% macro what() %}{% if dags | length == 1 %}<code>{{ dags[0] }}</code>{% else %}le lancement{% endif %}{% if env %} sur {{ env }}{% endif %}{% endmacro %}
   {% if opening %}
-  <p {{ choice("attendre") }} hx-trigger="every 2s" hx-sync="this:drop">{% if a.db.status == "vault" %}Connecte-toi à Vault pour ouvrir la base de {{ a.client }} : {% else %}Ouverture de la base de {{ a.client }}… {% endif %}{% if dags | length == 1 %}<code>{{ dags[0] }}</code>{% else %}le lancement{% endif %} partira tout seul dès qu'elle répond.</p>
+  <p {{ choice("attendre") }} hx-trigger="every 2s" hx-sync="this:drop">{% if a.db.status == "vault" %}Connecte-toi à Vault pour ouvrir la base de {{ a.client }} : {% else %}Ouverture de la base de {{ a.client }}… {% endif %}{{ what() }} partira tout seul dès qu'elle répond.</p>
   <div class="base-first-actions">
     {% if a.db.status == "vault" %}<a class="btn-link" href="{{ a.db.login_url }}" target="_blank" rel="noopener">Se connecter à Vault ↗</a>{% endif %}
     <button type="button" class="secondary" {{ choice("annuler") }}>Annuler</button>
   </div>
   {% else %}
-  <p class="result ko">{{ a.reason }}</p>
+  <p class="result ko">{{ a.reason }}{% if env %} En attente : {{ what() }}.{% endif %}</p>
   <div class="base-first-actions">
     {% if a.known and a.prod %}<small class="muted">Ouvre-la depuis l'écran du client, puis relance.</small>
     {% elif a.known %}<button type="button" {{ choice("ouvrir") }} hx-disabled-elt="this">Ouvrir la base et lancer</button>

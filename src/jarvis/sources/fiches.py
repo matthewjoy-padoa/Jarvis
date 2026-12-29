@@ -1,20 +1,45 @@
 """Lecture des fiches de déploiement : un fichier markdown par client, données dans le frontmatter YAML."""
 
 import json
+import re
 from pathlib import Path
 
 import yaml
 
-from jarvis.client_config import ConfigError, read_file
+from jarvis.client_config import ClientConfig, ConfigError, read_file
 from jarvis.sync_notion import ICON_FILE
 from jarvis.models import NOT_CONCERNED, notion_link, Action, Deployment, Link, Regle, Remontee, ResourceInjection, RetourRecette, Stack
+
+
+FRONTMATTER_END = re.compile(r"^---[ \t\r]*$", re.M)
+# Fichier mal retouché à la main ou abîmé : YAML ou JSON invalide, colonne inconnue, liste à la place d'un tableau de clés…
+UNREADABLE = (yaml.YAMLError, OSError, ValueError, TypeError, KeyError, AttributeError)
 
 
 def _split_frontmatter(text: str) -> dict:
     if not text.startswith("---"):
         return {}
-    _, front, _ = text.split("---", 2)
-    return yaml.safe_load(front) or {}
+    # Fin de l'en-tête : une ligne « --- » seule, pas le premier « --- » venu (un titre Notion peut en contenir : « A ---> B »).
+    end = FRONTMATTER_END.search(text, 3)
+    if not end:
+        raise ValueError("ligne « --- » de fin absente")
+    return yaml.safe_load(text[3:end.start()]) or {}
+
+
+def _why(e: Exception) -> str:
+    """Raison d'une lecture impossible, en une ligne."""
+    return " ".join(str(e).split())[:200] or type(e).__name__
+
+
+def _read_config(path: Path | None) -> tuple[ClientConfig | None, str]:
+    """(configuration du client, ce qui la rend illisible). Illisible, elle ne cache pas le client : l'app le montre avec ce
+    que sa fiche en dit, et signale le fichier à réparer."""
+    try:
+        return (read_file(path) if path else None), ""
+    except ConfigError as e:  # nomme déjà le fichier et ce qu'il faut y corriger
+        return None, str(e)
+    except UNREADABLE as e:
+        return None, f"Sa configuration (config/clients/{path.name}) est illisible : {_why(e)}"
 
 
 def _config_path(clients_dir: Path | None, slug: str) -> Path | None:
@@ -113,15 +138,14 @@ def parse_deployment(path: Path, clients_dir: Path | None = None) -> Deployment:
     data = _split_frontmatter(path.read_text(encoding="utf-8"))
     content = _recette_content(path)
     users = _users(path)
-    config_path = _config_path(clients_dir, path.stem)
-    cfg = read_file(config_path) if config_path else None
+    cfg, unreadable = _read_config(_config_path(clients_dir, path.stem))
     return Deployment(
         slug=path.stem,
         client=cfg.client if cfg else data.get("client", path.stem),
-        software=(cfg.software if cfg else "") or data.get("software", "?"),
+        software=(cfg.software if cfg else data.get("software")) or "?",  # la configuration décide, même vidée
         status=cfg.status if cfg else data.get("status", "en cours"),
         **_icon(path.parent, path.stem, data),
-        notion_url=notion_link((cfg.notion_url if cfg else "") or data.get("notion_url", "")),
+        notion_url=notion_link(cfg.notion_url if cfg else data.get("notion_url", "")),
         notion_label=cfg.notion_label if cfg else "",
         synced_at=str(data.get("synced_at", "")),
         checked_at=_checked_at(path),
@@ -141,6 +165,7 @@ def parse_deployment(path: Path, clients_dir: Path | None = None) -> Deployment:
                  for r in data.get("retours", [])],
         regles=[Regle(**r) for r in data.get("regles", [])],
         remontees=[Remontee(**r) for r in data.get("remontees", [])],
+        unreadable=unreadable,
         **_from_config(cfg),
     )
 
@@ -167,7 +192,11 @@ class FicheSource:
         cached = self._cache.get(path)
         if cached and cached[0] == stamps:
             return cached[1]
-        deployment = parse_deployment(path, self.clients_dir)
+        try:
+            deployment = parse_deployment(path, self.clients_dir)
+        except UNREADABLE as e:  # ce client seulement : les pages des autres s'affichent
+            deployment = self._empty(path.stem, f"Sa fiche (data/deploiements/{path.name}) est illisible : {_why(e)}. "
+                                                "« Rafraîchir depuis Notion » la réécrit.")
         self._cache[path] = (stamps, deployment)
         return deployment
 
@@ -178,17 +207,20 @@ class FicheSource:
     def _pending(self, slug: str) -> Deployment | None:
         """Client ajouté dans l'app mais pas encore synchronisé : fiche vide tirée de sa configuration, pour qu'il apparaisse
         tout de suite (sélecteur, fiche, bouton Rafraîchir) au lieu d'attendre la première synchro."""
-        try:
-            cfg = read_file(_config_path(self.clients_dir, slug)) if self.clients_dir else None
-        except (ConfigError, ValueError, OSError):  # configuration illisible : la page Clients le signale, le reste s'affiche
-            return None
+        path = _config_path(self.clients_dir, slug)
+        return self._empty(slug) if path and path.is_file() else None
+
+    def _empty(self, slug: str, problem: str = "") -> Deployment:
+        """Fiche sans données Notion : client pas encore synchronisé, ou dont la fiche ne se lit pas (problem)."""
+        cfg, unreadable = _read_config(_config_path(self.clients_dir, slug))
+        unreadable = " ".join(filter(None, (problem, unreadable)))
         if not cfg:
-            return None
+            return Deployment(slug=slug, client=slug, software="?", pending=True, unreadable=unreadable)
         return Deployment(slug=slug, client=cfg.client, software=cfg.software or "?", status=cfg.status, notion_url=notion_link(cfg.notion_url),
                           notion_label=cfg.notion_label,
                           stacks=[Stack(**s) for s in cfg.stacks], drive=[Link(**l) for l in cfg.drive],
                           dashboards=_dashboards(cfg), orchestrator=cfg.orchestrator,
-                          pending=True, **_icon(self.deployments_dir, slug, {}), **_from_config(cfg))
+                          pending=True, unreadable=unreadable, **_icon(self.deployments_dir, slug, {}), **_from_config(cfg))
 
     def _all(self) -> list[Deployment]:
         """Fiches synchronisées, et les clients configurés qui n'en ont pas encore (fiche vide, « pending »)."""

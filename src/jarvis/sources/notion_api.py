@@ -19,10 +19,10 @@ from pathlib import Path
 import httpx
 
 from jarvis.safe_write import write_json
-from jarvis.config import PROJECT_ROOT, data_dir, plain
+from jarvis.config import PROJECT_ROOT, data_dir, parse_env_line, plain
 from jarvis.queries import ConfigError, page_id_of
-from jarvis.sync_notion import (RECETTE_COLUMNS, RECETTE_CONTENT, SyncError, add_users, load_config, publish,
-                                    summary, unknown_users, versions)
+from jarvis.sync_notion import (ICON_FILE, RECETTE_COLUMNS, RECETTE_CONTENT, SyncError, _page_id, add_users, load_config, mark_checked,
+                                    publish, summary, unknown_users, versions)
 
 API = "https://api.notion.com/v1"
 VERSION = "2025-09-03"
@@ -108,9 +108,8 @@ def load_token(root: Path = PROJECT_ROOT) -> str | None:
     env = root / ".env"
     if not raw and env.is_file():
         for line in env.read_text(encoding="utf-8").splitlines():
-            key, _, value = line.partition("=")
-            if key.strip() == "NOTION_TOKEN" and value.strip():
-                raw = value.split(" #")[0].strip().strip('"').strip("'")
+            if (parsed := parse_env_line(line)) and parsed[0] == "NOTION_TOKEN" and parsed[1]:
+                raw = parsed[1]
     return plain(raw) or None
 
 
@@ -196,6 +195,8 @@ class NotionClient:
                     names[user_id] = ""
                     continue
                 break  # 403 : l'intégration n'a pas le droit de lire les utilisateurs
+            except httpx.HTTPError:  # réseau coupé : la fiche est déjà écrite, les noms attendront la prochaine synchro
+                break
         if names:
             add_users(names, root)
 
@@ -215,6 +216,7 @@ class NotionClient:
 
     def filter_on(self, data_source: str, name: str, wanted: str) -> dict:
         """Filtre « la propriété vaut / contient wanted », selon son type dans le schéma."""
+        self._ids(data_source, {name: name})  # propriété renommée dans Notion : le dire, comme pour les colonnes lues
         kind = self.schema(data_source)[name]["type"]
         if kind == "relation":
             return {"property": name, "relation": {"contains": _uuid(wanted)}}
@@ -260,11 +262,14 @@ class NotionClient:
     def page_icon(self, url: str, folder: Path) -> dict:
         """Icône d'une page (ici le dashboard d'intégration du client), seule chose lue de la page :
         {"emoji": "🦖", "icone": ""} ou, pour une image, {"emoji": "", "icone": "icone.png"} téléchargée dans folder.
-        Rien (deux "") sans adresse, sans icône ou si la page n'est pas partagée avec l'intégration."""
+        Rien (deux "") sans adresse ou sans icône ; {} si la page ne se lit pas (Notion en panne, page non partagée) : on ne
+        sait pas, l'icône déjà connue reste."""
         try:
             icon = self._call("GET", f"/pages/{_uuid(page_id_of(url))}", params=[("filter_properties[]", "title")]).get("icon") or {}
-        except (ConfigError, SyncError):
+        except ConfigError:
             icon = {}
+        except SyncError:
+            return {}
         return icon_of(icon, folder, self.transport)
 
 
@@ -275,7 +280,7 @@ def icon_of(icon: dict, folder: Path, transport: httpx.BaseTransport | None = No
     if kind in ("file", "external", "custom_emoji"):  # image : Notion la signe pour une heure, on la garde sur disque
         name = _download_icon(((icon or {}).get(kind) or {}).get("url") or "", folder, transport)
         return {"emoji": "", "icone": name or _kept_icon(folder)}  # téléchargement raté : l'ancienne image reste
-    for old in folder.glob("icone.*"):
+    for old in _icon_images(folder):
         old.unlink()
     return {"emoji": icon.get("emoji", "") if kind == "emoji" else "", "icone": ""}
 
@@ -294,14 +299,19 @@ def _download_icon(src: str, folder: Path, transport: httpx.BaseTransport | None
     if r.status_code != 200 or not ext or len(r.content) > ICON_MAX:
         return ""
     folder.mkdir(parents=True, exist_ok=True)
-    for old in folder.glob("icone.*"):
+    for old in _icon_images(folder):
         old.unlink()
     (folder / f"icone{ext}").write_bytes(r.content)
     return f"icone{ext}"
 
 
+def _icon_images(folder: Path) -> list[Path]:
+    """Images d'icône du dossier : pas icone.json (icône lue par l'annuaire), qui n'en est pas une."""
+    return sorted(p for p in folder.glob("icone.*") if p.suffix in ICON_TYPES.values())
+
+
 def _kept_icon(folder: Path) -> str:
-    return next((p.name for p in sorted(folder.glob("icone.*"))), "")
+    return next((p.name for p in _icon_images(folder)), "")
 
 
 def recette_row(row: dict) -> dict:
@@ -346,7 +356,7 @@ def fetch(config: dict, notion: NotionClient) -> dict:
         a["injection"] = int(INJECTION_ACTION in a["types_action"])
         linked = a.pop("ressources_manuel", None) or a.pop("ressources_bible", None) or ""
         a.pop("ressources_bible", None)
-        a["ressources"] = ",".join(names[i] for i in linked.split(",") if i in names) or None
+        a["ressources"] = ",".join(names[i] for i in re.split(r"[,\s]+", linked) if i in names) or None  # plusieurs cartes Bible : « , »
     recette_filter = [notion.filter_on(RECETTE_DS, "🏕️ Clients en déploiement", page_id)]
     recette_filter += [notion.filter_on(RECETTE_DS, "Client", c) for c in config.get("recette_clients") or []]
     recette = notion.query(RECETTE_DS, RECETTE_PROPERTIES, {"or": recette_filter} if len(recette_filter) > 1 else recette_filter[0])
@@ -366,12 +376,17 @@ def refresh(slug: str, notion: NotionClient, root: Path = PROJECT_ROOT) -> dict:
         raise SyncError(f"{slug} : page_id absent de la configuration du client")
     started = time.monotonic()
     data = fetch(config, notion)
-    data["client"].update(notion.page_icon(config.get("notion_url") or "", data_dir(root) / "notion" / slug))
+    folder = data_dir(root) / "notion" / slug
+    icon = notion.page_icon(config.get("notion_url") or "", folder)
+    data["client"].update(icon)
     caches = {base: {r["url"]: r for r in data[base]} for base in ("actions", "recette")}
     out = publish(slug, root, config, data["client"], data["regles"], caches)
+    if icon and (folder / ICON_FILE).is_file():  # lue aussi par l'annuaire : à jour, sinon l'ancienne reviendrait
+        write_json(folder / ICON_FILE, icon)
+    write_json(folder / "etat-synchro.json", {"complet_le": date.today().isoformat(), "source": "api", "colonnes": versions(),
+                                              "page_id": _page_id(config["page_id"])})
+    mark_checked([slug], root)  # une synchro faite à la main repousse l'automatique
     notion.name_users(root)
-    state_path = data_dir(root) / "notion" / slug / "etat-synchro.json"
-    write_json(state_path, {"complet_le": date.today().isoformat(), "source": "api", "colonnes": versions()})
     result = summary(out["deployment"], out["blocked"], "api", out["changes"])
     result["secondes"] = round(time.monotonic() - started, 1)
     return result

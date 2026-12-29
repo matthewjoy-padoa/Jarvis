@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from py_vapid import Vapid
 from pywebpush import WebPushException, webpush
 
-from jarvis.safe_write import write_json
+from jarvis.safe_write import read_json, write_json
 from jarvis.sources.notifications import Notification, NotificationStore
 
 # Contact exigé par VAPID (RFC 8292) : une URL https sans chemin (py_vapid refuse les chemins), pas besoin d'adresse e-mail.
@@ -29,10 +29,6 @@ GONE = (404, 410)  # abonnement expiré ou révoqué côté navigateur : on l'ou
 
 log = logging.getLogger("uvicorn.error")
 _lock = threading.Lock()
-
-
-def _read(path: Path, default):
-    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else default
 
 
 class WebPush:
@@ -59,7 +55,7 @@ class WebPush:
         return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
     def subscriptions(self) -> list[dict]:
-        return _read(self.subs_path, [])
+        return read_json(self.subs_path, [])
 
     def subscribe(self, sub: dict) -> None:
         if not isinstance(sub, dict) or not isinstance(sub.get("keys"), dict) or not str(sub.get("endpoint") or "").startswith("https://"):
@@ -74,9 +70,13 @@ class WebPush:
 
     def send(self, note: Notification) -> int:
         """Pousse une notification à chaque navigateur abonné ; renvoie le nombre de remises acceptées."""
+        return self._deliver(note)[0]
+
+    def _deliver(self, note: Notification) -> tuple[int, bool]:
+        """(remises acceptées, un service de push au moins était injoignable)."""
         payload = json.dumps({"title": note.title, "body": note.detail, "tag": note.key, "link": note.link,
                               "urgent": note.level == "urgent", "id": note.id}, ensure_ascii=False)
-        vapid, ok, gone = self._vapid(), 0, []
+        vapid, ok, gone, unreachable = self._vapid(), 0, [], False
         for sub in self.subscriptions():
             try:
                 self._send(subscription_info=sub, data=payload, vapid_private_key=vapid,
@@ -87,21 +87,26 @@ class WebPush:
                 if status in GONE:
                     gone.append(sub["endpoint"])
                 log.warning("Web Push refusé (%s) : %s", status, str(e)[:200])
-            except Exception as e:  # réseau coupé, service de push injoignable : on retentera au tour suivant
+            except Exception as e:  # OSError : réseau coupé, service injoignable ; le reste (clé illisible…) ne s'arrangera pas seul
+                unreachable = unreachable or isinstance(e, OSError)
                 log.warning("Web Push impossible : %s", str(e)[:200])
         for endpoint in gone:
             self.unsubscribe(endpoint)
-        return ok
+        return ok, unreachable
 
     def pump(self, store: NotificationStore) -> list[Notification]:
-        """Pousse les notifications arrivées depuis le dernier tour. Au tout premier tour, mémorise sans rien pousser."""
+        """Pousse les notifications arrivées depuis le dernier tour. Au tout premier tour, mémorise sans rien pousser.
+        Réseau coupé (reçue par personne) : celle-là et les suivantes repartent au tour suivant."""
         latest = max((n.id for n in store.all()), default=0)
-        state = _read(self.state_path, {})
+        state = read_json(self.state_path, {})
         if "last_id" not in state or not self.subscriptions():
             write_json(self.state_path, {"last_id": latest})  # sans abonné, rien à rattraper plus tard
             return []
         fresh = sorted(store.after(state["last_id"]), key=lambda n: n.id)[-MAX_PER_ROUND:]
-        for note in fresh:
-            self.send(note)
+        for i, note in enumerate(fresh):
+            ok, unreachable = self._deliver(note)
+            if unreachable and not ok:
+                write_json(self.state_path, {"last_id": note.id - 1})
+                return fresh[:i]
         write_json(self.state_path, {"last_id": max([latest, *(n.id for n in fresh)])})  # une notification arrivée pendant le tour ne repart pas
         return fresh

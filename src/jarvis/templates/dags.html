@@ -9,7 +9,7 @@
 {% block title %}DAGs · {{ d.client }} · Jarvis{% endblock %}
 {% block content %}
 {% set fiche = "/deploiements/" ~ d.slug %}
-{% set dots = {"ok": "done", "ko": "ko", "warn": "todo", "run": "in_progress", "none": "other"} %}
+{% set dots = {"ok": "done", "ko": "ko", "warn": "todo", "run": "in_progress", "lost": "todo", "none": "other"} %}
 <div class="ck-page dg" data-dags data-slug="{{ d.slug }}" data-max="{{ max_steps }}" data-stack="{{ stack }}" data-states="{{ fiche }}/dags/etats">
   <header class="dg-head">
     <a class="dg-back" href="{{ fiche }}" title="Revenir à l'écran du client">← {{ d.client }}</a>
@@ -90,5 +90,5 @@
   </div>
   {% endif %}
 </div>
-<script src="/static/dags.js?v=4" defer></script>
+<script src="/static/dags.js?v=5" defer></script>
 {% endblock %}

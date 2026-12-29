@@ -4,12 +4,12 @@
 {% if current %}
 <label class="notes-field">{{ current.client }}
   <textarea name="texte" rows="7" maxlength="20000" placeholder="Contacts, décisions, pièges…"
-            hx-post="/perso/note/{{ current.slug }}" hx-trigger="keyup changed delay:800ms, change" hx-swap="none">{{ perso.note(current.slug) }}</textarea>
+            autocomplete="off" hx-post="/perso/note/{{ current.slug }}" data-empreinte="{{ note_mark(perso.note(current.slug)) }}" hx-trigger="keyup changed delay:800ms, change" hx-swap="none">{{ perso.note(current.slug) }}</textarea>
 </label>
 {% with todo_slug = current.slug %}{% include "_todo.html" %}{% endwith %}
 {% endif %}
 <label class="notes-field">Général <span class="muted">· tous clients</span>
   <textarea name="texte" rows="{{ 5 if current else 10 }}" maxlength="20000" placeholder="À faire, à ne pas oublier…"
-            hx-post="/perso/note" hx-trigger="keyup changed delay:800ms, change" hx-swap="none">{{ perso.note("") }}</textarea>
+            autocomplete="off" hx-post="/perso/note" data-empreinte="{{ note_mark(perso.note("")) }}" hx-trigger="keyup changed delay:800ms, change" hx-swap="none">{{ perso.note("") }}</textarea>
 </label>
 {% with todo_slug = "" %}{% include "_todo.html" %}{% endwith %}

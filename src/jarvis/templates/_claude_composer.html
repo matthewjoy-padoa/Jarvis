@@ -5,7 +5,7 @@
 {% import "_icons.html" as ic %}
 {% macro composer(action, field, placeholder, new=false, off="") %}
 {% set q = "?panneau=1" if panel else "" %}
-<form class="cl-composer" hx-post="{{ action }}{{ q }}" hx-target="#cl-out" hx-disabled-elt="find button[type=submit]" data-composer>
+<form class="cl-composer" hx-post="{{ action }}{{ q }}" hx-target="#cl-out" hx-disabled-elt="find button[type=submit]" hx-sync="this:drop" data-composer>
   <label class="sr-only" for="cl-text">Ton message à Claude</label>
   <textarea id="cl-text" name="{{ field }}" rows="{{ 3 if new else 1 }}" required placeholder="{{ off or placeholder }}"{% if off %} disabled{% else %} autofocus{% endif %}></textarea>
   <div class="cl-composer-bar">
@@ -18,7 +18,7 @@
     {% if run and run.granted %}<span class="cl-chip" title="Accordé avec « Toujours autoriser… » : vaut pour la suite de cette discussion, Claude ne redemande pas">Sans redemander : {{ run.granted | join(", ") }}</span>{% endif %}
     {% if new %}<input name="titre" maxlength="120" placeholder="Nom de la session (facultatif)" aria-label="Nom de la session (facultatif)">{% endif %}
     {% if run and run.running and not run.simulated %}
-    <button type="button" class="cl-send cl-stop" hx-post="/claude/{{ run.id }}/arreter{{ q }}" hx-confirm="Arrêter Claude ?" aria-label="Arrêter Claude" title="Arrêter Claude">
+    <button type="button" class="cl-send cl-stop" hx-post="/claude/{{ run.id }}/arreter{{ q }}" hx-confirm="Arrêter Claude ?" hx-disabled-elt="this" aria-label="Arrêter Claude" title="Arrêter Claude">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></svg></button>
     {% else %}
     <button type="submit" class="cl-send" aria-label="Envoyer" title="Envoyer (Entrée)"{% if off or claude_problem %} disabled{% endif %}>

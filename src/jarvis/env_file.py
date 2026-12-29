@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from jarvis.safe_write import write_text
-from jarvis.config import ENV_FILE_KEYS, OLD_REFERENCE, PROCESS_KEYS, PROJECT_ROOT, parse_env_line
+from jarvis.config import ENV_FILE_KEYS, OLD_REFERENCE, PROCESS_KEYS, PROJECT_ROOT, env_line, parse_env_line
 
 
 @dataclass(frozen=True)
@@ -148,14 +148,15 @@ def read(file: Path | None = None) -> dict[str, str]:
     return dict(p for line in file.read_text(encoding="utf-8").splitlines() if (p := parse_env_line(line)))
 
 
-def view(file: Path | None = None) -> list[dict]:
-    """Ce que la page affiche, champ par champ : la valeur (jamais celle d'un secret) et son état."""
-    values = read(file)
+def view(file: Path | None = None, typed: dict[str, str] | None = None, clear: set[str] = frozenset()) -> list[dict]:
+    """Ce que la page affiche, champ par champ : la valeur (jamais celle d'un secret) et son état. typed et clear : la saisie
+    refusée, à réafficher à la place des valeurs enregistrées ; un secret saisi n'en fait jamais partie."""
+    values = read(file) | {k: v for k, v in (typed or {}).items() if BY_KEY[k].kind != "secret"}
     out = []
     for f in FIELDS:
         value = values.get(f.key, "")
         stored = bool(f.kind == "secret" and value)  # secret enregistré : jamais renvoyé à la page
-        out.append({"field": f, "value": "" if stored else value, "stored": stored,
+        out.append({"field": f, "value": "" if stored else value, "stored": stored, "clearing": f.key in clear,
                     "to_replace": stored and value.startswith(OLD_REFERENCE),  # ancienne référence : plus lue (config.plain)
                     "overridden": f.key in PROCESS_KEYS,  # fixée hors .env (vm.conf…) : elle gagnera au redémarrage
                     "path_ok": _found(f, value)})
@@ -173,13 +174,13 @@ def _found(field: Field, value: str) -> bool | None:
 
 def _clean(field: Field, value: str) -> str:
     value = (value or "").strip()
-    if any(c in value for c in "\r\n\0"):
+    if "\0" in value or len(value.splitlines()) > 1:  # splitlines : aussi les fins de ligne d'Unicode, qui coupent le .env à la relecture
         raise EnvError(f"{field.label} : une seule ligne")
     if " #" in value:
         raise EnvError(f"{field.label} : « #» précédé d'une espace serait lu comme un commentaire")
     if field.kind == "url" and value and not value.startswith(("http://", "https://")):
         raise EnvError(f"{field.label} : commence par http:// ou https://")
-    if field.kind == "int" and value and not (value.isdigit() and int(value) >= field.minimum):
+    if field.kind == "int" and value and not (value.isdecimal() and int(value) >= field.minimum):
         raise EnvError(f"{field.label} : un nombre entier, {field.minimum} au moins")
     if field.kind == "choice" and value not in field.choices + ("",):
         raise EnvError(f"{field.label} : {' ou '.join(c for c in field.choices if c)}")
@@ -207,10 +208,13 @@ def update(form: dict[str, str], clear: set[str] = frozenset(), file: Path | Non
     for i, line in enumerate(lines):
         parsed = parse_env_line(line)
         if parsed and parsed[0] in wanted:
-            lines[i] = f"{parsed[0]}={wanted[parsed[0]]}"
+            lines[i] = env_line(parsed[0], wanted[parsed[0]], line)
             done.add(parsed[0])
-    lines += [f"{k}={v}" for k, v in wanted.items() if k not in done]
-    write_text(file, "\n".join(lines) + "\n")
+    lines += [env_line(k, v) for k, v in wanted.items() if k not in done]
+    try:
+        write_text(file.resolve(), "\n".join(lines) + "\n")  # resolve : un .env rangé ailleurs par un lien reste un lien
+    except OSError as e:
+        raise EnvError(f"{file} n'a pas pu être écrit ({e.strerror or e}) : rien n'est enregistré") from e
     for key, value in wanted.items():  # la suite de Jarvis voit tout de suite les nouvelles valeurs
         ENV_FILE_KEYS.add(key)
         PROCESS_KEYS.discard(key)  # appliquée tout de suite ; au redémarrage, l'environnement du processus regagnera

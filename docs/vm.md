@@ -36,7 +36,7 @@ L'app arrive dans `~/Applications/Jarvis.app` : glisse-la dans le Dock.
 
 | | |
 |---|---|
-| Jarvis arrêté sur la VM | L'app le lance à l'ouverture, dans une session `tmux` (`tmux attach -t jarvis` pour voir sa sortie). Ses options, comme `JARVIS_SHELL=1`, vont dans son `.env`. |
+| Jarvis arrêté sur la VM | L'app le lance à l'ouverture : par son service s'il est installé (`journalctl --user -u jarvis` pour voir sa sortie), sinon dans une session `tmux` (`tmux attach -t jarvis`). Ses options, comme `JARVIS_SHELL=1`, vont dans son `.env`. |
 | Connexion | Elle se refait seule après une coupure ou la veille. VM éteinte (la nuit) ou VPN non connecté : laisse l'app ouverte, l'écran de chargement dit ce qu'il attend et Jarvis revient dès que la VM répond. |
 | GitHub depuis la VM | L'app transfère l'agent SSH de ton Mac tant qu'elle est ouverte : Jarvis et ses agents font leurs `git fetch` et `git push` avec tes clés, sans clé posée sur la VM. App fermée, il faut une clé sur la VM. |
 | Fermer la fenêtre | Elle est cachée, les notifications continuent. `Cmd+Q` arrête tout. |

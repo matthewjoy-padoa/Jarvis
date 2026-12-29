@@ -9,7 +9,9 @@
 {% set alone = watches | rejectattr("id", "in", chained) | list %}
 {% set outside = dags_running | rejectattr("dag_id", "in", watches | map(attribute="dag_id") | list) | list %}
 {% set dag_count = chains | length + alone | length + outside | length %}
-<div id="ck-running" data-running="{{ running_resources | sort | join(' ') }}" hx-get="/deploiements/{{ d.slug }}/en-cours?retours={{ running_extra }}" hx-trigger="every 5s [!document.querySelector('#ck-running .base-first')]" hx-swap="outerHTML">
+<div id="ck-running" data-running="{{ running_resources | sort | join(' ') }}" hx-get="/deploiements/{{ d.slug }}/en-cours?retours={{ running_extra }}" hx-trigger="every 5s [!document.querySelector('#ck-running .base-first, #ck-running form.htmx-request')]" hx-swap="outerHTML">
+  {# Réponse d'un bouton de la liste : hors des lignes, que la relecture remplace, pour qu'un refus reste lisible (hx-preserve). #}
+  <div class="dag-out" id="ck-running-out" role="status" data-results hx-preserve></div>
   <ul>
     {# Un agent qui attend quelque chose de toi (agent_needs, main._agent_need) : en tête et en couleur. Une autorisation
        (il travaille et demande à faire quelque chose) ou une réponse (il a fini sur une question) ; sa carte y répond. #}
@@ -19,8 +21,8 @@
     {% endfor %}
     {# Enchaînement arrêté sur un DAG qu'Airflow dit vert mais dont des tâches ont échoué : on peut passer outre. « Continuer »
        lance les DAGs restants, sans relancer celui-là (POST /agents/chaines/<n>/continuer) ; « Ne pas continuer » y renonce
-       (…/abandonner) : la suite ne part pas, l'enchaînement passe dans l'historique. La ligne devient la réponse, puis la
-       relecture suivante montre l'enchaînement reparti, ou dans l'historique. #}
+       (…/abandonner) : la suite ne part pas, l'enchaînement passe dans l'historique. La réponse s'affiche au-dessus de la
+       liste, puis la relecture suivante montre l'enchaînement reparti, ou dans l'historique. #}
     {# Enchaînement lancé avec « Réparer seul », arrêté sur une réparation que Jarvis n'a pas pu conclure seul (code partagé
        touché, question, rien de commité) : ce qu'il faut regarder, puis « Relancer et continuer » (…/relancer : le DAG
        arrêté repart, la suite après lui) ou passer outre. #}
@@ -36,12 +38,12 @@
       </span>
       <div class="ck-paused-actions">
         {% if c.left and not c.base_closed %}
-        <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/continuer" hx-target="closest li" hx-swap="innerHTML"
-              hx-confirm="Continuer l'enchaînement #{{ c.id }} sans relancer {{ stopped.dag_id }} ? Les DAGs restants partent dans l'ordre : {{ c.left | join(', ') }}.">
+        <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/continuer" hx-target="#ck-running-out" hx-swap="beforeend" hx-disabled-elt="find button"
+              hx-confirm="Continuer l'enchaînement #{{ c.id }} sur {{ c.padoa_env }} sans relancer {{ stopped.dag_id }} ? Les DAGs restants partent dans l'ordre : {{ c.left | join(', ') }}.">
           <button type="submit" class="ck-paused-skip" title="Passer outre : lancer la suite sans relancer {{ stopped.dag_id }}">Passer outre</button>
         </form>
         {% endif %}
-        <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/relancer" hx-target="closest li" hx-swap="innerHTML"
+        <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/relancer" hx-target="#ck-running-out" hx-swap="beforeend" hx-disabled-elt="find button"
               hx-confirm="Relancer {{ stopped.dag_id }} sur {{ c.padoa_env }}, puis continuer l'enchaînement #{{ c.id }} ? Le clone de l'orchestrator est exécuté tel qu'il est.">
           <button type="submit" class="ck-run" title="Relancer {{ stopped.dag_id }}, puis la suite">Relancer et continuer</button>
         </form>
@@ -58,10 +60,10 @@
         <small>Vert dans Airflow, mais des tâches ont échoué · reste : {{ c.left | join(", ") }}</small>
       </span>
       <div class="ck-paused-actions">
-        <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/abandonner" hx-target="closest li" hx-swap="innerHTML">
+        <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/abandonner" hx-target="#ck-running-out" hx-swap="beforeend" hx-disabled-elt="find button">
           <button type="submit" class="ck-paused-skip" title="Ne pas lancer {{ c.left | join(', ') }} : l'enchaînement s'arrête là et passe dans l'historique">Ne pas continuer</button>
         </form>
-        <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/continuer" hx-target="closest li" hx-swap="innerHTML"
+        <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/continuer" hx-target="#ck-running-out" hx-swap="beforeend" hx-disabled-elt="find button"
               hx-confirm="Continuer l'enchaînement #{{ c.id }} sur {{ c.padoa_env }} malgré les tâches en échec de {{ stopped.dag_id }} ? Les DAGs restants partent dans l'ordre : {{ c.left | join(', ') }}.">
           <button type="submit" class="ck-run" title="Passer outre : lancer les {{ c.left | length }} DAG(s) restants, sans relancer {{ stopped.dag_id }}">Continuer</button>
         </form>

@@ -2,6 +2,7 @@
    DAG et ses raisons, puis le lancement de ceux qui sont cochés, en un enchaînement (/actions/chaine : le suivant part quand
    le précédent finit vert). Chaque problème vient avec de quoi le régler (launch_checks.Fix). Seul un DAG qu'Airflow ne
    connaît pas ne se coche pas ; les autres se lancent quand même si la personne les coche.
+   kept, kept_for : ce que tu as déjà autorisé aux agents de « Chercher la cause ».
    Contexte : d, ref, stack, added (DAGs ajoutés d'un autre jalon), airflow_url, plan (next_steps.Plan), checks (launch_checks.Checks), at, source, protected_branches. #}
 {% import "_icons.html" as ic %}
 {% set fiche = "/deploiements/" ~ d.slug %}
@@ -38,5 +39,6 @@
     {% endif %}
   </form>
   <div class="dag-out"></div>
+  {% include "_kept_grants.html" %}
   <p class="muted ck-check-foot">Contrôlé à {{ at.strftime("%H:%M") }} : {% if not checks.problem %}présence et chargement dans Airflow, {% endif %}runs en cours, ressources nécessaires, dernier run, mappings. {{ "Dans l'ordre conseillé par l'orchestrator" if plan.ordered else "Ordre conseillé inconnu (ton clone ne déclare pas les dépendances) : vérifie-le" }} ; le suivant part quand le précédent finit vert. Jamais en prod.</p>
 </section>

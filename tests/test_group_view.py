@@ -151,7 +151,10 @@ def test_a_group_without_a_dag_launches_those_of_its_resources_one_after_the_oth
     assert answer.status_code == 200 and answer.text == "" and gone == ["etl-employee"]  # le bouton dit déjà « En cours »
     busy = group(grouped.get(VIEW).text, "base")
     assert ">En cours</a>" in busy and "<form" not in busy and "étape 2/2 de l'enchaînement #1" in busy.replace("&#39;", "'")
-    assert "lancé sur snap" in grouped.post("/actions/chaine/acme", data={k: v for k, v in form.items() if k != "sur_le_bouton"}).text  # ailleurs, le texte reste
+    alone = {k: v for k, v in form.items() if k != "sur_le_bouton"}
+    assert "déjà dans l&#39;enchaînement #1" in grouped.post("/actions/chaine/acme", data=alone).text and gone == ["etl-employee"]  # jamais deux fois les mêmes DAGs
+    main.dag_chains.stop(1)
+    assert "lancé sur snap" in grouped.post("/actions/chaine/acme", data=alone).text  # ailleurs, le texte reste
 
 
 @pytest.mark.parametrize(("task", "found"), [

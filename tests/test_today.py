@@ -242,3 +242,30 @@ def test_a_traiter_shows_one_period_at_a_time_without_dropping_any():
     assert panes and panes[0][1] == "" and all(h == " hidden" for _, h in panes[1:])  # la première visible, les autres masquées
     for periode, _ in panes:
         assert f'data-todo-tab="{periode}"' in html and f'href="/deadlines?periode={periode}"' in html
+
+
+def test_several_changed_texts_keep_the_markup_balanced(acme, app):
+    d, folder = acme
+    now = datetime.now().isoformat(timespec="seconds")
+    (folder.parent / "notion" / "acme" / "journal.json").write_text(json.dumps([
+        {"quand": now, "base": "recette", "url": R, "type": "modifie", "champ": field, "avant": None, "apres": "Un mot"} for field in ("commentaire_client", "analyse")]))
+    html = app.get("/quoi-de-neuf").text
+    assert html.count('class="wn-diff"') == 2 and html.count("<div") == html.count("</div>")
+
+
+def test_the_home_badge_is_red_only_before_the_deployment(app, acme):
+    d, _ = acme
+    badge = lambda: re.search(r'<span class="badge ([^"]*)">J[-+]', app.get("/").text)[1]
+    assert badge() == "g-ko"  # dans 10 jours
+    d.milestones = {"deploiement": date.today() - timedelta(days=20)}
+    assert badge() == ""
+
+
+def test_actions_tab_shows_and_filters_the_owners_read_from_notion(app, acme):
+    d, _ = acme
+    d.actions.append(Action(title="Valider les statuts", status="En cours", owners=["Alex Martin", "Sam Petit"]))
+    html = app.get("/deploiements/acme/actions").text
+    assert '<th data-filter data-multi>Responsable</th>' in html and 'data-values="Alex Martin|Sam Petit">Alex Martin, Sam Petit</td>' in html
+    assert 'data-values="Sans responsable"' in html
+    board = app.get("/deploiements/acme/actions?vue=kanban").text
+    assert 'data-responsable="Alex Martin|Sam Petit"' in board and 'data-responsable="Sans responsable"' in board

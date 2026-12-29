@@ -1,5 +1,6 @@
 """Perso : brief du matin, tickets épinglés, notes par client, rappels (données fictives de demo/)."""
 
+import re
 from datetime import date, timedelta
 
 import pytest
@@ -7,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from jarvis import brief, main
 from jarvis.models import Action, Deployment, RetourRecette
-from jarvis.sources.personal import PersonalStore, remind_date
+from jarvis.sources.personal import NOTE_MAX, PersonalStore, remind_date
 
 SLUG, REF = "client-demo", "R-01"
 TICKET = f"/deploiements/{SLUG}/ticket/retour/{REF}"
@@ -288,3 +289,116 @@ def test_a_ticket_keeps_one_text_button_and_icons_for_the_rest(client):
     assert '<details class="remind remind-menu">' in dropped and "remind-next" not in dropped and "Rappel le" not in dropped
     late = client.post("/perso/rappel", data={"quand": "date", "jour": "2020-01-01", "slug": slug, "kind": kind, "ref": ref}).text
     assert '<details class="remind remind-menu" open>' in late and "Choisis une date à venir." in late  # l'erreur garde le menu ouvert
+
+
+# ------------------------------------------------------------ Une même note écrite dans deux pages
+def seen_in(page: str, path: str) -> str:
+    """Empreinte de la note telle que la page l'a affichée, renvoyée par notes.js à chaque enregistrement."""
+    return re.search(rf'hx-post="{path}"[^>]*data-empreinte="(\w+)"', page).group(1)
+
+
+def test_a_page_left_open_does_not_erase_what_another_one_wrote(client):
+    path = f"/perso/note/{SLUG}"
+    client.post(path, data={"texte": "Contact : la DSI"})
+    old = seen_in(client.get(f"/deploiements/{SLUG}/synthese").text, path)  # onglet ouvert le matin
+    elsewhere = client.post(path, data={"texte": "Contact : la DSI\nBascule le 12", "empreinte": old})
+    assert elsewhere.status_code == 204 and elsewhere.headers["x-note-empreinte"] != old  # enregistrement normal : rien à montrer
+
+    late = client.post(path, data={"texte": "Contact : le DAF <b>", "empreinte": old})
+    before = late.json()["avant"]  # ce que la page met devant son texte, sans toucher à ce qui y est tapé
+    assert before.startswith("Contact : la DSI\nBascule le 12\n") and "autre page" in before
+    assert main.personal.note(SLUG) == before + "Contact : le DAF <b>"
+    # La page suit avec la nouvelle empreinte : la suite de la frappe s'enregistre comme d'habitude, sans doublon.
+    after = client.post(path, data={"texte": before + "Contact : le DAF <b>, le lundi", "empreinte": late.headers["x-note-empreinte"]})
+    assert after.status_code == 204 and main.personal.note(SLUG) == before + "Contact : le DAF <b>, le lundi"
+
+
+def test_a_note_emptied_in_an_old_page_keeps_what_was_written_elsewhere(client):
+    client.post("/perso/note", data={"texte": "Un"})
+    old = seen_in(client.get("/perso/notes").text, "/perso/note")
+    client.post("/perso/note", data={"texte": "Un deux", "empreinte": old})
+    assert client.post("/perso/note", data={"texte": "", "empreinte": old}).json()["avant"] == "Un deux"
+    assert main.personal.note("") == "Un deux"
+    kept = client.post("/perso/note", data={"texte": "Un deux trois", "empreinte": old})  # contient déjà tout : rien à réunir
+    assert kept.status_code == 204 and main.personal.note("") == "Un deux trois"
+
+
+def test_a_page_opened_before_the_update_still_saves_its_note(client):
+    client.post("/perso/note", data={"texte": "Un"})
+    assert client.post("/perso/note", data={"texte": "Deux"}).status_code == 204  # sans empreinte
+    assert main.personal.note("") == "Deux"
+
+
+def test_a_note_too_long_is_refused_instead_of_being_cut(client):
+    client.post("/perso/note", data={"texte": "Un"})
+    assert client.post("/perso/note", data={"texte": "x" * (NOTE_MAX + 1)}).status_code == 413
+    assert main.personal.note("") == "Un"
+
+
+def test_a_page_coming_back_to_the_front_can_read_its_notes_again(client):
+    client.post(f"/perso/note/{SLUG}", data={"texte": "À jour"})
+    read = client.get(f"/perso/note/{SLUG}")
+    assert read.json() == {"texte": "À jour"} and read.headers["x-note-empreinte"] == seen_in(client.get("/perso/notes").text, f"/perso/note/{SLUG}")
+    assert client.get("/perso/note").json() == {"texte": ""} and client.get("/perso/note/inconnu").status_code == 404
+
+
+# ------------------------------------------------------------ Rappels : numéros, fichier illisible
+def test_the_number_of_a_done_reminder_is_never_given_again(client):
+    """Sinon le nouveau rappel passait pour déjà notifié, et « Fait » dans une page restée ouverte le supprimait."""
+    add = lambda label: client.post("/perso/rappel", data={"quand": "date", "jour": date.today().isoformat(), "label": label})
+    add("Premier")
+    main._deadline_notes()
+    first = main.personal.reminders()[0].id
+    client.post(f"/perso/rappel/{first}/fait")
+    add("Second")
+    main._deadline_notes()
+    assert [n.title for n in main.notifications.all() if n.kind == "rappel"] == ["Rappel : Second", "Rappel : Premier"]
+    client.post(f"/perso/rappel/{first}/fait")  # page restée ouverte sur l'ancienne liste
+    assert [r.label for r in main.personal.reminders()] == ["Second"]
+
+
+def test_a_new_reminder_does_not_take_a_number_used_before_the_counter_existed(tmp_path):
+    path = tmp_path / "perso.json"
+    path.write_text('{"reminders": [{"id": 3, "due": "2026-11-20", "label": "Ancien", "slug": "", "kind": "", "ref": ""}]}', encoding="utf-8")
+    store = PersonalStore(path)
+    store.remove_reminder(3)
+    assert store.add_reminder(date(2026, 11, 20), "Nouveau").id > 3
+
+
+@pytest.mark.parametrize("content", [b'{"notes": {"x"', b"[1]", b"\xff\xfe"])
+def test_an_unreadable_personal_file_is_set_aside_and_said(client, content):
+    main.personal.path.write_bytes(content)
+    try:
+        assert client.get("/").status_code == 200 and client.get(f"/deploiements/{SLUG}/synthese").status_code == 200
+        [aside] = main.personal.path.parent.glob("perso.illisible-*")
+        assert aside.read_bytes() == content  # jamais réécrit : il se répare à la main
+        main._deadline_notes()
+        main._deadline_notes()
+        [note] = [n for n in main.notifications.all() if aside.name in n.detail]
+        assert note.level == "urgent"
+        client.post("/perso/note", data={"texte": "On repart"})
+        assert main.personal.note("") == "On repart" and aside.read_bytes() == content
+    finally:
+        for left in main.personal.path.parent.glob("perso.illisible-*"):
+            left.unlink()
+
+
+def test_an_unreadable_history_is_kept_and_said(client):
+    """Enchaînements, réparations, PR des branches : le fichier abîmé était écrasé au premier enregistrement, sans un mot."""
+    from jarvis.repairs import Repairs
+    from jarvis.sources.dag_chain import ChainRunner
+    files = (main.dag_chains.state_file, main.repair_log.state_file, main.branch_prs.state_file)
+    before = {file: file.read_bytes() if file.exists() else None for file in files}
+    try:
+        for file in files:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(b"[{")
+        assert ChainRunner(files[0], None).chains == [] and Repairs(files[1]).items == [] and main.branch_prs.get("b") == {}
+        kept = [next(file.parent.glob(f"{file.stem}.illisible-*")) for file in files]
+        assert all(p.read_bytes() == b"[{" for p in kept)
+        main._deadline_notes()
+        assert [sum(p.name in n.detail for n in main.notifications.all()) for p in kept] == [1, 1, 1]
+    finally:
+        for file, content in before.items():
+            [left.unlink() for left in file.parent.glob(f"{file.stem}.illisible-*")]
+            file.unlink(missing_ok=True) if content is None else file.write_bytes(content)

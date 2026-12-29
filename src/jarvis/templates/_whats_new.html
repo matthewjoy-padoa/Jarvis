@@ -50,7 +50,6 @@
           {% for op, t in c.diff if op == "+" and t.strip() %}<p class="wn-add"><span class="wn-plus" aria-label="ajouté">+</span>{{ t.strip() }}</p>
           {% else %}<p class="wn-add muted"><span class="wn-minus" aria-label="retiré">−</span>Texte retiré</p>{% endfor %}
         </div>
-        </div>
         {% else %}<span class="wn-change"><span class="muted">{{ c.field_label | capitalize }}</span> {{ short(c, c.before) }} <span class="wn-arrow">→</span> <strong>{{ short(c, c.after) }}</strong></span>
         {% endif %}
       {% endfor %}

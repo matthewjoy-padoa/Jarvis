@@ -1,6 +1,7 @@
 """Palette de commandes (⌘K) : compréhension de la requête, classement, surlignage, et la route /palette."""
 import dataclasses
 import json
+import os
 from datetime import date
 
 import pytest
@@ -9,7 +10,7 @@ from fastapi.testclient import TestClient
 from jarvis import main
 from jarvis.config import PROJECT_ROOT
 from jarvis.main import CROSS_PAGES, DEPLOYMENT_TABS, PAGES, app, ticket_url
-from jarvis.models import Deployment
+from jarvis.models import Action, Deployment
 from jarvis.sources import dags as dag_catalogue
 from jarvis.sources.airflow import AirflowSource
 from jarvis.search import Index, fold, parse, segments
@@ -242,3 +243,32 @@ def test_every_page_carries_the_console_button():
     home = client.get("/").text
     assert 'class="palette-prompt"' in home and 'data-pal-fill-input=">dag "' in home  # mode « > » de la palette, toujours là
     assert 'data-console-open' in home and 'id="term"' in home and "/static/console.js" in home  # le bouton ouvre la vraie console
+
+
+def with_actions(*actions: Action) -> Index:
+    d = Deployment(slug="acme", client="Acme", software="Uegar", actions=list(actions))
+    return Index([d], [], TODAY, [], [], ticket_url)
+
+
+def test_an_action_is_found_by_the_owner_read_from_notion():
+    ix = with_actions(Action(title="Valider les statuts", owners=["Alex Martin"]), Action(title="Injecter les adhérents", injection=True, owners=["Sam Petit", "Alex Martin"]),
+                      Action(title="Écrite à la main", owner="Alex"), Action(title="À Sam", owners=["Sam Petit"]))
+    assert set(titles(ix.search("@alex"))) == {"Valider les statuts", "Injecter les adhérents", "Écrite à la main"}
+
+
+def test_today_leaves_out_what_is_done_like_the_week_does():
+    ix = with_actions(Action(title="Faite", status="Terminé", due=TODAY), Action(title="Pas faite", status="À faire", due=TODAY))
+    assert titles(ix.search("aujourd'hui")) == ["Pas faite"] == titles(ix.search("semaine"))
+
+
+def test_the_palette_sees_a_dag_added_to_the_catalogue(catalogue, monkeypatch):
+    acme = Deployment(slug="acme", client="Acme", software="Uegar", orchestrator=["demo-uegar"])
+    monkeypatch.setattr(main, "_index", None)
+    before = main._search_index([acme])
+    assert main._search_index([acme]) is before  # rien n'a changé : l'index est gardé
+    path = dag_catalogue.CATALOGUE
+    data = json.loads(path.read_text())
+    data["clients"]["demo-uegar"]["dags"]["demo-uegar-etl-planning"] = {"type": "etl", "ressources": ["planning"], "groupe": ""}
+    path.write_text(json.dumps(data))
+    os.utime(path, (1, 1))
+    assert [i.ref for i in main._search_index([acme]).dags if i.ref == "demo-uegar-etl-planning"]

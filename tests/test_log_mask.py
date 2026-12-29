@@ -185,6 +185,16 @@ def test_a_label_of_the_code_is_not_a_word_and_a_test_fixture_is_nothing(vocabul
     # un secret reste masqué même si c'est un mot du vocabulaire, sous toutes ses clés
     ('{"password": "airflow", "token": "python", \'secret\': \'employeeSourceId\'}', ["airflow", "python", "employeeSourceId"]),
     ("client_secret=python access_token=python mdp=airflow PGPASSWORD=airflow x-api-key: user redis://:airflow@redis:6379", ["=python", "=airflow", ": user", ":airflow@"]),
+    # une date ou un numéro écrit en morceaux : objet Python, paramètres SQL, dictionnaire, JSON échappé, colonnes d'un CSV
+    ("[parameters: {'birth_date': datetime.date(1984, 3, 12), 'at': datetime.datetime(1984, 3, 12, 0, 0)}]", ["1984", "3, 12"]),
+    ("[parameters: ('Marchand', datetime.date(1984, 3, 12), Decimal('1840375123456'), Decimal('1984.03'), None)]", ["Marchand", "1984", "3, 12", "1840375"]),
+    ("1984;03;12;DUPONT 12|03|1984 '12', '03', '1984' [12, 3, 1984]", ["1984", "03", "12"]),
+    ("(1, 84, 03, 75, 123, 456, 78) (06) (12) (34) (56) (78)", ["84", "75", "06", "34"]),
+    ("{'year': 1984, 'month': 3, 'day': 12} date(year=1984, month=3, day=12)", ["1984", "': 3", "=3", "': 12", "=12"]),
+    (r'{\"birthDate\": {\"y\": 1984, \"m\": 3, \"d\": 12}, \"tel\": [\"06\", \"12\", \"34\"]}', ["1984", "3,", "12", "06", "34"]),
+    ("née le 12 mars 1984, le 12 mars 84, March 12, 84", ["12", "84"]),
+    ("19840312 840312 19840312T000000 1984-W10 12\\n03\\n1984", ["1984", "8403", "03"]),
+    ("naissance : 03.12, [1984, 3]", ["03.12", "1984", "3]"]),
 ])
 def test_what_an_adversarial_review_got_through_no_longer_does(vocabulary, line, secrets):
     masked = mask(line, vocabulary)
@@ -204,3 +214,39 @@ def test_the_guard_and_the_masking_agree_and_long_or_odd_input_is_handled(vocabu
     masked.encode("utf-8")
     assert "merci" not in masked and not any(0xD800 <= ord(c) <= 0xDFFF for c in masked)  # aucun demi-caractère en sortie
     assert not vocabulary.knows("lombalgie") and "transform_firm_status" in vocabulary.words
+
+
+@pytest.mark.parametrize("text", ["bad lot 3 Marchand 7 lignes", "12 Marchand 1204", "3/abcd/7", "7 'Grossesse' 9", "3 password=x 7", "7 firm_status.py 9 12"])
+def test_a_masked_word_between_two_numbers_does_not_refuse_the_whole_sheet(vocabulary, text):
+    """Le contrôle remplaçait une étiquette par une espace : les deux nombres voisins se recollaient, et la fiche n'était pas écrite."""
+    assert unknown_words(mask(text, vocabulary), vocabulary) == []
+
+
+def test_the_guard_refuses_a_number_in_pieces_that_nobody_masked(vocabulary):
+    for text in ("date(1984, 3, 12)", "12|03|1984", "le 12 mars", "en 1984", "03.12"):
+        assert unknown_words(text, vocabulary), text
+
+
+def test_an_ordinary_error_sheet_stays_useful(vocabulary, tmp_path):
+    """Ce qui sert à corriger passe encore : type d'erreur, fichier, ligne, nom de colonne, comptes ; et la fiche s'écrit."""
+    from types import SimpleNamespace
+    from jarvis import dag_errors
+    log = LOG + """
+[2026-12-18, 10:42:06 UTC] {base.py:1987} ERROR - lot 3 Marchand 7 lignes
+  File "/opt/airflow/dags/repo/src/lib/steps/firm_status.py", line 2012, in transform_firm_status
+psycopg2.errors.NotNullViolation: null value in column "birthDate", DETAIL: (Marchand, datetime.date(1984, 3, 12)), shape (1204, 12)
+[2026-12-18, 10:42:07 UTC] {local_task_job.py:15} INFO - Task exited with return code 1"""
+    air = SimpleNamespace(tis=lambda dag, run: [{"task_id": "load", "state": "failed", "try_number": 1}], ti_log=lambda dag, run, t: log,
+                          classify=lambda text: ("fatal", text), ti_label=lambda t: t["task_id"])
+    sheet, own = dag_errors.error_sheet("acme-etl-firm", "run-1", vocabulary, air)
+    assert dag_errors._write(tmp_path / "fiche.md", sheet, vocabulary, own=own)
+    for kept in ("KeyError: 'employeeSourceId'", 'firm_status.py", line 9, in transform_firm_status', "line 2012, in transform_firm_status", "{base.py:1987} ERROR",
+                 'null value in column "birthDate"', "(1204, 12)", "Task exited with return code 1", "[2026-12-18, 10:42:06 UTC]", "[response] status  : 400"):
+        assert kept in sheet, kept
+    assert "Marchand" not in sheet and "1984" not in sheet and "3, 12" not in sheet
+
+
+def test_a_first_name_written_in_air_py_is_not_a_word_of_the_reports():
+    from jarvis import dag_errors
+    words = dag_errors._report_vocabulary(Vocabulary())
+    assert not words.knows("Arthur") and not words.knows("Claude") and words.knows("Volumétrie") and words.knows("créations")

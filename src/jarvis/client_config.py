@@ -47,7 +47,16 @@ def _port(value) -> int:
 def _list(value) -> list[str]:
     if isinstance(value, list):
         return [str(v).strip() for v in value if str(v).strip()]
-    return [v.strip() for v in re.split(r"[,\n;]", value or "") if v.strip()]
+    return [v.strip() for v in re.split(r"[,\n;]", str(value or "")) if v.strip()]  # str : « orchestrator: 1234 » est lu comme un nombre
+
+
+def _rows(value) -> list[dict]:
+    """Liens d'un yaml retouché à la main : seulement les lignes {…: …}, rien si ce n'est pas une liste."""
+    return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+
+class UnreadableConfig(ConfigError):
+    """Le yaml d'un client, mal retouché à la main : lui seul est mis de côté (unreadable), les autres s'affichent."""
 
 
 @dataclass
@@ -72,8 +81,10 @@ class ClientConfig:
 
     @property
     def stacks_text(self) -> str:
-        """Stacks au format du formulaire : une par ligne, « env | libellé | adresse »."""
-        return "\n".join(" | ".join(filter(None, [s.get("env", ""), s.get("label", ""), s.get("url", "")])) for s in self.stacks)
+        """Stacks au format du formulaire : une par ligne, « env | libellé | adresse ». Sans environnement, un libellé qui
+        contient « | » garde sa place par un « | » en tête : son début serait relu comme l'environnement."""
+        return "\n".join(("| " if not s.get("env") and "|" in s.get("label", "") else "")
+                         + " | ".join(filter(None, [s.get("env", ""), s.get("label", ""), s.get("url", "")])) for s in self.stacks)
 
     @property
     def dashboards_text(self) -> str:
@@ -114,21 +125,32 @@ def _normalize(slug: str, data: dict) -> ClientConfig:
         software=str(data.get("software") or ""), status=str(data.get("status") or "en cours"),
         notion_url=str(data.get("notion_url") or ""), notion_label=str(data.get("notion_label") or ""), recette_clients=_list(data.get("recette_clients")),
         orchestrator=_list(data.get("orchestrator")),
-        stacks=[dict(s) for s in data.get("stacks") or [] if isinstance(s, dict) and s.get("url")],
-        drive=[{"label": str(l.get("label") or "Drive"), "url": str(l["url"])} for l in data.get("drive") or []
-               if isinstance(l, dict) and is_drive(str(l.get("url") or ""))],
-        dashboards=[{"label": str(l.get("label") or "Notion"), "url": str(l["url"])} for l in data.get("dashboards") or []
-                    if isinstance(l, dict) and is_notion(str(l.get("url") or ""))],
+        stacks=[{"env": str(s.get("env") or ""), "label": str(s.get("label") or (_host(url) if _is_web(url) else url)), "url": url}
+                for s in _rows(data.get("stacks")) if (url := str(s.get("url") or ""))],
+        drive=[{"label": str(l.get("label") or "Drive"), "url": str(l["url"])} for l in _rows(data.get("drive")) if is_drive(str(l.get("url") or ""))],
+        dashboards=[{"label": str(l.get("label") or "Notion"), "url": str(l["url"])} for l in _rows(data.get("dashboards"))
+                    if is_notion(str(l.get("url") or ""))],
         archived=bool(data.get("archived")), archived_at=_day(data.get("archived_at")) if data.get("archived") else None,
         auto_sync=bool(data.get("auto_sync")),
         db_name=str(data.get("db_name") or "").strip(), db_port=_port(data.get("db_port")),
     )
 
 
+def _read(path: Path) -> dict:
+    """Contenu d'un yaml client ; UnreadableConfig, qui nomme le fichier et la ligne, s'il a été mal retouché à la main."""
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (yaml.YAMLError, UnicodeDecodeError) as e:
+        mark = getattr(e, "problem_mark", None)
+        raise UnreadableConfig(f"Configuration illisible : corrige config/clients/{path.name}" + (f", ligne {mark.line + 1}." if mark else ".")) from e
+    if data is not None and not isinstance(data, dict):
+        raise UnreadableConfig(f"Configuration illisible : config/clients/{path.name} doit contenir des lignes « clé: valeur ».")
+    return data or {}
+
+
 def read_file(path: Path) -> ClientConfig | None:
-    if not path.is_file():
-        return None
-    return _normalize(path.stem, yaml.safe_load(path.read_text(encoding="utf-8")) or {})
+    """Configuration lue dans ce fichier ; None s'il n'existe pas, UnreadableConfig s'il est illisible."""
+    return _normalize(path.stem, _read(path)) if path.is_file() else None
 
 
 def parse_stacks(text: str) -> list[dict]:
@@ -154,10 +176,13 @@ def text_rows(text: str, env: bool = False) -> list[dict]:
     seule → lignes {env, label, url, line}, comme celles de la page « Liens » (line : la ligne, pour les messages)."""
     rows = []
     for line in (text or "").splitlines():
-        parts = [p.strip() for p in line.split("|") if p.strip()]
-        if parts:
-            label = (parts[-2] if env else parts[0]) if len(parts) >= 2 else ""
-            rows.append({"env": parts[0] if env and len(parts) >= 3 else "", "label": label, "url": parts[-1], "line": line.strip()})
+        before, _, url = line.rstrip(" \t|").rpartition("|")  # l'adresse est après le dernier « | » : le libellé peut en contenir
+        if not url.strip():
+            continue
+        first, cut, label = before.partition("|") if env else ("", "", before)
+        if env and not (cut and label.strip(" \t|")):  # deux parties seulement : pas d'environnement
+            first, label = "", first
+        rows.append({"env": first.strip(), "label": label.strip(" \t|"), "url": url.strip(), "line": line.strip()})
     return rows
 
 
@@ -250,8 +275,31 @@ def exists(slug: str, root: Path = PROJECT_ROOT) -> bool:
     return (clients_dir(root) / f"{slug}.yaml").is_file()
 
 
+def _sorted_out(root: Path) -> tuple[list[ClientConfig], dict[str, str]]:
+    """(configurations lues, {identifiant: pourquoi} de celles qui ne se lisent pas)."""
+    read, broken = [], {}
+    for slug in slugs(root):
+        try:
+            if config := load(slug, root):
+                read.append(config)
+        except UnreadableConfig as e:
+            broken[slug] = str(e)
+    return read, broken
+
+
+def base_moves(before: ClientConfig, db_name: str, db_port) -> bool:
+    """Cette saisie change la base ou le port d'un client qui en avait : son tunnel ouvert ne vaudrait plus."""
+    return bool(before.db_name) and (before.db_name, before.db_port) != (db_name.strip(), _port(db_port))
+
+
 def all_configs(root: Path = PROJECT_ROOT) -> list[ClientConfig]:
-    return [c for slug in slugs(root) if (c := load(slug, root))]
+    """Clients configurés dont le yaml se lit, archivés compris ; les autres : unreadable."""
+    return _sorted_out(root)[0]
+
+
+def unreadable(root: Path = PROJECT_ROOT) -> dict[str, str]:
+    """{identifiant: ce qui ne va pas} des yaml illisibles : la page Clients les nomme."""
+    return _sorted_out(root)[1]
 
 
 def active_configs(root: Path = PROJECT_ROOT) -> list[ClientConfig]:
@@ -274,6 +322,7 @@ def save(config: ClientConfig, root: Path = PROJECT_ROOT, new: bool = False) -> 
     if twin:  # deux clients sur la même fiche Notion : l'un des deux affiche les données de l'autre
         raise ConfigError(f"Cette fiche Notion est déjà celle du client « {twin.client} » ({twin.slug}).")
     _check_database_port(config.slug, config.db_port, root)
+    queries.render(asdict(config))  # refuse une fiche Notion mal renseignée avant d'écrire, pas après
     _write(path, config)
     queries.write(config.slug, asdict(config), root)
     return path
@@ -282,7 +331,7 @@ def save(config: ClientConfig, root: Path = PROJECT_ROOT, new: bool = False) -> 
 def _write(path: Path, config: ClientConfig) -> None:
     extra = {}
     if path.is_file():  # clés ajoutées à la main : conservées (les commentaires, eux, ne le sont pas)
-        extra = {k: v for k, v in (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).items() if k not in FIELDS}
+        extra = {k: v for k, v in _read(path).items() if k not in FIELDS}
     text = config.to_yaml()
     if extra:
         text += yaml.safe_dump(extra, allow_unicode=True, sort_keys=False)
@@ -341,10 +390,11 @@ def db_ports(root: Path = PROJECT_ROOT) -> list[int]:
     return sorted({c.db_port for c in all_configs(root) if c.db_port})
 
 
-def free_db_port(root: Path = PROJECT_ROOT) -> int:
-    """Port à proposer pour le tunnel d'un client qui n'en a pas : le premier que n'a aucun autre client."""
+def free_db_port(root: Path = PROJECT_ROOT, listening=lambda port: False) -> int:
+    """Port à proposer pour le tunnel d'un client qui n'en a pas : le premier que n'a aucun autre client et où rien ne répond
+    déjà (listening) : « base ouverte » se lit sur lui, un port occupé la dirait ouverte sans tunnel."""
     taken = {c.db_port for c in all_configs(root)}
-    return next(port for port in range(DB_FIRST_PORT, 65536) if port not in taken)
+    return next(port for port in range(DB_FIRST_PORT, 65536) if port not in taken and not listening(port))
 
 
 def set_database(slug: str, db_name: str, db_port, root: Path = PROJECT_ROOT) -> ClientConfig:
@@ -370,15 +420,14 @@ def set_orchestrator(config: ClientConfig, keys: list[str], software: str, root:
 
 def retire(slug: str, root: Path = PROJECT_ROOT) -> Path:
     """Retire un client du suivi : son yaml part dans config/clients/retires/ et sa fiche dans data/deploiements/retires/.
-    Rien n'est supprimé ; caches et contenu restent dans data/notion/<slug>/."""
-    path = clients_dir(root) / f"{slug}.yaml"
-    if not exists(slug, root):
+    L'un des deux peut manquer : une fiche sans configuration se retire aussi. Rien n'est supprimé ; caches et contenu
+    restent dans data/notion/<slug>/. Renvoie le fichier mis de côté, le yaml s'il y en a un."""
+    path, fiche = clients_dir(root) / f"{slug}.yaml", deployments_dir(root) / f"{slug}.md"
+    if not (path.is_file() or fiche.is_file()):
         raise ConfigError(f"Client inconnu : {slug}")
-    stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
-    target = clients_dir(root) / "retires" / f"{slug}-{stamp}.yaml"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fiche = deployments_dir(root) / f"{slug}.md"
-    if fiche.is_file():  # sinon le client resterait affiché (menu, accueil, notifications) sans plus être synchronisé
-        (fiche.parent / "retires").mkdir(exist_ok=True)
-        fiche.rename(fiche.parent / "retires" / f"{slug}-{stamp}.md")
-    return path.rename(target)
+    stamp, moved = f"{datetime.now():%Y%m%d-%H%M%S}", path
+    for file in (fiche, path):  # la fiche aussi : sinon le client resterait affiché (menu, accueil, notifications) sans plus être synchronisé
+        if file.is_file():
+            (file.parent / "retires").mkdir(exist_ok=True)
+            moved = file.rename(file.parent / "retires" / f"{slug}-{stamp}{file.suffix}")
+    return moved

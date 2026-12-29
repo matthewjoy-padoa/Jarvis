@@ -223,6 +223,8 @@ class MilestoneGroup:
     name: str  # « Jalon 12 : Prépa recette » ; vide : les cartes sans jalon
     cards: list  # ses cartes d'injection, les plus en retard d'abord
     lines: list[tuple]  # (ligne d'injection réduite à ses cartes, retours inté ↔ delivery ouverts), ce qui coince d'abord
+    unlinked: list = field(default_factory=list)  # ses cartes à faire sans ressource liée : aucun DAG ne les traite
+    twin: bool = False  # un autre jalon, avant lui, porte déjà ce numéro
 
     @property
     def number(self) -> int | None:
@@ -231,8 +233,10 @@ class MilestoneGroup:
     @property
     def ref(self) -> str:
         """Référence du jalon dans l'adresse de sa carte : son numéro ; sans numéro, un condensé de son nom (qui peut porter
-        un « / ») ; « sans » pour les cartes sans jalon."""
-        return NO_MILESTONE if not self.name else _digest(self.name) if self.number is None else str(self.number)
+        un « / ») ; les deux si son numéro est déjà pris ; « sans » pour les cartes sans jalon."""
+        if not self.name:
+            return NO_MILESTONE
+        return _digest(self.name) if self.number is None else f"{self.number}-{_digest(self.name)}" if self.twin else str(self.number)
 
     @property
     def label(self) -> str:
@@ -242,6 +246,16 @@ class MilestoneGroup:
     def todo(self) -> list[tuple]:
         """Ses lignes d'injection qui restent à faire : celles dont une carte au moins n'est pas terminée."""
         return [(b, exchanges) for b, exchanges in self.lines if any(a.group != DONE for a in b["cards"])]
+
+    @property
+    def to_inject(self) -> list[str]:
+        """Ses ressources qui restent à injecter : celles qu'un DAG peut traiter."""
+        return list(dict.fromkeys(r for b, _ in self.todo for r in b["resources"]))
+
+    @property
+    def left(self) -> int:
+        """Ce qu'il reste à faire, en lignes de la colonne triée : une par ressource, une par carte sans ressource."""
+        return len(self.to_inject) + len(self.unlinked)
 
     @property
     def counts(self) -> dict[str, int]:
@@ -345,13 +359,19 @@ def resource_groups(pairs: list, groups: list[dict]) -> list[GroupLines]:
 
 def injection_milestones(d: Deployment, by_ticket: dict[str, list], me: str = "") -> list[MilestoneGroup]:
     """Les cartes d'injection rangées par jalon inté, dans l'ordre des numéros ; les cartes sans jalon à la fin. Chaque jalon
-    porte ses lignes d'injection (une par ressource), réduites à ses cartes. me : seulement les lignes qui m'attendent."""
+    porte ses lignes d'injection (une par ressource), réduites à ses cartes. me : seulement les lignes qui m'attendent, et les
+    cartes sans ressource liée qui sont à moi ou portent un retour qui m'attend."""
     by_name: dict[str, list] = {}
     for a in d.injection_cards:
         by_name.setdefault(a.milestone, []).append(a)
     rank = lambda a: (GROUP_RANK[a.group], a.due or date.max, a.title)
-    groups = [MilestoneGroup(name, sorted(cards, key=rank), injection_lines(d, by_ticket, me, d.lines_of(cards))) for name, cards in by_name.items()]
-    return sorted((g for g in groups if g.lines or not me), key=lambda g: _milestone_order(g.name))
+    groups, numbers = [], set()
+    for name in sorted(by_name, key=_milestone_order):  # avant le filtre « Moi » : l'adresse d'un jalon n'en dépend pas
+        cards, number = sorted(by_name[name], key=rank), milestone_number(name)
+        unlinked = [a for a in cards if not a.resources and a.group != DONE and (not me or is_mine(a, me) or by_ticket.get(a.ref))]
+        groups.append(MilestoneGroup(name, cards, injection_lines(d, by_ticket, me, d.lines_of(cards)), unlinked, number is not None and number in numbers))
+        numbers.add(number)
+    return [g for g in groups if g.lines or not me]
 
 
 def milestone_group(d: Deployment, ref: str) -> MilestoneGroup | None:

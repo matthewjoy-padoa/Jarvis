@@ -74,7 +74,11 @@ class LocalAirflow:
             return "Adresse d'Airflow non renseignée (AIRFLOW_BASE_URL, dans Réglages)."
         if port(base_url) is None:
             return f"Airflow n'est pas sur la machine de Jarvis ({base_url}) : rien à démarrer d'ici."
-        if not command(repo):
+        try:
+            chosen = command(repo)
+        except ValueError as e:  # guillemet non fermé…
+            return f"La commande de démarrage d'Airflow est mal écrite ({e}) : corrige AIRFLOW_START dans Réglages."
+        if not chosen:
             return (f"Fichier {COMPOSE} introuvable dans le clone de l'orchestrator ({repo}) : vérifie ORCHESTRATOR_DIR, ou donne "
                     "la commande de démarrage dans AIRFLOW_START (Réglages).")
         return ""
@@ -107,7 +111,7 @@ class LocalAirflow:
     def _work(self, cmd: list[str], repo: Path, local: int, run: State) -> None:
         error = ""
         try:
-            done = subprocess.run(cmd, cwd=repo, capture_output=True, text=True, timeout=START_TIMEOUT, check=False,
+            done = subprocess.run(cmd, cwd=repo, capture_output=True, text=True, errors="replace", timeout=START_TIMEOUT, check=False,
                                   stdin=subprocess.DEVNULL, env=child_environment())
             if done.returncode:
                 lines = [line.strip() for line in (done.stderr or done.stdout).splitlines() if line.strip()]
@@ -116,6 +120,8 @@ class LocalAirflow:
             error = f"Le démarrage n'a pas fini en {START_TIMEOUT // 60} minutes : il est arrêté."
         except OSError as e:
             error = f"Commande de démarrage introuvable ({cmd[0]}) : {e.strerror or e}."
+        except Exception as e:  # noqa: BLE001 : un démarrage doit toujours finir, sinon le bouton reste sur « Airflow démarre… »
+            error = f"Le démarrage a échoué ({type(e).__name__})."
         if not error:
             end = time.monotonic() + UP_TIMEOUT
             while not listening(local) and time.monotonic() < end:

@@ -7,7 +7,7 @@
 {% set busy = db.busy %}
 {% set known = cfg and cfg.db_name %}
 {% set show_form = "this.closest('.client-db').querySelector('dialog').showModal()" %}
-<span class="client-db" id="client-db" hx-get="/clients/{{ slug }}/base" hx-trigger="{{ 'every 2s, ' if busy }}jarvis-base from:body" hx-swap="outerHTML">
+<span class="client-db" id="client-db" hx-get="/clients/{{ slug }}/base" hx-trigger="{{ 'every 2s, ' if busy }}jarvis-base from:body" hx-swap="outerHTML"{% if ask is not none %} hx-on::load="this.querySelector('dialog').showModal()"{% endif %}>{# saisie refusée : la fenêtre se rouvre (htmx prévient le bloc remplacé, pas la fenêtre dedans) #}
   {% if not cfg %}
   <a class="btn-link client-db-off" href="/clients/{{ slug }}/configuration#base" title="Renseigne le nom de la base du client et un port local : ce bouton ouvrira ensuite le tunnel vers elle">Base : à renseigner</a>
   {% elif not known %}
@@ -25,13 +25,14 @@
   <button type="button" class="secondary auto-sync" hx-post="/clients/{{ slug }}/base" hx-vals='{"action": "couper"}' hx-target="closest .client-db" hx-swap="outerHTML">Annuler</button>
   {% else %}
   <button type="button" class="secondary auto-sync" hx-post="/clients/{{ slug }}/base" hx-vals='{"action": "ouvrir"}' hx-target="closest .client-db" hx-swap="outerHTML" hx-disabled-elt="this" title="Ouvre le tunnel vers {{ cfg.db_name }} sur le port {{ cfg.db_port }} de la machine de Jarvis ; te demande de te connecter à Vault si besoin">{{ "Réessayer d'ouvrir la base" if db.status == "erreur" else "Ouvrir la base" }}</button>
+  {% if db.status == "erreur" %}<button type="button" class="secondary auto-sync" hx-post="/clients/{{ slug }}/base" hx-vals='{"action": "couper"}' hx-target="closest .client-db" hx-swap="outerHTML" hx-disabled-elt="this" title="Retire le tunnel resté de cet essai et oublie l'erreur">Couper</button>{% endif %}
   {% endif %}
   {% if known and not busy %}
   <button type="button" class="secondary auto-sync client-db-edit" onclick="{{ show_form }}" aria-label="Modifier la base et le port" title="Modifier la base ({{ cfg.db_name }}) ou le port ({{ cfg.db_port }})">{{ ic.icon("gear") }}</button>
   {% endif %}
   {% if db.status == "erreur" %}<span class="client-db-error" role="alert">{{ db.error }}</span>{% endif %}
   {% if cfg and not busy %}
-  <dialog class="client-db-dialog" aria-labelledby="client-db-title"{% if ask is not none %} hx-on::load="this.showModal()"{% endif %}>
+  <dialog class="client-db-dialog" aria-labelledby="client-db-title">
     <form hx-post="/clients/{{ slug }}/base" hx-target="closest .client-db" hx-swap="outerHTML">
       <h2 id="client-db-title">Base de {{ cfg.client }}</h2>
       <p class="muted">{% if known %}Si tu changes la base ou le port, le tunnel ouvert est coupé.{% else %}Jarvis ne peut pas deviner la base d'un client : dis-lui laquelle une fois, il la retient.{% endif %}</p>

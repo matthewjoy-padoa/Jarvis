@@ -132,7 +132,7 @@
 {% if all_dags | length > 1 %}
 <details class="panel chain-box">
   <summary>Enchaîner plusieurs DAG{% if show_client %} de {{ d.client }}{% endif %} <span class="muted">· le suivant ne part que si le précédent finit vert</span></summary>
-  <form class="chain-form" hx-post="/actions/chaine/{{ d.slug }}" hx-target="next .dag-out" data-chain-form>
+  <form class="chain-form" hx-post="/actions/chaine/{{ d.slug }}" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]" data-chain-form>
     <input type="hidden" name="ordre" value="">
     <p class="muted">Coche les DAG dans l'ordre où ils doivent passer.</p>
     <ul class="chain-pick">

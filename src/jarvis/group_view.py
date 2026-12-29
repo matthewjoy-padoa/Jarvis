@@ -165,7 +165,7 @@ def _group(d: Deployment, found: dict, states: dict, active: dict, needs: dict, 
             else:
                 line.state, line.text = "unread", "état inconnu" if is_open else "lecture…"
         elif own:
-            line.state, line.text, line.at = own.state, {"ok": "vert", "warn": "vert, incomplet", "ko": "en échec"}[own.state], own.at
+            line.state, line.text, line.at = own.state, {"ok": "vert", "warn": "vert, incomplet", "ko": "en échec", "lost": "suivi interrompu"}[own.state], own.at
         elif not of and not own_dags:
             line.state, line.text = "nodag", "pas de DAG"
         resources.append(line)

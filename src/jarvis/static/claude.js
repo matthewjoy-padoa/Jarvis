@@ -7,7 +7,7 @@
   // Champ d'écriture : Entrée envoie, Maj Entrée va à la ligne (pas pendant une saisie composée) ; il grandit avec le texte.
   document.addEventListener("keydown", (e) => {
     const area = e.target.closest && e.target.closest("[data-composer] textarea");
-    if (area && e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); area.form.requestSubmit(); }
+    if (area && e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!e.repeat) area.form.requestSubmit(); }
   });
   const grow = (area) => { area.style.height = "auto"; area.style.height = Math.min(area.scrollHeight, innerHeight * .4) + "px"; };
   document.addEventListener("input", (e) => { if (e.target.matches && e.target.matches("[data-composer] textarea")) grow(e.target); });
@@ -124,7 +124,7 @@
     panel.hidden = false;
     fab.setAttribute("aria-expanded", "true");
     root.classList.add("claude-open");
-    htmx.ajax("GET", url || "/claude/panneau", { target: "#claude-body", swap: "innerHTML" });
+    htmx.ajax("GET", url || "/claude/panneau", { target: "#claude-body", swap: "innerHTML" }).catch(() => {});  // échec : dit par errors.js
   }
   function close() {
     panel.hidden = true;
@@ -146,7 +146,7 @@
     else if (e.target.closest("[data-claude-close]")) close();
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !panel.hidden && panel.contains(e.target)) { e.stopPropagation(); close(); return; }
+    if (e.key === "Escape" && !panel.hidden && !root.matches(".palette-open, .drawer-open, .term-open") && (panel.contains(e.target) || e.target === document.body)) { e.stopPropagation(); close(); return; }
     const field = e.target.closest && e.target.closest("input, textarea, select, [contenteditable]");
     if (field || e.metaKey || e.ctrlKey || e.altKey || e.key !== "c") return;
     if (root.matches(".palette-open, .drawer-open, .term-open")) return;

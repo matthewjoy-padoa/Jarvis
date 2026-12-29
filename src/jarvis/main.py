@@ -6,7 +6,9 @@ import os
 import random
 import re
 import secrets
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass
+import signal
 import threading
 import time
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
@@ -49,7 +51,7 @@ from jarvis.sources.journal import changes_since, group_changes
 from jarvis.sources import airflow_local, client_db, intecg
 from jarvis.sources import watchers
 from jarvis.sources.notifications import Notification, NotificationStore
-from jarvis.sources.personal import PersonalStore, remind_date
+from jarvis.sources.personal import PersonalStore, note_mark, remind_date
 from jarvis.sources.pulls import PullRequests, names
 from jarvis.sources import review as agent_review
 from jarvis.sources.fiches import FicheSource
@@ -89,6 +91,9 @@ dag_chains.reviewer = lambda watch: _soft_issues(watch)  # un DAG vert dont le c
 _repair_starts: dict[int, tuple[str, dict[str, str]]] = {}
 # Le même relevé, avec le commit du clone, quand la personne écrit à un agent de réparation qui avait fini : (branche, commit, état).
 _repair_followups: dict[int, tuple[str, str, dict[str, str]]] = {}
+# Ce qu'un agent de réparation a lui-même laissé sans commit à la fin de son passage : {agent: {fichier: empreinte}}.
+_repair_left: dict[int, dict[str, str]] = {}
+_repair_gate = threading.Lock()  # deux DAGs qui échouent ensemble : une seule réparation part dans le clone
 _asking: set[int] = set()  # agents de réparation qui n'écrivent que leurs vérifications SQL
 repair_log = repairs.Repairs(data_dir() / "airflow" / "reparations.json")  # le rapport des réparations
 # La PR unique de chaque branche de travail : les réparations réussies et les DAGs créés y sont commités et poussés.
@@ -106,8 +111,16 @@ _refresh_lock = threading.Lock()  # un seul rafraîchissement Notion à la fois
 log = logging.getLogger("uvicorn.error")  # mêmes lignes que celles de uvicorn
 
 
+def _stop_on_hangup() -> None:
+    """Terminal fermé ou session tmux tuée (SIGHUP) : Jarvis s'arrête comme avec Ctrl-C, en passant par la fin de lifespan. Ses
+    agents ont leur propre groupe de process et ne reçoivent pas ce signal. Lancé avec nohup, il continue de l'ignorer."""
+    if threading.current_thread() is threading.main_thread() and signal.getsignal(signal.SIGHUP) == signal.SIG_DFL:
+        signal.signal(signal.SIGHUP, lambda *_: os.kill(os.getpid(), signal.SIGTERM))
+
+
 @asynccontextmanager
 async def lifespan(_app):
+    _stop_on_hangup()
     # Au lancement : Airflow et Notion sont-ils vraiment joignables ? (une lecture chacun, dans le terminal de Jarvis)
     checks = await asyncio.gather(
         asyncio.to_thread(connections.airflow_status, airflow),
@@ -125,6 +138,8 @@ async def lifespan(_app):
     yield
     pusher.cancel()
     preparing.cancel()
+    databases.shutdown()  # une ouverture de base qui attend Vault : son script survivrait à Jarvis
+    claude.shutdown()  # les agents ont leur propre groupe de process : sans ça, ils survivraient à Jarvis
     dag_watch.shutdown()  # à l'arrêt (rechargement compris) : coupe les air.py, que le Jarvis suivant reprendra
     running_code.exec_if_requested()  # bouton « Redémarrer » : le processus se relance lui-même, ici, une fois tout arrêté
 
@@ -255,7 +270,7 @@ _auto_sync_next = datetime.now() + timedelta(seconds=SYNC_RETRY_S)  # pas avant 
 def auto_sync_every() -> int:
     """Minutes entre deux synchros automatiques (0 : jamais). Relu à chaque fois : un changement dans Réglages s'applique."""
     value = os.getenv("JARVIS_SYNC_EVERY_MIN", "").strip()
-    return int(value) if value.isdigit() else SYNC_EVERY_MIN
+    return int(value) if value.isdecimal() else SYNC_EVERY_MIN
 
 
 def auto_sync_plan() -> tuple[list[str], datetime | None]:
@@ -297,8 +312,11 @@ def _auto_sync() -> None:
     if due is None or due > datetime.now():
         return
     clients = [slug for slug in wanted if slug != bau.KEY]
-    if notion_api.load_token() and clients:  # les demandes BAU ne se lisent que par la routine (notion_api ne les connaît pas)
-        threading.Thread(target=_refresh, args=(clients,), name="jarvis-sync-auto", daemon=True).start()
+    by_api = bool(clients and notion_api.load_token())
+    if by_api and _refresh_lock.locked():
+        started, message = False, "un rafraîchissement est déjà en cours"
+    elif by_api:  # les demandes BAU ne se lisent que par la routine (notion_api ne les connaît pas)
+        threading.Thread(target=_refresh, args=(clients, True), name="jarvis-sync-auto", daemon=True).start()
         started, message = True, "lancée par l'API"
         if bau.KEY in wanted:
             r = sync_routine.start([bau.KEY], auto=True)
@@ -339,8 +357,8 @@ def _push_round() -> None:
     relu s'il a plus d'un jour (au démarrage, puis chaque jour) : « Ajouter un client » l'a déjà, sans attente ; enfin la
     synchro Notion part toute seule quand son intervalle est écoulé (une heure par défaut)."""
     _guarded("Catalogue des DAGs : relevé du clone", dag_source.refresh)
-    _deadline_notes()
-    web_push.pump(notifications)
+    _guarded("Notifications : échéances et rappels", _deadline_notes)
+    _guarded("Web Push", lambda: web_push.pump(notifications))
     _guarded("Annuaire des clients : relecture", client_directory.refresh_if_stale)
     _guarded("Connexion de Claude Code", _check_claude_login)
     _guarded("Code à jour", _check_restart)
@@ -379,6 +397,28 @@ def _same_origin(headers) -> bool | None:
     return (bool(host) and urlsplit(source).netloc == host) if source else None
 
 
+def _from_another_site(headers) -> bool:
+    """Le navigateur dit que la requête part de la page d'un autre site (« same-site » : un autre port de cette machine)."""
+    return _same_origin(headers) is False or headers.get("sec-fetch-site") in ("cross-site", "same-site")
+
+
+class LocalNamesOnly:
+    """Refuse toute requête, lecture comprise, qui demande Jarvis sous un autre nom que localhost ou 127.0.0.1. Un site hostile
+    peut faire pointer son propre nom vers cette machine (DNS rebinding) : pour le navigateur, ses pages et Jarvis auraient
+    alors la même origine, et il pourrait tout lire et tout lancer. Le Shell (websocket) fait le même contrôle, avec sa
+    propre réponse (shell.refusal)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and not shell.is_local_name(Headers(scope=scope).get("host", "")):
+            port = (scope.get("server") or ("", None))[1] or 8765
+            refusal = PlainTextResponse(f"Jarvis ne s'ouvre que par une adresse locale. Ouvre http://localhost:{port}", status_code=403)
+            return await refusal(scope, receive, send)
+        await self.app(scope, receive, send)
+
+
 class SameOriginOnly:
     """Refuse toute écriture (POST…) envoyée par la page d'un autre site : ouverte dans le même navigateur, elle pourrait
     sinon lancer un DAG ou un agent, ou changer un réglage, sans que personne clique dans Jarvis. Un navigateur annonce
@@ -389,15 +429,15 @@ class SameOriginOnly:
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http" and scope["method"] not in SAFE_METHODS:
-            headers = Headers(scope=scope)
-            if _same_origin(headers) is False or headers.get("sec-fetch-site") == "cross-site":
+            if _from_another_site(Headers(scope=scope)):
                 refusal = PlainTextResponse("Demande refusée : elle ne vient pas d'une page de Jarvis.", status_code=403)
                 return await refusal(scope, receive, send)
         await self.app(scope, receive, send)
 
 
 class SaysItsCode:
-    """Dit dans chaque réponse quel code tourne (X-Jarvis-Code) : une page ouverte avant une mise à jour se recharge (base.html)."""
+    """Dit dans chaque réponse quel code tourne (X-Jarvis-Code) : une page ouverte avant une mise à jour se recharge (base.html).
+    Et interdit à un autre site d'afficher Jarvis dans un cadre : il pourrait y faire cliquer sans qu'on le voie."""
 
     def __init__(self, app):
         self.app = app
@@ -405,7 +445,9 @@ class SaysItsCode:
     async def __call__(self, scope, receive, send):
         async def named(message):
             if message["type"] == "http.response.start":
-                MutableHeaders(scope=message)["X-Jarvis-Code"] = _code_started[:7]
+                headers = MutableHeaders(scope=message)
+                headers["X-Jarvis-Code"] = _code_started[:7]
+                headers["X-Frame-Options"] = "SAMEORIGIN"
             await send(message)
         await self.app(scope, receive, named if scope["type"] == "http" else send)
 
@@ -413,6 +455,7 @@ class SaysItsCode:
 app = FastAPI(title="Jarvis", lifespan=lifespan)
 app.add_middleware(SameOriginOnly)
 app.add_middleware(SaysItsCode)
+app.add_middleware(LocalNamesOnly)  # ajouté en dernier, donc passé en premier : rien n'est lu sous un autre nom
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 # Choix d'affichage de ce navigateur, connus de tous les gabarits, fragments htmx compris : `plain`, la vue classique (cookie
 # STYLE_COOKIE) ; `still`, animations coupées (MOTION_COOKIE). Un gabarit relu sur le disque avant la relance, par un processus
@@ -628,9 +671,10 @@ def _views(request: Request, page: str, *keys: str) -> dict[str, str]:
 
 
 def _list_view(request: Request, page: str) -> dict:
-    """Présentation (vue) et étendue (show_all : terminés compris) d'une liste, pour son gabarit."""
+    """Présentation (vue) et étendue d'une liste, pour son gabarit : show_all, terminés compris ; only_open (actions), toutes
+    celles qui ne sont pas terminées, sans les cartes d'injection (Deployment.open_actions)."""
     views = _views(request, page, "vue", "tous")
-    return {"vue": views["vue"], "show_all": views["tous"].lower() in ("true", "1")}
+    return {"vue": views["vue"], "show_all": views["tous"].lower() in ("true", "1"), "only_open": views["tous"] == "ouvertes"}
 
 
 def _tab_view(request: Request) -> tuple[bool, list[str]]:
@@ -799,14 +843,14 @@ def today_page(request: Request):
     )
 
 
-_index: tuple[tuple, Index] | None = None  # index de la palette, refait quand une fiche, le jour ou un agent change
+_index: tuple[tuple, Index] | None = None  # index de la palette, refait quand une fiche, le catalogue des DAGs, le jour ou un agent change
 
 
 def _search_index(deployments: list[Deployment]) -> Index:
     """Les fiches sont gardées en mémoire par FicheSource : tant que ce sont les mêmes objets, l'index reste valable.
     La clé compare des id() : sûr parce que l'Index garde ces fiches en vie (self.deployments), Python ne peut pas réutiliser leurs id."""
     global _index
-    key = (tuple(id(d) for d in deployments), date.today(), tuple((r.id, r.status) for r in claude.runs))
+    key = (tuple(id(d) for d in deployments), dag_catalogue.catalogue(), date.today(), tuple((r.id, r.status) for r in claude.runs))
     if _index is None or _index[0] != key:
         _index = (key, Index(deployments, claude.runs, date.today(), PAGES + CROSS_PAGES, DEPLOYMENT_TABS, ticket_url))
     return _index[1]
@@ -866,11 +910,22 @@ def whats_new(request: Request, depuis: str = "", client: str = ""):
 def index(request: Request, enregistre: str = "", retire: str = "", archive: str = "", desarchive: str = ""):
     everyone = _deployments(request)
     deployments = [d for d in everyone if not d.pending]  # cartes : clients synchronisés
-    pending = [c for d in everyone if d.pending and (c := client_config.load(d.slug))]  # configurés, pas encore synchronisés
+    broken = [d for d in everyone if d.unreadable]  # fiche ou configuration illisible : à réparer, signalées en tête
+    pending = [c for d in everyone if d.pending and not d.unreadable and (c := client_config.load(d.slug))]  # configurés, pas encore synchronisés
     archived = sorted(fiches.archived_deployments(), key=lambda d: d.client.lower())
     names = {d.slug: d.client for d in everyone + archived}  # les messages nomment le client, pas son identifiant
-    return _render(request, "index.html", "/clients", deployments=deployments, pending=pending, archived=archived, saved=enregistre,
+    return _render(request, "index.html", "/clients", deployments=deployments, pending=pending, broken=broken, archived=archived, saved=enregistre,
                    retired=retire, archived_now=names.get(archive, archive), restored=names.get(desarchive, desarchive))
+
+
+@app.exception_handler(client_config.UnreadableConfig)
+def _unreadable_config(request: Request, error: client_config.UnreadableConfig) -> Response:
+    """Un yaml client illisible, là où il en faut un : dit dans le fragment demandé, sinon sur la page Clients, qui le nomme."""
+    if request.headers.get("HX-Request"):
+        return _result(request, ActionResult(False, str(error), simulated=False))
+    if request.url.path == "/clients":  # la page Clients elle-même : le dire, pas se renvoyer à elle-même sans fin
+        return PlainTextResponse(str(error), status_code=500)
+    return RedirectResponse("/clients", status_code=303)
 
 
 def _client_form(request: Request, cfg, error: str = "", new: bool = True, form: dict | None = None, notice: str = "",
@@ -1000,18 +1055,40 @@ async def client_links_save(request: Request, slug: str):
 async def client_save(request: Request, background: BackgroundTasks):
     form = dict(await request.form())
     existing = (form.get("existing_slug") or "").strip() or None
+    moved = False
     try:
         cfg = client_config.from_form(form, existing)
+        if not existing and _just_added(cfg):  # double clic sur « Ajouter » : le client vient d'être ajouté, on y va
+            return RedirectResponse(_fiche_url(request, cfg.slug), status_code=303)
         if existing and (previous := client_config.load(existing)):  # ce que le formulaire ne porte pas est gardé
             cfg = dataclasses.replace(cfg, archived=previous.archived, archived_at=previous.archived_at, auto_sync=previous.auto_sync,
                                       notion_label=previous.notion_label)  # libellé : page « Liens » seulement
+            if (moved := client_config.base_moves(previous, cfg.db_name, cfg.db_port)) and _dag_runs(existing):
+                raise client_config.ConfigError(BASE_IN_USE.format(client=previous.client))
         client_config.save(cfg, new=existing is None)
     except client_config.ConfigError as e:
         return _client_form(request, _config_or_fiche(existing)[0] if existing else None, str(e), new=existing is None, form=form)
+    if moved:
+        await asyncio.to_thread(databases.close, previous)  # comme la fenêtre du bouton « Base » : l'ancien tunnel passerait pour la nouvelle base
     if existing:
         return RedirectResponse(f"/clients?enregistre={cfg.slug}", status_code=303)
     _sync_new_client(cfg.slug, background)  # nouveau client : ses données arrivent sans attendre la routine ni « Rafraîchir »
     return RedirectResponse(_fiche_url(request, cfg.slug), status_code=303)
+
+
+BASE_IN_USE = "Un DAG de {client} tourne encore et lit sa base : attends sa fin, ou arrête son suivi, avant de changer la base ou le port."
+
+
+def _dag_runs(slug: str) -> bool:
+    """Un DAG de ce client tourne ou part, ou un de ses enchaînements est en cours : couper son tunnel le ferait échouer."""
+    return any(x.slug == slug for x in _departures) or any(w.running and w.slug == slug for w in dag_watch.watches) or any(c.running and c.slug == slug for c in dag_chains.chains)
+
+
+def _just_added(cfg) -> bool:
+    """Ce client existe déjà, tel que le formulaire vient de le renvoyer (ses clés et son logiciel ont pu être complétés depuis)."""
+    known = client_config.load(cfg.slug)
+    return known is not None and known == dataclasses.replace(cfg, orchestrator=cfg.orchestrator or known.orchestrator,
+                                                              software=cfg.software or known.software)
 
 
 def _start_routine(*args, **kwargs):
@@ -1055,7 +1132,7 @@ def _client_db(request: Request, slug: str, state: client_db.State | None = None
     """ask : la fenêtre « quelle base, quel port ? » à rouvrir, avec la saisie refusée et pourquoi."""
     config = client_config.load(slug)
     return templates.TemplateResponse(request, "_client_db.html", {
-        "slug": slug, "cfg": config, "ask": ask, "free_port": client_config.free_db_port() if config and not config.db_name else 0,  # proposé au premier clic seulement
+        "slug": slug, "cfg": config, "ask": ask, "free_port": client_config.free_db_port(listening=client_db.listening) if config and not config.db_name else 0,  # proposé au premier clic seulement
         "usual_name": client_config.usual_db_name(slug),
         "db": state or (databases.state(config) if config else client_db.State())})
 
@@ -1070,7 +1147,8 @@ def client_db_state(request: Request, slug: str):
 def client_db_action(request: Request, slug: str, action: str = Form(""), db_name: str = Form(""), db_port: str = Form("")):
     """Ouvre (ou relance) le tunnel vers la base du client avec le script de connexion de l'équipe, ou le coupe.
     La fenêtre du bouton envoie aussi la base et le port : au premier clic (« ouvrir » : enregistrés, puis le tunnel
-    s'ouvre) ou pour les modifier (« enregistrer » : le tunnel ouvert sur l'ancien réglage est coupé)."""
+    s'ouvre) ou pour les modifier (« enregistrer » : le tunnel ouvert sur l'ancien réglage est coupé ; refusé tant qu'un
+    DAG du client tourne)."""
     config = client_config.load(slug)
     if not config:
         raise HTTPException(404, f"Client inconnu : {slug}")
@@ -1078,10 +1156,12 @@ def client_db_action(request: Request, slug: str, action: str = Form(""), db_nam
         return _client_db(request, slug, databases.close(config))
     if db_name.strip() or action == "enregistrer" or not config.db_name:
         try:
+            if (moved := client_config.base_moves(config, db_name, db_port)) and _dag_runs(slug):
+                raise client_config.ConfigError(BASE_IN_USE.format(client=config.client))
             saved = client_config.set_database(slug, db_name, db_port)
         except client_config.ConfigError as e:
             return _client_db(request, slug, ask={"db_name": db_name.strip(), "db_port": db_port.strip(), "error": str(e)})
-        if config.db_name and (config.db_name, config.db_port) != (saved.db_name, saved.db_port):
+        if moved:
             databases.close(config)  # l'ancien tunnel ne correspond plus à ce qui est affiché
         config = saved
     if action == "enregistrer":
@@ -1092,7 +1172,10 @@ def client_db_action(request: Request, slug: str, action: str = Form(""), db_nam
 def _base_check(d: Deployment | None, opening: bool = False) -> tuple[str, client_db.State]:
     """Pourquoi un DAG lancé maintenant ne lirait pas la base de ce client ("" : elle répond, ou rien à vérifier : Airflow
     n'est pas réglé, ou le client n'a pas de configuration), et où en est son tunnel. opening : la demande d'abord ouverte."""
-    config = client_config.load(d.slug) if d and airflow.live else None
+    try:
+        config = client_config.load(d.slug) if d and airflow.live else None
+    except client_config.UnreadableConfig as e:  # un enchaînement s'arrête en le disant
+        return str(e), client_db.State()
     if not config:
         return "", client_db.State()
     if not config.db_name or not config.db_port:
@@ -1160,11 +1243,22 @@ def client_unarchive(slug: str, background: BackgroundTasks):
 
 
 @app.post("/clients/{slug}/retirer")
-def client_retire(slug: str):
+def client_retire(request: Request, slug: str):
+    """Retire le client et coupe son tunnel : son port redevient libre, un autre client ouvert dessus lirait la base de
+    celui-ci. Refusé tant qu'un de ses DAGs tourne : couper le tunnel le ferait échouer."""
+    try:
+        config = client_config.load(slug)
+    except client_config.UnreadableConfig:  # il se retire quand même ; la base de son tunnel n'est plus connue
+        config = None
+    if _dag_runs(slug):
+        cfg = config or client_config.ClientConfig.from_deployment(_get(slug))
+        return _client_form(request, cfg, f"Un DAG de {cfg.client} tourne encore : attends sa fin, ou arrête son suivi, puis retire-le.", new=False)
     try:
         client_config.retire(slug)
-    except client_config.ConfigError as e:
-        raise HTTPException(404, str(e))
+    except client_config.ConfigError:  # déjà retiré (double clic, onglet resté ouvert) : la liste le montre
+        return RedirectResponse("/clients", status_code=303)
+    if config and config.db_name:
+        databases.close(config)
     return RedirectResponse(f"/clients?retire={slug}", status_code=303)
 
 
@@ -1625,7 +1719,7 @@ def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "",
         lines=cockpit.injection_lines(d, by_ticket, who),
         milestones=scope.milestones, milestone=picked,  # le jalon montré ; None : tous
         jalon=scope.jalon, all_milestones=ALL_MILESTONES,  # leurs valeurs dans une adresse
-        launchable=next_steps.current_milestone(scope.milestones, picked) if d.orchestrator else None,
+        launchable=next_steps.launchable_milestone(scope.milestones, picked) if d.orchestrator else None,
         asked_elsewhere=cockpit.asked_elsewhere(cockpit.STAGES[shown], tickets, by_ticket),
         missing_dags=_missing_dags(d) if "injections" in cockpit.STAGES[shown].columns else [],
         **_client_asks(d),
@@ -1723,7 +1817,8 @@ def _next_steps(request: Request, d: Deployment, etape: str, scope: SimpleNamesp
             "next_notes": {next_steps.ACTIONS: f"{todo} à faire" + (f", dont {replies} retour{'s' if replies > 1 else ''}" if replies else ""),
                            next_steps.INJECTIONS: f"{counts[DONE]} terminée{'s' if counts[DONE] > 1 else ''} sur {sum(counts.values())}"},
             "next_query": urlencode({"vue": "a-faire", "etape": etape,  # la vue affichée, quoi que dise le cookie : sinon la page se rechargerait sans fin
-                                     "qui": scope.views["qui"], "jalon": scope.jalon, "injections": "groupes" if scope.groups else "ressources"})}  # le jalon affiché, même fini entre-temps
+                                     "qui": scope.views["qui"], "jalon": scope.jalon, "injections": "groupes" if scope.groups else "ressources",  # le jalon affiché, même fini entre-temps
+                                     "stack": scope.stack})}  # l'environnement affiché : une carte ou un autre onglet a pu changer celui du cookie, et « Lancer » partirait ailleurs
 
 
 @app.get("/deploiements/{slug}/a-faire/{column}", response_class=HTMLResponse)
@@ -1785,7 +1880,7 @@ def _running(d: Deployment) -> dict:
 
 HISTORY_ROWS = 6  # derniers runs et enchaînements finis montrés sous « En cours »
 PAUSED_SHOWN = timedelta(hours=24)  # un enchaînement arrêté sur un DAG vert incomplet reste proposé à la reprise ce temps-là dans « En cours »
-HISTORY_STATES = {"ok": ("done", "vert"), "warn": ("todo", "vert, incomplet"), "ko": ("ko", "en échec")}  # état → (pastille, mot)
+HISTORY_STATES = {"ok": ("done", "vert"), "warn": ("todo", "vert, incomplet"), "ko": ("ko", "en échec"), "lost": ("other", "suivi interrompu")}  # état → (pastille, mot)
 
 
 def _run_history(d: Deployment) -> list[dict]:
@@ -1927,7 +2022,8 @@ def milestone_checks(request: Request, slug: str, ref: str, stack: str, avec: li
     plan, checks = _launch_checks(d, group, stack, avec)
     return templates.TemplateResponse(request, "_cockpit_launch.html", {
         "d": d, "ref": ref, "stack": stack, "added": avec, "airflow_url": airflow.base_url, "plan": plan, "checks": checks, "colors": launch_checks.COLORS, "at": datetime.now(),
-        "source": dag_source.status(dag_catalogue.CATALOGUE), "protected_branches": dag_creation.PROTECTED})
+        "source": dag_source.status(dag_catalogue.CATALOGUE), "protected_branches": dag_creation.PROTECTED,
+        "kept": _kept(launch_checks.CATEGORY), "kept_for": launch_checks.CATEGORY})
 
 
 def _follow(d: Deployment, entry, stack: str) -> int | None:
@@ -1953,7 +2049,7 @@ def _with_waits(d: Deployment, stack: str, dag_ids: list[str]) -> list[Step]:
         for entry in line.after if line else ():
             if (watch := _follow(d, entry, stack)) and not any(s.watch_id == watch for s in steps):
                 steps.append(Step(entry.dag_id, watch_id=watch, adopted=True, needed=entry.dag_id in needed))
-        if not (line and line.runs_here and any(s.dag_id == dag_id and s.adopted for s in steps)):  # un run impossible à suivre : lancé, pas oublié
+        if not (line and line.runs_here and any(s.dag_id == dag_id and s.adopted for s in steps)):  # un run impossible à suivre : pas oublié, son lancement le refusera s'il tourne encore
             steps.append(Step(dag_id))
     return steps
 
@@ -1996,7 +2092,13 @@ def _agent_card(d: Deployment, ref: str) -> dict | None:
         return None
     own = bool(run.chat) and run.category in CLIENT_CATEGORIES  # lancé depuis cet écran : tout se fait dans sa carte
     return {"item": run, "can_reply": claude.can_reply(run, claude.follow_up(run.id)), "own": own, "need": _agent_need(run),
-            "progress": _progress(run) if own and run.running else None}
+            "progress": _progress(run) if own and run.running else None, "kept": _kept(run.category) if own else [], "kept_for": run.category}
+
+
+def _kept(category: str) -> list[str]:
+    """Ce que tu as déjà autorisé aux agents de cette sorte et qui vaut pour le prochain (« Oublier » le retire). Une
+    réparation ne reprend pas les règles à risque : elles n'y figurent pas."""
+    return claude.kept_labels(category, dag_repair.NOT_KEPT if category == dag_repair.CATEGORY else ())
 
 
 def _dag_reports(d: Deployment) -> list:
@@ -2020,7 +2122,7 @@ def _dags_creation_card(d: Deployment, ref: str) -> dict | None:
     source = dag_source.status(dag_catalogue.CATALOGUE)
     missing = _missing_dags(d)
     group = cockpit.milestone_group(d, ref)
-    wanted = {r for line, _ in group.todo for r in line["resources"]} if group else set()
+    wanted = set(group.to_inject) if group else set()
     missing = [r for r in missing if r in wanted] + [r for r in missing if r not in wanted]
     return {"missing": missing, "checked": wanted & set(missing), "milestone": group, "source": source, "proposed_branch": dag_creation.proposed_branch(d),
             "default_branch": dag_creation.default_branch(d, "", source.get("label", "")),
@@ -2261,8 +2363,15 @@ def _creation_ended(run) -> None:
     if not _creation_starts.pop(run.id, None):
         return  # la même fin, vue deux fois
     message = f"[FEAT]({_customer(start.d)}) DAG : {', '.join(start.resources)}"
-    branch_prs.update_later(start.branch, start.d.slug, _customer(start.d),
-                            lambda repo: bool(branch_pr.commit_part(repo, start.branch, start.before, after, message)))
+    others = [s for s in _creation_starts.values() if s.branch == start.branch]
+
+    def commit(repo: Path) -> bool:
+        done = branch_pr.commit_part(repo, start.branch, start.before, after, message)
+        if dag_creation.DECLARATIONS in done:  # désormais commitée, cette déclaration n'est plus « en cours » pour les créations d'à côté
+            for other in others:
+                other.before[dag_creation.DECLARATIONS] = after[dag_creation.DECLARATIONS]
+        return bool(done)
+    branch_prs.update_later(start.branch, start.d.slug, _customer(start.d), commit)
 
 
 def _create_dags(request: Request, d: Deployment, resources: list[str], branche: str, mappings: bool = False,
@@ -2281,12 +2390,15 @@ def _create_dags(request: Request, d: Deployment, resources: list[str], branche:
     problem = dag_creation.group_problem(d, wanted, source) if group else "Coche au moins une ressource." if not resources else next(filter(None, (dag_creation.problem(d, r, known, source, _has_dag(d, r)) for r in resources)), "")
     if problem:
         return _result(request, ActionResult(False, problem, simulated=False))
-    branch = branche.strip() or source["label"]
+    checkout = dag_source.current()  # où est vraiment le clone : le catalogue peut dater d'une autre branche
+    here = checkout.label if checkout else source["label"]
+    branch = branche.strip() or here
     repo = Path(source.get("repo") or "")
-    where, problem = dag_creation.place_on_branch(repo, branch, source["label"])
+    busy = _clone_edited() or (_branch_busy() if branch != here and branch not in dag_creation.PROTECTED else "")
+    where, problem = ("", f"Pas maintenant : {busy}.") if busy else dag_creation.place_on_branch(repo, branch, here)
     if problem:
         return _result(request, ActionResult(False, problem, simulated=False))
-    commit = source["commit"] if branch == source["label"] else dag_creation.head(repo) or source["commit"]  # une branche rejointe a le sien
+    commit = source["commit"] if branch == here == source["label"] else dag_creation.head(repo) or source["commit"]  # une branche rejointe a le sien
     writing = bool(mappings and mapping)
     before = branch_pr.read(repo, [dag_creation.DECLARATIONS, *(_own_mappings(repo, d) if writing else [])])
     done, trouble = _write_mappings(d, resources, mapping or []) if writing else ("", "")
@@ -2302,7 +2414,7 @@ def _create_dags(request: Request, d: Deployment, resources: list[str], branche:
         result = ActionResult(True, f"Discussion ouverte : Claude ajoute {what} {where}.{wrote} "
                                     "S'il a besoin d'une autorisation, il la demande ici même ; ce que tu as déjà autorisé n'est pas redemandé.", result.simulated, result.run_id)
     else:  # la discussion n'a pas pu s'ouvrir, mais le clone a peut-être déjà changé (branche, mappings) : le dire
-        moved = f" Ton clone orchestrator est maintenant {where}." if branch != source["label"] else ""
+        moved = f" Ton clone orchestrator est maintenant {where}." if branch != here else ""
         result = ActionResult(False, f"{result.message}{moved}{wrote}", result.simulated)
     return _discussion_opened(_result(request, result), result)
 
@@ -2327,6 +2439,9 @@ def dags_creation_start(request: Request, slug: str, ressource: list[str] = Form
     return _create_dags(request, _get(slug), ressource, branche, mappings, mapping)
 
 
+_report_starting = threading.Lock()  # préparer un rapport prend quelques secondes : un second clic attend, puis voit le premier
+
+
 @app.post("/deploiements/{slug}/rapport-dags", response_class=HTMLResponse)
 def dag_report_start(request: Request, slug: str, padoa_env: str = Form(...)):
     """Lance un agent (une discussion Claude, dans le clone de l'orchestrator) sur les DAGs à regarder du rapport de cet
@@ -2338,6 +2453,15 @@ def dag_report_start(request: Request, slug: str, padoa_env: str = Form(...)):
     problems = [l for l in dag_report.lines(d, dag_watch.watches, dag_watch.report, padoa_env) if l.problem]
     if not problems:
         return _result(request, ActionResult(False, f"Rien à analyser sur {padoa_env} : aucun run suivi n'y a d'erreur ni d'incohérence.", simulated=False))
+    with _report_starting:
+        result = _start_dag_report(d, padoa_env, problems)
+    return _discussion_opened(_result(request, result), result)
+
+
+def _start_dag_report(d: Deployment, padoa_env: str, problems: list) -> ActionResult:
+    """Ouvre la discussion du rapport, sauf si une autre travaille déjà pour ce client (double clic, autre onglet)."""
+    if working := next((r for r in claude.runs if r.running and r.about == d.slug and r.category == dag_report.CATEGORY), None):
+        return ActionResult(False, f"Un agent analyse déjà les DAGs de {d.client} (#{working.id}) : attends sa fin, il est dans « En cours ».", simulated=False)
     # Les rapports de fin recopient des morceaux de log (blocs du cleaner, valeurs de mapping) : l'agent n'en lit que la
     # version masquée (log_mask), écrite à part. Un rapport qui n'a pas pu être masqué ne lui est pas donné.
     vocabulary = log_mask.vocabulary(claude.orchestrator_dir, dag_watch.state_dir / "vocabulaire.json")
@@ -2349,7 +2473,7 @@ def dag_report_start(request: Request, slug: str, padoa_env: str = Form(...)):
         result = ActionResult(True, f"Agent lancé sur {len(problems)} DAG(s) de {padoa_env} : il lit leurs rapports de fin masqués et le code, sans rien modifier. "
                                     "Suis-le dans « En cours » : il y est mis en avant s'il attend une autorisation ou une réponse. "
                                     "Son analyse arrive ensuite dans cette carte.", result.simulated, result.run_id)
-    return _discussion_opened(_result(request, result), result)
+    return result
 
 
 @app.post("/deploiements/{slug}/agents/{run_id}/message", response_class=HTMLResponse)
@@ -2418,6 +2542,7 @@ def _repairs_card(d: Deployment, ref: str) -> dict | None:
     """Carte « Rapport des réparations » : par DAG, d'où venait l'erreur, ce qui a changé et ce qu'a donné la relance."""
     return {"repaired": repairs.by_dag(_repair_rows(d.slug)), "reports": {r.id: _repair_report(r) for r in [*claude.archived(), *claude.runs] if r.category == dag_repair.CATEGORY},
             "working": {r.id for r in claude.runs if r.running}, "asking": _asking, "repair_tickets": lambda r: _repair_tickets(d, r.dag_id), "raise_text": _raise_text,
+            "kept": _kept(dag_repair.CATEGORY), "kept_for": dag_repair.CATEGORY,
             "commits_of": lambda r: dag_repair.titles(claude.orchestrator_dir, r.commits), "patch_of": lambda r: dag_repair.patch(claude.orchestrator_dir, r.commits)}
 
 
@@ -2429,7 +2554,8 @@ def repair_verify(request: Request, sent: Sent, slug: str, agent: int, base: str
         return waiting
     if not base and (ask := _base_first(request, d, base, sent)):
         return _repair_section(request, d, agent, base_ask=ask)
-    result = _runs_already(repair.dag_id, repair.padoa_env) or ActionResult(*_verify_repair(repair, without_base=base == WITHOUT_BASE), simulated=False)
+    refusal = _runs_already(repair.dag_id, repair.padoa_env)  # dit à qui a cliqué, sans rien noter sur la réparation
+    result = ActionResult(*((False, refusal) if refusal else _verify_repair(repair, without_base=base == WITHOUT_BASE)), simulated=False)
     # venu du bloc, le résultat prend sa place seul : la partie, elle, garde la requête ou le commentaire en cours de frappe
     return _result(request, result) if base else _repair_section(request, d, agent, result)
 
@@ -2477,6 +2603,8 @@ def repair_accept(request: Request, slug: str, agent: int):
     l'applique et la committe, puis la même suite vient seule (_followup_ended)."""
     d, repair = _clicked_repair(request, slug, agent)
     if not repair.committed:
+        if busy := _clone_edited(but=agent):
+            return _repair_section(request, d, agent, ActionResult(False, f"Pas maintenant : {busy}."))
         result = claude.say(agent, dag_repair.APPLY)
         said = "L'agent applique la correction. Ensuite, Jarvis l'envoie sur la PR de la branche et relance le DAG." if result.ok else result.message
         return _repair_section(request, d, agent, ActionResult(result.ok, said))
@@ -2597,8 +2725,12 @@ def jarvis_update(request: Request):
                 log.info(f"Jarvis mis à jour depuis l'app : {moved}.")
         if error := running_code.sync_dependencies(_code_started):
             return answer(f"Code mis à jour, mais pas les dépendances ({error}) : Jarvis n'est pas redémarré.")
+        reloads = running_code.reloads_itself()  # avec « uvicorn --reload », le surveillant relance déjà le serveur
+        if not reloads and (blockers := _restart_blockers()):  # lancé pendant la mise à jour, qui peut durer des minutes
+            return answer(f"Code mis à jour, mais Jarvis n'est pas redémarré : {', '.join(blockers)}, que le redémarrage couperait. "
+                          "Reclique quand ce sera fini.")
         _published = running_code.Published()
-        if not running_code.reloads_itself():  # avec « uvicorn --reload », le surveillant relance déjà le serveur
+        if not reloads:
             log.warning("Redémarrage de Jarvis demandé depuis l'app.")
             running_code.restart()
         return answer()
@@ -2634,12 +2766,19 @@ def _agent_in_clone() -> bool:
     return any(r.running and r.chat for r in claude.runs)
 
 
+def _clone_edited(but: int = 0) -> str:
+    """Un agent de réparation (autre que `but`) modifie le clone en ce moment ("" : non). Un seul à la fois : ce qu'il change
+    se lit dans les commits et les fichiers du clone, à deux chacun prendrait le travail de l'autre pour le sien."""
+    return next((f"un agent de réparation travaille dans le clone (#{r.id})" for r in claude.runs
+                 if r.running and r.category == dag_repair.CATEGORY and r.id != but and r.id not in _asking), "")
+
+
 def _branch_busy() -> str:
     """Ce qui empêche de changer la branche du clone maintenant ("" : rien). L'Airflow local et les agents travaillent dans
     ce clone tel qu'il est : on ne le déplace pas sous leurs pieds."""
     if any(c.running for c in dag_chains.chains):
         return "un enchaînement est en cours"
-    if any(w.running for w in dag_watch.watches):
+    if _departures or any(w.running for w in dag_watch.watches):
         return "un DAG suivi tourne encore"
     if _agent_in_clone():
         return "un agent travaille dans le clone"
@@ -2755,7 +2894,7 @@ def open_intecg(request: Request, forcer: str = Form("")):
     if not _from_jarvis(request):
         raise HTTPException(403, "Lancement refusé : la demande ne vient pas de Jarvis.")
     if not intecg.url():
-        raise HTTPException(404, "InteCG est coupé (INTECG_URL=aucun dans Réglages).")
+        raise HTTPException(404, "InteCG est coupé, ou son adresse est illisible (INTECG_URL dans Réglages).")
     launch = intecg.start(force=forcer == "1") if intecg.folder() else intecg.Launch(url=intecg.url())
     if launch.url:
         return RedirectResponse(boosters.claim_url(), status_code=303)
@@ -2783,8 +2922,9 @@ def _guard_settings(request: Request, what: str = "Réglages") -> None:
         raise HTTPException(403, f"{what} : la demande ne vient pas de Jarvis.")
 
 
-def _settings_page(request: Request, message: str = "", error: str = "") -> HTMLResponse:
-    return _render(request, "reglages.html", "/reglages", fields=env_file.view(), sections=env_file.SECTIONS, env_path=env_file.path(),
+def _settings_page(request: Request, message: str = "", error: str = "", typed: dict | None = None, clear: set[str] = frozenset()) -> HTMLResponse:
+    """typed et clear : la saisie refusée, réaffichée telle quelle, sans ses secrets."""
+    return _render(request, "reglages.html", "/reglages", fields=env_file.view(typed=typed, clear=clear), sections=env_file.SECTIONS, env_path=env_file.path(),
                    message=message, error=error)
 
 
@@ -2803,7 +2943,9 @@ async def settings_save(request: Request):
     try:
         changed = env_file.update(values, clear)
     except env_file.EnvError as e:
-        return _settings_page(request, error=str(e))
+        secrets_typed = [env_file.BY_KEY[k].label for k, v in values.items() if env_file.BY_KEY[k].kind == "secret" and v.strip()]
+        again = f". Secrets à retaper : {', '.join(secrets_typed)}" if secrets_typed else ""
+        return _settings_page(request, error=f"{e}{again}", typed=values, clear=clear)
     if not changed:
         return _settings_page(request, message="Rien n'a changé.")
     await asyncio.to_thread(_reload_connections)
@@ -3014,7 +3156,17 @@ def _launch(dag_id: str, padoa_env: str, d: Deployment | None = None, card: str 
 
 def _launch_watched(dag_id: str, padoa_env: str, d: Deployment | None = None, card: str = "", prod_authorized: bool = False):
     """Lance le DAG ; si le lancement est réel, air.py suit le run (relances, notifications, rapport).
-    prod_authorized : seulement quand la personne a tapé PROD. Renvoie le résultat et le suivi (None si rien n'est suivi)."""
+    prod_authorized : seulement quand la personne a tapé PROD. Renvoie le résultat et le suivi (None si rien n'est suivi).
+    Tout lancement passe ici, étape d'enchaînement et relance d'une réparation comprises : c'est ici que se refuse un DAG qui
+    tourne, part déjà, ou partage une ressource avec un DAG en cours."""
+    with _departure(dag_id, padoa_env, d) as refusal:
+        if refusal := refusal or _runs_already(dag_id, padoa_env):
+            return ActionResult(False, refusal, simulated=False), None
+        return _launch_now(dag_id, padoa_env, d, card, prod_authorized)
+
+
+def _launch_now(dag_id: str, padoa_env: str, d: Deployment | None, card: str, prod_authorized: bool):
+    """Le lancement lui-même, une fois son départ noté (_launch_watched)."""
     result = airflow.trigger_dag(dag_id, padoa_env, d.client if d else "", card, prod_authorized)
     w = None
     if result.ok and result.run_id:
@@ -3027,11 +3179,83 @@ def _launch_watched(dag_id: str, padoa_env: str, d: Deployment | None = None, ca
     return result, w
 
 
-def _runs_already(dag_id: str, padoa_env: str) -> ActionResult | None:
-    """Refus de lancer un DAG dont un run est en cours : air.py en lancerait un second. La prod, elle, l'a vu dans l'aperçu."""
+@dataclass(frozen=True)
+class _Departure:
+    """Un DAG en train de partir : demandé, mais son run n'a pas encore de suivi."""
+    slug: str
+    dag_id: str
+    padoa_env: str
+
+
+_departures: list[_Departure] = []
+_chain_departures: list[tuple[frozenset[str], str]] = []  # (DAGs, environnement) des enchaînements en train de partir
+# Tenu le temps de lire et de noter un départ, jamais pendant un appel à Airflow ni en attendant un autre verrou : un
+# enchaînement lance ses étapes en tenant le sien (ChainRunner), et aucune page n'attend un lancement lent.
+_departures_lock = threading.Lock()
+
+
+def _overlap(dag_id: str, padoa_env: str, d: Deployment | None) -> str:
+    """Pourquoi ce DAG ne peut pas partir à côté de ce que Jarvis lance ou suit ("" : rien). Deux DAGs ne chargent pas la même
+    ressource en même temps sur le même environnement : un DAG de groupe et l'ETL d'une de ses ressources, ou deux groupes
+    qui se recouvrent."""
+    if any(x.dag_id == dag_id for x in _departures):
+        return f"{dag_id} est déjà en train de partir."
+    if not d or not (treated := _dag_resources(d, dag_id)):
+        return ""
+    going = [(x, "attends sa fin") for x in _departures] + [(w, f"attends sa fin (suivi #{w.id})") for w in dag_watch.watches if w.running]
+    for x, wait in going:
+        if x.slug != d.slug or x.padoa_env != padoa_env or x.dag_id == dag_id:
+            continue
+        if shared := sorted(treated & _dag_resources(d, x.dag_id)):
+            return f"{x.dag_id} tourne déjà sur {padoa_env} et traite aussi {', '.join(shared)} : {wait} avant de lancer celui-ci."
+    return ""
+
+
+@contextmanager
+def _departure(dag_id: str, padoa_env: str, d: Deployment | None):
+    """Note que ce DAG part, le temps que son run ait un suivi : une seconde demande faite entre-temps est refusée. Donne ce
+    qui l'interdit ("" : rien)."""
+    mine = _Departure(d.slug if d else "", dag_id, padoa_env)
+    with _departures_lock:
+        if not (refusal := _overlap(dag_id, padoa_env, d)):
+            _departures.append(mine)
+    try:
+        yield refusal
+    finally:
+        if not refusal:
+            with _departures_lock:
+                _departures.remove(mine)
+
+
+def _runs_already(dag_id: str, padoa_env: str) -> str:
+    """Ce qui interdit de lancer un DAG dont un run est en cours dans Airflow : air.py en lancerait un second ("" : rien).
+    La prod, elle, l'a vu dans l'aperçu."""
     if padoa_env == "prod" or airflow.preview(dag_id, padoa_env).kind != ALREADY_RUNNING:
-        return None
-    return ActionResult(False, f"{dag_id} tourne déjà : attends la fin de son run avant de le relancer.", simulated=False)
+        return ""
+    return f"{dag_id} tourne déjà : attends la fin de son run avant de le relancer."
+
+
+@contextmanager
+def _chain_departure(dag_ids: list[str], padoa_env: str, d: Deployment | None, first: str = ""):
+    """Le départ ou la reprise d'un enchaînement qui lance ces DAGs ; donne ce qui l'interdit ("" : rien). Deux enchaînements ne
+    lancent pas le même DAG sur le même environnement. first : le DAG qui part tout de suite ; s'il est refusé, autant le
+    dire sans toucher à l'enchaînement."""
+    mine = (frozenset(dag_ids), padoa_env)
+    coming = (dag_chain.WAITING, dag_chain.RUNNING, REPAIRING)
+    with _departures_lock:
+        taken = {s.dag_id: f"l'enchaînement #{c.id}, en cours" for c in list(dag_chains.chains) if c.running and c.padoa_env == padoa_env
+                 for s in c.steps if not s.adopted and s.status in coming}
+        taken |= {x: "un enchaînement en train de partir" for dags, env in _chain_departures if env == padoa_env for x in dags}
+        clash = next((x for x in dag_ids if x in taken), "")
+        if not clash:
+            _chain_departures.append(mine)
+    try:
+        yield (f"{clash} est déjà dans {taken[clash]} sur {padoa_env} : attends sa fin, ou arrête-le." if clash
+               else first and (_overlap(first, padoa_env, d) or _runs_already(first, padoa_env)))
+    finally:
+        if not clash:
+            with _departures_lock:
+                _chain_departures.remove(mine)
 
 
 def _launched(request: Request, result: ActionResult, padoa_env: str, on_button: bool = False) -> HTMLResponse:
@@ -3047,9 +3271,10 @@ def _launched(request: Request, result: ActionResult, padoa_env: str, on_button:
 @app.post("/actions/dag/{dag_id}", response_class=HTMLResponse)
 def trigger_dag(request: Request, sent: Sent, dag_id: str, padoa_env: str = Form(...), slug: str = Form(""), base: str = Form("")):
     """DAG d'une ressource de la fiche (slug : son client), sur la stack choisie : jamais de stack par défaut (Airflow prendrait la sienne)."""
-    if waiting := _base_answer(request, fiches.get_deployment(slug) if slug else None, base, sent, prod=padoa_env == "prod"):
+    d = fiches.get_deployment(slug) if slug else None
+    if waiting := _base_answer(request, d, base, sent, prod=padoa_env == "prod"):
         return waiting
-    return _launched(request, _runs_already(dag_id, padoa_env) or _launch(dag_id, padoa_env), padoa_env)
+    return _launched(request, _launch(dag_id, padoa_env, d), padoa_env)
 
 
 @app.get("/dags/source", response_class=HTMLResponse)
@@ -3094,17 +3319,11 @@ def trigger_injection(request: Request, sent: Sent, slug: str, dag_id: str = For
     typed_prod = request.headers.get("HX-Prompt", "").strip() == CONFIRM_PROD
     if padoa_env == "prod" and "prod" in PADOA_ENVS and not typed_prod:
         return _result(request, ActionResult(False, f"Lancement en prod annulé : tape {CONFIRM_PROD} pour confirmer.", simulated=False))
-    # Deux DAGs ne chargent pas la même ressource en même temps sur le même environnement : un DAG de groupe et l'ETL d'une
-    # de ses ressources, ou deux groupes qui se recouvrent.
-    treated = _dag_resources(d, dag_id)
-    for w in dag_watch.watches:
-        shared = sorted(treated & _dag_resources(d, w.dag_id)) if w.running and w.slug == d.slug and w.padoa_env == padoa_env and w.dag_id != dag_id else []
-        if shared:
-            return _result(request, ActionResult(False, f"{w.dag_id} tourne déjà sur {padoa_env} et traite aussi {', '.join(shared)} : attends sa fin (suivi #{w.id}) "
-                                                        "avant de lancer celui-ci.", simulated=False))
+    if refusal := _overlap(dag_id, padoa_env, d):  # avant de proposer d'ouvrir la base ; revu au lancement
+        return _result(request, ActionResult(False, refusal, simulated=False))
     if waiting := _base_answer(request, d, base, sent, prod=padoa_env == "prod"):
         return waiting
-    result = _runs_already(dag_id, padoa_env) or _launch(dag_id, padoa_env, d, card, prod_authorized=padoa_env == "prod" and typed_prod)
+    result = _launch(dag_id, padoa_env, d, card, prod_authorized=padoa_env == "prod" and typed_prod)
     return _launched(request, result, padoa_env, sur_le_bouton)
 
 
@@ -3132,7 +3351,10 @@ def chain_start(request: Request, sent: Sent, slug: str, padoa_env: str = Form(.
     steps = _with_waits(d, padoa_env, dag_ids) if jalon else [Step(x) for x in dag_ids]
     if len(steps) > MAX_STEPS:
         return _result(request, ActionResult(False, f"Pas plus de {MAX_STEPS} DAG par enchaînement, avec ceux dont il attend la fin.", simulated=False))
-    chain = dag_chains.start(d.slug, d.client, padoa_env, steps, repair=reparer, without_base=base == WITHOUT_BASE)
+    with _chain_departure([s.dag_id for s in steps if not s.adopted], padoa_env, d, "" if steps[0].adopted else steps[0].dag_id) as refusal:
+        if refusal:
+            return _result(request, ActionResult(False, refusal, simulated=False))
+        chain = dag_chains.start(d.slug, d.client, padoa_env, steps, repair=reparer, without_base=base == WITHOUT_BASE)
     first = chain.steps[0]
     if chain.group == "ko":
         return _result(request, ActionResult(False, f"Enchaînement #{chain.id} {chain.status} · {first.dag_id} : {first.message}", simulated=False))
@@ -3150,8 +3372,17 @@ def chain_resume(request: Request, sent: Sent, chain_id: int, base: str = Form("
         raise HTTPException(404, f"Enchaînement #{chain_id} inconnu")
     if waiting := _chain_base_answer(request, chain, base, sent):
         return waiting
-    ok, message = dag_chains.resume(chain_id, without_base=base == WITHOUT_BASE)
+    d, left = fiches.get_deployment(chain.slug), chain.left if chain.resumable else []
+    with _chain_departure(left, chain.padoa_env, d, next(iter(left), "")) as refusal:
+        ok, message = (False, refusal) if refusal else dag_chains.resume(chain_id, without_base=base == WITHOUT_BASE)
     return _result(request, ActionResult(ok, message, simulated=False))
+
+
+def _rerun_chain(chain, without_base: bool) -> tuple[bool, str]:
+    """Relance le DAG sur lequel un enchaînement s'est arrêté, puis sa suite. Refusé, l'enchaînement reste comme il est."""
+    again = chain.stopped_step.dag_id if chain.rerunnable else ""
+    with _chain_departure([again, *chain.left] if again else [], chain.padoa_env, fiches.get_deployment(chain.slug), again) as refusal:
+        return (False, refusal) if refusal else dag_chains.rerun(chain.id, without_base=without_base)
 
 
 @app.post("/agents/chaines/{chain_id}/relancer", response_class=HTMLResponse)
@@ -3161,7 +3392,7 @@ def chain_rerun(request: Request, sent: Sent, chain_id: int, base: str = Form(""
         raise HTTPException(404, f"Enchaînement #{chain_id} inconnu")
     if waiting := _chain_base_answer(request, chain, base, sent):
         return waiting
-    ok, message = dag_chains.rerun(chain_id, without_base=base == WITHOUT_BASE)
+    ok, message = _rerun_chain(chain, base == WITHOUT_BASE)
     return _result(request, ActionResult(ok, message, simulated=False))
 
 
@@ -3199,10 +3430,14 @@ def _start_repair(chain, step, watch) -> tuple[int | None, str, str]:
         return None, "", "pas de fiche d'erreur (aucune tâche en échec lisible, ou Airflow n'a pas répondu)"
     if not getattr(chain, "running", True) or getattr(step, "status", REPAIRING) != REPAIRING:
         return None, "", "l'enchaînement a été arrêté pendant la préparation"  # écrire la fiche prend du temps : pas d'agent pour une chaîne arrêtée
-    base, before = dag_repair.head(repo), dag_repair.dirty_state(repo)
-    brief = dag_repair.brief(d, watch.dag_id, chain.padoa_env, branch, step.repairs, sheet, report, chain.id, issues=step.message if soft else "")
-    result = claude.launch_about(brief, dag_repair.title(d, watch.dag_id), d.slug, dag_repair.CATEGORY, dag_repair.grants(dag_watch.state_dir), edits=True,
-                                 denied=dag_repair.DENIED, forbid=dag_repair.NOT_KEPT)
+    with _repair_gate:
+        creating = next((r for r in claude.runs if r.running and r.category == dag_creation.CATEGORY), None)
+        if busy := _clone_edited() or ("une création de DAG est en cours dans le clone" if creating else ""):
+            return None, "", busy
+        base, before = dag_repair.head(repo), dag_repair.dirty_state(repo)
+        brief = dag_repair.brief(d, watch.dag_id, chain.padoa_env, branch, step.repairs, sheet, report, chain.id, issues=step.message if soft else "")
+        result = claude.launch_about(brief, dag_repair.title(d, watch.dag_id), d.slug, dag_repair.CATEGORY, dag_repair.grants(dag_watch.state_dir), edits=True,
+                                     denied=dag_repair.DENIED, forbid=dag_repair.NOT_KEPT)
     if not result.ok or not result.run_id:
         return None, "", result.message
     _repair_starts[int(result.run_id)] = (branch, before)
@@ -3257,7 +3492,7 @@ def _agent_ended(run) -> None:
         return
     found = next(((c, s) for c, s in dag_chains.repairing() if s.repair_run == run.id), None)
     if not found:
-        return _followup_ended(run)
+        return _followup_ended(run) if run.id in _repair_followups else _stopped_repair_ended(run)
     chain, step = found
     d = fiches.get_deployment(chain.slug)
     relaunch, note = _repair_verdict(run, step, d.orchestrator if d else [])
@@ -3268,14 +3503,48 @@ def _agent_ended(run) -> None:
         kind, cause = repairs.STOPPED, run.status
     elif not relaunch and kind in (dag_repair.FIXED, dag_repair.TRANSIENT):  # annoncé, mais Jarvis n'a pas pu s'y fier
         kind, cause = dag_repair.TO_VALIDATE, note
-    # noté avant la relance : le run de vérification est le premier qui part après
-    repo, (began, before) = claude.orchestrator_dir, _repair_starts.get(run.id, ("", None))
-    base = step.repair_base if not began or dag_repair.branch(repo) == began else ""  # les commits d'une autre branche ne sont pas les siens
-    _repair_concluded(run, kind, cause, base, dag_repair.uncommitted_changes(repo, before) if before is not None else [], told=relaunch)
+    _first_pass_concluded(run, step, kind, cause, told=relaunch)  # noté avant la relance : le run de vérification est le premier qui part après
     if dag_chains.repair_ended(run.id, relaunch, f"non réparé, l'enchaînement continue · {note}" if proceed else note, proceed):
         branch, _ = _repair_starts.pop(run.id, ("", None))
         if relaunch and branch and d and dag_repair.outcome(run.summary)[0] == dag_repair.FIXED:  # le correctif est déjà commité par l'agent
             branch_prs.update_later(branch, d.slug, _customer(d))
+
+
+def _first_pass_concluded(run, step, kind: str, cause: str, told: bool = False) -> None:
+    """Note la fin du premier passage d'un agent de réparation, d'après l'état du clone relevé à son départ."""
+    repo, (began, before) = claude.orchestrator_dir, _repair_starts.get(run.id, ("", None))
+    base = step.repair_base if not began or dag_repair.branch(repo) == began else ""  # les commits d'une autre branche ne sont pas les siens
+    _repair_concluded(run, kind, cause, base, dag_repair.uncommitted_changes(repo, before) if before is not None else [], told=told)
+    if before is not None:
+        _keep_left(run.id, before)
+
+
+def _keep_left(agent: int, before: dict[str, str]) -> None:
+    """Retient ce que l'agent laisse sans commit : les fichiers propres à son départ (before), ou déjà laissés par lui et intacts
+    depuis. Un fichier que la personne modifiait aussi n'en est pas."""
+    mine = _repair_left.get(agent, {})
+    _repair_left[agent] = {f: h for f, h in dag_repair.dirty_state(claude.orchestrator_dir).items()
+                           if f not in before or f in mine and mine[f] == before[f]}
+
+
+def _stopped_repair_ended(run) -> None:
+    """Fin d'un agent de réparation dont l'enchaînement a été arrêté à la main : son travail entre dans le rapport des
+    réparations, à valider. Rien n'est envoyé ni relancé : la personne a demandé l'arrêt."""
+    repair = repair_log.get(run.id)
+    step = next((s for c in dag_chains.chains for s in c.steps if s.repair_run == run.id), None)
+    if not repair or repair.ended_at or not step:  # sans étape : son numéro n'est pas encore noté, _repair_recheck repassera
+        return
+    d = fiches.get_deployment(repair.slug)
+    sure, note = _repair_verdict(run, step, d.orchestrator if d else [])
+    kind, cause = dag_repair.outcome(run.summary)
+    if run.group == KO:
+        kind, cause = repairs.STOPPED, run.status
+    elif kind == dag_repair.FIXED:
+        kind, cause = dag_repair.TO_VALIDATE, f"enchaînement arrêté, rien n'est envoyé ni relancé : {note}"
+    elif kind == dag_repair.TRANSIENT and not sure:
+        kind, cause = dag_repair.TO_VALIDATE, note
+    _first_pass_concluded(run, step, kind, cause)
+    _repair_starts.pop(run.id, None)
 
 
 def _keep_checks(run) -> None:
@@ -3339,6 +3608,10 @@ def _followup_ended(run) -> None:
     repo, d = claude.orchestrator_dir, fiches.get_deployment(repair.slug)
     kind, cause = dag_repair.outcome(run.summary)
     files, loose = dag_repair.committed_files(repo, base), dag_repair.uncommitted_changes(repo, before)
+    # Ce qu'il avait laissé sans commit et vient de committer n'est plus en attente, si personne n'y a touché entre-temps.
+    left, now = _repair_left.get(run.id, {}), dag_repair.dirty_state(repo) if loose else {}
+    loose = [f for f in loose if not (f in files and f not in now and f in left and left[f] == before.get(f))]
+    _keep_left(run.id, before)
     if run.group != KO and not (files or loose or dag_repair.concluded(run.summary)):
         return _keep_checks(run)  # il a seulement répondu à une question : sa conclusion, et le run qui l'a vérifiée, restent
     if run.group == KO:
@@ -3368,7 +3641,7 @@ def _verify_repair(repair, without_base: bool = False) -> tuple[bool, str]:
     elif not without_base and (closed := _base_check(fiches.get_deployment(repair.slug))[0]):
         ok, message = False, closed  # personne à qui demander ici : « Lancer le DAG » le proposera
     elif chain:
-        ok, message = dag_chains.rerun(chain.id, without_base)
+        ok, message = _rerun_chain(chain, without_base)
     else:
         result, _ = _launch_watched(repair.dag_id, repair.padoa_env, fiches.get_deployment(repair.slug), f"Vérification de la réparation #{repair.agent}")
         ok, message = result.ok, result.message
@@ -3420,6 +3693,16 @@ def _reconcile_repairs() -> None:
             dag_chains.interrupt_repair(chain, step, "Jarvis a été relancé pendant la réparation : relance le DAG ou passe outre")
         elif not run.running:
             _agent_ended(run)
+    # Celles que plus aucun enchaînement n'attend (arrêté à la main) : sans ça, elles « travaillent » pour toujours.
+    waiting = {s.repair_run for _, s in dag_chains.repairing()}
+    for repair in [r for r in repair_log.items if not r.ended_at and r.agent not in waiting]:
+        run = claude.get(repair.agent)
+        if run and run.running:
+            continue
+        if run:
+            _stopped_repair_ended(run)
+        if not repair.ended_at:
+            repair_log.conclude(repair.agent, repairs.STOPPED, "Jarvis a été relancé pendant la réparation", [], "", [], [])
 
 
 @app.post("/agents/chaines/{chain_id}/abandonner", response_class=HTMLResponse)
@@ -3474,6 +3757,7 @@ templates.env.globals["passage_label"] = lambda kind: PASSAGES.get(kind, ("", ""
 
 templates.env.globals["ticket_url"] = ticket_url
 templates.env.globals["perso"] = personal
+templates.env.globals["note_mark"] = note_mark
 
 
 def _find_ticket(d: Deployment, kind: str, ref: str):
@@ -3545,7 +3829,8 @@ def launch_agent_on_retour(request: Request, slug: str, retour_id: str, descript
     return _result(request, claude.launch_retour(d, retour, description, prompt))
 
 
-def _refresh(slugs: list[str]) -> tuple[bool, str]:
+def _refresh(slugs: list[str], auto: bool = False) -> tuple[bool, str]:
+    """auto : synchro lancée par l'app elle-même (toutes les heures) ; l'échec d'un client n'est signalé qu'une fois par jour."""
     token = notion_api.load_token()
     if not token:  # sans jeton : routine Claude Code, voir refresh_by_routine
         return False, "Jeton Notion absent : renseigne NOTION_TOKEN dans Réglages."
@@ -3561,7 +3846,8 @@ def _refresh(slugs: list[str]) -> tuple[bool, str]:
                 done.append(f"{r['client']} : {r['cartes']} cartes, {r['retours']} retours ({r['secondes']} s)")
             except Exception as e:  # le message est affiché ; la fiche existante reste en place
                 errors.append(f"{slug} : {e}")
-                notifications.add(f"refresh-fail:{slug}:{datetime.now().isoformat(timespec='minutes')}", "sync", "urgent",
+                when = f"auto:{datetime.now():%Y-%m-%d}" if auto else datetime.now().isoformat(timespec="minutes")
+                notifications.add(f"refresh-fail:{slug}:{when}", "sync", "urgent",
                                   f"{slug} · rafraîchissement Notion en échec", str(e)[:300], f"/deploiements/{slug}", slug)
         return not errors, " · ".join(done + [f"ÉCHEC {e}" for e in errors])
     finally:
@@ -3699,7 +3985,8 @@ def bau_description(request: Request, ref: str, relire: bool = False):
     """Description de la demande (corps de sa page Notion) : celle gardée si elle est à jour, sinon Jarvis la fait lire
     et la page redemande toutes les 3 secondes jusqu'à ce qu'elle arrive. relire : relit même si elle est à jour."""
     x = _demande(ref)
-    descriptions.ensure(x, again=relire)
+    if not _from_another_site(request.headers):  # une image posée sur un autre site ne fait pas travailler Claude
+        descriptions.ensure(x, again=relire)
     return templates.TemplateResponse(request, "_demande_description.html", {
         "x": x, "saved": descriptions.saved(x.ref), "fresh": descriptions.is_fresh(x), "reading": descriptions.reading(x.ref),
         "problem": descriptions.problem()})
@@ -3729,7 +4016,10 @@ def launch_agent_on_demande(request: Request, ref: str, description: str = Form(
 @app.post("/bau/synchro-auto", response_class=HTMLResponse)
 def bau_auto_sync(request: Request, actif: str = Form("")):
     """Bouton « Synchro auto » de la page BAU : Jarvis relit les demandes tout seul, ou non (non par défaut)."""
-    bau.set_auto_sync(actif == "1")
+    try:
+        bau.set_auto_sync(actif == "1")
+    except client_config.ConfigError as e:
+        raise HTTPException(409, str(e)) from None
     return templates.TemplateResponse(request, "_auto_sync.html", {"d": _bau_space()})
 
 
@@ -3800,19 +4090,46 @@ def notes_panel(request: Request):
     return templates.TemplateResponse(request, "_notes_panel.html", {"current": _current(request)})
 
 
+NOTE_MARK = "X-Note-Empreinte"  # empreinte de la note enregistrée : notes.js la renvoie avec l'enregistrement suivant
+
+
+def _save_note(slug: str, text: str, seen: str | None) -> Response:
+    """Réponse vide : l'état « Enregistré » est écrit par la page (notes.js), commun aux notes et aux to-do lists. Note
+    changée ailleurs depuis que la page l'a lue : {avant}, ce que la page met devant son texte pour montrer les deux."""
+    try:
+        before, mark = personal.set_note(slug, text, seen)
+    except ValueError as e:
+        raise HTTPException(413, str(e)) from None
+    return JSONResponse({"avant": before}, headers={NOTE_MARK: mark}) if before else Response(status_code=204, headers={NOTE_MARK: mark})
+
+
+def _read_note(slug: str) -> Response:
+    """La note telle qu'enregistrée : une page qui revient au premier plan se met à jour (notes.js)."""
+    text = personal.note(slug)
+    return JSONResponse({"texte": text}, headers={NOTE_MARK: note_mark(text)})
+
+
+@app.get("/perso/note")
+def general_note() -> Response:
+    return _read_note("")
+
+
+@app.get("/perso/note/{slug}")
+def client_note(slug: str) -> Response:
+    _get(slug)
+    return _read_note(slug)
+
+
 @app.post("/perso/note", status_code=204)
-def general_note_save(texte: str = Form("")) -> Response:
-    """Notes générales (sans client) : rangées sous la clé vide de data/perso.json. Réponse vide : l'état « Enregistré »
-    est écrit par la page (notes.js), commun aux notes et aux to-do lists."""
-    personal.set_note("", texte)
-    return Response(status_code=204)
+def general_note_save(texte: str = Form(""), empreinte: str | None = Form(None)) -> Response:
+    """Notes générales (sans client) : rangées sous la clé vide de data/perso.json."""
+    return _save_note("", texte, empreinte)
 
 
 @app.post("/perso/note/{slug}", status_code=204)
-def note_save(slug: str, texte: str = Form("")) -> Response:
+def note_save(slug: str, texte: str = Form(""), empreinte: str | None = Form(None)) -> Response:
     _get(slug)
-    personal.set_note(slug, texte)
-    return Response(status_code=204)
+    return _save_note(slug, texte, empreinte)
 
 
 def _todo_list(request: Request, slug: str | None, added: bool = False) -> HTMLResponse:
@@ -3881,6 +4198,20 @@ def _reminder_notes(deployments: list[Deployment], today: date) -> list[dict]:
 
 
 # ============================================================ Notifications
+def _set_aside_notes() -> list[dict]:
+    """Un fichier de Jarvis illisible, mis de côté (safe_write.aside) : le dire, sinon les notes ou l'historique semblent effacés."""
+    histories = {"Historique des agents": claude.state_file, "Enchaînements passés": dag_chains.state_file,
+                 "Rapport des réparations": repair_log.state_file, "PR des branches": branch_prs.state_file}
+    return [{"key": f"perso:{p.name}", "kind": "rappel", "level": "urgent", "title": "Notes et rappels illisibles, mis de côté",
+             "detail": f"Jarvis repart de notes vides. L'ancien fichier est intact : {p.name}, dans {p.parent}. Une fois réparé, "
+                       "renomme-le perso.json.", "link": "/notifications", "client": ""}
+            for p in sorted(personal.path.parent.glob("perso.illisible-*"))] + [
+            {"key": f"illisible:{p.name}", "kind": "agent", "level": "warning", "title": f"{what} : fichier illisible, mis de côté",
+             "detail": f"Ce qui n'a pas pu être relu n'est plus affiché. L'original est intact : {p.name}, dans {p.parent}.",
+             "link": "/notifications", "client": ""}
+            for what, file in histories.items() for p in sorted(file.parent.glob(f"{file.stem}.illisible-*"))]
+
+
 def _deadline_notes() -> None:
     """Veilles (sources/watchers.py) : échéance du jour, synchro en retard, santé qui se dégrade, jalon proche."""
     now = datetime.now()
@@ -3893,6 +4224,7 @@ def _deadline_notes() -> None:
         + health
         + watchers.milestone_notes(deployments, now.date())
         + _reminder_notes(deployments, now.date())
+        + _set_aside_notes()
     )
     if seen != state.get("sante"):
         notifications.save_state({**state, "sante": seen})

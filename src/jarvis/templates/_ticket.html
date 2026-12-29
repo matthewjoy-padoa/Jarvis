@@ -42,7 +42,7 @@
       <dt>Équipe(s)</dt><dd>{{ item.teams | join(", ") or "—" }}</dd>
       <dt>Ressources</dt><dd>{% for res in item.resources %}<code>{{ res }}</code> {% else %}<span class="muted">aucune</span>{% endfor %}
         {% if item.resources %}<a class="muted" href="/deploiements/{{ d.slug }}/injections">· voir les injections</a>{% endif %}</dd>
-      {% if item.owner or item.owners %}<dt>Responsable</dt><dd>{{ ([item.owner] + item.owners) | select | join(", ") }}</dd>{% endif %}
+      {% if item.responsibles %}<dt>Responsable</dt><dd>{{ item.responsibles | join(", ") }}</dd>{% endif %}
       {% set parent = d.ticket(item.parent_ref) %}
       {% if parent %}<dt>Sur le ticket</dt><dd><a data-ticket href="{{ ticket_url(d.slug, 'action', parent.ref) }}">{{ parent.title }}</a></dd>{% endif %}
       <dt>Point de vigilance</dt><dd>{{ "oui" if item.vigilance else "non" }}</dd>

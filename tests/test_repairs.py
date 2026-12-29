@@ -394,3 +394,116 @@ def test_a_new_conclusion_drops_the_checks_of_the_old_cause(writer):
     writer.answers("Autre cause.\nRÉPARATION : hors code — table vide")
     kept = main.repair_log.get(61)
     assert (kept.kind, kept.checks) == ("hors code", []) and writer.said == [dag_repair.ASK_CHECKS]
+
+
+# --- arrêt pendant une réparation, corrections laissées sans commit, deux agents dans le clone
+
+@pytest.fixture
+def repo(app, monkeypatch, tmp_path):
+    """Le même écran, sur un vrai clone git (branche « demo-jalon-3 »)."""
+    import subprocess
+    monkeypatch.undo()  # les fonctions git de dag_repair redeviennent les vraies ; le reste est refait ici
+    git = lambda *args: subprocess.run(["git", "-C", str(clone), *args], check=True, capture_output=True, text=True).stdout
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    git("init", "-q", "-b", "demo-jalon-3"), git("config", "user.email", "t@t"), git("config", "user.name", "t")
+    (clone / "a.py").write_text("A = 1\n"), (clone / "b.py").write_text("B = 1\n")
+    git("add", "."), git("commit", "-qm", "départ")
+    launched, sent = [], []
+    monkeypatch.setattr(main, "repair_log", Repairs(tmp_path / "vraies.json"))
+    monkeypatch.setattr(main, "dag_chains", ChainRunner(tmp_path / "vraies-chaines.json", lambda dag, env, slug, card: launched.append(dag) or
+                        (ActionResult(True, "lancé", simulated=False), SimpleNamespace(id=1, status="suivi en cours", summary="", running=True))))
+    monkeypatch.setattr(main, "_repair_followups", {})
+    monkeypatch.setattr(main, "_repair_starts", {})
+    monkeypatch.setattr(main.claude, "orchestrator_dir", clone)
+    monkeypatch.setattr(main.dag_watch, "watches", [])
+    monkeypatch.setattr(main, "_launch_watched", lambda dag, env, d, card: launched.append(dag) or (ActionResult(True, "lancé", simulated=False), None))
+    monkeypatch.setattr(main.branch_prs, "update_later", lambda *args: sent.append(args[0]))
+    agent = AgentRun(id=61, slug="_libre", client="Libre", subject="x", branch="", prompt="", started_at=NOW, status="en cours", about="client-demo", category=dag_repair.CATEGORY)
+    monkeypatch.setattr(main.claude, "runs", [agent])
+    step = Step("demo_etl_firm", "en réparation", repairs=1, repair_run=61, repair_base=git("rev-parse", "HEAD").strip(), message="Tâche load en échec.")
+    chain = DagChain(1, "client-demo", "Client Démo", "snap", [step, Step("demo_etl_site")], NOW, repair=True)
+    main.dag_chains.chains.append(chain)
+
+    def begin():
+        main._repair_starts[61] = ("demo-jalon-3", dag_repair.dirty_state(clone))
+        main.repair_log.add(Repair(61, "client-demo", "demo_etl_firm", "snap", NOW, "Tâche load en échec."))
+
+    def finish(summary, status="terminé"):
+        agent.summary, agent.status, agent.ended_at = summary, status, datetime.now()
+        main._agent_ended(agent)
+        return main.repair_log.get(61)
+    return SimpleNamespace(path=clone, git=git, launched=launched, sent=sent, agent=agent, chain=chain, begin=begin, finish=finish)
+
+
+APPLIED = "Fait.\nRÉPARATION : corrigé — clé ajoutée"
+PROPOSED = "Voici.\nRÉPARATION : à valider — clé à ajouter"
+
+
+def test_a_repair_whose_chain_was_stopped_still_reaches_its_report_without_relaunching(repo, demo_today):
+    repo.begin()
+    main.dag_chains.stop(1)
+    (repo.path / "a.py").write_text("A = 2\n"), repo.git("commit", "-qam", "clé ajoutée")
+    done = repo.finish(APPLIED)
+    assert done.ended_at and done.files == ["a.py"] and len(done.commits) == 1 and not repo.launched and not repo.sent  # arrêté par la personne : rien ne part seul
+    assert main._repair_rows("client-demo")[0].can_accept and "Valider la correction" in in_cockpit().get(CARD).text
+    first = done.ended_at
+    main._agent_ended(repo.agent)  # la même fin vue deux fois
+    assert main.repair_log.get(61).ended_at == first and repo.chain.status == "arrêtée à la main"
+
+
+def test_a_repair_left_behind_by_a_restart_is_not_working_for_ever(repo, demo_today):
+    repo.begin()
+    main.dag_chains.stop(1)
+    main._repair_starts.clear()
+    repo.agent.status, repo.agent.ended_at = "interrompu", NOW  # Jarvis relancé : l'agent n'a pas fini
+    main.repair_log.add(repair(62, kind="", ended_at=None))  # celui-ci n'est même plus dans la liste des agents
+    main._reconcile_repairs()
+    assert [main.repair_log.get(n).kind for n in (61, 62)] == ["arrêté", "arrêté"] and not repo.launched and not repo.sent
+
+
+def test_a_fix_the_agent_had_left_uncommitted_goes_once_it_commits_it(repo, demo_today):
+    repo.begin()
+    (repo.path / "a.py").write_text("A = 2\n")
+    assert repo.finish(PROPOSED).loose == ["a.py"] and not repo.launched
+    main._agent_resumed(repo.agent)  # « Valider la correction » : il committe ce qu'il avait déjà écrit
+    repo.git("commit", "-qam", "clé ajoutée")
+    done = repo.finish(APPLIED)
+    assert (done.kind, done.files, done.loose) == ("corrigé", ["a.py"], []) and repo.launched == ["demo_etl_firm"] and repo.sent == ["demo-jalon-3"]
+
+
+@pytest.mark.parametrize("when", ["avant la réparation", "après l'agent", "autre fichier"])
+def test_what_the_person_was_editing_never_leaves_with_the_fix(repo, demo_today, when):
+    """Un fichier que la personne modifiait aussi, commité par l'agent : rien n'est envoyé, elle regarde d'abord."""
+    if when == "avant la réparation":
+        (repo.path / "a.py").write_text("A = 1\nA_MOI = 1\n")
+    if when == "autre fichier":
+        (repo.path / "b.py").write_text("B = 1\nA_MOI = 1\n")
+    repo.begin()
+    (repo.path / "a.py").write_text((repo.path / "a.py").read_text().replace("A = 1", "A = 2"))
+    repo.finish(PROPOSED)
+    if when == "après l'agent":
+        (repo.path / "a.py").write_text("A = 2\nA_MOI = 1\n")
+    main._agent_resumed(repo.agent)
+    repo.git("commit", "-qam", "clé ajoutée")
+    done = repo.finish(APPLIED)
+    assert done.kind == "à valider" and ("b.py" if when == "autre fichier" else "a.py") in done.note and not repo.launched and not repo.sent
+
+
+def test_two_repair_agents_never_share_the_clone(repo, demo_today, monkeypatch, tmp_path):
+    """Chacun prendrait les commits de l'autre pour les siens : la seconde réparation ne part pas, et c'est dit."""
+    asked = []
+    monkeypatch.setattr(main.claude, "problem", lambda: None)
+    monkeypatch.setattr(main.dag_source, "current", lambda: SimpleNamespace(label="demo-jalon-3", version="x"))
+    monkeypatch.setattr(main.dag_repair, "prepare", lambda *a: (tmp_path / "fiche.md", None))
+    monkeypatch.setattr(main.claude, "launch_about", lambda *a, **k: asked.append(a) or ActionResult(True, "ouvert", False, "70"))
+    chain, step = SimpleNamespace(slug="client-demo", padoa_env="snap", id=2, running=True), Step("demo_etl_site", "en réparation", repairs=1)
+    ended = SimpleNamespace(dag_id="demo_etl_site", run_id="r", status="en échec ou incomplet", summary="")
+    run, _, why = main._start_repair(chain, step, ended)
+    assert run is None and "un agent de réparation travaille dans le clone" in why and not asked
+    repo.agent.status = "terminé"
+    main.repair_log.add(repair(63, kind=dag_repair.TO_VALIDATE, files=[]))
+    assert main._start_repair(chain, step, ended)[0] == 70
+    repo.agent.status = "en cours"
+    said = in_cockpit().post(f"{FICHE}/reparations/63/valider", headers=PAGE).text
+    assert "un agent de réparation travaille dans le clone" in said

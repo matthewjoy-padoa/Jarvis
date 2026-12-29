@@ -115,7 +115,7 @@
 
 {% macro action_rows(actions) %}
 {% for a in actions %}
-{{ bits.row(a.group, a.title, [a.status, a.owner] | select | join(" · "), a.due.strftime("%d/%m") if a.due else "",
+{{ bits.row(a.group, a.title, [a.status, a.responsibles | join(", ")] | select | join(" · "), a.due.strftime("%d/%m") if a.due else "",
        ticket_url(d.slug, "action", a.ref) if a.ref else "", ticket=a.ref | length > 0, late=a.due is not none and a.due < today) }}
 {{ exchange_rows(exchanges_of.get(a.ref, [])) }}
 {% endfor %}
@@ -144,7 +144,7 @@
 {% endmacro %}
 
 {# Outils des injections, au-dessus de leur liste : le jalon à montrer, le lancement d'un jalon entier (launchable :
-   next_steps.current_milestone). #}
+   next_steps.launchable_milestone). #}
 {% macro milestone_tools(picked, cards_read) %}
 <div class="ck-col-tools">
   {% if cards_read and milestones | selectattr("name") | list %}
@@ -155,12 +155,12 @@
     <div class="ck-menu">
       <a href="{{ fiche }}?{{ stage_query }}{{ who_query }}jalon={{ all_milestones }}" class="{{ 'active' if not picked }}" data-view="cockpit.jalon:{{ all_milestones }}">Tous les jalons <small>par ressource</small></a>
       {% for g in milestones %}
-      <a href="{{ fiche }}?{{ stage_query }}{{ who_query }}jalon={{ g.ref }}" class="{{ 'active' if picked and g.ref == picked.ref }}" data-view="cockpit.jalon:{{ g.ref }}">{{ g.label }} <small>{{ "terminé" if g.done else (g.todo | length) ~ " à faire" }}</small></a>
+      <a href="{{ fiche }}?{{ stage_query }}{{ who_query }}jalon={{ g.ref }}" class="{{ 'active' if picked and g.ref == picked.ref }}" data-view="cockpit.jalon:{{ g.ref }}">{{ g.label }} <small>{{ "terminé" if g.done else g.left ~ " à faire" }}</small></a>
       {% endfor %}
     </div>
   </details>
   {% endif %}
-  {% if launchable and not d.archived %}<a data-ticket class="ck-go ck-run" href="{{ card_url(d.slug, 'lancer-jalon', launchable.ref) }}" title="{{ launchable.label }} : ses DAGs dans l'ordre, à lancer à la suite sur {{ page_env }}. La carte montre ce qui part, rien n'est lancé avant">{{ ic.icon("play") }}Lancer {{ "le jalon " ~ launchable.number if launchable.number is not none else "ce jalon" }}</a>{% endif %}
+  {% if launchable and not d.archived %}<a data-ticket class="ck-go ck-run" href="{{ card_url(d.slug, 'lancer-jalon', launchable.ref) }}?stack={{ page_env }}" title="{{ launchable.label }} : ses DAGs dans l'ordre, à lancer à la suite sur {{ page_env }}. La carte montre ce qui part, rien n'est lancé avant">{{ ic.icon("play") }}Lancer {{ "le jalon " ~ launchable.number if launchable.number is not none else "ce jalon" }}</a>{% endif %}
 </div>
 {% endmacro %}
 
@@ -220,7 +220,7 @@
     {% endfor %}
   </ol>
   {% else %}
-  <p class="ck-timeline-empty muted">Aucun jalon lu dans Notion : sans dates, le projet reste au cadrage.</p>
+  <p class="ck-timeline-empty muted">Aucun jalon lu dans Notion : sans dates, le projet reste à l'étape {{ stages[real].label }}.</p>
   {% endif %}
 
   <div class="ck-count">
@@ -239,7 +239,7 @@
   {{ archive.unarchive_form(d.slug) }}
 </section>
 {% endif %}
-{% if d.pending and not d.archived %}<p class="result ok pending-note ck-note">Pas encore synchronisé : les données Notion de {{ d.client }} arriveront à la première synchro.</p>{% endif %}
+{% if d.unreadable %}<p class="result ko ck-note">{{ d.unreadable }}</p>{% elif d.pending and not d.archived %}<p class="result ok pending-note ck-note">Pas encore synchronisé : les données Notion de {{ d.client }} arriveront à la première synchro.</p>{% endif %}
 
 <section class="ck-stage" aria-label="Étape du projet">
   <a data-ticket class="ck-stage-badge" href="{{ card_url(d.slug, 'etape', stage.key) }}" title="Résumé et historique de l'étape">Étape {{ shown + 1 }} sur {{ stages | length }}</a>
@@ -292,7 +292,7 @@
 {# Étapes Construction et Recette : trois colonnes triées, un bouton par ligne. L'affichage d'avant reste à un clic (choix
    gardé, cockpit.vue). #}
 <div class="ck-cols">
-{% call column("actions", "Actions à faire", next_notes.actions, "", fiche ~ "/actions", "Toutes les équipes : " ~ n(d.open_actions, "action", "ouverte")) %}
+{% call column("actions", "Actions à faire", next_notes.actions, "", fiche ~ "/actions?tous=ouvertes", "Toutes les équipes : " ~ n(d.open_actions, "action", "ouverte")) %}
   {% with next_column = "actions" %}{% include "_cockpit_next.html" %}{% endwith %}
 {% endcall %}
 {% call column("injections", "Injections", next_notes.injections, "", fiche ~ "/dags", "Tous les DAGs : voir, lancer, enchaîner") %}
@@ -321,7 +321,7 @@
 {% if key == "a_traiter" %}
 {% call column(key, "À traiter", n(tickets | length, "ticket") ~ (", " ~ n(exchange_count, "retour") if exchange_count else ""),
                "" if tickets else ("Rien ne t'attend sur ce client." if mine_only else "Aucune carte inté à suivre pour l'instant."),
-               fiche ~ "/actions", "Toutes les équipes : " ~ n(d.open_actions, "action", "ouverte")) %}
+               fiche ~ "/actions?tous=ouvertes", "Toutes les équipes : " ~ n(d.open_actions, "action", "ouverte")) %}
   <ul>{{ action_rows(tickets[:shown_rows]) }}</ul>
 {% endcall %}
 
@@ -339,7 +339,7 @@
 {% set picked = milestone if cards_read else none %}{# le jalon inté choisi (pastilles) : ses injections à faire seulement #}
 {% set shown_lines = picked.todo if picked else lines %}
 {% call column(key, "Injections",
-               (n(picked.todo | length, "ligne") ~ " à faire · " ~ picked.counts.done ~ "/" ~ picked.cards | length ~ " cartes terminées") if picked else n(counts.done, "terminée") ~ " sur " ~ total,
+               (n(picked.todo | length, "ligne") ~ " à faire · " ~ picked.counts.done ~ "/" ~ n(picked.cards | length, "carte", "terminée")) if picked else n(counts.done, "terminée") ~ " sur " ~ total,
                "" if shown_lines or (d.resources and not cards_read) else ("Plus rien à faire dans ce jalon." if picked else "Aucune injection ne t'attend." if cards_read else "Aucune carte d'injection lue dans Notion."),
                fiche ~ "/dags", "Tous les DAGs : voir, lancer, enchaîner") %}
   {{ airflow_trouble() }}
@@ -383,7 +383,7 @@
                fiche ~ "/injections", "Toutes les injections") %}
   <ul>
     {% for g in named[:shown_rows] %}
-    {{ bits.row("done" if g.done else g.worst, g.label, "terminé" if g.done else n(g.todo | length, "ligne") ~ " à faire · " ~ g.counts.done ~ "/" ~ g.cards | length ~ " cartes terminées", "",
+    {{ bits.row("done" if g.done else g.worst, g.label, "terminé" if g.done else n(g.todo | length, "ligne") ~ " à faire · " ~ g.counts.done ~ "/" ~ n(g.cards | length, "carte", "terminée"), "",
                 card_url(d.slug, "jalon-inte", g.ref), ticket=true) }}
     {% endfor %}
     {% if named | length > shown_rows %}{% set rest = named | length - shown_rows %}<li class="ck-more-rows muted">+ {{ rest }} autre{{ "s" if rest > 1 }} jalon{{ "s" if rest > 1 }}, dans « Toutes les injections »</li>{% endif %}
@@ -441,7 +441,7 @@
                fiche ~ "/rapport/bilan" if ended else "", "Ouvrir le bilan final", new_tab=true) %}
   <div class="ck-figures">
     {% for label, value, tab in (("Intégré", d.progress ~ " %", "synthese"), ("Injections terminées", counts.done ~ " sur " ~ counts.values() | sum, "injections"),
-                                 ("Retours fermés", d.retour_groups.done ~ " sur " ~ d.retours | length, "recette"), ("Actions ouvertes", d.open_actions, "actions")) %}
+                                 ("Retours fermés", d.retour_groups.done ~ " sur " ~ d.retours | length, "recette"), ("Actions ouvertes", d.open_actions, "actions?tous=ouvertes")) %}
     <a href="{{ fiche }}/{{ tab }}"><small>{{ label }}</small><strong>{{ value }}</strong></a>
     {% endfor %}
   </div>

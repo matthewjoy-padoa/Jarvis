@@ -20,7 +20,11 @@
 {% set groups_here = next_groups if next_column == "injections" else none %}
 <div id="ck-next-{{ next_column }}" class="ck-next" hx-get="/deploiements/{{ d.slug }}/a-faire/{{ next_column }}?{{ next_query }}" hx-trigger="every 10s [!this.querySelector('form.htmx-request')]{{ ", htmx:afterSwap[!document.querySelector('#ck-relaunch-out > .is-opening')] from:#ck-relaunch-out, htmx:afterRequest[!document.querySelector('#ck-relaunch-out > .is-opening')] from:#ck-relaunch-out" if next_column == 'injections' }}{{ ", click[!!target.closest('.ck-grp > details:not([open]) > summary')] delay:60ms" if groups_here }}"{% if groups_here %} hx-include="#ck-next-injections .ck-grp > details[open] > .ck-grp-open"{% endif %} hx-swap="outerHTML">
   {% if next_column == "injections" %}<div class="dag-out" id="ck-relaunch-out" role="status" data-results hx-preserve></div>{% endif %}
-  {% if groups_here %}{% include "_cockpit_groups.html" %}{% else %}
+  {% if groups_here %}
+  {# une carte sans ressource liée n'est dans aucun groupe : elle reste à faire, au-dessus d'eux #}
+  {% for section in steps[next_column] if section.key == "sans-ressource" %}<p class="ck-subhead">Sans ressource liée <span class="muted">· {{ section.steps | length }}</span></p>
+  <ul>{% for s in section.steps %}{{ step_row(s, section.key) }}{% endfor %}</ul>{% endfor %}
+  {% include "_cockpit_groups.html" %}{% else %}
   {% for section in steps[next_column] %}
   {% if section.first %}<ul>{% for s in section.first %}{{ step_row(s, section.key) }}{% endfor %}</ul>{% endif %}
   {% if section.rest %}

@@ -3,15 +3,16 @@
 Tout est dans data/perso.json (hors git : titres de tickets et notes). Rien n'est écrit dans Notion.
 """
 
-import json
+import hashlib
 import threading
+import time
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from jarvis.safe_write import write_json
+from jarvis.safe_write import read_json, write_json
 
-NOTE_MAX = 20_000  # caractères par note
+NOTE_MAX = 100_000  # caractères par note ; la zone de saisie s'arrête à 20 000, une note réunie de deux pages peut les dépasser
 LABEL_MAX = 200
 _lock = threading.Lock()
 
@@ -31,6 +32,11 @@ class Reminder:
     @classmethod
     def from_json(cls, raw: dict) -> "Reminder":
         return cls(**{**raw, "due": date.fromisoformat(raw["due"])})
+
+
+def note_mark(text: str) -> str:
+    """Empreinte d'une note : la page renvoie celle du texte qu'elle a lu, pour savoir s'il a changé ailleurs depuis."""
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
 def remind_date(when: str, day: str = "", today: date | None = None) -> date | None:
@@ -55,10 +61,12 @@ class PersonalStore:
         self._cache: tuple[int, dict] | None = None  # (mtime du fichier, contenu) : relu seulement s'il a changé
 
     def _read(self) -> dict:
-        data = json.loads(self.path.read_text(encoding="utf-8")) if self.path.is_file() else {}
+        data = read_json(self.path, {})
         # Les clés inconnues sont gardées : une version de Jarvis qui ne les connaît pas encore ne les efface pas en réécrivant.
         return {**data, "pins": data.get("pins", []), "notes": data.get("notes", {}), "reminders": data.get("reminders", []),
-                "todos": data.get("todos", {}), "todo_seq": data.get("todo_seq", 0)}
+                "todos": data.get("todos", {}), "todo_seq": data.get("todo_seq", 0),
+                # Part de l'heure : au-dessus de tous les numéros donnés avant ce compteur, supprimés compris.
+                "reminder_seq": data.get("reminder_seq") or int(time.time())}
 
     def _load(self) -> dict:
         """Contenu pour lecture seule (ne pas le modifier : il est partagé entre les appels)."""
@@ -103,15 +111,26 @@ class PersonalStore:
     def note(self, slug: str) -> str:
         return self._load()["notes"].get(slug, "")
 
-    def set_note(self, slug: str, text: str) -> None:
-        text = text.strip()[:NOTE_MAX]
+    def set_note(self, slug: str, text: str, seen: str | None = None) -> tuple[str, str]:
+        """Enregistre une note ; renvoie (ce qui a été mis devant le texte, empreinte de la note enregistrée).
+        seen : empreinte de la note lue par la page. Si la note a changé ailleurs depuis, son contenu est gardé, au-dessus du
+        texte reçu : aucune des deux pages n'efface l'autre. None (page ouverte avant 0.22.1) : le texte reçu remplace tout.
+        Trop long : ValueError, rien n'est écrit (plutôt que de couper la fin)."""
+        text = text.strip()
 
         def edit(data):
-            if text:
-                data["notes"][slug] = text
+            current, before = data["notes"].get(slug, ""), ""
+            if seen is not None and seen != note_mark(current) and current not in text:
+                before = current + (f"\n\n--- Écrit en même temps dans une autre page ({datetime.now():%d/%m à %H:%M}) :\n" if text else "")
+            kept = before + text
+            if len(kept) > NOTE_MAX:
+                raise ValueError(f"note trop longue ({len(kept)} caractères, {NOTE_MAX} au plus)")
+            if kept:
+                data["notes"][slug] = kept
             else:
                 data["notes"].pop(slug, None)
-        self._change(edit)
+            return before, note_mark(kept)
+        return self._change(edit)
 
     # ------------------------------------------------------------ To-do list
     def todos(self, slug: str) -> list[dict]:
@@ -169,7 +188,8 @@ class PersonalStore:
 
     def add_reminder(self, due: date, label: str, slug: str = "", kind: str = "", ref: str = "") -> Reminder:
         def edit(data):
-            reminder = Reminder(max((r["id"] for r in data["reminders"]), default=0) + 1, due, label.strip()[:LABEL_MAX], slug, kind, ref)
+            data["reminder_seq"] += 1  # comme todo_seq : un numéro redonné passerait pour un rappel déjà notifié
+            reminder = Reminder(data["reminder_seq"], due, label.strip()[:LABEL_MAX], slug, kind, ref)
             data["reminders"].append(reminder.to_json())
             return reminder
         return self._change(edit)

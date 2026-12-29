@@ -111,6 +111,7 @@ def test_usage_by_ticket_type_leaves_out_simulated_and_running_agents():
 
 
 def test_agents_page_shows_duration_cost_and_the_summary(monkeypatch):
+    monkeypatch.setattr(main.claude, "archived", lambda: [])  # ceux qu'un autre fichier de tests a pu archiver comptent aussi
     monkeypatch.setattr(main.claude, "runs", [run(1, 12, 0.5, "AMT"), run(2, 70, 1.5, "Visites historiques")])
     page = TestClient(main.app).get("/agents").text
     assert "<th>Durée</th><th>Tokens</th>" in page and "12 min" in page and "1 h 10" in page

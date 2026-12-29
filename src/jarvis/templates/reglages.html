@@ -74,7 +74,7 @@
         <input name="{{ fd.key }}" value="{{ f.value }}" spellcheck="false"{% if fd.kind == "int" %} inputmode="numeric"{% endif %}
                {% if f.stored %}placeholder="•••••• enregistré, laisse vide pour le garder"{% endif %}>
         {% endif %}
-        <small class="muted">{{ fd.help }}{% if f.stored %}{{ " · " if fd.help }}<span class="settings-clear"><input type="checkbox" name="effacer_{{ fd.key }}" aria-label="Effacer {{ fd.label }}"> effacer</span>{% endif %}</small>
+        <small class="muted">{{ fd.help }}{% if f.stored %}{{ " · " if fd.help }}<span class="settings-clear"><input type="checkbox" name="effacer_{{ fd.key }}"{% if f.clearing %} checked{% endif %} aria-label="Effacer {{ fd.label }}"> effacer</span>{% endif %}</small>
       </label>
       {% endfor %}
     </div>

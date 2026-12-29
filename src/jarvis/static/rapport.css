@@ -3,8 +3,8 @@
    (data-theme posé par la page) ; l'impression est toujours claire. */
 :root {
   --bg: #f4f6fa; --surface: #ffffff; --fg: #17203a; --muted: #5b6684; --line: #dde3ee;
-  --accent: #2647c4; --accent-soft: #e5eafb; --mark: #b45309; --mark-soft: #fbefe0;
-  --s-done: #2f8a3e; --s-in_progress: #2f6fd6; --s-ko: #c2410c; --s-other: #d97706; --s-todo: #aab1c4; --s-out: #e3e7f0;
+  --accent: #2647c4; --accent-soft: #e5eafb; --mark: #b15108; --mark-soft: #fbefe0;
+  --s-done: #2d863c; --s-in_progress: #2f6fd6; --s-ko: #c2410c; --s-other: #d97706; --s-todo: #aab1c4; --s-out: #e3e7f0;
   --c-open: #2647c4; --c-ko: #c2410c;  /* les deux séries de la courbe : couleurs vérifiées par paire, clair et nuit */
   --f-body: "Figtree", system-ui, sans-serif; --f-mono: "JetBrains Mono", ui-monospace, monospace;
   color-scheme: light;
@@ -37,7 +37,7 @@ h3.gap { margin-top: 16px }
 .meta { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center }
 .pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12.5px; color: var(--muted); border: 1px solid var(--line) }
 .pill.t-ok, .pill.t-done { color: var(--s-done); border-color: var(--s-done) }
-.pill.t-warn { color: var(--s-other); border-color: var(--s-other) }
+.pill.t-warn { color: color-mix(in srgb, var(--s-other) 72%, var(--fg)); border-color: var(--s-other) }
 .pill.t-ko { color: var(--s-ko); border-color: var(--s-ko) }
 .pill.draft { color: var(--mark); border-color: var(--mark); background: var(--mark-soft) }
 
@@ -73,9 +73,10 @@ ul.pts small { color: var(--muted) }
 .jd { display: grid; justify-items: center; line-height: 1.1; padding: 5px 0; border-radius: 8px; background: var(--mark-soft); color: var(--mark) }
 .jd b { font-size: 20px; font-variant-numeric: tabular-nums } .jd span { font-size: 12px; font-weight: 600 }
 .jt { font-weight: 600; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline }
-.js { font: 500 11.5px var(--f-body); padding: 1px 8px; border-radius: 999px; background: var(--s-out); color: var(--muted) }
+.js { font: 500 11.5px var(--f-body); padding: 1px 8px; border-radius: 999px; background: var(--s-out) }
+.js, .jl.past .jd { color: color-mix(in srgb, var(--muted) 88%, var(--fg)) }
 .jx { font-size: 13px; color: var(--muted) }
-.jl.past .jd { background: var(--s-out); color: var(--muted) }
+.jl.past .jd { background: var(--s-out) }
 .jl.next { background: var(--mark-soft); border-radius: 10px; border-top-color: transparent }
 .jl.next .jd, .jl.next .js { background: var(--mark); color: var(--surface) }
 .jl.future .js { background: var(--mark-soft); color: var(--mark) }

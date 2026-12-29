@@ -20,8 +20,11 @@ KIND_ORDER = list(KINDS)
 GROUP_KINDS = ("etl_group", "transform_and_load-group")
 # État du dernier run, ce qui coince d'abord. « warn » : Airflow dit le run vert, mais des tâches y ont échoué ou sont
 # restées bloquées (c'est le suivi de Jarvis, air.py, qui le relève : « vert mais incomplet »).
-STATES = {"ko": "En échec", "warn": "Vert, incomplet", "run": "En cours", "ok": "OK", "none": "Jamais lancé"}
+STATES = {"ko": "En échec", "warn": "Vert, incomplet", "run": "En cours", "ok": "OK", "lost": "Suivi interrompu", "none": "Jamais lancé"}
 AIRFLOW_STATES = {"success": "ok", "failed": "ko", "running": "run", "queued": "run"}
+
+
+LOST_WATCH = ("arrêté", "interrompu", "Airflow injoignable")  # le suivi s'est arrêté avant le run : son issue n'est pas connue
 
 
 def watch_state(w) -> str:
@@ -30,6 +33,8 @@ def watch_state(w) -> str:
         return "run"
     if w.group == DONE:
         return "ok"
+    if w.status in LOST_WATCH:
+        return "lost"
     return "warn" if INCOMPLETE in (w.summary or "") else "ko"
 RUNS_SHOWN = 3  # derniers runs montrés dans le panneau d'un DAG
 

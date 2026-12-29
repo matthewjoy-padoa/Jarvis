@@ -310,3 +310,36 @@ def test_hitting_the_page_cap_is_an_explicit_failure(tmp_path):
     (tmp_path / f"actions-{sync_notion.MAX_PAGES + 1}.json").write_text(json.dumps({"results": []}), encoding="utf-8")
     assert len(sync_notion._rows(first)) == sync_notion.MAX_PAGES * sync_notion.PAGE_SIZE  # page suivante vide : complet
 
+
+def test_a_sync_from_before_a_reboot_does_not_block_for_ever(tmp_path, monkeypatch):
+    """Mac redémarré pendant une synchro : le numéro de son processus finit par servir à un autre programme."""
+    import json
+    from datetime import datetime, timedelta
+    folder = tmp_path / "data" / "notion"
+    folder.mkdir(parents=True)
+    monkeypatch.setenv(sync_notion.SESSION_ENV, "la-mienne")
+    for minutes, blocked in ((5, True), (31, False)):
+        started = (datetime.now() - timedelta(minutes=minutes)).isoformat(timespec="seconds")
+        (folder / "routine.json").write_text(json.dumps({"running": True, "started": started, "pid": os.getpid(), "session": "autre"}))
+        assert (sync_notion.running_elsewhere(tmp_path) is not None) == blocked
+        assert (SyncRoutine(folder=folder)._other() is not None) == blocked
+
+
+def test_the_end_of_a_sync_is_never_shown_as_an_interruption(tmp_path, monkeypatch):
+    """Claude a fini, son résultat n'est pas encore écrit : la synchro est « en cours », pas « interrompue »."""
+    import threading
+    from jarvis import main
+    routine = SyncRoutine(folder=tmp_path / "notion", claude_bin=str(fake_claude(tmp_path, "print('acme : inchangé')")))
+    monkeypatch.setattr(main, "sync_routine", routine)
+    ended, go = threading.Event(), threading.Event()
+    failures = routine.failures
+
+    def slow():
+        ended.set()
+        go.wait(5)
+        return failures()
+    monkeypatch.setattr(routine, "failures", slow)
+    assert routine.start().ok and ended.wait(5)
+    assert "Synchro interrompue" not in TestClient(main.app).get("/actions/rafraichir/etat").text
+    go.set()
+    assert wait(routine)["ok"]

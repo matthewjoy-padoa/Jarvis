@@ -8,7 +8,7 @@ from datetime import datetime
 import pytest
 
 from jarvis import safe_write
-from jarvis.safe_write import write_json, write_text
+from jarvis.safe_write import read_items, write_json, write_text
 
 
 def test_writes_json_with_accents_and_creates_the_folder(tmp_path):
@@ -53,3 +53,22 @@ def test_text_files_are_written_safely_too(tmp_path):
         write_text(path, None)  # échec pendant l'écriture : l'ancien contenu reste
     assert path.read_text(encoding="utf-8") == "client: Acmé\n" and list(path.parent.iterdir()) == [path]
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_a_broken_item_does_not_lose_the_others_nor_the_original(tmp_path):
+    """Jarvis relit un historique, puis le réécrit : ce qu'il n'a pas su lire doit rester quelque part."""
+    path = tmp_path / "chaines.json"
+    write_json(path, [{"id": 1}, {"numéro": 2}, "texte", {"id": 3}])
+    before = path.read_bytes()
+    assert read_items(path, lambda i: i["id"]) == [1, 3]
+    [kept] = tmp_path.glob("chaines.illisible-*")
+    assert kept.read_bytes() == before == path.read_bytes()
+    assert read_items(tmp_path / "absent.json", dict) == []
+
+
+@pytest.mark.parametrize("content", [b"[{", b'{"id": 1}'])
+def test_an_unreadable_history_is_set_aside(tmp_path, content):
+    path = tmp_path / "chaines.json"
+    path.write_bytes(content)
+    assert read_items(path, dict) == [] and not path.exists()
+    assert [p.read_bytes() for p in tmp_path.iterdir()] == [content]

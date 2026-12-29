@@ -1,5 +1,5 @@
 {% import "_icons.html" as ic %}
-{# Attend : deployments, show_client, show_all. Notion : « Actions de déploiement » ; par défaut les actives (non terminées : vigilance, dates clés, en retard ou échéance sous 30 jours, en cours). #}
+{# Attend : deployments, show_client, show_all, only_open (toutes les non terminées, sans les cartes d'injection : ce que compte Deployment.open_actions). Notion : « Actions de déploiement » ; par défaut les actives (non terminées : vigilance, dates clés, en retard ou échéance sous 30 jours, en cours). #}
 {% import "_charts.html" as charts with context %}
 {% import "_kanban.html" as kb %}
 {% set ns = namespace(late=0, week=0, vig=0, evt=0) %}
@@ -12,43 +12,46 @@
 {% set kanban = vue == "kanban" %}
 {% set cards = actions_by_urgency(deployments) %}{# retards en tête, terminées en dernier #}
 {% set q_vue = "&vue=kanban" if kanban else "" %}
+{% set q_tous = "tous=true" if show_all else "tous=ouvertes" if only_open else "" %}
+{% set out_label = "hors des ouvertes" if only_open else "hors des actives" %}
+{% macro out(a) %}{% if not show_all and not (a.counts_as_open if only_open else a.is_active) %} hidden data-out{% endif %}{% endmacro %}
 <div class="view-bar">
   <div class="segmented" role="group" aria-label="Actions affichées">
-    <a href="{{ base }}{{ '?vue=kanban' if kanban }}" class="{{ 'active' if not show_all }}" title="Non terminées : vigilance, dates clés, en cours, en retard ou à échéance sous 30 jours" data-view="actions.tous:false">Actives</a><a href="{{ base }}?tous=true{{ q_vue }}" class="{{ 'active' if show_all }}" data-view="actions.tous:true">Toutes</a>
+    <a href="{{ base }}{{ '?vue=kanban' if kanban }}" class="{{ 'active' if not q_tous }}" title="Non terminées : vigilance, dates clés, en cours, en retard ou à échéance sous 30 jours" data-view="actions.tous:false">Actives</a><a href="{{ base }}?tous=ouvertes{{ q_vue }}" class="{{ 'active' if only_open }}" data-view="actions.tous:ouvertes" title="Toutes les actions non terminées, même sans date, sans les cartes d'injection">Ouvertes</a><a href="{{ base }}?tous=true{{ q_vue }}" class="{{ 'active' if show_all }}" data-view="actions.tous:true">Toutes</a>
   </div>
   <div class="segmented" role="group" aria-label="Présentation">
-    <a href="{{ base }}{{ '?tous=true' if show_all }}" class="{{ 'active' if not kanban }}" data-view="actions.vue:tableau">Tableau</a><a href="{{ base }}?vue=kanban{{ '&tous=true' if show_all }}" class="{{ 'active' if kanban }}" data-view="actions.vue:kanban">Kanban</a>
+    <a href="{{ base }}{{ '?' ~ q_tous if q_tous }}" class="{{ 'active' if not kanban }}" data-view="actions.vue:tableau">Tableau</a><a href="{{ base }}?vue=kanban{{ '&' ~ q_tous if q_tous }}" class="{{ 'active' if kanban }}" data-view="actions.vue:kanban">Kanban</a>
   </div>
 </div>
 {% if kanban %}
-{% call(d, a) kb.board(kanban_columns(cards, ACTION_STATUSES), "Équipe:equipe,Responsable:responsable" ~ (",Client:client" if show_client else ""), "Actions par statut", "hors des actives") %}
-<article class="kb-card"{% if a.ref %} data-ticket-card{% endif %}{% if not show_all and not a.is_active %} hidden data-out{% endif %} data-group="{{ a.group }}" data-responsable="{{ a.owner }}" data-equipe="{{ a.teams | join('|') if a.teams else 'Sans équipe' }}" data-client="{{ d.client }}">
+{% call(d, a) kb.board(kanban_columns(cards, ACTION_STATUSES), "Équipe:equipe,Responsable:responsable" ~ (",Client:client" if show_client else ""), "Actions par statut", out_label) %}
+<article class="kb-card"{% if a.ref %} data-ticket-card{% endif %}{{ out(a) }} data-group="{{ a.group }}" data-responsable="{{ a.responsibles | join('|') or 'Sans responsable' }}" data-equipe="{{ a.teams | join('|') if a.teams else 'Sans équipe' }}" data-client="{{ d.client }}">
   <p class="kb-title">{% if a.vigilance %}{{ ic.icon("alert", "Point de vigilance", "ic-alert") }} {% endif %}{% if a.event %}{{ ic.icon("flag", "Date clé", "ic-muted") }} {% endif %}{% if a.ref %}<a data-ticket href="{{ ticket_url(d.slug, 'action', a.ref) }}">{{ a.title }}</a>{% else %}{{ a.title }}{% endif %}</p>
   <p class="kb-meta">{% for t in a.teams %}<span class="team team-{{ t | lower }}">{{ t }}</span>{% endfor %}
     {% if show_client %}<a class="muted" href="/deploiements/{{ d.slug }}/actions?vue=kanban">{{ d.client }}</a>{% endif %}
-    {% if a.owner %}<span class="muted">{{ ic.icon("user") }} {{ a.owner }}</span>{% endif %}
+    {% if a.responsibles %}<span class="muted">{{ ic.icon("user") }} {{ a.responsibles | join(", ") }}</span>{% endif %}
     {% if a.due %}<span class="{{ 'late' if a.group != 'done' and a.due < today else 'muted' }}">{{ ic.icon("calendar") }} {{ a.due.strftime("%d/%m") }}</span>{% endif %}</p>
 </article>
 {% endcall %}
 {% else %}
 {% set all_actions = cards | map(attribute=1) | list %}
-{% set has_owner = all_actions | selectattr("owner") | list | length > 0 %}
+{% set has_owner = all_actions | selectattr("responsibles") | list | length > 0 %}
 {# Une colonne vide partout (équipe, responsable) n'est pas affichée. #}
 {% set has_team = all_actions | selectattr("teams") | list | length > 0 %}
 {# Toutes les actions sont envoyées : en vue « Actives », les autres sont masquées (data-out) et la recherche propose de les afficher. #}
-<table data-filterable data-fold-filters class="actions-table" data-out-label="hors des actives">
-  <thead><tr>{% if show_client %}<th data-filter>Client</th>{% endif %}<th>Intitulé</th>{% if has_team %}<th data-filter="equipe" data-multi>Équipe</th>{% endif %}<th data-filter>Statut</th>{% if has_owner %}<th data-filter>Responsable</th>{% endif %}<th>Échéance</th></tr></thead>
+<table data-filterable data-fold-filters class="actions-table" data-out-label="{{ out_label }}">
+  <thead><tr>{% if show_client %}<th data-filter>Client</th>{% endif %}<th>Intitulé</th>{% if has_team %}<th data-filter="equipe" data-multi>Équipe</th>{% endif %}<th data-filter>Statut</th>{% if has_owner %}<th data-filter data-multi>Responsable</th>{% endif %}<th>Échéance</th></tr></thead>
   <tbody>
   {% for d, a in cards %}
     {% set tone, gap = due_gap(a.due, today) if a.group != "done" else ("", "") %}
-    <tr class="{{ 'done' if a.group == 'done' }}{{ ' is-late' if tone == 'late' }}"{% if a.ref %} data-ticket-card{% endif %}{% if not show_all and not a.is_active %} hidden data-out{% endif %} data-group="{{ a.group }}">
+    <tr class="{{ 'done' if a.group == 'done' }}{{ ' is-late' if tone == 'late' }}"{% if a.ref %} data-ticket-card{% endif %}{{ out(a) }} data-group="{{ a.group }}">
       {% if show_client %}<td><a href="/deploiements/{{ d.slug }}/actions">{{ d.client }}</a></td>{% endif %}
       <td class="action-title">{% if a.vigilance %}{{ ic.icon("alert", "Point de vigilance", "ic-alert") }} {% endif %}{% if a.event %}{{ ic.icon("flag", "Date clé", "ic-muted") }} {% endif %}{% if a.ref %}<a data-ticket href="{{ ticket_url(d.slug, 'action', a.ref) }}">{{ a.title }}</a>{% else %}{{ a.title }}{% endif %}
         {% if a.notion_url %}<a class="muted notion-mini" href="{{ a.notion_url }}" target="_blank" rel="noopener" title="Ouvrir dans Notion">↗</a>{% endif %}
         {% if a.comment %}<br><span class="muted">{{ a.comment }}</span>{% endif %}</td>
       {% if has_team %}<td data-values="{{ a.teams | join('|') if a.teams else 'Sans équipe' }}">{% for t in a.teams %}<span class="team team-{{ t | lower }}">{{ t }}</span>{% else %}<span class="muted">—</span>{% endfor %}</td>{% endif %}
       <td><span class="badge g-{{ a.group }}">{{ a.status }}</span></td>
-      {% if has_owner %}<td class="muted">{{ a.owner or "—" }}</td>{% endif %}
+      {% if has_owner %}<td class="muted" data-values="{{ a.responsibles | join('|') or 'Sans responsable' }}">{{ a.responsibles | join(", ") or "—" }}</td>{% endif %}
       <td class="due" data-sort="{{ a.due.isoformat() if a.due else '' }}">{% if a.due %}<span class="{{ 'late' if tone == 'late' else 'muted' }}">{{ a.due.strftime("%d/%m/%Y") }}</span>{% if gap %}<span class="due-gap gap-{{ tone }}">{{ gap }}</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
     </tr>
   {% endfor %}

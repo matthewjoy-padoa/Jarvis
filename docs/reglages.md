@@ -2,9 +2,14 @@
 
 Tous facultatifs. La page **Réglages** (accessible seulement en local, par exemple par le transfert de port de la VM) les modifie et les enregistre dans `.env` ; modèle commenté : [`.env.example`](../.env.example). Les réglages lus au démarrage (dossiers, `ORCHESTRATOR_DIR`) s'appliquent au prochain lancement de Jarvis, la page le dit.
 
+Jarvis ne s'ouvre que par `http://localhost:<port>` ou `http://127.0.0.1:<port>`, transfert de port compris : demandé sous un autre nom, il refuse, pour qu'un site hostile ne puisse pas se faire passer pour lui.
+
+Dans `.env`, une valeur peut être entourée de guillemets (`"…"` ou `'…'`) ; ceux qui ne l'entourent pas toute en font partie.
+
 | Variable | Rôle |
 |---|---|
 | `JARVIS_CONFIG_DIR`, `JARVIS_DATA_DIR` | Emplacement de la configuration et des données |
+| `JARVIS_TZ` | Fuseau horaire de Jarvis (vide : `Europe/Paris`, même si le serveur est en UTC) |
 | `NOTION_TOKEN` | Synchro par l'API Notion ; vide : le bouton « Rafraîchir depuis Notion » lance la routine Claude Code |
 | `CLAUDE_BIN`, `JARVIS_SYNC_ALLOWED_TOOLS` | Routine lancée par le bouton : binaire `claude`, outils permis (vide : liste par défaut) |
 | `JARVIS_SYNC_MODEL`, `JARVIS_SYNC_EFFORT` | Modèle et effort de la routine de synchro (vides : `haiku`, `low`) |
@@ -15,6 +20,7 @@ Tous facultatifs. La page **Réglages** (accessible seulement en local, par exem
 | `JARVIS_NOTION_ME` | Ton nom tel que Notion l'affiche dans « Responsable » : sert à **Ma todo** et au filtre **Moi** du cockpit (vide : seuls les retours inté ↔ delivery sans responsable) |
 | `JARVIS_NOTION_BAU` | Lien (ou id) de la page projet ou BAU dont Jarvis suit les demandes, page **BAU** (vide : « BAU équipe intégration - TECHNIQUE ») |
 | `AIRFLOW_BASE_URL`, `AIRFLOW_USER`, `AIRFLOW_PASSWORD` | Lancement réel des DAGs |
+| `AIRFLOW_START` | Commande du bouton « Lancer Airflow » (vide : celle de l'équipe, voir [Lancer Airflow](guide.md#lancer-airflow)) |
 | `JARVIS_DAG_MAX_CLEARS`, `JARVIS_DAG_INTERVAL_S` | Suivi des runs : relances automatiques au plus (0 : aucune), secondes entre deux vérifications |
 | `ORCHESTRATOR_DIR` | Clone local de l'orchestrator : DAGs proposés, agents Claude, PR (vide au premier lancement : cherché sous le dossier personnel, puis noté dans `.env`) |
 | `CLAUDE_BIN`, `JARVIS_AGENT_*` | Agents Claude |

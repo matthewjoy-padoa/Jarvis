@@ -564,7 +564,7 @@ def test_the_last_run_is_part_of_the_checks(client, monkeypatch):
 def test_a_run_jarvis_cannot_follow_is_left_to_the_person(client, monkeypatch):
     monkeypatch.setattr(main.airflow, "preview", lambda dag_id, env: ActionResult(True, "⚠️ 1 run(s) déjà en cours pour ce DAG.", kind=ALREADY_RUNNING))
     verdict, checked, possible, notes = verdicts(client)["etl-contract"]
-    assert (verdict, checked, possible) == ("Pas coché", False, True) and "coche-le pour lancer quand même" in notes[0][0]
+    assert (verdict, checked, possible) == ("Pas coché", False, True) and "attends sa fin, sinon l'enchaînement s'arrêtera sur ce DAG" in notes[0][0]
 
 
 def test_two_dags_never_load_the_same_resource_at_once():
@@ -627,3 +627,45 @@ def test_a_preview_says_what_it_learned_about_the_dag(monkeypatch, code, out, ki
 def test_the_actions_column_does_not_read_airflow(client, monkeypatch):
     monkeypatch.setattr(main.airflow, "last_runs", lambda ids: pytest.fail("Airflow lu pour rien"))
     assert client.get(f"{PAGE}/a-faire/actions").status_code == 200
+
+
+# ---- Cartes d'injection sans ressource liée : aucun DAG ne les traite, mais elles restent à faire.
+
+def unlinked(n: int, title: str, milestone: str, **more) -> Action:
+    return replace(injection(n, "x", milestone), title=title, resources=[], **more)
+
+
+def test_an_injection_card_without_a_linked_resource_has_its_line_and_no_launch(client):
+    client.d.actions = [unlinked(30, "Reprise des plannings", J1, due=date.today() - timedelta(days=1)), unlinked(31, "Déjà fait", J1, status="Terminé"), *ACTIONS[3:6]]
+    page = client.get(PAGE).text  # le jalon 1 n'a plus que cette carte à faire
+    column = page.split('id="ck-next-injections"', 1)[1].split('id="ck-running"', 1)[0]
+    assert f"<strong>{J1}</strong>" in page and ("Ouvrir", "Reprise des plannings") in rows(page) and ("Ouvrir", "Déjà fait") not in rows(page)
+    assert "Rien ne t'attend ici" not in column and f"{J1} · sans ressource liée" in column and 'class="ck-due is-late"' in column
+    assert f"{PAGE}/ticket/action/00001E" in column
+    assert "/carte/lancer-jalon/" not in page  # aucun DAG à lancer dans ce jalon
+    everything = client.get(EVERY).text  # tous les jalons : elle vient après les ressources à lancer, et « Lancer » vise le jalon qui a des DAGs
+    assert ("Ouvrir", "Reprise des plannings") in rows(everything) and "/carte/lancer-jalon/2" in everything
+    card = client.get(f"{PAGE}/carte/lancer-jalon/1", headers={"HX-Request": "true"}).text
+    assert "Sans ressource liée" in card and "Reprise des plannings" in card and "Déjà fait" not in card
+
+
+def test_the_milestone_menu_counts_the_lines_it_opens(client):
+    client.d.actions = [injection(1, "contract", J1), unlinked(30, "Plannings", J1), unlinked(31, "Courriers", J1)]
+    page = client.get(PAGE).text
+    assert "3 à faire</small></a>" in page  # une ressource et deux cartes sans ressource : trois lignes
+    assert [t for b, t in rows(page) if b == "Ouvrir"] == ["Courriers", "Plannings"]
+
+
+def test_the_groups_view_shows_the_cards_without_a_resource_too(client):
+    client.d.actions = [unlinked(30, "Reprise des plannings", J1), *ACTIONS[3:6]]
+    page = client.get(f"{PAGE}?jalon=1&injections=groupes").text
+    column = page.split('id="ck-next-injections"', 1)[1].split('id="ck-running"', 1)[0]
+    assert "Sans ressource liée" in column and "Reprise des plannings" in column
+    assert "Reprise des plannings" not in client.get(f"{PAGE}?jalon=2&injections=groupes").text
+
+
+def test_me_keeps_only_my_cards_without_a_resource(client, monkeypatch):
+    monkeypatch.setattr(main, "_me", lambda: "Alex Martin")
+    client.d.actions = [unlinked(30, "À moi", J1, owners=["Alex Martin"]), unlinked(31, "À Sam", J1, owners=["Sam Petit"])]
+    found = [t for _, t in rows(client.get(f"{PAGE}?qui=moi&jalon=toutes").text)]
+    assert "À moi" in found and "À Sam" not in found

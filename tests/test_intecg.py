@@ -263,3 +263,15 @@ def test_intecg_coupe_ni_lien_ni_booster():
     page = client.get("/").text
     assert "/outils/intecg" not in page and "booster.js" not in page
     assert client.post("/outils/intecg", headers={"origin": "http://testserver"}).status_code == 404
+
+
+@pytest.mark.parametrize("address", ["http://localhost:abc", "http://localhost:99999", "http://[::1"])
+def test_adresse_illisible_ni_lien_ni_erreur(monkeypatch, address):
+    """Port ou hôte mal saisi : comme une adresse sans http://, au lieu d'une erreur 500 au clic."""
+    monkeypatch.setenv("INTECG_URL", address)
+    monkeypatch.setattr(intecg.subprocess, "Popen", lambda *a, **k: pytest.fail("rien à lancer"))
+    assert intecg.url() == "" and intecg._address() == ("localhost", 5173)
+    client = TestClient(main.app, raise_server_exceptions=False)
+    assert "/outils/intecg" not in client.get("/").text
+    said = client.post("/outils/intecg", headers={"origin": "http://testserver"})
+    assert said.status_code == 404 and "INTECG_URL" in said.text

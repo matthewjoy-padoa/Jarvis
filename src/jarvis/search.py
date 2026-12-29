@@ -239,7 +239,7 @@ def _in_state(item: Item, state: str, today: date) -> bool:
     if state == "termine":
         return item.group == DONE
     if state == "aujourdhui":
-        return item.due == today
+        return item.due == today and item.group != DONE
     if state == "semaine":
         return item.due is not None and item.group != DONE and today <= item.due <= today + timedelta(days=7)
     return item.vigilance
@@ -260,9 +260,9 @@ def _action_items(d: Deployment, today: date, ticket_url) -> list[Item]:
         out.append(Item(
             "injection" if a.injection else "action", a.title,
             ticket_url(d.slug, "action", a.ref) if a.ref else a.notion_url or f"/deploiements/{d.slug}/actions",
-            sub=" · ".join(p for p in (d.client, ", ".join(a.teams), a.owner, " ".join(a.resources)) if p),
+            sub=" · ".join(p for p in (d.client, ", ".join(a.teams), ", ".join(a.responsibles), " ".join(a.resources)) if p),
             badge=a.status, group=a.group,
-            ref=a.ref, slug=d.slug, owners=(a.owner,) if a.owner else (), due=a.due,
+            ref=a.ref, slug=d.slug, owners=tuple(a.responsibles), due=a.due,
             late=bool(a.due and a.due < today and a.group != DONE), vigilance=a.vigilance,
             ticket=bool(a.ref),
             content=(("Commentaire", a.comment),) if a.comment else ()))

@@ -34,7 +34,7 @@
 
   // --- États en direct : le dernier run de chaque DAG, relu dans Airflow toutes les dix secondes (page visible seulement) :
   // la pastille de la ligne, son info-bulle, et les compteurs du filtre « Dernier run ». -----------------------------------------
-  const DOTS = { ok: "done", ko: "ko", warn: "todo", run: "in_progress", none: "other" };
+  const DOTS = { ok: "done", ko: "ko", warn: "todo", run: "in_progress", lost: "todo", none: "other" };
   async function refreshStates() {
     if (document.hidden || !root.dataset.states) return;
     let states;

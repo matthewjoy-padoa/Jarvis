@@ -175,6 +175,20 @@ def test_a_diverged_clone_is_never_merged_nor_forced(remote_and_clone):
     assert (clone / "main.py").read_text() == "local\n"  # rien de fusionné ni d'écrasé
 
 
+@pytest.mark.parametrize("tracked", [True, False])
+def test_an_update_stopped_by_local_files_names_them(remote_and_clone, tracked):
+    """La dernière ligne de git (« Aborting ») ne dit pas quoi faire : les fichiers en cause, si."""
+    origin, clone = remote_and_clone
+    name = "main.py" if tracked else "nouveau.py"
+    (origin / name).write_text("distant\n")
+    git(origin, "add", ".")
+    git(origin, "commit", "-qm", "distant")
+    (clone / name).write_text("local\n")
+    ok, detail = REAL_UPDATE(clone)
+    assert not ok and name in detail and "Aborting" not in detail
+    assert (clone / name).read_text() == "local\n"
+
+
 def test_a_branch_without_upstream_is_started_as_is(tmp_path):
     git(tmp_path, "init", "-q")
     assert REAL_UPDATE(tmp_path) == (True, "")
@@ -293,3 +307,10 @@ def test_restart_stops_the_flow_digger_jarvis_launched_then_starts_it_updated(re
         assert subprocess.run(["ps", "-p", str(old_pid)], capture_output=True).returncode != 0
     finally:
         flow_digger.stop(repo)
+
+
+@pytest.mark.parametrize("value", ["abc", "0", "99999", "-1"])
+def test_an_unreadable_port_falls_back_to_the_default(monkeypatch, value):
+    monkeypatch.setenv("FLOW_DIGGER_PORT", value)
+    monkeypatch.delenv("FLOW_DIGGER_URL", raising=False)
+    assert flow_digger.port() == flow_digger.DEFAULT_PORT and flow_digger.url() == "http://localhost:4004"

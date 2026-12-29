@@ -32,7 +32,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from jarvis.bau import KEY as BAU_KEY, LABEL as BAU_LABEL, Demande
-from jarvis.safe_write import write_json
+from jarvis.safe_write import aside, write_json
 from jarvis.config import ORCHESTRATOR_REPO, child_environment, git_origin, git_repos
 from jarvis.models import DONE, IN_PROGRESS, KO, TODO, Deployment, RetourRecette, status_group
 from jarvis import permission_hook
@@ -91,6 +91,10 @@ class AgentRun:
     grants: list[str] = field(default_factory=list)  # règles autorisées en plus, ex. « Bash(git commit *) »
     denied: list[str] = field(default_factory=list)  # règles interdites à cette discussion, quoi qu'on lui autorise (--disallowedTools)
     about: str = ""  # discussion ouverte par Jarvis au sujet d'un client (son slug) : rapport des DAGs, création d'un DAG ; vide : aucune
+    # Process du passage en cours, noté pour l'arrêter au chargement si Jarvis est mort sans pouvoir le faire (_end_orphan).
+    pid: int | None = None  # aussi son groupe de process ; None : aucun
+    pid_at: datetime | None = None  # son lancement : un numéro de process repris par un autre programme n'a pas la même heure
+    jarvis_pid: int | None = None  # le Jarvis qui l'a lancé
 
     @property
     def granted(self) -> list[str]:
@@ -383,6 +387,13 @@ CHAT_FRAME = (
     "code, un commit ou une PR. Réponds en français, court, en citant les fichiers (fichier:ligne).")
 ASK_TIMEOUT = permission_hook.WAIT + 300  # secondes laissées par Claude Code au hook d'autorisation, qui attend ta réponse un peu moins
 PERMISSION_HOOK = Path(permission_hook.__file__).resolve()
+# Aucun agent ne lit les logs des DAGs Airflow : le cadre des discussions (CHAT_FRAME) le demande, ces règles l'imposent à tous (log_rules).
+LOGS_DENIED = ("Read(logs/**)", "Read(**/logs/**)")
+SESSION_GONE = "No conversation found"  # réponse de Claude Code à --resume quand il n'a plus la session (il efface les anciennes)
+SESSION_LOST = ("Claude Code n'a plus la session de cet agent : ton message n'est pas arrivé. Relance-le, ou écris-lui de nouveau : "
+                "il repartira de la demande de départ, avec son dernier compte rendu.")
+STOP_WAIT, CLOSE_WAIT = 30, 5  # secondes laissées à claude pour finir proprement : « Arrêter », puis Jarvis qui s'arrête ou redémarre
+SAME_START = timedelta(seconds=3)  # écart admis entre l'heure de lancement notée et celle que donne ps (à la seconde)
 GONE = "Cette demande d'autorisation n'attend plus de réponse."
 DENIED = "Refusé par la personne dans Jarvis. Ne retente pas cette action : dis ce que tu voulais faire et attends son prochain message."
 ASK_TITLES = {"Bash": "lancer une commande", "Edit": "modifier un fichier", "MultiEdit": "modifier un fichier", "Write": "écrire un fichier",
@@ -418,6 +429,39 @@ def grant_rules(grants: list[dict]) -> list[str]:
             for g in grants if g["type"] == "addRules" for r in g["rules"]]
 
 
+def signal_group(pid: int, sig: int) -> None:
+    """Envoie sig à tout le groupe de process d'un agent (_work lui en donne un à lui) ; plus personne dedans : rien."""
+    try:
+        os.killpg(pid, sig)
+    except OSError:
+        pass
+
+
+def gone(pid: int) -> bool:
+    """Ce process n'existe plus. Le nôtre (Jarvis relancé sur place garde ses enfants) est aussi relevé, sinon il resterait listé."""
+    try:
+        os.waitpid(pid, os.WNOHANG)
+    except OSError:
+        pass
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
+def process_of(pid: int) -> tuple[int, int, datetime, str] | None:
+    """(parent, groupe, heure de lancement, commande) d'un process, d'après ps (Mac et Linux) ; None : introuvable ou illisible."""
+    try:
+        out = subprocess.run(["ps", "-o", "ppid=,pgid=,lstart=,command=", "-p", str(pid)], capture_output=True, text=True, errors="replace",
+                             timeout=5, env={**os.environ, "LC_ALL": "C"}).stdout.split(None, 7)
+        return int(out[0]), int(out[1]), datetime.strptime(" ".join(out[2:7]), "%a %b %d %H:%M:%S %Y"), out[7].strip()
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return None
+
+
 @dataclass
 class Ask:
     """Autorisation que Claude attend dans une discussion (déposée par permission_hook.py)."""
@@ -433,7 +477,11 @@ class Ask:
     @property
     def target(self) -> str:
         """Ce sur quoi porte la demande, en une ligne : le fichier, l'adresse, ou la raison donnée par Claude pour une commande."""
-        return str(self.input.get("file_path") or self.input.get("notebook_path") or self.input.get("url") or self.input.get("description") or "")
+        return str(self.input.get(self._target_key) or "")
+
+    @property
+    def _target_key(self) -> str:
+        return next((k for k in ("file_path", "notebook_path", "url", "description") if self.input.get(k)), "")
 
     @property
     def detail(self) -> str:
@@ -443,10 +491,11 @@ class Ask:
             return str(args.get("command") or "")
         if "old_string" in args or "new_string" in args:
             lines = [f"- {line}" for line in str(args.get("old_string") or "").splitlines()] + [f"+ {line}" for line in str(args.get("new_string") or "").splitlines()]
-        elif "content" in args:
+            lines += ["(toutes les occurrences du fichier)"] if args.get("replace_all") else []
+        elif self.tool == "Write" and "content" in args:
             lines = str(args["content"]).splitlines()
-        else:
-            lines = json.dumps({k: v for k, v in args.items() if k not in ("file_path", "url", "description")}, ensure_ascii=False, indent=1).splitlines()
+        else:  # outil d'un connecteur : tout ce qui part (destinataire, canal…), sauf ce que montre déjà target
+            lines = json.dumps({k: v for k, v in args.items() if k != self._target_key}, ensure_ascii=False, indent=1).splitlines()
             lines = [] if lines == ["{}"] else lines
         more = len(lines) - ASK_LINES
         return "\n".join(lines[:ASK_LINES] + ([f"… {more} ligne{'s' if more > 1 else ''} de plus"] if more > 0 else []))
@@ -457,10 +506,14 @@ class Ask:
         return any(g["type"] == "setMode" for g in self.grants)
 
     @property
+    def lasting(self) -> str:
+        """Ce qui ne serait plus redemandé, tel quel (« Bash(git commit *) ») : souvent plus large que la demande elle-même."""
+        return ", ".join(granted_labels(self.edits, grant_rules(self.grants))).replace("modifications", "toutes les modifications", 1)
+
+    @property
     def always(self) -> str:
         """Libellé du bouton « pour la suite » ; vide : Claude Code n'a rien proposé que Jarvis accepte d'accorder."""
-        parts = granted_labels(self.edits, grant_rules(self.grants))
-        return "Toujours autoriser " + ", ".join(parts).replace("modifications", "toutes les modifications", 1) if parts else ""
+        return f"Toujours autoriser {self.lasting}" if self.lasting else ""
 
 
 def duration_text(d: timedelta | None) -> str:
@@ -736,7 +789,9 @@ class ClaudeRunner:
         self.search_home: Path | None = None  # où chercher les dossiers de travail des discussions ; None : le dossier personnel
         self._folders: tuple[float, list[Path]] | None = None
         self._procs: dict[int, subprocess.Popen] = {}
-        self._stopped: set[int] = set()
+        self._threads: dict[int, threading.Thread] = {}
+        self._stopped: set[int] = set()  # arrêt demandé par « Arrêter » pendant le passage en cours
+        self._closing: set[int] | None = None  # Jarvis s'arrête : les agents qu'il coupe (shutdown) ; None : il tourne
         self.on_end = None  # appelé avec l'agent à la fin de chacun de ses passages (réparation d'un DAG : main._agent_ended)
         self.on_resume = None  # appelé avec l'agent juste avant qu'il reparte sur la même fiche (main._agent_resumed)
         self.runs: list[AgentRun] = self._load()
@@ -789,30 +844,83 @@ class ClaudeRunner:
             return []
         try:
             items = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):  # fichier abîmé : mis de côté, Jarvis démarre quand même
-            path.replace(path.with_suffix(f".illisible-{datetime.now():%Y%m%d-%H%M%S}"))
+        except (OSError, ValueError):
+            items = None
+        if not isinstance(items, list):  # abîmé, ou du JSON qui n'est pas l'historique : mis de côté, Jarvis démarre quand même
+            path.replace(aside(path))
             return []
-        runs, corrected = [], False
+        runs, corrected, unreadable = [], False, False
         for item in items:
-            for key in ("started_at", "ended_at", "passage_started_at", "archived_at"):  # écrites en ISO par _save
-                item[key] = datetime.fromisoformat(item[key]) if item.get(key) else None
-            for passage in item.get("passages") or []:
-                for key in ("started_at", "ended_at"):
-                    passage[key] = datetime.fromisoformat(passage[key]) if passage.get(key) else None
-            run = AgentRun(**{k: v for k, v in item.items() if k in AgentRun.__dataclass_fields__})
+            try:
+                run = self._read_run(item)
+            except (AttributeError, KeyError, TypeError, ValueError):  # une fiche abîmée ne fait pas perdre les autres
+                unreadable = True
+                continue
             if run.status == "terminé":  # agents finis avant l'état « question en attente »
                 run.status = final_status(run)
             if run.running:  # le process est parti avec l'ancienne exécution de Jarvis
-                run.status, run.ended_at = "interrompu", run.ended_at or datetime.now()
+                left = self._end_orphan(run)
+                run.status, run.ended_at = "interrompu", run.ended_at or self._last_sign(run)
                 self._drop_asks(run)  # une autorisation qu'il attendait encore : refusée (permission_hook.py)
-                run.summary = run.summary or "Jarvis a redémarré pendant que l'agent travaillait."
+                run.summary = " ".join(filter(None, (run.summary or "Jarvis a redémarré pendant que l'agent travaillait.", left)))
             if run.pr_url and not run.pr_checked and self.log_path(run).is_file():  # notée avant 0.17.0 : un lien seulement lu passait pour sa PR
                 run.pr_url, run.pr_checked = find_pr(self.log_path(run).read_text(encoding="utf-8", errors="replace")), True
                 corrected = True
             runs.append(run)
+        if unreadable:  # l'original est gardé à côté, puis le fichier réécrit sans elles : une seule copie, pas une par lecture
+            shutil.copy2(path, aside(path))
+            corrected = True
         if corrected:  # une fois pour toutes : les journaux ne sont pas relus à chaque chargement
             write_json(path, [asdict(r) for r in runs], default=datetime.isoformat)
         return runs
+
+    @staticmethod
+    def _read_run(item: dict) -> AgentRun:
+        """Une fiche telle que _save l'a écrite ; une erreur (champ absent, date illisible) si elle est abîmée."""
+        for key in ("started_at", "ended_at", "passage_started_at", "archived_at", "pid_at"):  # écrites en ISO par _save
+            item[key] = datetime.fromisoformat(item[key]) if item.get(key) else None
+        for passage in item.get("passages") or []:
+            for key in ("started_at", "ended_at"):
+                passage[key] = datetime.fromisoformat(passage[key]) if passage.get(key) else None
+        run = AgentRun(**{k: v for k, v in item.items() if k in AgentRun.__dataclass_fields__})
+        if not isinstance(run.id, int) or not run.started_at:
+            raise ValueError("fiche sans numéro ni date")
+        return run
+
+    def _last_sign(self, run: AgentRun) -> datetime:
+        """Fin d'un agent coupé avec Jarvis : la dernière écriture de son journal, pas l'heure du redémarrage (le lendemain,
+        parfois : sa durée et le bilan compteraient la nuit)."""
+        begun, log = run.passage_started_at or run.started_at, self.log_path(run)
+        return max(begun, datetime.fromtimestamp(log.stat().st_mtime)) if log.is_file() else begun
+
+    def _end_orphan(self, run: AgentRun) -> str:
+        """Arrête le claude d'un agent que Jarvis n'a pas pu couper en s'arrêtant (tué net, planté) : sinon une relance en
+        mettrait un second dans le même dossier. Un numéro de process peut avoir été repris par un autre programme : on
+        n'arrête que s'il est chef du groupe créé par _work, lancé à l'heure notée, sous le nom de claude, et sans Jarvis
+        vivant derrière lui. Renvoie ce qu'il faut dire sur la fiche ("" : rien)."""
+        pid, run.pid = run.pid, None
+        if not pid or gone(pid):
+            return ""
+        doubt = (f"Un process {pid} tourne peut-être encore pour lui ; Jarvis n'en est pas sûr et ne l'a pas arrêté. "
+                 f"Regarde-le avant de relancer : ps -fp {pid}")
+        if not (found := process_of(pid)):
+            return "" if gone(pid) else doubt
+        parent, group, started, command = found
+        if parent == run.jarvis_pid != os.getpid():
+            return f"Un autre Jarvis encore ouvert (process {parent}) le fait travailler : Jarvis ne l'a pas arrêté."
+        same_time = bool(run.pid_at) and abs(started - run.pid_at) <= SAME_START
+        named = "claude" in command.lower() or Path(self.claude_bin).name in command
+        if not (same_time and named and group == pid):
+            return doubt if same_time or named else ""  # ni l'heure ni le nom : un autre programme a repris le numéro
+        try:
+            os.kill(pid, signal.SIGINT)
+        except OSError:  # parti entre-temps
+            return ""
+        end = time.monotonic() + CLOSE_WAIT
+        while not gone(pid) and time.monotonic() < end:
+            time.sleep(0.05)
+        signal_group(pid, signal.SIGKILL)  # lui s'il n'a pas obéi, et ce qu'il a laissé
+        return "Son process, resté seul, a été arrêté."
 
     def _save(self) -> None:
         with self._lock:
@@ -860,6 +968,8 @@ class ClaudeRunner:
             run = next((r for r in archive if r.id == run_id), None)
             if not run:
                 return ActionResult(False, f"L'agent #{run_id} n'est pas dans les archives.", False)
+            if self.get(run_id):  # un numéro archivé a pu resservir (il ne le peut plus, _launch) : deux fiches suivies seraient confondues
+                return ActionResult(False, f"Un autre agent suivi porte déjà le numéro {run_id} : archive-le d'abord.", False)
             archive.remove(run)
             run.archived_at = None
             self.runs.append(run)
@@ -924,8 +1034,10 @@ class ClaudeRunner:
         with self._lock:
             archive = self.archived()
             changed = False
+            old = lambda r: not r.running and r.ended_at and now - r.ended_at > timedelta(days=self.log_days)  # noqa: E731
+            kept = {r.id for r in [*self.runs, *archive] if not old(r)}  # deux fiches au même numéro ont le même journal : gardé pour la récente
             for run in [*self.runs, *archive]:
-                if run.log_removed or run.running or not run.ended_at or now - run.ended_at <= timedelta(days=self.log_days):
+                if run.log_removed or not old(run) or run.id in kept:
                     continue
                 self.log_path(run).unlink(missing_ok=True)
                 run.log_removed = changed = True
@@ -967,9 +1079,15 @@ class ClaudeRunner:
                 cmd += [option, str(value)]
         for d in self.add_dirs:
             cmd += ["--add-dir", str(d)]
-        if chat and chat.denied:
-            cmd += ["--disallowedTools", *chat.denied]
+        denied = [*self.log_rules(self.workplace(chat)), *chat.denied] if chat else self.log_rules(self.worktrees_dir)
+        cmd += ["--disallowedTools", *dict.fromkeys(denied)]
         return cmd + ["--allowedTools", *tools] if tools else cmd  # en dernier : l'option prend tous les arguments qui suivent
+
+    def log_rules(self, place: Path) -> tuple[str, ...]:
+        """Lectures interdites à un agent qui travaille dans place : les logs d'Airflow, que le clone de l'orchestrator garde
+        dans logs/. Ailleurs, un sous-dossier « logs » est du code comme un autre : seuls logs/ et celui de l'orchestrator le sont."""
+        home = self.orchestrator_dir.resolve()
+        return LOGS_DENIED if place.resolve() == home else (LOGS_DENIED[0], f"Read(/{home}/logs/**)")
 
     def problem(self) -> str | None:
         """Ce qui empêche de lancer un agent (None : rien) : dit quoi régler, au lieu de faire semblant."""
@@ -993,7 +1111,8 @@ class ClaudeRunner:
         if (problem := self.problem()):
             return ActionResult(False, problem, False)
         with self._lock:
-            run = AgentRun(max((r.id for r in self.runs), default=0) + 1, slug, client, subject, branch, prompt,
+            # archives comprises : le journal et les réparations se retrouvent par ce numéro, un ancien ne ressert jamais
+            run = AgentRun(max((r.id for r in [*self.runs, *self.archived()]), default=0) + 1, slug, client, subject, branch, prompt,
                            datetime.now(), "préparation", category=category, **extra)
             if (blocked := self._blocked(run)):
                 return ActionResult(False, blocked, False)
@@ -1053,6 +1172,7 @@ class ClaudeRunner:
                 raise RuntimeError(f"{path} existe mais n'est pas un worktree git : supprime-le, puis relance.")
             return path
         self.worktrees_dir.mkdir(parents=True, exist_ok=True)
+        self._git("worktree", "remove", "--force", str(path), check=False)  # dossier supprimé à la main : git le croit encore là et refuserait
         self._git("fetch", "origin", "main")
         if self._git("show-ref", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode == 0:
             self._git("worktree", "add", str(path), branch)
@@ -1061,7 +1181,9 @@ class ClaudeRunner:
         return path
 
     def _start(self, run: AgentRun) -> None:
-        threading.Thread(target=self._work, args=(run,), name=f"agent-{run.id}", daemon=True).start()
+        self._threads = {n: t for n, t in self._threads.items() if t.is_alive()}
+        self._threads[run.id] = threading.Thread(target=self._work, args=(run,), name=f"agent-{run.id}", daemon=True)
+        self._threads[run.id].start()
 
     def _env(self) -> dict[str, str]:
         """Environnement du service, sans les secrets ni les réglages venus du .env de Jarvis."""
@@ -1076,17 +1198,27 @@ class ClaudeRunner:
         except Exception as e:  # noqa: BLE001 : tout échec doit finir en notification, pas en thread mort
             cause = (e.stderr or e.stdout or "").strip()[-400:] if isinstance(e, subprocess.CalledProcessError) else str(e)
             run.summary = f"Worktree impossible : {cause}"
-            return self.finished(run, "échec")
+            return self.finished(run, "arrêté" if run.id in self._stopped else "échec")
         run.status = "en cours"
         self._save()
         log = self.log_path(run)
-        timed_out = False
+        timed_out = early = False
         try:
             with log.open("a" if run.passages else "w", encoding="utf-8") as out:
                 env = {**self._env(), permission_hook.FOLDER_ENV: str(self.asks_dir(run))} if run.chat else self._env()
-                proc = subprocess.Popen(self.build_command(run.resume, run if run.chat else None), cwd=run.worktree, stdin=subprocess.PIPE,
-                                        stdout=out, stderr=subprocess.STDOUT, text=True, env=env)
-                self._procs[run.id] = proc
+                with self._lock:  # « Arrêter » ou l'arrêt de Jarvis pendant la préparation : vu ici, ou il trouve le process
+                    if self._closing is not None:
+                        return  # reste « en cours » dans le fichier : le Jarvis suivant le dit interrompu
+                    early = run.id in self._stopped
+                    if not early:  # son propre groupe de process : l'arrêter emporte ce qu'il a lancé (tests, serveurs…)
+                        proc = subprocess.Popen(self.build_command(run.resume, run if run.chat else None), cwd=run.worktree, stdin=subprocess.PIPE,
+                                                stdout=out, stderr=subprocess.STDOUT, text=True, env=env, start_new_session=True)
+                        self._procs[run.id] = proc
+                        run.pid, run.pid_at, run.jarvis_pid = proc.pid, datetime.now(), os.getpid()
+                if early:
+                    run.summary = "Arrêté avant d'avoir commencé."
+                    return self.finished(run, "arrêté")
+                self._save()
                 try:
                     proc.stdin.write(run.stdin or run.prompt)
                     proc.stdin.close()
@@ -1094,13 +1226,27 @@ class ClaudeRunner:
                     pass
                 code, timed_out = self._wait(run, proc)
         except Exception as e:  # noqa: BLE001
+            if (proc := self._procs.get(run.id)) and proc.poll() is None:  # parti, mais plus suivi : jamais laissé seul
+                self._interrupt(proc)
             run.summary = f"Lancement impossible : {e}"
             return self.finished(run, "échec")
         finally:
             self._procs.pop(run.id, None)
             self._drop_asks(run)  # demande restée sans réponse : son hook s'arrête en la voyant partir
-        whole = log.read_text(encoding="utf-8", errors="replace")  # lu une fois : résultat final et lien de la PR
-        text = whole.encode("utf-8")[run.log_offset:].decode("utf-8", errors="replace")  # ce passage seulement
+        if self._closing and run.id in self._closing:
+            return  # coupé par l'arrêt de Jarvis : reste « en cours » dans le fichier, le Jarvis suivant le dit interrompu
+        try:
+            status = self._read_end(run, log, code, timed_out)
+        except Exception as e:  # noqa: BLE001 : une fin illisible doit finir en échec, pas en agent « en cours » pour toujours
+            logging.getLogger("uvicorn.error").exception("Fin de l'agent #%s illisible", run.id)
+            run.summary, status = f"Fin de l'agent illisible ({e}) : voir le journal.", "échec"
+        self.finished(run, status)
+
+    def _read_end(self, run: AgentRun, log: Path, code: int, timed_out: bool) -> str:
+        """Relève dans le journal ce que le passage fini a donné (compte rendu, PR, coût, tokens, session) ; renvoie son état."""
+        raw = log.read_bytes()  # lu une fois : résultat final et lien de la PR
+        whole = raw.decode("utf-8", errors="replace")
+        text = raw[run.log_offset:].decode("utf-8", errors="replace")  # ce passage seulement (log_offset compte des octets)
         events = list(_events(text))
         result = next((e for e in reversed(events) if e.get("type") == "result"), {})
         run.cost_usd = result.get("total_cost_usd")
@@ -1117,15 +1263,15 @@ class ClaudeRunner:
         if run.chat and not run.session_id:  # tour arrêté avant sa fin : la session annoncée au démarrage se reprend au message suivant
             run.session_id = next((e["session_id"] for e in events if e.get("type") == "system" and e.get("session_id")), run.session_id)
         if run.id in self._stopped:
-            status = "arrêté"
-        elif timed_out:
-            status = "délai dépassé"
-        elif code == 0 and result.get("subtype", "success") == "success":
-            status = final_status(run)
-        else:
-            status = "échec"
-            run.summary = run.summary or f"Code de sortie {code} : voir le journal."
-        self.finished(run, status)
+            return "arrêté"
+        if timed_out:
+            return "délai dépassé"
+        if code == 0 and result.get("subtype", "success") == "success":
+            return final_status(run)
+        if run.resume and SESSION_GONE in text and not any(e.get("type") == "assistant" for e in events):
+            run.session_id, run.summary = "", SESSION_LOST  # la redemander échouerait à chaque message
+        run.summary = run.summary or f"Code de sortie {code} : voir le journal."
+        return "échec"
 
     def _wait(self, run: AgentRun, proc: subprocess.Popen) -> tuple[int, bool]:
         """Attend la fin du process : (code de sortie, délai dépassé). Une discussion est regardée chaque seconde, pour
@@ -1202,28 +1348,48 @@ class ClaudeRunner:
         return ActionResult(True, "Refusé." if decision["behavior"] == "deny" else "Autorisé.", False, str(run.id))
 
     @staticmethod
-    def _interrupt(proc: subprocess.Popen) -> int:
-        """SIGINT termine proprement le tour en cours ; sinon arrêt forcé."""
+    def _interrupt(proc: subprocess.Popen, wait: float = STOP_WAIT) -> int:
+        """SIGINT, à claude seul, termine proprement le tour en cours ; sinon arrêt forcé de tout son groupe. Fini
+        proprement, ce qu'il a laissé derrière lui est arrêté aussi."""
         proc.send_signal(signal.SIGINT)
         try:
-            return proc.wait(timeout=30)
+            code = proc.wait(timeout=wait)
         except subprocess.TimeoutExpired:
-            proc.kill()
+            signal_group(proc.pid, signal.SIGKILL)
             return proc.wait()
+        signal_group(proc.pid, signal.SIGTERM)
+        return code
 
     def stop(self, run_id: int) -> bool:
-        proc = self._procs.get(run_id)
-        if not proc:
-            return False
-        self._stopped.add(run_id)
-        threading.Thread(target=self._interrupt, args=(proc,), daemon=True).start()
+        """Arrête un agent ; encore en préparation (worktree, git fetch), il s'arrête avant de lancer claude (_work)."""
+        with self._lock:
+            proc, run = self._procs.get(run_id), self.get(run_id)
+            if not proc and not (run and run.status == "préparation"):
+                return False
+            self._stopped.add(run_id)
+        if proc:
+            threading.Thread(target=self._interrupt, args=(proc,), daemon=True).start()
         return True
+
+    def shutdown(self) -> None:
+        """Arrêt de Jarvis : arrête les agents en cours, qui ont leur propre groupe de process et lui survivraient. Leur état ne
+        change pas ici : le Jarvis suivant les dit interrompus et reprend ce qui en dépend, comme après une coupure. Un agent
+        qui vient de finir seul a le temps d'enregistrer sa fin."""
+        with self._lock:
+            cut = {run_id: proc for run_id, proc in self._procs.items() if proc.poll() is None}
+            self._closing = set(cut)
+        ends = [threading.Thread(target=self._interrupt, args=(proc, CLOSE_WAIT), daemon=True) for proc in cut.values()]
+        for t in ends:
+            t.start()
+        until = time.monotonic() + CLOSE_WAIT + 2
+        for t in [*ends, *self._threads.values()]:
+            t.join(max(0, until - time.monotonic()))
 
     def finished(self, run: AgentRun, status: str) -> None:
         """Fin d'un agent (summary et pr_url déjà remplis) : met à jour son état, l'enregistre et notifie. Une discussion ne
         notifie pas : sa réponse est marquée non lue (pastille du bouton Claude) ; seule une autorisation demandée notifie (_wait)."""
         run.status = status
-        run.ended_at = datetime.now()
+        run.ended_at, run.pid = datetime.now(), None
         run.unread = run.chat or run.unread
         parent = self.get(run.reply_to) if run.reply_to else None
         if parent and parent.status == WAITING and run.group != KO:  # la réponse a servi : l'agent d'origine n'attend plus
@@ -1285,9 +1451,9 @@ class ClaudeRunner:
         permis d'avance (réparation automatique d'un DAG). denied : règles interdites, même si on les lui autorise ensuite.
         forbid : mots qui écartent une autorisation retenue d'une discussion d'avant (un « toujours » donné une fois à
         une commande risquée ne doit pas valoir pour toutes les réparations). Son compte rendu se lit sur la fiche du client."""
-        kept = self.kept(category)  # ce que tu as déjà autorisé dans une discussion de cette sorte : permis d'avance
+        kept = self.kept(category, forbid)  # ce que tu as déjà autorisé dans une discussion de cette sorte : permis d'avance
         return self._launch(FREE_KEY, FREE_LABEL, free_subject(text), "", text, category, title=_clean_title(title), about=about,
-                            grants=list(dict.fromkeys([*tools, *(r for r in kept["rules"] if not any(word in r for word in forbid))])), denied=list(denied),
+                            grants=list(dict.fromkeys([*tools, *kept["rules"]])), denied=list(denied),
                             permission_mode="acceptEdits" if edits or kept["edits"] else "")
 
     # --- autorisations retenues d'une discussion à l'autre (discussions ouvertes par Jarvis) -------------------------
@@ -1298,16 +1464,17 @@ class ClaudeRunner:
             return {}
         return found if isinstance(found, dict) else {}
 
-    def kept(self, category: str) -> dict:
+    def kept(self, category: str, forbid: tuple[str, ...] = ()) -> dict:
         """Ce que tu as autorisé dans les discussions de cette sorte (« rapport DAG », « création DAG ») et qui reste permis
-        aux suivantes : {"edits": modifier des fichiers sans redemander, "rules": règles comme pour --allowedTools}."""
+        aux suivantes : {"edits": modifier des fichiers sans redemander, "rules": règles comme pour --allowedTools}. forbid : mots
+        qui écartent une règle (launch_about)."""
         found = self._all_kept().get(category)
         found = found if isinstance(found, dict) else {}
-        return {"edits": bool(found.get("edits")), "rules": [r for r in found.get("rules") or [] if isinstance(r, str)]}
+        return {"edits": bool(found.get("edits")), "rules": [r for r in found.get("rules") or [] if isinstance(r, str) and not any(word in r for word in forbid)]}
 
-    def kept_labels(self, category: str) -> list[str]:
-        """Les mêmes, en clair, pour la carte qui ouvre ces discussions."""
-        kept = self.kept(category)
+    def kept_labels(self, category: str, forbid: tuple[str, ...] = ()) -> list[str]:
+        """Les mêmes, en clair, pour la carte qui ouvre ces discussions. forbid : comme au lancement."""
+        kept = self.kept(category, forbid)
         return granted_labels(kept["edits"], kept["rules"])
 
     def _keep_for(self, category: str, edits: bool, rules: list[str]) -> None:
@@ -1324,12 +1491,12 @@ class ClaudeRunner:
                 write_json(self.kept_file, everything)
 
     def demande_branch(self, x: Demande) -> str:
-        with self._lock:
-            return demande_branch(x, list(self.runs))
+        with self._lock:  # archives comprises : la branche d'un agent archivé reste, avec ses commits et sa PR
+            return demande_branch(x, [*self.runs, *self.archived()])
 
     def retour_branch(self, d: Deployment, r: RetourRecette) -> str:
         with self._lock:
-            return retour_branch(d, r, list(self.runs))
+            return retour_branch(d, r, [*self.runs, *self.archived()])
 
     def _child(self, run_id: int, link: str) -> AgentRun | None:
         """Agent le plus récent qui pointe vers run_id par le champ link (reply_to ou relaunch_of)."""
@@ -1366,8 +1533,16 @@ class ClaudeRunner:
         answer = last.get("answer", "") if last.get("next") in PASSAGES else ""  # ta réponse, ou ton message de suite
         if run.chat and run.session_id:  # discussion : tout l'échange est dans sa session, qui reprend avec ce qu'elle venait de recevoir
             return self._resume(run, RELAUNCH, "", run.stdin or run.prompt, resume=run.session_id)
-        stdin = "\n\n".join([run.prompt, _tag(PASSAGES[last["next"]][0], answer)]) if answer else ""
-        return self._resume(run, RELAUNCH, "", stdin, resume="")
+        parts = [_tag(PASSAGES[last["next"]][0], answer)] if answer else []
+        if run.summary == SESSION_LOST:  # nouvelle session : elle ne sait de l'échange que ce qu'on lui en dit, et ton message perdu (stdin)
+            parts = [_tag("echange_precedent", f"Ton dernier compte rendu :\n{self._last_report(run)}")] + ([_tag(PASSAGES[FOLLOW][0], run.stdin)] if run.stdin else [])
+        return self._resume(run, RELAUNCH, "", "\n\n".join([run.prompt, *parts]) if parts else "", resume="")
+
+    @staticmethod
+    def _last_report(run: AgentRun) -> str:
+        """Dernier compte rendu écrit par l'agent lui-même, pas par Jarvis à sa place."""
+        told = (text for text in (run.summary, *(p.get("summary") for p in reversed(run.passages))) if text and text != SESSION_LOST)
+        return next(told, "(aucun : tu t’es arrêté avant de l’écrire)")
 
     def _brief(self, run: AgentRun) -> str:
         """Brief d'origine : un ancien agent qui reprenait une session n'avait reçu que la réponse, on remonte à celui qui l'a lancée."""
@@ -1413,7 +1588,7 @@ class ClaudeRunner:
         same_place = not fresh and bool(run.session_id) and run.worktree == str(here) and (here / ".git").exists()
         stdin = text if same_place else "\n\n".join([
             self._brief(run),
-            _tag("echange_precedent", f"{recap}\n{run.summary or '(aucun : tu t’es arrêté avant de l’écrire)'}"),
+            _tag("echange_precedent", f"{recap}\n{self._last_report(run)}"),
             _tag(PASSAGES[why][0], text),
             closing])
         return self._resume(run, why, text, stdin, resume=run.session_id if same_place else "")
@@ -1435,10 +1610,13 @@ class ClaudeRunner:
             log = self.log_path(run)
             run.log_offset = log.stat().st_size if log.is_file() else 0
             if log.is_file():  # repère dans le journal : la page de l'agent montre où reprend le travail
+                cut = run.log_offset and not log.read_bytes().endswith(b"\n")  # dernière ligne coupée (agent tué) : le repère va à la suivante
                 with log.open("a", encoding="utf-8") as out:
-                    out.write(json.dumps({"type": "jarvis", "kind": why, "text": answer}, ensure_ascii=False) + "\n")
+                    out.write(("\n" if cut else "") + json.dumps({"type": "jarvis", "kind": why, "text": answer}, ensure_ascii=False) + "\n")
             run.stdin, run.resume, run.status = stdin, resume, "préparation"
             run.passage_started_at, run.ended_at, run.summary = datetime.now(), None, ""
+            run.log_removed = False  # un nouveau journal commence : le rangement l'effacera à son tour
+            self._stopped.discard(run.id)  # l'arrêt demandé au passage d'avant ne vaut pas pour celui-ci
         self._save()
         if self.on_resume:
             self.on_resume(run)
@@ -1532,7 +1710,7 @@ def message_of(event: dict) -> dict:
 
 
 def _events(text: str):
-    for line in text.splitlines():
+    for line in text.split("\n"):  # pas splitlines : il coupe aussi sur U+2028 et U+0085, que JSON laisse tels quels dans un texte
         if not line.strip():
             continue
         try:

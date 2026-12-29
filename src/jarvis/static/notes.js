@@ -73,12 +73,75 @@
     stale.forEach((other) => delete other.dataset.todoStale);
     if (todoBox(e.detail.elt) && e.detail.elt.matches("input[type=checkbox]")) e.detail.elt.checked = !e.detail.elt.checked;
   });
-  // La même note peut être affichée deux fois (ici et sur la fiche du client) : ce qui est tapé dans l'une est recopié dans l'autre.
+  // Notes. Chaque zone porte l'empreinte du texte qu'elle a lu (data-empreinte), envoyée avec l'enregistrement : si la note
+  // a changé ailleurs depuis (autre onglet, autre appareil), Jarvis garde les deux textes et renvoie celui à mettre devant
+  // ({avant}). La même note peut être affichée deux fois (ici et sur la fiche) : même texte, même empreinte.
+  const NOTES = "textarea[hx-post^='/perso/note']";
+  const copies = (url) => [...document.querySelectorAll(NOTES)].filter((area) => area.getAttribute("hx-post") === url);
+  const typed = (area) => area.value !== area.defaultValue;  // defaultValue : le dernier texte enregistré (base.html s'en sert aussi)
+  const busy = new Map();  // adresse → zone à renvoyer une fois l'enregistrement en cours fini (null : aucune)
   document.addEventListener("input", (e) => {
-    const url = e.target.matches && e.target.matches("textarea[hx-post^='/perso/note']") && e.target.getAttribute("hx-post");
-    if (!url) return;
-    document.querySelectorAll("textarea[hx-post]").forEach((other) => {
-      if (other !== e.target && other.getAttribute("hx-post") === url) other.value = e.target.value;
+    if (!e.target.matches?.(NOTES)) return;
+    copies(e.target.getAttribute("hx-post")).forEach((other) => {
+      if (other === e.target) return;
+      other.value = e.target.value;
+      other.dataset.empreinte = e.target.dataset.empreinte;
+    });
+  });
+  document.addEventListener("htmx:configRequest", (e) => {
+    if (e.detail.elt.matches?.(NOTES)) e.detail.parameters.empreinte = e.detail.elt.dataset.empreinte;
+  });
+  // Un seul enregistrement à la fois par note : le suivant attend la nouvelle empreinte, sinon la page se croirait en
+  // conflit avec elle-même.
+  document.addEventListener("htmx:beforeRequest", (e) => {
+    const area = e.detail.elt, xhr = e.detail.xhr;
+    if (!area.matches?.(NOTES)) return;
+    const url = area.getAttribute("hx-post"), sent = area.value;
+    if (busy.has(url)) { busy.set(url, area); e.preventDefault(); return; }
+    busy.set(url, null);
+    xhr.addEventListener("loadend", () => {
+      const again = busy.get(url), mark = xhr.status >= 200 && xhr.status < 300 && xhr.getResponseHeader("X-Note-Empreinte");
+      busy.delete(url);
+      if (mark) {
+        const before = xhr.status === 200 ? JSON.parse(xhr.responseText).avant : "", now = area.value;
+        // Une copie relue entre-temps avec un autre texte garde son ancienne empreinte : les deux textes seront réunis.
+        new Set([area, ...copies(url).filter((other) => other.value === now)]).forEach((zone) => {
+          zone.dataset.empreinte = mark;
+          if (before) putBefore(zone, before);
+          zone.defaultValue = before + sent;
+        });
+      }
+      if (again?.isConnected) htmx.trigger(again, "change");
+    });
+  });
+  function putBefore(area, before) {
+    const from = area.selectionStart, to = area.selectionEnd;
+    area.value = before + area.value;
+    area.setSelectionRange(from + before.length, to + before.length);  // le curseur reste sur le même mot
+    const status = area.closest("[data-save-scope]")?.querySelector("[data-save-status]");
+    if (!status) return;
+    status.className = "save-status both";
+    status.textContent = "Modifiée aussi ailleurs : les deux textes sont gardés";
+    status.title = "Le texte enregistré par l'autre page est en haut de la note, le tien en dessous.";
+  }
+  // Page qui revient au premier plan : une note sans frappe en attente se met à jour si elle a changé ailleurs.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    new Set([...document.querySelectorAll(NOTES)].map((area) => area.getAttribute("hx-post"))).forEach(async (url) => {
+      const seen = new Map(copies(url).map((area) => [area, area.dataset.empreinte]));
+      try {
+        const answer = await fetch(url), mark = answer.headers.get("X-Note-Empreinte");
+        if (!answer.ok || !mark) return;
+        const text = (await answer.json()).texte;
+        if (busy.has(url)) return;
+        copies(url).forEach((area) => {
+          // Frappe en attente, déjà à jour, ou enregistrée pendant la lecture (réponse dépassée) : on n'y touche pas.
+          if (typed(area) || area.dataset.empreinte === mark || area.dataset.empreinte !== seen.get(area)) return;
+          area.value = text;
+          area.dataset.empreinte = mark;
+          area.defaultValue = text;
+        });
+      } catch (err) { /* Jarvis injoignable : la note reste telle quelle, l'enregistrement le dira */ }
     });
   });
 })();

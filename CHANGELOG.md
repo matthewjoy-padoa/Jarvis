@@ -20,6 +20,17 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 ## [0.23.0] · 2026-12-29
 
 - **Un vrai suivi de run** : « Voir le suivi » ouvre une carte qui résume le run (avancement, échec et sa cause, état de chaque étape), et « Voir le suivi complet » la page qui a tout : le déroulé du DAG étape par étape (préparation, extraction, transformation, nettoyage, comparaison, injection, fin ; ressource par ressource pour un groupe), en direct, chaque étape dépliable jusqu'à ses tâches, avec état et durée. En tête : l'avancement, ce qui tourne maintenant, la durée du dernier run vert, et la tâche en échec avec sa cause et son lien Airflow. À la fin : le rapport complet, partie par partie. Dessous : carte, heures de départ et de fin, relances, identifiant du run et journal du suivi, en clair. Les runs d'« Agents → DAG » et de « Tous les DAGs », et les notifications d'un DAG, ouvrent la même carte
+- Corrections issues d'un audit de toute l'app :
+  - **Lancer un DAG** : « Lancer » part sur l'environnement affiché ; un double clic ne lance plus deux fois ; un DAG qui part, tourne déjà ou traite la même ressource qu'un autre est refusé, avec la raison.
+  - **Suivi d'un run** : un run supprimé d'Airflow arrête son suivi, un suivi interrompu ne se dit plus « en échec », et une relance refusée par Airflow est signalée.
+  - **Enchaînements et réparations** : aucun commit sur la branche principale, un seul agent de réparation à la fois dans le clone, masquage des dates écrites en morceaux dans les logs, historique gardé si son fichier est abîmé.
+  - **Agents Claude** : un numéro n'est jamais réutilisé, « Arrêter » arrête aussi ce que l'agent a lancé, la règle exacte retenue par « Autoriser » s'affiche, et aucun agent ne lit les logs d'Airflow.
+  - **Bases des clients** : changer la base ou le port, ou retirer un client, coupe son tunnel ; c'est refusé tant qu'un de ses DAGs tourne. Une configuration illisible est signalée au lieu de bloquer l'app.
+  - **Synchro Notion** : deux synchros ne se mélangent plus, et une fiche illisible n'empêche plus de voir les autres.
+  - **Cockpit et listes** : cartes à plusieurs responsables, cartes sans ressource, compteurs et pourcentages justes ; « Ouvertes » montre exactement ce qu'elle compte.
+  - **Notes et notifications** : une note écrite dans deux pages garde les deux textes ; un fichier de notes abîmé est mis de côté et signalé.
+  - **Sécurité locale** : Jarvis ne répond qu'aux adresses de cette machine, et une valeur avec des guillemets ne casse plus le `.env`.
+  - **Affichage** : plus de débordement sur téléphone, menus toujours dans l'écran, repère du clavier visible, contrastes relevés.
 
 ## [0.22.0] · 2026-12-29
 
