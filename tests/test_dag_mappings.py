@@ -8,6 +8,7 @@ import subprocess
 import sys
 import textwrap
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -136,7 +137,7 @@ def test_nothing_is_written_when_a_tab_cannot_be_copied_safely(tmp_path, monkeyp
     assert (repo / CLIENT_DIR / "mappings.py").read_text() == before and not (repo / CLIENT_DIR / "mappings_firm.py").exists()
     # Un onglet qui n'est pas « MAPPING_NOM = {…} » et rien d'autre n'est jamais prêt : on ne recopie pas de code quelconque.
     report = {**REPORT, "ressources": {"x": {"mappings": ["CASSE"]}}}
-    assert [line.state for line in dag_mappings.plan(repo, report, found, ["x"])[0].lines] == [NO_TAB]
+    assert [line.state for line in dag_mappings.plan(repo, report, found, ["x"])[0].lines] == [dag_mappings.UNREADABLE]
     # Dernière ligne sans virgule et commentée : la virgule passe avant le commentaire. Une clé déclarée dans un autre
     # fichier du dossier du client est déjà à lui.
     put(repo, f"{CLIENT_DIR}/mappings.py", "from src.shared.constants.thesaurus import MAPPING_NAMES\n\nMAPPINGS_DEMO = {\n    MAPPING_NAMES.GENDER: {}  # à revoir\n}\n")
@@ -326,3 +327,24 @@ def test_the_cards_show_the_mappings_and_write_them_with_the_dag_or_alone(tmp_pa
     assert "Aucune feuille inversée" in bare and "checked> <code>" not in bare and "pas de feuille inversée : écrit vide" in bare
     source["local"] = False  # sans clone : dit, rien à cocher
     assert "sans clone, pas de mappings" in c.get(f"{FICHE}/mappings", params={"ressource": "firm"}).text
+
+
+def test_a_hash_inside_a_label_of_the_dictionary_is_not_a_comment():
+    text = "A = {\n    MAPPING_NAMES.X: {'Poste #3': V},\n}\n"
+    done = dag_mappings._in_dictionary(text, "A", ["MAPPING_NAMES.Z: MAPPING_Z"])
+    assert done == "A = {\n    MAPPING_NAMES.X: {'Poste #3': V},\n    MAPPING_NAMES.Z: MAPPING_Z,\n}\n"
+    bare = dag_mappings._in_dictionary("A = {\n    MAPPING_NAMES.X: {'Poste #3': V}  # à revoir, #2\n}\n", "A", ["MAPPING_NAMES.Z: MAPPING_Z"])
+    assert "    MAPPING_NAMES.X: {'Poste #3': V},  # à revoir, #2\n    MAPPING_NAMES.Z: MAPPING_Z,\n}" in bare
+
+
+def test_a_tab_that_cannot_be_read_is_said_and_never_written_empty(tmp_path):
+    folder = tmp_path / "src/mappings/logiciel/acme"
+    folder.mkdir(parents=True)
+    (folder / "mappings.py").write_text("D = {\n}\n", encoding="utf-8")
+    tab = tmp_path / "X.txt"
+    tab.write_text("MAPPING_X = {\n\t'L'atelier': 1,\n}\n", encoding="utf-8")
+    report = {"fichier": "src/mappings/logiciel/acme/mappings.py", "dictionnaire": "D", "declares": {}, "ressources": {"firm": {"mappings": ["X"]}}}
+    found = dag_mappings.Sheets(tmp_path, datetime.now(), {"X": tab})
+    plans = dag_mappings.plan(tmp_path, report, found, ["firm"])
+    assert [(line.name, line.state) for line in plans[0].lines] == [("X", dag_mappings.UNREADABLE)]
+    assert dag_mappings.write(tmp_path, report, found, plans, {"X"}) == ("aucun mapping à écrire", "") and (folder / "mappings.py").read_text() == "D = {\n}\n"

@@ -139,8 +139,10 @@ def read_grants(folder: Path) -> tuple[str, ...]:
 def brief(d: Deployment, stack: str, problems: list[Line], report_path) -> str:
     """Ce que l'agent reçoit : les DAGs à regarder, où lire leur rapport de fin masqué (report_path(suivi) : son chemin,
     None s'il n'y en a pas), quoi rendre, et ce qu'il ne fait pas."""
+    # le résumé du suivi reste à l'écran : quand le suivi s'est mal terminé, il cite une ligne du log telle quelle
+    said = lambda l: " ; ".join(n for n in l.notes if not l.watch or n != l.watch.summary)
     listed = "\n".join(
-        f"- {l.entry.dag_id} ({l.entry.name}) · {l.state_label.lower()} · {' ; '.join(l.notes) or 'sans détail'}\n"
+        f"- {l.entry.dag_id} ({l.entry.name}) · {l.state_label.lower()} · {said(l) or 'sans détail'}\n"
         f"  rapport de fin masqué : {report_path(l.watch) or 'aucun (pas de rapport de fin pour ce run)'}" for l in problems)
     return f"""Analyse des DAGs de {d.client} sur {stack} : {len(problems)} DAG(s) à regarder, d'après leur dernier run suivi par Jarvis.
 

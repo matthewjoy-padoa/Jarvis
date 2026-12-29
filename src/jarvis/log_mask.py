@@ -54,12 +54,14 @@ opt dags repo integration orchestrator home lib site packages local cookie mdp p
 # Séparateurs qui tiennent ensemble les chiffres d'un même nombre : espaces (insécables et fines compris), point, deux-points,
 # barre, tirets. Une virgule seule aussi (« 12,5 »), mais pas « , » suivie d'une espace : « (1204, 12) » reste deux nombres.
 SEPARATORS = " \t\u00a0\u2009\u202f.:/-–,"
-TOKEN = re.compile(r"\d+(?:(?:[ \t\u00a0\u2009\u202f.:/\-–]{1,3}|,)\d+)+|\w+|.", re.S)  # suite de chiffres à séparateurs (date, téléphone), mot, ou tout autre caractère
-DECIMAL = re.compile(r"\d{1,4}[.,]\d{1,2}")  # le seul nombre à séparateur qui passe : une durée, une taille (« 12.5 »)
+TOKEN = re.compile(r"\ue002[^\ue002\ue003]+\ue003|\d+(?:(?:[ \t\u00a0\u2009\u202f.:/\-–]{1,3}|,)\d+)+|\w+|.", re.S)  # suite de chiffres à séparateurs (date, téléphone), mot, ou tout autre caractère
+# Le seul nombre à séparateur qui passe : une durée, une taille (« 12.5 »). Ni « 03.12 » ni « 1984.03 », qui sont des morceaux de date.
+DECIMAL = re.compile(r"0[.,]\d{1,2}|[1-9]\d{0,2}[.,](?:\d|[1-9]\d)")
 # Horodatage en tête de ligne, gardé : « [2026-12-18, 10:42:03 UTC] » (interface d'Airflow), « [2026-12-18T10:42:03.123+0000] »
 # (fichier de log) ; le crochet ouvrant manque parfois dans un collage, le fermant jamais : sans lui, une date en début de
 # ligne est une donnée (une date de naissance en tête d'une ligne de CSV), et la fraction de seconde ne dépasse pas 6 chiffres.
-STAMP = re.compile(r"^\[?\d{4}-\d{2}-\d{2}(?:T|,? )\d{2}:\d{2}:\d{2}(?:[.,]\d{1,6})?(?: ?UTC|Z|[+-]\d{2}:?\d{2})?\]")
+# Une année d'avant 2020 ou une heure à minuit pile n'est pas celle d'un log : « [1984-03-12T00:00:00] » est une donnée.
+STAMP = re.compile(r"^\[?20[2-9]\d-\d{2}-\d{2}(?:T|,? )(?!00:00:00)\d{2}:\d{2}:\d{2}(?:[.,]\d{1,6})?(?: ?UTC|Z|[+-]\d{2}:?\d{2})?\]")
 ESCAPED = re.compile(r"\\{1,2}u([0-9a-fA-F]{4})")  # « \u00e9 » : un accent échappé dans un enregistrement JSON, rendu lisible avant le masquage
 BREAK = re.compile(r"\\{1,2}[nrt]")  # « \n » écrit en toutes lettres dans un message : un simple séparateur
 # Un secret ne passe jamais, même s'il ressemble à un mot du code : ce qui suit ces clés, et les identifiants d'une adresse.
@@ -76,6 +78,58 @@ PY_FILE = re.compile(r"(?<![\w.\-@])[a-z_][a-z0-9_]{0,100}\.py\b")
 MAX_DIGITS = 4  # un nombre plus long peut être un identifiant : masqué (les lignes de code, les codes HTTP, les petits comptes passent)
 MAX_LITERAL = 200
 
+# Une date ou un numéro écrit en morceaux : « date(1984, 3, 12) », « 12|03|1984 », « ('06', '12', '34') ». Chaque nombre pris
+# seul est petit et passerait ; c'est leur voisinage qui dit que c'est une donnée (_in_pieces).
+_CUT = "\ue001"  # place d'une étiquette, d'un fichier ou d'une chaîne connue pendant le contrôle : ni un mot, ni un séparateur
+_OPEN, _CLOSE = "\ue002", "\ue003"  # autour d'un nombre à masquer malgré sa taille, le temps du masquage
+_GAP = r"[^\w\n\ue001]{1,12}"  # entre deux nombres voisins : de la ponctuation et des espaces, aucun mot
+NUMBER = re.compile(r"(?<!\w)\d+(?:(?:[ \t\u00a0\u2009\u202f.:/\-–]{1,3}|,)\d+)*(?!\w)")
+YEAR = re.compile(r"(?:19|20)\d\d")
+# Un numéro de ligne de code n'est pas une année : « line 2012, in … », « {base.py:1987} ».
+CODE_LINE = re.compile(rf"(?<=\.py:)\d{{1,{MAX_DIGITS}}}(?=\}})|(?:(?<=\bline )|(?<=\.py:))\d{{1,{MAX_DIGITS}}}(?![\w])(?!{_GAP}\d)")
+KEYED = re.compile(r"[^\w\n\ue001]{1,12}(\w{1,30})[^\w\n\ue001]{0,4}[:=][^\w\n\ue001]{0,6}")  # « , 'month': », « , month= »
+KEY_BEFORE = re.compile(r"(\w{1,30})[^\w\n\ue001]{0,4}[:=][^\w\n\ue001]{0,6}$")
+DATE_KEYS = frozenset("year month day y m d annee année mois jour an".split())
+_MONTHS = (r"(?:janv(?:ier)?|f[ée]vr?(?:ier)?|mars|avr(?:il)?|mai|juin|juil(?:let)?|ao[uû]t|sept?(?:embre)?|oct(?:obre)?|nov(?:embre)?|d[ée]c(?:embre)?"
+           r"|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|september|october|november|december)")
+MONTH_AFTER = re.compile(rf"(?i){_GAP}{_MONTHS}(?!\w)")
+MONTH_BEFORE = re.compile(rf"(?i)(?<![\w\ue001]){_MONTHS}{_GAP}$")
+
+
+def _in_pieces(line: str) -> list[tuple[int, int]]:
+    """Où sont, dans une ligne, les nombres trop courts pour être masqués seuls mais qui forment une date ou un numéro :
+    une année, un nombre à zéro en tête, trois nombres de suite ou plus, ceux qui touchent une année ou un nom de mois,
+    ceux d'un objet qui a une année ou des clés de date. Deux nombres ordinaires passent : « (1204, 12) »."""
+    files = {m.end() + 1 for m in PY_FILE.finditer(line)}  # « .py » ne suffit pas : le nom qui le précède peut être une donnée
+    lines_of_code = {m.span() for m in CODE_LINE.finditer(line) if m.start() in files or line[:m.start()].endswith("line ")}
+    found = [m for m in NUMBER.finditer(line) if m.span() not in lines_of_code]
+    hidden: set[tuple[int, int]] = set()
+
+    def groups(joined) -> list[list[re.Match]]:
+        out: list[list[re.Match]] = []
+        for m in found:
+            if out and joined(line[out[-1][-1].end():m.start()]):
+                out[-1].append(m)
+            else:
+                out.append([m])
+        return out
+
+    def has_year(group) -> bool:
+        return any(YEAR.fullmatch(m.group()) for m in group)
+
+    for group in groups(lambda gap: re.fullmatch(_GAP, gap)):
+        before, after = line[max(0, group[0].start() - 30):group[0].start()], line[group[-1].end():]
+        if len(group) > 2 or has_year(group) or MONTH_BEFORE.search(before) or MONTH_AFTER.match(after):
+            hidden.update(m.span() for m in group)
+        hidden.update(m.span() for m in group if re.fullmatch(r"0\d+", m.group()))
+    for group in groups(lambda gap: re.fullmatch(_GAP, gap) or KEYED.fullmatch(gap)):
+        first = KEY_BEFORE.search(line[max(0, group[0].start() - 45):group[0].start()])
+        keys = [first] + [KEYED.fullmatch(line[a.end():b.start()]) for a, b in zip(group, group[1:])]
+        if has_year(group) or sum(bool(k) and k.group(1).casefold() in DATE_KEYS for k in keys) > 1:
+            hidden.update(m.span() for m in group)
+    # un nombre à séparateurs (« 1984-03-12 ») est déjà masqué en entier ; seule une décimale en réchapperait
+    return sorted(span for span in hidden if (text := line[slice(*span)]).isdigit() or DECIMAL.fullmatch(text))
+
 
 @dataclass(frozen=True)
 class Vocabulary:
@@ -87,6 +141,8 @@ class Vocabulary:
         folded = word.casefold()
         if folded in self.words or folded in BASE or word in self.exact:
             return True
+        if any(YEAR.fullmatch(p) for p in folded.split("_")):
+            return False  # « visite_1984 » : une année collée à un mot du code reste une donnée
         parts = [p for p in folded.split("_") if p]  # identifiant composé de mots connus : transform_firm_status
         # un seul morceau en chiffres au plus : « step_2 » passe, « id_1_84_03_75 » (un numéro découpé) non
         return (len(parts) > 1 and sum(p.isdigit() for p in parts) <= 1
@@ -110,7 +166,9 @@ class Masker:
     def _plain(self, text: str) -> str:
         out = []
         for token in TOKEN.findall(text):
-            if token[0].isdigit() and any(c in SEPARATORS for c in token):  # chiffres à séparateurs : une date, un téléphone, un numéro découpé
+            if token[0] == _OPEN and len(token) > 1:
+                out.append(self._tag(token[1:-1]))
+            elif token[0].isdigit() and any(c in SEPARATORS for c in token):  # chiffres à séparateurs : une date, un téléphone, un numéro découpé
                 out.append(token if self.keep_numbers or DECIMAL.fullmatch(token) else self._tag(token))
             elif token.isdigit():
                 out.append(token if self.keep_numbers or len(token) <= MAX_DIGITS else self._tag(token))
@@ -128,6 +186,9 @@ class Masker:
         line = SECRET.sub(lambda m: f"{m.group(1)}{m.group(2)}{_HELD}", line)
         stamp = STAMP.match(line) if top else None  # jamais dans une chaîne entre guillemets : là, une date-heure est une donnée
         head, rest = (stamp.group(0), line[stamp.end():]) if stamp else ("", line)
+        if top and not self.keep_numbers:  # sur la ligne entière : une date en morceaux peut être répartie sur plusieurs chaînes
+            for start, end in reversed(_in_pieces(rest)):
+                rest = f"{rest[:start]}{_OPEN}{rest[start:end]}{_CLOSE}{rest[end:]}"
         out, at = [head], 0
         # Les fichiers Python et les chaînes entre guillemets connues du code passent tels quels ; le reste, mot à mot.
         for m in re.finditer(f"{PY_FILE.pattern}|{QUOTED.pattern}", rest):
@@ -143,7 +204,8 @@ class Masker:
         return "".join(out)
 
     def mask(self, text: str) -> str:
-        return "\n".join(self._line(line.replace(_HELD, " ")) for line in text.split("\n")).replace(_HELD, HIDDEN)
+        text = re.sub("[\ue000-\ue003]", " ", text)  # nos marques de travail : jamais celles d'un log
+        return re.sub("[\ue002\ue003]", "", "\n".join(self._line(line) for line in text.split("\n"))).replace(_HELD, HIDDEN)
 
 
 def mask(text: str, vocabulary: Vocabulary) -> str:
@@ -155,12 +217,14 @@ def unknown_words(masked: str, vocabulary: Vocabulary, numbers: bool = True) -> 
     """Contrôle d'un texte masqué : les mots qui ne sont ni du vocabulaire, ni dans une chaîne connue du code, ni une
     étiquette. Vide par construction ; un test s'en sert, et l'écriture d'un fichier masqué le vérifie avant de le rendre.
     numbers : faux pour un texte où les nombres passent (Masker.keep_numbers)."""
-    text = re.sub(r"⟨(?:texte|nombre|code)#\d+·\d+⟩|⟨secret⟩", " ", masked)
+    text = re.sub(r"⟨(?:texte|nombre|code)#\d+·\d+⟩|⟨secret⟩", _CUT, masked)  # pas une espace : elle recollerait les nombres d'à côté
     left = []
     for line in text.split("\n"):
-        line = STAMP.sub(" ", line)
-        line = PY_FILE.sub(" ", line)
-        line = QUOTED.sub(lambda m: " " if (m.group(1) if m.group(1) is not None else m.group(2)) in vocabulary.literals else m.group(0), line)
+        line = STAMP.sub(_CUT, line)
+        if numbers:
+            left += [line[start:end] for start, end in _in_pieces(line)]  # avant d'ôter les noms de fichier : « base.py:1987 »
+        line = PY_FILE.sub(_CUT, line)
+        line = QUOTED.sub(lambda m: _CUT if (m.group(1) if m.group(1) is not None else m.group(2)) in vocabulary.literals else m.group(0), line)
         for token in TOKEN.findall(line):  # le même découpage que le masquage, sinon l'un laisse ce que l'autre refuse
             if token.isdigit() or token[0].isdigit() and any(c in SEPARATORS for c in token):
                 if numbers and not DECIMAL.fullmatch(token) and (len(token) > MAX_DIGITS or not token.isdigit()):

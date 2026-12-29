@@ -191,3 +191,88 @@ def test_a_merged_pr_leaves_the_running_list_and_doubt_keeps_it(tmp_path):
     assert not pulls.ended("https://github.com/exemple/autre/pull/7", past)  # un autre dépôt : on ne sait pas
     down = PullRequests(tmp_path, run=lambda folder, command: "pas du json", store=tmp_path / "h.json", background=False)
     assert not down.ended(raw(7)["url"], past)
+
+
+# ------------------------------------------------------------ Créer un DAG : où, et quand
+def creation(clone, monkeypatch, tmp_path, label="travail"):
+    """« Créer le DAG » sur ce clone, avec un faux Claude ; `asked` : les discussions ouvertes, `sent` : ce qu'ont donné les envois."""
+    from dataclasses import replace
+    from jarvis.sources import ActionResult
+    from jarvis.sources.dag_chain import ChainRunner
+    demo = main.fiches.get_deployment("client-demo")
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: replace(demo, orchestrator=["demo"]))
+    monkeypatch.setattr(main.claude, "orchestrator_dir", clone.repo)
+    monkeypatch.setattr(main.dag_source, "repo", clone.repo)
+    monkeypatch.setattr(main.dag_source, "status", lambda versioned: {"local": True, "label": label, "commit": "abc", "running": "", "error": "", "repo": str(clone.repo)})
+    monkeypatch.setattr(main, "_has_dag", lambda d, resource: False)
+    monkeypatch.setattr(main, "dag_chains", ChainRunner(tmp_path / "chaines.json", None))
+    monkeypatch.setattr(main.dag_watch, "watches", [])
+    monkeypatch.setattr(main.claude, "runs", [])
+    monkeypatch.setattr(main, "_creation_starts", {})
+    monkeypatch.setattr(main, "branch_prs", clone.state)
+    asked, sent = [], []
+    monkeypatch.setattr(clone.state, "update_later", lambda *args: sent.append(clone.state.update(*args)))
+
+    def launch(*args, **more):
+        asked.append(args)
+        main.claude.runs.append(AgentRun(id=len(asked), slug="_libre", client="Libre", subject="x", branch="", prompt="", started_at=datetime.now(),
+                                         status="en cours", about="client-demo", category=main.dag_creation.CATEGORY))
+        return ActionResult(True, "Agent ouvert.", False, str(len(asked)))
+    monkeypatch.setattr(main.claude, "launch_about", launch)
+    return SimpleNamespace(asked=asked, sent=sent, post=lambda branch, resource="amt_task": in_cockpit().post(f"{FICHE}/creer-dag/{resource}", data={"branche": branch}).text)
+
+
+@pytest.mark.parametrize("branch", ["main", "", "travail"])
+def test_a_dag_is_never_created_on_a_main_branch(clone, demo_today, monkeypatch, tmp_path, branch):
+    """Le clone est sur main : ni le champ vide, ni « main », ni un catalogue en retard d'une branche (« travail ») n'y font travailler Claude."""
+    git(clone.repo, "switch", "-q", "-C", "main", "origin/main")
+    page = creation(clone, monkeypatch, tmp_path, label="travail" if branch == "travail" else "main")
+    said = page.post(branch)
+    here = git(clone.repo, "branch", "--show-current").strip()
+    if branch == "travail":  # la branche demandée existe : le clone y va vraiment, et c'est dit
+        assert here == "travail" and "sur la branche travail, qui existait déjà" in said and len(page.asked) == 1
+    else:
+        assert here == "main" and "Pas de création de DAG sur main" in said and not page.asked
+
+
+def test_nothing_is_ever_committed_on_a_main_branch(clone):
+    git(clone.repo, "switch", "-q", "-C", "main", "origin/main")
+    before = branch_pr.read(clone.repo, [DAGS])
+    (clone.repo / DAGS).write_text(START + "B = 1\n")
+    head = git(clone.repo, "rev-parse", "HEAD")
+    with pytest.raises(branch_pr.Refused, match="rien n'est commité sur main"):
+        branch_pr.commit_part(clone.repo, "main", before, branch_pr.read(clone.repo, [DAGS]), "x")
+    with pytest.raises(branch_pr.Refused, match="rien n'est commité sur main"):
+        branch_pr.commit_files(clone.repo, "main", [DAGS], "x")
+    assert git(clone.repo, "rev-parse", "HEAD") == head and not git(clone.repo, "diff", "--cached")
+
+
+def test_creating_a_dag_does_not_move_a_busy_clone(clone, demo_today, monkeypatch, tmp_path):
+    from jarvis.sources.dag_chain import DagChain, Step
+    page = creation(clone, monkeypatch, tmp_path)
+    main.dag_chains.chains.append(DagChain(1, "client-demo", "Client Démo", "snap", [Step("d", "en cours", 1)], datetime.now()))
+    assert "Pas maintenant : un enchaînement est en cours" in page.post("autre") and not page.asked
+    assert git(clone.repo, "branch", "--show-current").strip() == "travail"
+    assert "Discussion ouverte" in page.post("travail")  # le clone ne bouge pas : rien ne l'empêche
+
+
+def test_no_dag_is_created_while_a_repair_agent_edits_the_clone(clone, demo_today, monkeypatch, tmp_path):
+    page = creation(clone, monkeypatch, tmp_path)
+    main.claude.runs.append(AgentRun(id=50, slug="_libre", client="Libre", subject="x", branch="", prompt="", started_at=datetime.now(), status="en cours", category=main.dag_repair.CATEGORY))
+    assert "un agent de réparation travaille dans le clone" in page.post("travail") and not page.asked
+
+
+def test_two_creations_side_by_side_both_reach_the_pr(clone, demo_today, monkeypatch, tmp_path):
+    """La seconde déclaration touche les lignes de la première, commitée entre-temps : ce n'est pas une modification de la personne."""
+    page, file = creation(clone, monkeypatch, tmp_path), clone.repo / DAGS
+    page.post("travail"), page.post("travail", "vaccine_injection")
+    first, second = main.claude.runs
+    file.write_text(START.replace("ACME = [\n    'firm',\n", "ACME = [\n    'firm',\n    'amt',\n"))
+    first.status = "terminé"
+    main._agent_ended(first)
+    file.write_text(file.read_text().replace("    'amt',\n", "    'amt',\n    'vaccine',\n"))
+    second.status = "terminé"
+    main._agent_ended(second)
+    assert page.sent == [(LINK, ""), (LINK, "")] and branch_pr.dirty(clone.repo) == ([], [])
+    assert git(clone.repo, "log", "--format=%s", "origin/main..travail").splitlines() == ["[FEAT](demo) DAG : vaccine_injection", "[FEAT](demo) DAG : amt_task"]
+    assert "'vaccine'" not in git(clone.repo, "show", f"HEAD~1:{DAGS}")

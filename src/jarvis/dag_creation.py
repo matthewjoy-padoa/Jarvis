@@ -45,10 +45,10 @@ def place_on_branch(repo: Path, name: str, current: str) -> tuple[str, str]:
     """Place le clone sur la branche demandée : (ce qui a été fait, "") ou ("", ce qui l'empêche). Créée à partir de la
     branche actuelle si elle n'existe pas (les modifications en cours suivent), rejointe sinon ; le nom de la branche
     actuelle ne change rien. Rien n'est commité ni poussé."""
+    if name in PROTECTED:  # d'abord : le clone peut y être déjà
+        return "", f"Pas de création de DAG sur {name} : choisis une branche à toi."
     if name == current:
         return f"sur la branche {name}, où se trouve ton clone", ""
-    if name in PROTECTED:
-        return "", f"Pas de création de DAG sur {name} : choisis une branche à toi."
     try:
         if _git(repo, "check-ref-format", "--branch", name).returncode != 0:
             return "", f"« {name} » n'est pas un nom de branche valide (pas d'espace, ni « .. », ni « ~ ^ : ? * [ »)."
