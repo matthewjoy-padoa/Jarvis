@@ -126,6 +126,7 @@ class AirflowSource:
         self.runs: list[DagRun] = []
         self._last_runs, self._trouble = Kept(), Kept()
         self._tasks: dict[tuple[str, str], tuple[float, bool, list[dict] | None]] = {}  # (DAG, run) → (gardé jusqu'à, run fini, ses tâches)
+        self._tasks_lock = threading.Lock()  # plusieurs groupes lus en même temps (resource_runs) : aucun n'efface la lecture d'un autre
         self._silent_until = 0.0  # Airflow injoignable : aucune tâche demandée d'ici là, chaque groupe déplié attendrait RUNS_TIMEOUT
         self.http = httpx.Client(base_url=f"{self.base_url}/api/v2", auth=TokenAuth(self.base_url, user, password), timeout=20, transport=transport) if self.live else None
 
@@ -392,7 +393,8 @@ class AirflowSource:
         found = self._read_tasks(dag_id, run_id)
         read = time.monotonic()
         until = read + (TASKS_KEPT if over and found is not None else max(RUNS_KEPT, 4 * (read - now)))
-        self._tasks = {k: v for k, v in self._tasks.items() if read < v[0]} | {(dag_id, run_id): (until, over, found)}
+        with self._tasks_lock:
+            self._tasks = {k: v for k, v in self._tasks.items() if read < v[0]} | {(dag_id, run_id): (until, over, found)}
         return found
 
     def _read_tasks(self, dag_id: str, run_id: str) -> list[dict] | None:

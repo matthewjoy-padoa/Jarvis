@@ -267,11 +267,12 @@ def test_the_resources_view_has_no_group_dag_but_keeps_what_the_group_did_to_a_r
     assert not [name for name in shown if name.startswith("groupe")]  # il est dans « En cours » et dans « Groupes »
     assert "groupe administratif" in shown["location"][0] and shown["location"][0].endswith("En cours") and not shown["location"][1]
     grouped.runs = {"etl-group-administratif": seen("failed", "g", 1)}
-    shown = rows(grouped.get(view).text)
-    assert list(shown) == ["location"] and "groupe administratif : en échec · snap" in shown["location"][0]  # zone est terminée dans Notion
+    mine, folded = map(rows, grouped.get(view).text.split('data-keep-open="a-faire-passes"'))
+    assert list(mine) == ["location"] and "groupe administratif : en échec · snap" in mine["location"][0]
+    assert list(folded) == ["center", "zone"]  # sans carte, et terminée dans Notion : à jour aussi, repliées
     grouped.runs = {"etl-group-administratif": seen("success", "g", 1)}
     shown = rows(grouped.get(view).text)
-    assert list(shown) == ["location"] and "vert sur snap" in shown["location"][0]
+    assert list(shown) == ["location", "center", "zone"] and "vert · groupe administratif · snap" in shown["location"][0]
     assert not shown["location"][1]  # elle n'a pas de DAG à elle : sa ligne ne relance pas le groupe
     grouped.runs = {}
     text, launched = rows(grouped.get(view).text)["location"]
