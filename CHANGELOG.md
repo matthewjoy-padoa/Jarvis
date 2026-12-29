@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.25.1] · 2026-12-29
+
+- **Créer un DAG** : plus de suivi d'agent. Le bouton « Créer le DAG » se remplit pendant la création, sur la ligne de la ressource comme dans sa carte, puis devient « Lancer ». L'écran ne se recharge plus. L'agent n'apparaît que s'il a besoin de toi : une autorisation à donner (le bouton dit « Autoriser »), une question, ou une création finie sans DAG (« À revoir », avec la raison). Une création déjà en cours ne peut plus être demandée deux fois
+
 ## [0.25.0] · 2026-12-29
 
 - **Arrêter un DAG en cours** : un bouton dans « En cours », sur la carte et la page de son suivi, et dans Agents → DAG, avec confirmation. Le run s'arrête dans Airflow : ses tâches en cours sont interrompues, les suivantes ne partent pas, et ce qui est déjà injecté reste dans la base. Son enchaînement s'arrête avec lui, sans réparation automatique. Marche aussi pour un DAG lancé hors de Jarvis ; jamais sur la prod. « Arrêter seulement le suivi » laisse, lui, le run continuer

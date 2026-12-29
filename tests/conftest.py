@@ -96,6 +96,7 @@ def _agents_finish_at_once(monkeypatch):
     monkeypatch.setattr(main.running_code, "published", main.running_code.Published)
     # Aucun test ne pousse ni n'ouvre de PR : la PR d'une branche s'essaie avec un dépôt et un faux gh (test_branch_pr.py).
     monkeypatch.setattr(main.branch_prs, "update_later", lambda *args: None)
+    monkeypatch.setattr(main, "_dag_builds", {})  # les créations de DAG d'un test ne remplissent pas les boutons d'un autre
 
 
 @dataclass

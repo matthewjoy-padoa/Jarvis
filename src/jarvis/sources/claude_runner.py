@@ -571,7 +571,7 @@ def _topic_branch(prefix: tuple[str, ...], text: str) -> str:
     return branch[:BRANCH_MAX].rsplit("-", 1)[0] if len(branch) > BRANCH_MAX else branch
 
 
-def _clean_title(title: str | None) -> str:
+def clean_title(title: str | None) -> str:
     """Nom donné à un agent : espaces resserrés, TITLE_MAX caractères au plus."""
     return " ".join((title or "").split())[:TITLE_MAX]
 
@@ -993,12 +993,12 @@ class ClaudeRunner:
 
     def rename(self, run_id: int, title: str) -> AgentRun | None:
         """Nom choisi pour l'agent ; vide : il reprend son sujet."""
-        title = _clean_title(title)
+        title = clean_title(title)
         return self._edit(run_id, lambda run: setattr(run, "title", title))
 
     def file(self, run_id: int, folder: str) -> AgentRun | None:
         """Range une session dans un dossier du volet de la page Claude (créé en le nommant) ; vide : elle en sort."""
-        folder = _clean_title(folder)[:FOLDER_MAX]
+        folder = clean_title(folder)[:FOLDER_MAX]
         return self._edit(run_id, lambda run: setattr(run, "folder", folder))
 
     def toggle_pin(self, run_id: int) -> AgentRun | None:
@@ -1434,7 +1434,7 @@ class ClaudeRunner:
         qu'il est, comme dans un terminal ou un éditeur. Ni worktree, ni branche (branch vide), ni PR d'office.
         title : nom donné à la discussion ; vide : les premiers mots du texte. folder : un des dossiers de folders() ;
         vide : le clone de l'orchestrator."""
-        text, title = (text or "").strip(), _clean_title(title)
+        text, title = (text or "").strip(), clean_title(title)
         if not text:
             return ActionResult(False, "Écris ton message.", False)
         place = next((f for f in self.folders() if str(f) == folder), None) if folder else self.orchestrator_dir
@@ -1452,7 +1452,7 @@ class ClaudeRunner:
         forbid : mots qui écartent une autorisation retenue d'une discussion d'avant (un « toujours » donné une fois à
         une commande risquée ne doit pas valoir pour toutes les réparations). Son compte rendu se lit sur la fiche du client."""
         kept = self.kept(category, forbid)  # ce que tu as déjà autorisé dans une discussion de cette sorte : permis d'avance
-        return self._launch(FREE_KEY, FREE_LABEL, free_subject(text), "", text, category, title=_clean_title(title), about=about,
+        return self._launch(FREE_KEY, FREE_LABEL, free_subject(text), "", text, category, title=clean_title(title), about=about,
                             grants=list(dict.fromkeys([*tools, *kept["rules"]])), denied=list(denied),
                             permission_mode="acceptEdits" if edits or kept["edits"] else "")
 

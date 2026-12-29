@@ -7,6 +7,7 @@
 {% set fiche = "/deploiements/" ~ d.slug %}
 {% set group_words = {"todo": "à faire", "in_progress": "en cours", "ko": "KO", "done": "terminé"} %}
 {# Une ligne d'une carte : un statut, un intitulé qui ouvre sa carte ou son ticket (href), une note. #}
+{% import "_cockpit_bits.html" as bits %}
 {% from "_cockpit_bits.html" import line %}
 {% macro head(kicker, title) %}
 <header class="ticket-head">
@@ -17,21 +18,25 @@
 {% endmacro %}
 {# Fin du formulaire de lancement d'une ressource : la stack (de test) et le bouton. La dernière stack choisie est
    reproposée (cookie des choix de vue, clé dags.stack, la même que la page « Tous les DAGs ») ; sans choix, celle de l'étape. #}
-{% macro stack_field(label="Lancer le DAG") %}
+{% macro stack_field(label="Lancer le DAG", born=false) %}
 <label>Stack{% if stack_kept %} <small>le dernier environnement choisi</small>{% elif stack in padoa_envs %} <small>celle de l'étape en cours</small>{% endif %}
   <select name="padoa_env" aria-label="Stack cible" data-view-key="dags.stack">{% for e in padoa_envs %}<option value="{{ e }}"{{ " selected" if e == stack }}>{{ e }}</option>{% endfor %}</select></label>
-<button type="submit" class="ck-run">{{ ic.icon("play") }}{{ label }}</button>
+<button type="submit" class="ck-run{{ ' is-born' if born }}">{{ ic.icon("play") }}{{ label }}</button>
 {% endmacro %}
 {% macro kept_line() %}{% include "_kept_grants.html" %}{% endmacro %}
 <article class="ticket ck-card">
 
+{# La dernière création a fini sans DAG : pourquoi, et de quoi la lire ou lui répondre. #}
+{% macro not_created() %}{% if build and not build.going %}<p class="result ko">{{ build.why }} <a data-ticket href="{{ card_url(d.slug, 'agent', build.agent) }}">Voir ce que Claude a répondu</a></p>{% endif %}{% endmacro %}
 {# Créer le DAG d'une ressource ou d'un groupe : la branche, puis une discussion Claude (dag_creation.py). mappings : proposer
    d'écrire aussi ceux de la ressource `ref`. #}
 {% macro creation_form(name, post, mappings=false) %}
   {% if creation_problem %}<p class="muted">{{ creation_problem | reglages }}</p>
+  {% elif build and build.going %}<p class="ck-launch">{{ bits.building(d.slug, build_names, build) }}</p>
   {% else %}
+  {{ not_created() }}
   <form class="dag-form ck-launch" hx-post="{{ fiche }}/{{ post }}" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]"
-        hx-confirm="Ouvrir une discussion Claude qui crée le DAG {{ 'du' if kind == 'groupe' else 'de' }} {{ name }} sur la branche indiquée ? Si ce n'est pas celle de ton clone ({{ source.label }}), Jarvis l'y place d'abord. Ce que tu lui as déjà autorisé ne sera pas redemandé.">
+        hx-confirm="Créer le DAG {{ 'du' if kind == 'groupe' else 'de' }} {{ name }} sur la branche indiquée ? Si ce n'est pas celle de ton clone ({{ source.label }}), Jarvis l'y place d'abord. Ce que tu lui as déjà autorisé ne sera pas redemandé.">
     {% if mappings %}<div class="ck-mappings" hx-get="{{ fiche }}/mappings?ressource={{ ref | urlencode }}" hx-target="this" hx-confirm="unset" hx-disabled-elt="unset" hx-trigger="load"><p class="muted">Lecture des mappings dans ton clone…</p></div>{% endif %}
     <label class="ck-branch">Branche où créer le DAG
       <input type="text" name="branche" value="{{ default_branch }}" required spellcheck="false" autocomplete="off" autocapitalize="off" list="ck-branch-names"
@@ -42,7 +47,6 @@
   </form>
   {% endif %}
   {{ kept_line() }}
-  {% if creation %}<p class="ck-launch"><a data-ticket href="{{ card_url(d.slug, 'agent', creation.id) }}">Création déjà demandée {{ creation.started_at | quand }} : {{ creation.status }}</a></p>{% endif %}
 {% endmacro %}
 {% if kind == "etape" %}
 {% set states = {"past": ("Terminée", "done"), "current": ("En cours", "in_progress"), "future": ("À venir", "other")} %}
@@ -102,10 +106,14 @@
   {% if not missing %}<p class="muted">Toutes les ressources de {{ d.client }} ont un DAG{% if source.local and source.label %} sur la branche <code>{{ source.label }}</code>{% endif %}.</p>
   {% elif creation_problem %}<p class="result ko">{{ creation_problem | reglages }}</p>
   {% else %}
-  <p class="muted">{{ missing | length }} ressource{{ "s" if missing | length > 1 }} sans DAG sur la branche <code>{{ source.label }}</code> de ton clone orchestrator (<code>{{ source.commit }}</code>).
+  <p class="muted ck-many-intro">{{ missing | length }} ressource{{ "s" if missing | length > 1 }} sans DAG sur la branche <code>{{ source.label }}</code> de ton clone orchestrator (<code>{{ source.commit }}</code>).
     {% if checked %}Celles de <strong>{{ milestone.label }}</strong> qui restent à faire sont cochées ({{ checked | length }}) : ajuste si besoin.{% else %}Coche celles dont tu veux le DAG.{% endif %}</p>
+  {{ not_created() }}
+  {% if build and build.going %}<p class="ck-launch">{{ bits.building(d.slug, build_names, build, ref) }}</p>
+  {% else %}
   <form class="dag-form ck-launch ck-many" hx-post="{{ fiche }}/creer-dags" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]"
-        hx-confirm="Ouvrir une discussion Claude qui ajoute les DAGs des ressources cochées sur la branche indiquée ? Si ce n'est pas celle de ton clone ({{ source.label }}), Jarvis l'y place d'abord.">
+        hx-confirm="Créer les DAGs des ressources cochées sur la branche indiquée ? Si ce n'est pas celle de ton clone ({{ source.label }}), Jarvis l'y place d'abord.">
+    <input type="hidden" name="jalon" value="{{ ref }}">
     <fieldset class="ck-many-list"><legend class="sr-only">Ressources dont créer le DAG</legend>
       {% for r in missing %}<label><input type="checkbox" name="ressource" value="{{ r }}"{{ " checked" if r in checked }}> <code>{{ r }}</code></label>{% endfor %}
     </fieldset>
@@ -120,7 +128,8 @@
     <button type="button" class="secondary" onclick="const boxes = this.form.querySelectorAll('input[name=ressource]'); const all = [...boxes].every(b => b.checked); boxes.forEach(b => b.checked = !all); boxes[0]?.dispatchEvent(new Event('change', {bubbles: true}));">Tout cocher ou décocher</button>
     <small class="muted ck-launch-hint">Une seule discussion, sur une seule branche : par défaut celle de ton clone ; un autre nom (par exemple <code>{{ proposed_branch }}</code>), et Jarvis crée cette branche à partir d'elle. Les mappings, c'est Jarvis qui les copie de la feuille inversée, pas Claude. À la fin, le tout part en commit sur la PR de la branche, sans tes modifications en cours.</small>
   </form>
-  <div class="dag-out"></div>
+  {% endif %}
+  <div class="dag-out" id="ck-build-said"></div>
   {% include "_cockpit_asks.html" %}
   {{ kept_line() }}
   {% endif %}
@@ -243,7 +252,7 @@
   <p class="muted ck-launch">L'orchestrator définit ce groupe pour {{ d.client }}, mais son DAG n'est pas déclaré{% if source.local and source.label %} sur la branche <code>{{ source.label }}</code> de ton clone (<code>{{ source.commit }}</code>){% endif %}.</p>
   {{ creation_form("groupe " ~ group.groupe, "creer-dag-groupe/" ~ (ref | urlencode)) }}
   {% endif %}
-  <div class="dag-out"></div>
+  <div class="dag-out" id="ck-build-said"></div>
   {% include "_cockpit_asks.html" %}
 {% endcall %}
 
@@ -260,13 +269,13 @@
     <input type="hidden" name="card" value="{{ block.label if block else resource.name }}">
     <label>DAG
       <select name="dag_id" class="dag-pick" aria-label="DAG à lancer">{% for c in choices %}<option value="{{ c.dag_id }}" title="{{ c.dag_id }}">{{ c.label }}</option>{% endfor %}</select></label>
-    {{ stack_field() }}
+    {{ stack_field(born=born) }}
   </form>
   {% elif own_dag_id %}
   <form class="dag-form ck-launch" hx-post="/actions/dag/{{ own_dag_id }}" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]" data-dag-form>
     <input type="hidden" name="dag_id" value="{{ own_dag_id }}"><input type="hidden" name="slug" value="{{ d.slug }}">
     <span class="ck-launch-fixed">DAG <code>{{ own_dag_id }}</code></span>
-    {{ stack_field() }}
+    {{ stack_field(born=born) }}
   </form>
   {% else %}
   {# Aucun DAG : le créer, par défaut sur la branche où se trouve le clone de l'orchestrator ; un autre nom, et Jarvis crée
@@ -284,7 +293,7 @@
     </form></details>
   {% endfor %}
   {% endif %}
-  <div class="dag-out"></div>
+  <div class="dag-out" id="ck-build-said"></div>
   {% include "_cockpit_asks.html" %}
   <div class="ticket-actions"><a href="{{ fiche }}/injections?vue=ressources#{{ d.slug }}-{{ ref }}">Ouvrir dans Injections</a></div>
 {% endcall %}

@@ -1,13 +1,12 @@
 {# Autorisations que Claude attend dans les discussions ouvertes par Jarvis au sujet de ce client (rapport des DAGs, création
    d'un DAG), là où on les a lancées : l'écran du client et la carte, sans passer par la page Claude. Se relit seul tant
    qu'une de ces discussions travaille (data-live), et dès qu'une vient d'être ouverte (évènement ck-discussion).
-   Pendant une création de DAG (asks_creating), chaque relecture fait aussi relever le clone : dès que la liste des DAGs a
-   changé (dags_version), l'écran se recharge et « Créer le DAG » devient « Lancer ».
+   Une création de DAG n'y montre que ses demandes : son avancement est la barre de son bouton (_dag_build.html).
    Contexte : d, asks_waiting [(discussion, [demandes])], asks_working [(discussion, (actions faites, la dernière))],
    asks_done [discussions finies à l'instant], asks_inline (dans une carte). #}
 {% import "_icons.html" as ic %}
-<div class="ck-asks{{ ' is-inline' if asks_inline }}" data-live="{{ '1' if asks_waiting or asks_working or asks_creating or asks_done }}"
-     hx-get="/deploiements/{{ d.slug }}/autorisations?{{ 'carte=1&' if asks_inline }}{{ 'creation=1&' if asks_creating }}vu={{ dags_version | urlencode }}" hx-trigger="every 3s [this.dataset.live=='1'], ck-discussion from:body" hx-swap="outerHTML">
+<div class="ck-asks{{ ' is-inline' if asks_inline }}" data-live="{{ '1' if asks_live }}"
+     hx-get="/deploiements/{{ d.slug }}/autorisations{{ '?carte=1' if asks_inline }}" hx-trigger="every 3s [this.dataset.live=='1'], ck-discussion from:body" hx-swap="outerHTML">
   {%- for run, asks in asks_waiting %}{% for ask in asks %}
   <section class="ck-ask" role="group" aria-label="Autorisation demandée par Claude">
     <div class="ck-ask-what">
@@ -34,7 +33,4 @@
     <span class="ck-ask-line"><span><strong>Claude a fini</strong> · {{ run.name }} <span class="muted">· {{ run.status }}</span></span></span>
     <a data-ticket href="/deploiements/{{ d.slug }}/carte/agent/{{ run.id }}">Compte rendu</a></p>
   {%- endfor %}
-  {%- if dags_reading and not asks_inline %}
-  <p class="ck-ask-working" role="status"><span class="ck-ask-spark" aria-hidden="true">{{ ic.claude_mark() }}</span>Jarvis relit les DAGs de ta branche : le bouton « Lancer » arrive.</p>
-  {%- endif %}
 </div>

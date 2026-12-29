@@ -301,6 +301,28 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 a.ck-go, .ck-relaunch .ck-go { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); font-size: 12px; font-weight: 500; }
 a.ck-go:hover, .ck-relaunch .ck-go:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
 a.ck-create { border-style: dashed; color: var(--muted); }  /* « Créer le DAG » : il n'y en a pas encore */
+.ck-create.is-failed { border-style: solid; border-color: var(--st-ko); color: var(--st-ko); }  /* « À revoir » : la création a fini sans DAG */
+/* « Créer le DAG » pendant la création : le bouton se remplit (dag_creation.Build). La durée est estimée, la barre ralentit donc
+   en approchant du bout. --since : secondes déjà passées, en négatif : une relecture la reprend où elle en est. */
+.ck-building { position: relative; z-index: 0; overflow: hidden; border-color: var(--accent); color: var(--text); font-weight: 600; }
+a.ck-building { border-color: var(--accent); }
+.ck-building::before, .is-born::before { content: ""; position: absolute; z-index: -1; inset: 0; background: color-mix(in srgb, var(--accent) 32%, var(--surface)); transform-origin: left; }
+.ck-building::before { animation: ck-fill 60s linear var(--since, 0s) both; }
+.ck-building.is-waiting { border-color: var(--st-todo); }
+.ck-building.is-waiting::before { background: color-mix(in srgb, var(--st-todo) 28%, var(--surface)); animation-play-state: paused; }
+@keyframes ck-fill { 0% { transform: scaleX(0); } 16.67% { transform: scaleX(.4); } 41.67% { transform: scaleX(.75); } 100% { transform: scaleX(.92); } }
+/* … puis il devient « Lancer » : la barre finit sa course depuis --from, et la couleur pleine prend sa place. */
+a.is-born, .ck-relaunch .is-born, .ck-launch button.is-born { position: relative; z-index: 0; overflow: hidden; animation: ck-born 1s ease-out both; }
+.is-born::before { animation: ck-born-fill 1s ease-out both; }
+@keyframes ck-born { 0%, 45% { background: var(--surface); color: var(--text); } }
+@keyframes ck-born-fill { 0% { transform: scaleX(var(--from, .9)); opacity: 1; } 45% { transform: scaleX(1); opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { a.is-born, .ck-relaunch .is-born, .ck-launch button.is-born { animation: none; } .is-born::before { content: none; } }
+/* Dans une carte, la barre prend la place du formulaire. */
+span.ck-building { display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: center; min-height: 32px; padding: 0 16px; border: 1px solid var(--accent); border-radius: 8px; font-size: 13px; }
+p.ck-launch:has(> .ck-building) { display: flex; }
+form.ck-launch:has(> .ck-building, > .ck-built) > :not(.ck-building, .ck-built) { display: none; }
+.ck-card:has(.ck-building, .ck-built) .ck-many-intro { display: none; }  /* « Coche celles… » : il n'y a plus rien à cocher */
+.ck-built { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 /* « En cours » : un DAG de la ressource tourne dans Airflow. Sa pastille bat, comme celle d'une ligne de « Tous les DAGs ». */
 a.ck-running, button.ck-running { gap: 6px; border-color: var(--st-progress); color: var(--st-progress); font-weight: 600; }
 a.ck-running::before, button.ck-running::before, .dg-row[data-state="run"] [data-dg-dot] { animation: ck-pulse 1.4s ease-in-out infinite; }

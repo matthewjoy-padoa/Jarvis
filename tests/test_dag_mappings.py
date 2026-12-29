@@ -309,7 +309,7 @@ def test_the_cards_show_the_mappings_and_write_them_with_the_dag_or_alone(tmp_pa
     monkeypatch.setattr(main.claude, "launch_about", lambda *args: briefs.append(args[0]) or ActionResult(True, "ouverte", False, "9"))
     monkeypatch.setattr(main.dag_creation, "place_on_branch", lambda repo, name, current: (f"sur la branche {name}", ""))
     done = c.post(f"{FICHE}/creer-dags", data={"ressource": ["firm"], "branche": "ma-branche", "mappings": "1", "mapping": ["FIRM_TYPES"]}).text
-    assert "Claude ajoute le DAG de firm sur la branche ma-branche. Mappings : 1 mapping copié de la feuille inversée (mappings_firm.py)" in done
+    assert "Création du DAG…" in done and "Mappings : 1 mapping copié de la feuille inversée (mappings_firm.py)" in done
     assert "Jarvis vient d'écrire les mappings" in briefs[0] and (repo / CLIENT_DIR / "mappings_firm.py").is_file()
     c.post(f"{FICHE}/creer-dag/firm", data={"branche": "ma-branche", "mapping": ["PRICING"]})  # case « Écrire aussi » décochée : rien
     assert "Jarvis vient d'écrire" not in briefs[1] and "PRICING" not in (repo / CLIENT_DIR / "mappings.py").read_text()
