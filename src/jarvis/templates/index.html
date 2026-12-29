@@ -18,6 +18,7 @@
 {% if archived_now %}<p class="result ok">{{ archived_now }} est archivé : {{ archive.effects() }}. Sa fiche reste dans « Archivés », en bas de page.</p>{% endif %}
 {% if restored %}<p class="result ok">{{ restored }} est de retour dans le suivi : ses données se resynchronisent.</p>{% endif %}
 {% if retired %}<p class="result ok">Client « {{ retired }} » retiré du suivi. Sa configuration est dans config/clients/retires/.</p>{% endif %}
+{% for slug, why in unreadable.items() %}<p class="result ko">Client « {{ slug }} » · {{ why }}</p>{% endfor %}
 {% if not deployments and not pending %}
 <section class="panel empty-state">
   <h2>Aucun client suivi pour l'instant</h2>

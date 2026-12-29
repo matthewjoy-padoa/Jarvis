@@ -401,3 +401,27 @@ def test_the_icons_task_uses_haiku_unless_an_image_failed(tmp_path, monkeypatch)
         args = eval((tmp_path / "recu.txt").read_text())[0]
         assert ("--model" in args) == bool(model) and (not model or args[args.index("--model") + 1] == "haiku")
         assert directory._missed == {DASHBOARD}  # pas de ligne ICONE pour la page : relue avec le modèle par défaut
+
+
+@pytest.mark.parametrize(("rows", "answer"), [([], "ÉCHEC : la requête a échoué"), (ROWS[:2], "ÉCHEC : la deuxième page a échoué"), ([], "fini")])
+def test_a_partial_reading_keeps_the_previous_directory(tmp_path, monkeypatch, rows, answer):
+    """La page est lue mais pas (toutes) les fiches : la liste d'avant reste, avec ses fiches, et la page dit pourquoi."""
+    projects = tmp_path / "projects"
+    directory = ClientDirectory(folder=tmp_path / "notion", claude_bin=claude_saving(tmp_path, projects), projects=projects)
+    directory.refresh()
+    wait(directory)
+    before = directory.directory()
+    monkeypatch.setattr(client_directory, "read_session", lambda session, folder: read_session("partielle", folder))
+    _save_session(projects, "partielle", rows=rows)
+    directory._claude_bin = str(fake_claude(tmp_path, f"print({answer!r})"))
+    directory.refresh()
+    state = wait(directory)
+    assert not state.get("ok") and state["error"] and directory.directory() == before
+
+
+@pytest.mark.parametrize(("fiche", "filled"), [("Déploiement Acme1234", False), ("ACME 12-34", False), ("Déploiement Acme12 lot 2", True), ("ACME 12 (Lyon)", True)])
+def test_the_fiche_of_another_client_is_not_filled_in(fiche, filled):
+    """« Acme12 » n'a que cette fiche qui commence comme lui : remplie si elle porte son nom, sinon à choisir dans la liste."""
+    page = '<h1>Dashboards Intégration</h1><page url="https://app.notion.com/p/bbb1">Dashboard intégration - Acme12</page>'
+    entry = build(dashboards_of(page), fiches_of([{"url": FICHE, "Nom": fiche, "élément parent": None}]))[0]
+    assert bool(form_of(entry)["page_id"]) == filled and len(entry["fiches"]) == 1

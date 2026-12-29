@@ -169,6 +169,14 @@ def build(dashboards: list[dict], fiches: list[dict]) -> list[dict]:
     return sorted(clients.values(), key=lambda e: e["client"].lower())
 
 
+def _names_him(name: str, cle: str) -> bool:
+    """Cette fiche « Clients en déploiement » porte-t-elle le nom de ce client, seul ou suivi d'un mot (« Déploiement Acme
+    lot 2 ») ? Suivi d'un chiffre (« Acme1234 » ou « Acme 12-34 » pour acme12), c'est sans doute un autre client."""
+    words = slugify(re.sub(r"\(.*?\)", "", name)).split("-")
+    words = words[1:] if words[0] in ("deploiement", "deployment") else words
+    return any("".join(words[:i]) == cle and not words[i][0].isdigit() for i in range(1, len(words)))
+
+
 def orchestrator_keys_of(cle: str, orchestrator_keys) -> list[str]:
     """Clés orchestrator d'un client : la sienne, ou la sienne suivie d'un séparateur (acme1234, acme12-34, acme1234-uegar ;
     jamais acme12345, la clé d'un autre client)."""
@@ -204,7 +212,8 @@ def form_of(entry: dict, orchestrator_keys=()) -> dict:
     main = [f for f in entry.get("fiches", []) if not f["parent"]]
     exact = [f for f in main if fiche_key(f["nom"]) == entry["cle"]]  # « Déploiement Acme » pour « Acme »
     chosen = exact if len(exact) == 1 else main
-    page_id = chosen[0]["url"] if len(chosen) == 1 else ""  # lien complet : le formulaire n'en garde que l'id
+    sure = len(chosen) == 1 and (chosen is exact or _names_him(chosen[0]["nom"], entry["cle"]))  # sinon la fiche d'un autre serait remplie
+    page_id = chosen[0]["url"] if sure else ""  # lien complet : le formulaire n'en garde que l'id
     keys = orchestrator_keys_of(entry["cle"], orchestrator_keys)
     return {"client": entry["client"], "slug": entry["cle"][:40], "page_id": page_id, "orchestrator": ", ".join(keys),
             "software": software_of(keys, orchestrator_keys),
@@ -239,6 +248,8 @@ def read_session(session: str, projects: Path = CLAUDE_PROJECTS) -> tuple[list[d
             rows += data.get("results", []) if isinstance(data, dict) else []
     if page is None:
         raise ConfigError("Claude n'a pas lu la page des dashboards (aucune réponse Notion rangée).")
+    if not rows:
+        raise ConfigError("Claude n'a pas lu les fiches « Clients en déploiement ».")
     return dashboards_of(_notion_text(page.read_text(encoding="utf-8"))), fiches_of(rows)
 
 
@@ -345,6 +356,8 @@ class ClientDirectory:
             return self._write("annuaire-etat.json", {"running": False, "started": started, "error": "Délai dépassé."})
         try:
             dashboards, fiches = read_session(session, self.projects)
+            if "ÉCHEC" in out:  # lecture incomplète (une page de fiches manque) : la liste d'avant vaut mieux
+                raise ConfigError("Lecture incomplète de la liste des clients.")
         except ConfigError as e:
             return self._write("annuaire-etat.json", {"running": False, "started": started, "error": f"{e} {out.strip()[-200:]}"})
         if not dashboards:

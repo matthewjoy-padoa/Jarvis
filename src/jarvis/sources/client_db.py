@@ -152,11 +152,11 @@ class ClientDatabases:
     def state(self, config) -> State:
         with self._lock:
             run = self._runs.get(config.slug)
-        if run and run.busy:
-            return run
+        if run:  # en cours, ou en erreur : avant le port, qui peut répondre pour un autre tunnel (« port déjà pris ») ou sans base au bout
+            return run  # une erreur reste affichée jusqu'au prochain essai, ou jusqu'à « Couper »
         if config.db_port and listening(config.db_port):  # hors du verrou : le test du port peut attendre une demi-seconde
             return State("ouvert")
-        return run or State()  # une erreur reste affichée jusqu'au prochain essai
+        return State()
 
     def open(self, config) -> State:
         """Lance le script pour ce client (remplace un tunnel déjà ouvert du même nom, comme le fait le script) et rend
@@ -266,6 +266,11 @@ class ClientDatabases:
         while config.db_port and listening(config.db_port) and time.monotonic() < end:
             time.sleep(0.2)
         return self.state(config)
+
+    def shutdown(self) -> None:
+        """Arrêt de Jarvis : arrête les scripts en attente, qui garderaient le port de Vault. Les tunnels ouverts restent."""
+        for proc in list(self._procs.values()):
+            _kill(proc)
 
 
 def _kill(proc: subprocess.Popen) -> None:

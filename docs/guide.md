@@ -67,9 +67,11 @@ Une autre interface, à essayer : **« Essayer le cockpit »** en pied de page. 
 
 Sur la fiche d'un client, **« Ouvrir la base »** ouvre le tunnel vers sa base de données d'intégration, comme le fait le script de connexion de l'équipe dans un terminal.
 
-- **Premier clic** : une fenêtre demande le nom de la base (celui que tu passes au script) et un port local. Les deux sont proposés : le nom d'après celui du client, à vérifier, et le premier port libre. Jarvis les retient pour ce client ; la roue dentée à côté du bouton les modifie, la page de configuration du client aussi. Un port par client.
+- **Premier clic** : une fenêtre demande le nom de la base (celui que tu passes au script) et un port local. Les deux sont proposés : le nom d'après celui du client, à vérifier, et le premier port où rien ne répond. Jarvis les retient pour ce client ; la roue dentée à côté du bouton les modifie, la page de configuration du client aussi. Un port par client.
 - **Vault** : si ta connexion à Vault a expiré, le bouton affiche « Se connecter à Vault ↗ ». Le lien s'ouvre dans ton navigateur ; la connexion faite, le tunnel s'ouvre seul. Sans connexion au bout de dix minutes, l'ouverture est abandonnée.
 - **Ouverte** : le bouton affiche le nom de la base et son port, sur la machine de Jarvis. Avec Jarvis.app, ce port est aussi transféré sur ton Mac, tout seul : ton outil SQL s'y connecte sur `localhost`, sans passer par VS Code. « Relancer » relit les identifiants et relance le tunnel, « Couper » le retire.
+- **En échec** : la raison reste affichée jusqu'au prochain essai, même si le port répond (il peut mener ailleurs) ; « Couper » retire ce qui reste de l'essai et l'oublie.
+- **Base ou port modifiés, client retiré** : le tunnel que Jarvis avait ouvert est coupé, pour qu'il ne passe pas pour celui d'une autre base. Un client dont un DAG tourne ne se retire qu'une fois ce DAG fini, ou son suivi arrêté.
 
 Jarvis ne réécrit pas le script : il lance `tools/connect_db.sh` du clone `integration-db-builder` (`DB_BUILDER_DIR`, cherché sur la machine au premier lancement). Il faut donc ce clone, `vault` et `docker` sur la machine de Jarvis. Rien de la sortie du script n'est gardé : les identifiants de la base ne passent ni par la page ni par un fichier. « Ouverte » se lit sur le port : un tunnel ouvert à la main sur le même port s'affiche de la même façon.
 

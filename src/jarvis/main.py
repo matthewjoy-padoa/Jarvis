@@ -125,6 +125,7 @@ async def lifespan(_app):
     yield
     pusher.cancel()
     preparing.cancel()
+    databases.shutdown()  # une ouverture de base qui attend Vault : son script survivrait à Jarvis
     dag_watch.shutdown()  # à l'arrêt (rechargement compris) : coupe les air.py, que le Jarvis suivant reprendra
     running_code.exec_if_requested()  # bouton « Redémarrer » : le processus se relance lui-même, ici, une fois tout arrêté
 
@@ -886,8 +887,18 @@ def index(request: Request, enregistre: str = "", retire: str = "", archive: str
     pending = [c for d in everyone if d.pending and (c := client_config.load(d.slug))]  # configurés, pas encore synchronisés
     archived = sorted(fiches.archived_deployments(), key=lambda d: d.client.lower())
     names = {d.slug: d.client for d in everyone + archived}  # les messages nomment le client, pas son identifiant
-    return _render(request, "index.html", "/clients", deployments=deployments, pending=pending, archived=archived, saved=enregistre,
+    return _render(request, "index.html", "/clients", unreadable=client_config.unreadable(), deployments=deployments, pending=pending, archived=archived, saved=enregistre,
                    retired=retire, archived_now=names.get(archive, archive), restored=names.get(desarchive, desarchive))
+
+
+@app.exception_handler(client_config.UnreadableConfig)
+def _unreadable_config(request: Request, error: client_config.UnreadableConfig) -> Response:
+    """Un yaml client illisible, là où il en faut un : dit dans le fragment demandé, sinon sur la page Clients, qui le nomme."""
+    if request.headers.get("HX-Request"):
+        return _result(request, ActionResult(False, str(error), simulated=False))
+    if request.url.path == "/clients":  # la page Clients elle-même : le dire, pas se renvoyer à elle-même sans fin
+        return PlainTextResponse(str(error), status_code=500)
+    return RedirectResponse("/clients", status_code=303)
 
 
 def _client_form(request: Request, cfg, error: str = "", new: bool = True, form: dict | None = None, notice: str = "",
@@ -1017,18 +1028,30 @@ async def client_links_save(request: Request, slug: str):
 async def client_save(request: Request, background: BackgroundTasks):
     form = dict(await request.form())
     existing = (form.get("existing_slug") or "").strip() or None
+    previous = None
     try:
         cfg = client_config.from_form(form, existing)
+        if not existing and _just_added(cfg):  # double clic sur « Ajouter » : le client vient d'être ajouté, on y va
+            return RedirectResponse(_fiche_url(request, cfg.slug), status_code=303)
         if existing and (previous := client_config.load(existing)):  # ce que le formulaire ne porte pas est gardé
             cfg = dataclasses.replace(cfg, archived=previous.archived, archived_at=previous.archived_at, auto_sync=previous.auto_sync,
                                       notion_label=previous.notion_label)  # libellé : page « Liens » seulement
         client_config.save(cfg, new=existing is None)
     except client_config.ConfigError as e:
         return _client_form(request, _config_or_fiche(existing)[0] if existing else None, str(e), new=existing is None, form=form)
+    if previous and previous.db_name and (previous.db_name, previous.db_port) != (cfg.db_name, cfg.db_port):
+        await asyncio.to_thread(databases.close, previous)  # comme la fenêtre du bouton « Base » : l'ancien tunnel passerait pour la nouvelle base
     if existing:
         return RedirectResponse(f"/clients?enregistre={cfg.slug}", status_code=303)
     _sync_new_client(cfg.slug, background)  # nouveau client : ses données arrivent sans attendre la routine ni « Rafraîchir »
     return RedirectResponse(_fiche_url(request, cfg.slug), status_code=303)
+
+
+def _just_added(cfg) -> bool:
+    """Ce client existe déjà, tel que le formulaire vient de le renvoyer (ses clés et son logiciel ont pu être complétés depuis)."""
+    known = client_config.load(cfg.slug)
+    return known is not None and known == dataclasses.replace(cfg, orchestrator=cfg.orchestrator or known.orchestrator,
+                                                              software=cfg.software or known.software)
 
 
 def _start_routine(*args, **kwargs):
@@ -1072,7 +1095,7 @@ def _client_db(request: Request, slug: str, state: client_db.State | None = None
     """ask : la fenêtre « quelle base, quel port ? » à rouvrir, avec la saisie refusée et pourquoi."""
     config = client_config.load(slug)
     return templates.TemplateResponse(request, "_client_db.html", {
-        "slug": slug, "cfg": config, "ask": ask, "free_port": client_config.free_db_port() if config and not config.db_name else 0,  # proposé au premier clic seulement
+        "slug": slug, "cfg": config, "ask": ask, "free_port": client_config.free_db_port(listening=client_db.listening) if config and not config.db_name else 0,  # proposé au premier clic seulement
         "usual_name": client_config.usual_db_name(slug),
         "db": state or (databases.state(config) if config else client_db.State())})
 
@@ -1109,7 +1132,10 @@ def client_db_action(request: Request, slug: str, action: str = Form(""), db_nam
 def _base_check(d: Deployment | None, opening: bool = False) -> tuple[str, client_db.State]:
     """Pourquoi un DAG lancé maintenant ne lirait pas la base de ce client ("" : elle répond, ou rien à vérifier : Airflow
     n'est pas réglé, ou le client n'a pas de configuration), et où en est son tunnel. opening : la demande d'abord ouverte."""
-    config = client_config.load(d.slug) if d and airflow.live else None
+    try:
+        config = client_config.load(d.slug) if d and airflow.live else None
+    except client_config.UnreadableConfig as e:  # un enchaînement s'arrête en le disant
+        return str(e), client_db.State()
     if not config:
         return "", client_db.State()
     if not config.db_name or not config.db_port:
@@ -1177,11 +1203,22 @@ def client_unarchive(slug: str, background: BackgroundTasks):
 
 
 @app.post("/clients/{slug}/retirer")
-def client_retire(slug: str):
+def client_retire(request: Request, slug: str):
+    """Retire le client et coupe son tunnel : son port redevient libre, un autre client ouvert dessus lirait la base de
+    celui-ci. Refusé tant qu'un de ses DAGs tourne : couper le tunnel le ferait échouer."""
+    try:
+        config = client_config.load(slug)
+    except client_config.UnreadableConfig:  # il se retire quand même ; la base de son tunnel n'est plus connue
+        config = None
+    if any(w.running and w.slug == slug for w in dag_watch.watches) or any(c.running and c.slug == slug for c in dag_chains.chains):
+        cfg = config or client_config.ClientConfig.from_deployment(_get(slug))
+        return _client_form(request, cfg, f"Un DAG de {cfg.client} tourne encore : attends sa fin, ou arrête son suivi, puis retire-le.", new=False)
     try:
         client_config.retire(slug)
-    except client_config.ConfigError as e:
-        raise HTTPException(404, str(e))
+    except client_config.ConfigError:  # déjà retiré (double clic, onglet resté ouvert) : la liste le montre
+        return RedirectResponse("/clients", status_code=303)
+    if config and config.db_name:
+        databases.close(config)
     return RedirectResponse(f"/clients?retire={slug}", status_code=303)
 
 

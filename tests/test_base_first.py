@@ -240,3 +240,15 @@ def test_only_a_real_answer_counts():
         assert answers(port) is bool(reply)
         thread.join()
         assert not answers(port)  # port fermé
+
+
+def test_an_unreadable_configuration_stops_the_launch_and_says_so(client, monkeypatch, launched):
+    """Un yaml client mal retouché : le DAG ne part pas, et un enchaînement s'arrête en le disant au lieu de planter."""
+    _with_base(monkeypatch, OPEN)
+
+    def broken(slug, *a):
+        raise main.client_config.UnreadableConfig("Configuration illisible : corrige config/clients/acme.yaml, ligne 2.")
+    monkeypatch.setattr(main.client_config, "load", broken)
+    answer = client.post(INJECTION, data=FIRM, headers={"HX-Request": "true"})
+    assert answer.status_code == 200 and "acme.yaml, ligne 2" in answer.text and launched == []
+    assert "acme.yaml, ligne 2" in main._base_check(main.fiches.get_deployment("acme"))[0]
