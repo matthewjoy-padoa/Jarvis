@@ -304,3 +304,103 @@ def test_a_deleted_notion_user_is_noted_and_not_asked_again(tmp_path):
     assert unknown_users(tmp_path) == ["a-1"]
     NotionClient("jeton-de-test", transport=httpx.MockTransport(lambda request: httpx.Response(404, json={})), pause=0).name_users(tmp_path)
     assert unknown_users(tmp_path) == []
+
+
+def test_a_direct_refresh_after_the_routine_raises_no_false_vigilance_alert(root):
+    """Cache laissé par la routine (case cochée : « __YES__ »), puis rafraîchissement par l'API (True) : la carte n'a pas
+    changé, donc ni changement compté ni notification urgente « point de vigilance levé »."""
+    refresh("acme", client_for(FakeNotion(3)), root)
+    cache_file = root / "data" / "notion" / "acme" / "cache-actions.json"
+    cache = json.loads(cache_file.read_text())
+    for row in cache.values():
+        row["vigilance"], row["evenement"] = ("__YES__" if row["vigilance"] else "__NO__"), "__NO__"
+    cache_file.write_text(json.dumps(cache))
+    notes = root / "data" / "notifications.json"
+    notes.unlink(missing_ok=True)
+    assert refresh("acme", client_for(FakeNotion(3)), root)["changements"] == 0
+    assert not notes.is_file()
+
+
+def test_resources_of_every_linked_bible_card_are_kept(root):
+    fake = FakeNotion(2)
+    fake.actions[1]["properties"]["Ressources liées - Bible"] = prop("rb", "rollup", {"type": "array", "array": [
+        prop("y", "relation", [{"id": "e" * 32}]), prop("y", "relation", [{"id": "f" * 32}])]})
+    refresh("acme", client_for(fake), root)
+    cards = {a.title: a.resources for a in parse_deployment(root / "data" / "deploiements" / "acme.md").actions}
+    assert cards["Carte 1"] == ["firm", "visit_histo"]
+
+
+def test_a_direct_refresh_counts_as_a_check(root):
+    """La synchro automatique repart de la dernière vérification : une synchro faite à la main la repousse."""
+    from datetime import datetime, timedelta
+    from jarvis.sync_notion import next_check
+    refresh("acme", client_for(FakeNotion(1)), root)
+    assert next_check(60, ["acme"], root) > datetime.now() + timedelta(minutes=50)
+
+
+def test_a_client_removed_or_moved_during_the_read_is_not_written(root):
+    config = root / "config" / "clients" / "acme.yaml"
+    text = config.read_text()
+
+    def changing(change):
+        fake = FakeNotion(1)
+
+        def answer(request):
+            if request.url.path.endswith(f"{notion_api.REGLES_DS}/query"):  # la dernière base lue
+                change()
+            return fake(request)
+        return answer
+    for change, why in ((config.unlink, "n'est plus suivi"), (lambda: config.write_text(text.replace(PAGE, "9" * 32)), "a changé pendant la synchro")):
+        config.write_text(text)
+        with pytest.raises(SyncError, match=why):
+            refresh("acme", client_for(changing(change)), root)
+        assert not (root / "data" / "deploiements" / "acme.md").exists()
+
+
+def test_a_dashboard_that_does_not_answer_keeps_the_icon(root):
+    fake = FakeNotion(1)
+    fake.card_icon = image("logo.png")
+    refresh("acme", client_for(fake), root)
+
+    def down(request):
+        return httpx.Response(503) if request.url.path.endswith(CARD_UUID) else fake(request)
+    refresh("acme", client_for(down), root)
+    assert parse_deployment(root / "data" / "deploiements" / "acme.md").icone == "icone.png"
+    assert (root / "data" / "notion" / "acme" / "icone.png").read_bytes() == PNG
+
+
+def test_the_icon_read_by_the_directory_is_updated_never_taken_for_an_image(root):
+    """icone.json (icône lue par l'annuaire) est à côté des images : l'effacer la ferait relire par Claude à chaque synchro."""
+    saved = root / "data" / "notion" / "acme" / "icone.json"
+    saved.parent.mkdir(parents=True)
+    saved.write_text('{"emoji": "🐢", "icone": ""}', encoding="utf-8")
+    fake = FakeNotion(1)
+    refresh("acme", client_for(fake), root)
+    assert json.loads(saved.read_text(encoding="utf-8")) == {"emoji": "🦖", "icone": ""}
+    fake.card_icon = image("geant.png")  # refusée : pas d'image, et surtout pas « icone.json »
+    refresh("acme", client_for(fake), root)
+    assert parse_deployment(root / "data" / "deploiements" / "acme.md").icone == ""
+
+
+def test_a_network_failure_on_names_does_not_fail_a_written_sync(root):
+    fake = FakeNotion(3)
+
+    def cut(request):
+        if "/users/" in request.url.path:
+            raise httpx.ConnectTimeout("délai dépassé")
+        return fake(request)
+    assert refresh("acme", client_for(cut), root)["cartes"] == 3
+    assert (root / "data" / "notion" / "acme" / "etat-synchro.json").is_file()
+
+
+def test_a_renamed_filter_property_is_named_in_the_error(root):
+    fake = FakeNotion(1)
+
+    def renamed(request):
+        response = fake(request)
+        if request.url.path.endswith(f"/data_sources/{notion_api.ACTIONS_DS}"):
+            props = response.json()["properties"]
+            return httpx.Response(200, json={"properties": {k: v for k, v in props.items() if k != "Client"}})
+        return response
+    with pytest.raises(SyncError, match="Propriétés absentes de la base .*Client"):
+        refresh("acme", client_for(renamed), root)

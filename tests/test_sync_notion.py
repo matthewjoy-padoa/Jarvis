@@ -158,7 +158,8 @@ def test_actions_are_read_in_full_once_a_week_and_recette_never(root, monkeypatc
             return date.fromordinal(date.today().toordinal() + 7)
 
     monkeypatch.setattr(module, "date", NextWeek)
-    assert asked(fingerprint(root)) == ["client", "actions"]
+    # les règles aussi : leur empreinte (nombre et longueur des textes) ne voit pas « À faire » devenir « Terminé »
+    assert asked(fingerprint(root)) == ["client", "regles", "actions"]
 
 
 def test_state_from_before_the_per_base_versions_does_not_reread_everything(root):
@@ -324,3 +325,114 @@ def test_the_routine_keeps_the_emoji_of_the_direct_refresh(root):
     path.write_text("---\nclient: Demo\nemoji: 🦖\nicone: icone.png\n---\n", encoding="utf-8")
     sync("demo", root)
     assert (fiche(root).emoji, fiche(root).icone) == ("🦖", "icone.png")
+
+
+def test_one_client_that_cannot_be_written_does_not_stop_the_others(root, monkeypatch):
+    import yaml
+    (root / "config" / "clients" / "zed.yaml").write_text("client: Zed\nsoftware: Pulse\n")
+    shutil.copytree(FIXTURES, root / "data" / "notion" / "zed")
+    for slug in ("demo", "zed"):
+        (root / "data" / "notion" / slug / "plan.json").write_text(json.dumps({"sorties": [], "empreinte": {}}))
+    record = module.history.record
+
+    def unreadable(d, file, *args):
+        if file.parent.name == "demo":
+            raise yaml.YAMLError("fiche illisible")
+        record(d, file, *args)
+    monkeypatch.setattr(module.history, "record", unreadable)
+    results = module.merge_all(root)
+    assert "illisible" in results["demo"]["erreur"] and results["zed"]["cartes"] == 4
+
+
+# --- ce qui fait relire un client sans que Notion ait bougé
+def configure(root: Path, text: str) -> None:
+    (root / "config" / "clients" / "demo.yaml").write_text(f"slug: demo\nclient: Démo\nsoftware: Pulse\n{text}", encoding="utf-8")
+
+
+def test_a_client_moved_to_another_notion_page_is_read_in_full(root):
+    """Même nombre de lignes, dates plus anciennes : sans cela, la fiche gardait les cartes de l'ancienne page."""
+    configure(root, f"page_id: {'a' * 32}\n")
+    first_sync(root)
+    assert fingerprint(root)["inchanges"] == ["demo"]
+    configure(root, f"page_id: {'b' * 32}\n")
+    notes = root / "data" / "notifications.json"
+    notes.unlink(missing_ok=True)
+    older = dict(actions=(4, "2027-03-01 10:00:00Z"), recette=(1, "2027-03-01 09:00:00Z"))
+    assert asked(fingerprint(root, **older)) == ["client", "regles", "actions", "recette"]
+    deposit(root, "client", "regles", "recette")
+    write(raw(root) / "actions.json", [{"url": f"https://app.notion.com/{'e' * 32}", "intitule": "Carte de la nouvelle page", "vigilance": "__YES__"}])
+    result = sync("demo", root)
+    assert [a.title for a in fiche(root).actions] == ["Carte de la nouvelle page"]
+    assert result["changements"] == 0 and not notes.is_file()  # une autre page : ni nouveautés ni alertes par rapport à l'ancienne
+
+
+def test_a_state_without_its_page_does_not_force_a_full_read(root):
+    configure(root, f"page_id: {'a' * 32}\n")
+    first_sync(root)
+    path = raw(root) / "etat-synchro.json"
+    path.write_text(json.dumps({k: v for k, v in json.loads(path.read_text()).items() if k != "page_id"}))  # écrit avant cette version
+    assert fingerprint(root)["inchanges"] == ["demo"]
+
+
+def test_a_page_changed_during_the_passage_is_not_merged(root):
+    configure(root, f"page_id: {'a' * 32}\n")
+    fingerprint(root)
+    deposit(root, "client", "regles", "actions", "recette")
+    configure(root, f"page_id: {'b' * 32}\n")  # « Configurer » pendant que Claude lisait l'ancienne page
+    with pytest.raises(SyncError, match="a changé pendant la synchro"):
+        sync("demo", root)
+    assert not (root / "data" / "deploiements" / "demo.md").exists()
+
+
+@pytest.mark.parametrize("left", [None, "---\nclient: [Démo\n---\n"])
+def test_a_missing_or_unreadable_fiche_is_written_again_from_the_caches(root, left):
+    """Client retiré puis ré-ajouté : ses caches sont là, sa fiche non, et rien n'a changé dans Notion."""
+    first_sync(root)
+    path = root / "data" / "deploiements" / "demo.md"
+    path.unlink() if left is None else path.write_text(left, encoding="utf-8")
+    p = fingerprint(root)
+    assert asked(p) == ["client"] and "fiche" in p["raisons"]["demo"]  # les cartes viennent du cache
+    deposit(root, "client")
+    assert sync("demo", root)["cartes"] == 4 and len(fiche(root).actions) == 4
+
+
+def test_a_client_removed_during_the_merge_is_not_written_again(root, monkeypatch):
+    drop = module.drop_missing
+
+    def removed_meanwhile(*args):
+        (root / "config" / "clients" / "demo.yaml").unlink()
+        return drop(*args)
+    monkeypatch.setattr(module, "drop_missing", removed_meanwhile)
+    with pytest.raises(SyncError, match="n'est plus suivi"):
+        sync("demo", root)
+    assert not (root / "data" / "deploiements" / "demo.md").exists()
+
+
+def test_the_same_alert_comes_back_when_the_same_thing_happens_again(root):
+    """Retour KO, corrigé, de nouveau KO : la deuxième fois compte autant que la première."""
+    from jarvis.sources.notifications import NotificationStore
+    store, url, ko = NotificationStore(root / "notes.json"), "https://app.notion.com/" + "a" * 32, "OPS - Vérifié et pas OK"
+
+    def passage(before: str, after: str, when: str) -> list[str]:
+        cache = {"recette": {url: {"url": url, "statut": after}}}
+        events = module.diff_caches({url: {"url": url, "statut": before}}, cache["recette"], "recette", when)
+        return [n.level for n in store.add_many(module.sync_notes("demo", "Démo", events, cache, when))]
+    assert passage("À faire", ko, "2026-11-20T09:00:00") == ["urgent"]
+    assert passage(ko, "INTE - Fixed : à réinjecter", "2026-11-20T10:00:00") == ["info"]
+    assert passage("INTE - Fixed : à réinjecter", ko, "2026-11-20T11:00:00") == ["urgent"]
+
+
+def test_a_retour_without_status_stays_without_status():
+    """Comme par l'API : « À faire », pas « Autre » (« À classer »)."""
+    for name in ("recette", "recette-delta", "recette-meta"):
+        sql = (module.queries.TEMPLATES / f"{name}.sql").read_text(encoding="utf-8")
+        assert 'CASE WHEN "Statut" IS NULL THEN NULL WHEN "Statut" IN (' in sql
+
+
+def test_progress_is_never_complete_while_a_card_is_open():
+    from jarvis.models import Deployment, ResourceInjection
+    almost = Deployment("demo", "Démo", "Pulse", injection_counts={"Terminé": 299, "À faire": 1})
+    assert almost.progress == 99 and almost.health_label != "Intégration terminée"
+    assert Deployment("demo", "Démo", "Pulse", injection_counts={"Terminé": 300}).progress == 100
+    resources = [ResourceInjection(f"r{i}", "Validé") for i in range(299)] + [ResourceInjection("r")]
+    assert Deployment("demo", "Démo", "Pulse", resources=resources).progress == 99

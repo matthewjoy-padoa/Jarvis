@@ -298,8 +298,10 @@ def _auto_sync() -> None:
     if due is None or due > datetime.now():
         return
     clients = [slug for slug in wanted if slug != bau.KEY]
-    if notion_api.load_token() and clients:  # les demandes BAU ne se lisent que par la routine (notion_api ne les connaît pas)
-        threading.Thread(target=_refresh, args=(clients,), name="jarvis-sync-auto", daemon=True).start()
+    if notion_api.load_token() and clients and _refresh_lock.locked():
+        started, message = False, "un rafraîchissement est déjà en cours"
+    elif notion_api.load_token() and clients:  # les demandes BAU ne se lisent que par la routine (notion_api ne les connaît pas)
+        threading.Thread(target=_refresh, args=(clients, True), name="jarvis-sync-auto", daemon=True).start()
         started, message = True, "lancée par l'API"
         if bau.KEY in wanted:
             r = sync_routine.start([bau.KEY], auto=True)
@@ -884,10 +886,11 @@ def whats_new(request: Request, depuis: str = "", client: str = ""):
 def index(request: Request, enregistre: str = "", retire: str = "", archive: str = "", desarchive: str = ""):
     everyone = _deployments(request)
     deployments = [d for d in everyone if not d.pending]  # cartes : clients synchronisés
-    pending = [c for d in everyone if d.pending and (c := client_config.load(d.slug))]  # configurés, pas encore synchronisés
+    broken = [d for d in everyone if d.unreadable]  # fiche ou configuration illisible : à réparer, signalées en tête
+    pending = [c for d in everyone if d.pending and not d.unreadable and (c := client_config.load(d.slug))]  # configurés, pas encore synchronisés
     archived = sorted(fiches.archived_deployments(), key=lambda d: d.client.lower())
     names = {d.slug: d.client for d in everyone + archived}  # les messages nomment le client, pas son identifiant
-    return _render(request, "index.html", "/clients", unreadable=client_config.unreadable(), deployments=deployments, pending=pending, archived=archived, saved=enregistre,
+    return _render(request, "index.html", "/clients", deployments=deployments, pending=pending, broken=broken, archived=archived, saved=enregistre,
                    retired=retire, archived_now=names.get(archive, archive), restored=names.get(desarchive, desarchive))
 
 
@@ -3606,7 +3609,8 @@ def launch_agent_on_retour(request: Request, slug: str, retour_id: str, descript
     return _result(request, claude.launch_retour(d, retour, description, prompt))
 
 
-def _refresh(slugs: list[str]) -> tuple[bool, str]:
+def _refresh(slugs: list[str], auto: bool = False) -> tuple[bool, str]:
+    """auto : synchro lancée par l'app elle-même (toutes les heures) ; l'échec d'un client n'est signalé qu'une fois par jour."""
     token = notion_api.load_token()
     if not token:  # sans jeton : routine Claude Code, voir refresh_by_routine
         return False, "Jeton Notion absent : renseigne NOTION_TOKEN dans Réglages."
@@ -3622,7 +3626,8 @@ def _refresh(slugs: list[str]) -> tuple[bool, str]:
                 done.append(f"{r['client']} : {r['cartes']} cartes, {r['retours']} retours ({r['secondes']} s)")
             except Exception as e:  # le message est affiché ; la fiche existante reste en place
                 errors.append(f"{slug} : {e}")
-                notifications.add(f"refresh-fail:{slug}:{datetime.now().isoformat(timespec='minutes')}", "sync", "urgent",
+                when = f"auto:{datetime.now():%Y-%m-%d}" if auto else datetime.now().isoformat(timespec="minutes")
+                notifications.add(f"refresh-fail:{slug}:{when}", "sync", "urgent",
                                   f"{slug} · rafraîchissement Notion en échec", str(e)[:300], f"/deploiements/{slug}", slug)
         return not errors, " · ".join(done + [f"ÉCHEC {e}" for e in errors])
     finally:

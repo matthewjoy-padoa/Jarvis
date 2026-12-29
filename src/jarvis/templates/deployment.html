@@ -37,7 +37,7 @@
   <a class="btn-primary" href="/deploiements/{{ d.slug }}/rapport/bilan" target="_blank" rel="noopener">Voir le bilan final</a>
 </section>
 {% endif %}
-{% if d.pending and not d.archived %}<p class="result ok pending-note">Pas encore synchronisé : les données Notion de {{ d.client }} arriveront à la première synchro. « Rafraîchir depuis Notion » la lance (ou <code>/jarvis-sync</code> dans Claude Code ouvert sur le dossier de Jarvis).</p>{% endif %}
+{% if d.unreadable %}<p class="result ko">{{ d.unreadable }}</p>{% elif d.pending and not d.archived %}<p class="result ok pending-note">Pas encore synchronisé : les données Notion de {{ d.client }} arriveront à la première synchro. « Rafraîchir depuis Notion » la lance (ou <code>/jarvis-sync</code> dans Claude Code ouvert sur le dossier de Jarvis).</p>{% endif %}
 {% set here = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
 <nav class="tabs" aria-label="Onglets">
   {% for key, label in tabs if not simple_view or key in kept_tabs or key == tab %}{% set off = simple_view and key not in kept_tabs %}<a href="/deploiements/{{ d.slug }}/{{ key }}" class="{{ 'active' if key == tab }}{{ ' off-view' if off }}"{% if off %} title="Hors de la vue simplifiée : ouvert par un lien"{% endif %}>{{ label }}{% if key == 'recette' and d.open_retours %} <span class="count" title="Retours ouverts">{{ d.open_retours | length }}</span>{% endif %}</a>{% endfor %}

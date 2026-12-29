@@ -240,7 +240,7 @@ def test_jarvis_opens_the_passage_itself_so_the_model_starts_with_the_first_quer
     script.chmod(0o755)
     monkeypatch.setattr(sync_routine, "data_dir", lambda: tmp_path)
     asked = []
-    monkeypatch.setattr(sync_routine, "first_queries", lambda only: asked.append(only) or {"requetes": [{"requete": "SELECT 'é'", "sources": []}], "ensuite": sn.NEXT})
+    monkeypatch.setattr(sync_routine, "first_queries", lambda only, session: asked.append(only) or {"requetes": [{"requete": "SELECT 'é'", "sources": []}], "ensuite": sn.NEXT})
     routine = SyncRoutine(folder=tmp_path / "notion", claude_bin=str(script))
     assert routine.start("acme").ok and asked == ["acme"]
     for _ in range(100):
@@ -251,7 +251,7 @@ def test_jarvis_opens_the_passage_itself_so_the_model_starts_with_the_first_quer
     assert text.startswith(routine_text()) and "L'ÉTAPE 1 EST DÉJÀ FAITE" in text and text.rstrip().endswith('"ensuite": "' + sn.NEXT + '"}')
     assert "SELECT 'é'" in text  # la requête telle quelle, accents compris
 
-    def refuse(only):
+    def refuse(only, session):
         raise sn.SyncError("acme : client inconnu ou archivé, rien à synchroniser")
     monkeypatch.setattr(sync_routine, "first_queries", refuse)
     r = SyncRoutine(folder=tmp_path / "notion", claude_bin=str(script)).start("acme")
@@ -430,3 +430,112 @@ def test_the_automatic_sync_hands_its_clients_to_the_routine_as_one_variable(tmp
             break
         __import__("time").sleep(0.05)
     assert seen.read_text(encoding="utf-8").strip() == "acme,bolt"  # ce que « preparer » relit
+
+
+# --- un passage à la fois, et un passage qui se termine vraiment ---------------------------------------------------------
+def passage_file(root: Path) -> Path:
+    return root / "data" / "notion" / sn.PASSAGE
+
+
+def moved_minutes_ago(root: Path, minutes: int) -> None:
+    old = datetime.now().timestamp() - minutes * 60
+    __import__("os").utime(passage_file(root), (old, old))
+
+
+def test_another_session_waits_for_the_passage_in_progress_half_an_hour_at_most(root, monkeypatch):
+    """La tâche planifiée ou /jarvis-sync est en cours : le bouton effaçait son passage, et elle échouait ou suivait l'autre."""
+    asked = start(root)
+    monkeypatch.setenv(sn.SESSION_ENV, "une-autre")
+    with pytest.raises(sn.SyncError, match="Une autre synchro"):
+        start(root)
+    monkeypatch.setenv(sn.SESSION_ENV, SESSION)  # la sienne : intacte, elle peut la reprendre ou la recommencer
+    assert start(root) == asked
+    answer(asked["requetes"][0]["requete"], json.dumps({"results": [FINGERPRINT]}))
+    assert len(sn.advance(root)["requetes"]) == 4
+    moved_minutes_ago(root, 31)  # abandonné : il ne bloque plus personne
+    monkeypatch.setenv(sn.SESSION_ENV, "une-autre")
+    start(root)
+    monkeypatch.setenv(sn.SESSION_ENV, SESSION)
+    with pytest.raises(sn.SyncError, match="autre synchro a commencé"):
+        sn.advance(root)  # la première revient trop tard : elle ne touche pas au passage de l'autre
+
+
+def test_a_passage_left_by_a_dead_routine_does_not_block(root, monkeypatch):
+    start(root)
+    dead = {"running": True, "started": datetime.now().isoformat(timespec="seconds"), "pid": 999999999, "session": SESSION}
+    (root / "data" / "notion" / "routine.json").write_text(json.dumps(dead), encoding="utf-8")
+    monkeypatch.setenv(sn.SESSION_ENV, "une-autre")
+    assert start(root)["requetes"]  # sa routine est morte (Jarvis relancé) : inutile d'attendre une demi-heure
+
+
+def test_a_finished_passage_never_blocks(root, monkeypatch):
+    asked = start(root)
+    answer(asked["requetes"][0]["requete"], json.dumps({"results": [FINGERPRINT]}))
+    run(root, sn.advance(root))
+    assert sn.advance(root)["termine"]
+    monkeypatch.setenv(sn.SESSION_ENV, "une-autre")
+    assert start(root)["requetes"]
+
+
+def finished_state(routine: SyncRoutine) -> dict:
+    for _ in range(200):
+        if not routine.running and "finished" in routine.state():
+            return routine.state()
+        __import__("time").sleep(0.05)
+    raise AssertionError("la routine ne s'est pas terminée")
+
+
+def routine_that_says(root: Path, tmp_path: Path, monkeypatch, body: str) -> SyncRoutine:
+    """Bouton de l'app, avec un faux claude qui exécute body (Python) et sort en 0."""
+    from jarvis.sources import sync_routine
+    monkeypatch.setattr(sync_routine, "data_dir", lambda: root / "data")
+    monkeypatch.setattr(sync_routine, "first_queries", lambda only, session: sn.first_queries(root, only, session))
+    script = tmp_path / "claude"
+    script.write_text(f"#!{__import__('sys').executable}\nimport json, pathlib, sys\nsys.stdin.read()\n{body}\n", encoding="utf-8")
+    script.chmod(0o755)
+    return SyncRoutine(folder=root / "data" / "notion", claude_bin=str(script))
+
+
+def test_a_routine_that_stops_halfway_is_a_failure_whatever_it_says(root, tmp_path, monkeypatch):
+    """Claude s'arrête poliment, sans « ÉCHEC » ni code d'erreur : rien n'est fusionné, la synchro n'a pas réussi."""
+    routine = routine_that_says(root, tmp_path, monkeypatch, "print('Je ne trouve pas le connecteur Notion.')")
+    assert routine.start("demo").ok
+    state = finished_state(routine)
+    assert not state["ok"] and "pas allée au bout" in state["summary"] and "Je ne trouve pas le connecteur" in state["summary"]
+    assert routine.start("demo").ok  # le passage laissé en plan ne bloque pas le suivant
+    finished_state(routine)
+
+
+def test_a_routine_that_reaches_the_end_is_a_success(root, tmp_path, monkeypatch):
+    path = passage_file(root)
+    body = f"p = pathlib.Path({str(path)!r}); p.write_text(json.dumps({{**json.loads(p.read_text()), 'etape': 'fini'}})); print('demo : inchangé')"
+    routine = routine_that_says(root, tmp_path, monkeypatch, body)
+    assert routine.start("demo").ok
+    assert finished_state(routine)["ok"]
+
+
+def test_the_automatic_sync_by_the_api_waits_for_the_one_in_progress_and_alerts_once_a_day(monkeypatch):
+    from types import SimpleNamespace as Config
+    from jarvis import main
+    monkeypatch.setattr(main.client_config, "active_configs", lambda *a: [Config(slug="acme", auto_sync=True)])
+    monkeypatch.setattr(main.bau, "enabled", lambda: False)
+    monkeypatch.setattr(main.notion_api, "load_token", lambda root=None: "jeton-fictif")
+    monkeypatch.setattr(main.sync_notion, "next_check", lambda minutes, slugs: datetime.min)
+    clock = frozen_clock(monkeypatch, main, datetime(2026, 11, 20, 13, 0))
+    monkeypatch.setattr(main, "_auto_sync_next", clock[0])
+    with main._refresh_lock:  # une synchro manuelle tourne
+        main._auto_sync()
+    assert main._auto_sync_next == clock[0] + timedelta(seconds=main.SYNC_RETRY_S)  # nouvel essai cinq minutes après, pas une heure
+
+    keys = []
+    monkeypatch.setattr(main.notifications, "add", lambda key, *a: keys.append(key))
+    monkeypatch.setattr(main, "_complete_orchestrator_keys", lambda *a: None)
+    monkeypatch.setattr(main.notion_api, "refresh", lambda slug, notion: (_ for _ in ()).throw(sn.SyncError("Notion refuse le jeton")))
+    for hour in range(3):
+        clock[0] += timedelta(hours=1)
+        main._refresh(["acme"], auto=True)
+    assert len(set(keys)) == 1  # synchro automatique : signalée une fois par jour
+    for minute in range(2):
+        clock[0] += timedelta(minutes=1)
+        main._refresh(["acme"])
+    assert len(set(keys)) == 3  # à la main : à chaque fois

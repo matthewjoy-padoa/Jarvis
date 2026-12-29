@@ -18,8 +18,13 @@
 {% if archived_now %}<p class="result ok">{{ archived_now }} est archivé : {{ archive.effects() }}. Sa fiche reste dans « Archivés », en bas de page.</p>{% endif %}
 {% if restored %}<p class="result ok">{{ restored }} est de retour dans le suivi : ses données se resynchronisent.</p>{% endif %}
 {% if retired %}<p class="result ok">Client « {{ retired }} » retiré du suivi. Sa configuration est dans config/clients/retires/.</p>{% endif %}
-{% for slug, why in unreadable.items() %}<p class="result ko">Client « {{ slug }} » · {{ why }}</p>{% endfor %}
-{% if not deployments and not pending %}
+{% if broken %}
+<section class="panel">
+  <h2>À réparer</h2>
+  {% for d in broken %}<p class="result ko"><a href="/deploiements/{{ d.slug }}"><strong>{{ d.client }}</strong></a> · {{ d.unreadable }}</p>{% endfor %}
+</section>
+{% endif %}
+{% if not deployments and not pending and not broken %}
 <section class="panel empty-state">
   <h2>Aucun client suivi pour l'instant</h2>
   <p>{% if archived %}Tous tes clients sont archivés : désarchive-en un ci-dessous, ou ajoute un client.{% else %}Ajoute ton premier client : il suffit de son nom et du lien de sa fiche dans la base Notion « Clients en déploiement ».{% endif %}</p>

@@ -154,6 +154,13 @@ def group_counts(groups: list[str]) -> dict[str, int]:
     return {g: groups.count(g) for g in GROUP_LABELS if g != OTHER or OTHER in groups}
 
 
+def done_percent(done: int, total: int) -> int:
+    """Part terminée, en % : 100 seulement quand tout l'est (299 sur 300 s'arrondirait à 100, « Intégration terminée »)."""
+    if not total:
+        return 0
+    return 100 if done == total else min(round(100 * done / total), 99)
+
+
 @dataclass
 class ResourceInjection:
     name: str
@@ -346,6 +353,7 @@ class Deployment:
     regles: list[Regle] = field(default_factory=list)
     remontees: list[Remontee] = field(default_factory=list)
     pending: bool = False  # client configuré, pas encore synchronisé : fiche vide en attendant la première synchro
+    unreadable: str = ""  # fiche ou configuration illisible sur le disque : ce qui ne va pas, à montrer (page Clients, fiche)
     # Ressources dont toutes les cartes d'injection sont « Non concerné » dans Notion : leurs cartes ne sont pas chargées, mais
     # un DAG de groupe les injecterait quand même (cockpit.group_risks le signale).
     not_concerned: list[str] = field(default_factory=list)
@@ -391,10 +399,8 @@ class Deployment:
         if self.injection_counts:
             total = sum(self.injection_counts.values())
             done = sum(n for s, n in self.injection_counts.items() if status_group(s, ACTION_STATUSES) == DONE)
-            return round(100 * done / total) if total else 0
-        if not self.resources:
-            return 0
-        return round(100 * sum(r.group == DONE for r in self.resources) / len(self.resources))
+            return done_percent(done, total)
+        return done_percent(sum(r.group == DONE for r in self.resources), len(self.resources))
 
     @property
     def injection_blocks(self) -> list[dict]:

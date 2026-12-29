@@ -15,6 +15,8 @@ Python décide de tout et récupère lui-même les réponses ; le modèle ne fai
 - **Récolte** : `suite` lit les réponses de Notion dans le transcript de la session Claude Code qui les a reçues (rendues en ligne ou rangées dans un fichier) et les range dans le dossier de données, à l'octet près. Le modèle ne relit pas les requêtes, ne recopie ni ne dépose les réponses.
 - **Vérification** : une réponse n'est prise que si la requête exécutée est celle demandée (aux blancs près) ; une requête modifiée, une erreur de Notion ou une réponse d'un passage précédent sont ignorées, et la requête est redemandée. À la deuxième demande, le modèle dépose la réponse lui-même (`deposer`, secours) ; à la troisième, le passage s'arrête sans rien fusionner.
 - **Lots** : les requêtes sont données par lots d'environ 16 000 caractères ; une lecture complète demande d'emblée toutes ses pages (l'empreinte donne le nombre de lignes).
+- **Un passage à la fois** : `preparer` refuse tant que le passage d'une autre session (tâche planifiée, `/jarvis-sync`, bouton) avance. Un passage abandonné ne bloque pas plus de 30 minutes ; la même session peut toujours reprendre le sien ou en ouvrir un nouveau.
+- **Fin vérifiée** : lancée par le bouton, une synchro n'est réussie que si le passage est allé jusqu'à la fusion, quoi que dise Claude.
 - Le format du transcript est interne à Claude Code : s'il change, la récolte ne trouve plus rien et le secours prend le relais (plus lent, mais la synchro aboutit).
 
 Durées mesurées sur la VM le 2026-11-20 (un client de 1 130 cartes et 150 retours, modèle `haiku`) : rien de neuf 16 s ; petit delta 20 à 24 s ; trois clients 29 à 36 s ; lecture complète 108 s. Avant (modèle par défaut, qui relisait les requêtes et recopiait les réponses) : 109 s pour un petit delta sur trois clients, 4 min 02 pour une lecture complète.
@@ -24,7 +26,8 @@ Durées mesurées sur la VM le 2026-11-20 (un client de 1 130 cartes et 150 reto
    - Lignes modifiées ou ajoutées : delta depuis la dernière modification connue du cache.
    - Lignes supprimées : liste compacte des identifiants (une ligne).
    - Colonne de métadonnées ajoutée à la recette : métadonnées seules, les textes restent ceux du cache.
-   - Relecture complète : pas de cache, colonnes des actions modifiées, ou actions relues il y a 7 jours ou plus (leurs ressources et types viennent des cartes Bible).
+   - Relecture complète : pas de cache, colonnes des actions modifiées, fiche Notion du client changée dans « Configurer », ou actions relues il y a 7 jours ou plus (leurs ressources et types viennent des cartes Bible ; les règles sont relues en même temps).
+   - Fiche absente ou illisible sur le disque : réécrite depuis les caches, même si rien n'a changé dans Notion.
 3. Le modèle exécute ces requêtes ; `suite` récolte les réponses, met à jour les caches et les fiches, et rend le compte rendu (une ligne par client).
 
 ## Lancer la routine
