@@ -11,11 +11,11 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from jarvis import dag_page, dag_report, group_view
-from jarvis.models import Deployment
+from jarvis.models import KO, Deployment
 from jarvis.sources import dags as dag_catalogue
 
 WORKERS = 4  # groupes dont les tâches sont lues en même temps
-UNREAD = "unread"  # le run est fini, mais Airflow n'a pas donné ses tâches : seule son issue est connue
+UNREAD = "unread"  # Airflow n'a pas donné les tâches de ce run : seul son état est connu
 
 
 @dataclass(frozen=True)
@@ -40,6 +40,11 @@ class Outcome:
         """Couleur de sa pastille. Tâches non lues : celle de l'issue du run."""
         return dag_report.GROUPS[self.entry.state] if self.state == UNREAD else group_view.COLORS[self.state]
 
+    @property
+    def see(self) -> str:
+        """Ce que dit le bouton qui ouvre le suivi de ce run."""
+        return "Voir l'erreur" if self.group == KO else "Voir le suivi"
+
 
 def off_catalogue(d: Deployment, states: dict, watches, stack: str) -> list[dag_page.DagEntry]:
     """Les DAGs lancés d'ici sur cet environnement et sortis du catalogue depuis : le clone de l'orchestrator est passé sur une
@@ -61,8 +66,8 @@ def off_catalogue(d: Deployment, states: dict, watches, stack: str) -> list[dag_
     return list(known.values())
 
 
-def outcomes(entries, stack: str, run_tasks, report) -> dict[str, Outcome]:
-    """{ressource: ce que son groupe a donné}, seulement si ce run est plus récent que celui de son propre DAG. entries : les
+def by_customer(entries, stack: str, run_tasks, report) -> dict[tuple[str, str], Outcome]:
+    """{(client, ressource): ce que son groupe a donné}, seulement si ce run est plus récent que celui de son propre DAG. entries : les
     DAGs du client et leur dernier run (next_steps.dag_states, off_catalogue). run_tasks : AirflowSource.run_tasks.
     report(suivi) : le texte de son rapport de fin. Une ressource que le run a sautée, ou n'a pas traitée, garde son résultat d'avant."""
     runs: dict[tuple[str, str], list] = {}  # (client, ressource) → ses runs : deux clients d'une même fiche ne se remplacent pas
@@ -81,13 +86,8 @@ def outcomes(entries, stack: str, run_tasks, report) -> dict[str, Outcome]:
     with ThreadPoolExecutor(WORKERS) as pool:
         read = dict(zip(first, pool.map(load, first.values())))
 
-    found: dict[str, Outcome] = {}
-
-    def keep(resource: str, x: Outcome) -> None:
-        if resource not in found or found[resource].green:  # traitée chez deux clients : ce qui coince l'emporte
-            found[resource] = x
-
-    for (_, resource), candidates in runs.items():
+    found: dict[tuple[str, str], Outcome] = {}
+    for key, candidates in runs.items():
         for e in candidates:
             if not e.is_group:
                 break  # son propre DAG est plus récent
@@ -95,12 +95,21 @@ def outcomes(entries, stack: str, run_tasks, report) -> dict[str, Outcome]:
                 read[e.dag_id] = load(e)
             by_resource, unlinked = read[e.dag_id]
             if not by_resource:
-                if e.state != "run":  # en cours sans ses tâches : la ligne dit seulement que le groupe tourne
-                    keep(resource, Outcome(e, "ok", "vert") if e.state == "ok" else Outcome(e, UNREAD, dag_page.STATES[e.state].lower()))
+                found[key] = Outcome(e, "ok", "vert") if e.state == "ok" else Outcome(e, UNREAD, dag_page.STATES[e.state].lower())
                 break
-            tasks = by_resource.get(resource, ())
+            tasks = by_resource.get(key[1], ())
             if all(t["state"] in ("skipped", "removed") for t in tasks):
                 continue  # pas traitée par ce run : celui d'avant compte
-            keep(resource, Outcome(e, *group_view.from_tasks(tasks, e.state != "run", e.stopped), unlinked.get(resource, 0)))
+            found[key] = Outcome(e, *group_view.from_tasks(tasks, e.state != "run", e.stopped), unlinked.get(key[1], 0))
             break
     return found
+
+
+def by_name(found: dict[tuple[str, str], Outcome]) -> dict[str, Outcome]:
+    """{ressource: Outcome}, une ligne par ressource : traitée chez deux clients, ce qui coince l'emporte. Sans un groupe
+    en cours dont les tâches ne sont pas lues : sa ligne dit déjà qu'il tourne."""
+    one: dict[str, Outcome] = {}
+    for (_, resource), x in found.items():
+        if not (x.running and x.state == UNREAD) and (resource not in one or one[resource].green):
+            one[resource] = x
+    return one

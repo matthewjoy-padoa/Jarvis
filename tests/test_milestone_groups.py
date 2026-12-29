@@ -59,15 +59,15 @@ def test_groups_that_overlap_are_not_launched_twice():
 def test_a_group_whose_resources_all_ended_green_on_their_own_is_already_green():
     group, a, b = entry("g", "a", "b"), entry("etl-a", "a", kind="etl"), entry("etl-b", "b", kind="etl")
     states = {e.dag_id: e for e in (group, a, b)}
-    assert not launch_checks._green(group, states)
+    assert not launch_checks._green(group, states, None)
     a.airflow, b.airflow = seen("success", "1", 2), seen("success", "2", 1)
-    assert launch_checks._green(group, states)
+    assert launch_checks._green(group, states, None)
     b.airflow = seen("failed", "3", 1)
-    assert not launch_checks._green(group, states)
+    assert not launch_checks._green(group, states, None)
     group.airflow = seen("success", "4", 3)  # vert, mais b a échoué depuis, relancée seule
-    assert not launch_checks._green(group, states)
+    assert not launch_checks._green(group, states, None)
     group.airflow = seen("success", "5", .5)
-    assert launch_checks._green(group, states)
+    assert launch_checks._green(group, states, None)
 
 
 def dags(html):

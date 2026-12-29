@@ -8,8 +8,10 @@ import pytest
 from test_group_view import OK, grouped, seen, tasks  # noqa: F401 : grouped est une fixture
 from test_next_steps import PAGE, client, injection, J1, J2  # noqa: F401 : client est une fixture
 
-from jarvis import main
+from jarvis import launch_checks, main
+from jarvis.dag_page import DagEntry
 from jarvis.models import ResourceInjection
+from jarvis.resource_runs import Outcome
 from jarvis.sources.dag_chain import DagChain, Step
 from jarvis.sources.dag_watch import RUN_STOPPED, DagWatch
 from jarvis.sources.dags import DagChoice
@@ -199,3 +201,80 @@ def test_a_stopped_group_does_not_call_an_unfinished_resource_green(several):
     several.tasks = tasks(location=OK, center=["success", "skipped", "skipped", "skipped"], zone=["failed", "skipped", "skipped", "skipped"])  # ce que fait Airflow d'un run arrêté
     found = lines(several.get(f"{PAGE}/a-faire/injections?jalon=toutes").text)
     assert "groupe arrêté, peut-être pas finie" in found["center"][1] and "vert ·" in found["location"][1] and found["zone"][0] == "ko"
+
+
+def plan(html: str) -> dict[str, tuple[str, bool, str]]:
+    """{DAG: (verdict, coché, remarques)} de « Lancer le jalon »."""
+    found = {}
+    for item in html.split('<input type="checkbox" name="dag_id" value="')[1:]:
+        body = item.split("</li>\n      ")[0]
+        found[item.split('"')[0]] = (re.search(r'<span class="badge[^>]*>([^<]+)', item)[1], " checked" in item.split(">")[0], re.sub(r"<[^>]+>", " ", body).replace("&#39;", "'"))
+    return found
+
+
+def checks(c, view: str = "ressources") -> dict:
+    return plan(c.get(f"{PAGE}/jalon/1/verifications?stack=snap&injections={view}").text)
+
+
+@pytest.fixture
+def both(several):
+    """location et zone dans le même jalon, avec chacune son DAG."""
+    several.d.actions = [injection(1, "location", J1), injection(3, "zone", J1)]
+    return several
+
+
+def test_the_milestone_leaves_out_what_the_group_made_green(both):
+    both.runs = {GROUP: seen("failed", "g", 1), "etl-location": seen("failed", "l", 5), "etl-zone": seen("success", "z", 5)}
+    both.tasks = tasks(location=OK, center=OK, zone=KO)
+    found = checks(both)
+    assert found["etl-location"][:2] == ("Déjà vert", False) and "par le groupe administratif : vert" in found["etl-location"][2]
+    assert "dernier run en échec" not in found["etl-location"][2]  # son vieil échec ne vaut plus
+    assert found["etl-zone"][:2] == ("Prêt", True) and "par le groupe administratif : en échec : clean" in found["etl-zone"][2]
+    both.runs["etl-location"] = seen("failed", "l2", .5)  # relancée seule depuis
+    assert checks(both)["etl-location"][:2] == ("Prêt", True)
+
+
+def test_the_milestone_does_not_relaunch_what_a_running_group_is_doing(both):
+    both.runs = {GROUP: seen("running", "g", .1), "etl-location": seen("success", "l", 5), "etl-zone": seen("failed", "z", 5)}
+    both.tasks = tasks(location=OK, center=[None] * 4, zone=["success", "running", None, None])
+    found = checks(both)
+    assert found["etl-zone"][:2] == ("En cours", False) and "s'en occupe en ce moment" in found["etl-zone"][2]
+    assert found["etl-location"][:2] == ("Déjà vert", False)  # rien n'est coché tant que le groupe tourne
+    both.tasks = tasks(location=OK, center=OK, zone=KO[:1] + ["failed", None, None])
+    assert checks(both)["etl-zone"][:2] == ("Prêt", True)  # déjà en échec dans le groupe : à relancer après lui
+
+
+def test_the_milestone_ignores_a_failed_group_without_its_tasks(both):
+    both.runs = {GROUP: seen("failed", "g", 1), "etl-location": seen("success", "l", 5)}
+    both.tasks = None
+    assert checks(both)["etl-location"][:2] == ("Déjà vert", False) and checks(both)["etl-zone"][:2] == ("Prêt", True)
+
+
+def test_a_need_made_green_by_its_group_is_not_missing(both):
+    needs, d = {"zone": {"location"}}, both.d
+    d.actions[0].milestone = "Jalon 0 : Avant"
+    own, group = DagEntry("etl-zone", "acme", "etl", "zone", ("zone",)), DagEntry(GROUP, "acme", "etl_group", "groupe administratif", ("location", "zone"), airflow=seen("failed", "g", 1))
+    notes = lambda state: [n.text for n in launch_checks.check(d, [own], {e.dag_id: e for e in (own, group)}, needs, "snap", [], 30, outcomes={("acme", "location"): Outcome(group, state, "")}).lines[0].notes]
+    assert notes("ok") == [] and "il lui faut location" in notes("ko")[0]
+
+
+def test_the_milestone_does_not_wait_for_a_group_that_skipped_the_resource(both):
+    both.runs = {GROUP: seen("running", "g", .1), "etl-zone": seen("failed", "z", 5)}
+    both.tasks = tasks(location=[None] * 4, center=OK, zone=["skipped"] * 4)
+    found = checks(both)
+    assert found["etl-zone"][:2] == ("Prêt", True) and found["etl-location"][:2] == ("En cours", False)
+    both.tasks = None  # tout juste lancé, ses tâches ne sont pas lues : il s'occupe de tout
+    assert {k: x[:2] for k, x in checks(both).items()} == {"etl-zone": ("En cours", False), "etl-location": ("En cours", False)}
+
+
+def test_a_running_group_that_left_the_branch_is_still_waited_for(both, monkeypatch):
+    before = main.dag_catalogue.dags_for
+    monkeypatch.setattr(main.dag_catalogue, "all_groups", lambda customers, path=None: [
+        {"groupe": "administratif", "customer": "acme", "resources": ["location", "center", "zone"], "dags": []}])
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [x for x in before(customers, resources) if x.dag_id != GROUP])
+    main.dag_watch.watches[:] = [watch(9, "acme-etl_group-administratif", "suivi en cours", .1)]
+    both.runs, both.tasks = {}, tasks(location=OK, center=OK, zone=["success", "running", None, None])
+    found = checks(both)
+    assert found["etl-zone"][:2] == ("En cours", False) and found["etl-location"][:2] == ("Déjà vert", False)
+    steps = main._with_waits(both.d, "snap", ["etl-zone"])
+    assert [(s.dag_id, s.adopted) for s in steps] == [("acme-etl_group-administratif", True), ("etl-zone", False)]

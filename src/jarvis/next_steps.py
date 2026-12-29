@@ -123,7 +123,7 @@ def _group_step(d: Deployment, resource: str, x: Outcome, label: str, stack: str
     if x.running:
         button = "En cours" if x.state == "run" else "Suivre"
     elif x.entry.watch:
-        button = "Voir l'erreur" if x.group == KO else "Voir le suivi"
+        button = x.see
     else:
         button = "Voir"
     return Step(resource, " · ".join(filter(None, (where, stack, note, label))), button, group=IN_PROGRESS if x.unlinked and x.green else x.group,
@@ -190,7 +190,7 @@ def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours
     tickets, exchanges_of (retours inté ↔ delivery par carte), loose (ceux sans carte), milestones (jalons inté) et retours (de recette) : déjà
     réduits à ce qui m'attend quand le filtre « Moi » est actif. states : dag_states. report_lines : dag_report.lines.
     busy : DAGs dont un enchaînement s'occupe. live : où en sont les DAGs lancés, qui gardent leur ligne. can_create : Jarvis peut créer un DAG sur la branche du clone.
-    outcomes : ce que son groupe a donné pour une ressource, quand c'est son dernier run (resource_runs.outcomes).
+    outcomes : ce que son groupe a donné pour une ressource, quand c'est son dernier run (resource_runs.by_name).
     ticket_url(client, sorte, référence) : l'adresse d'un ticket (main.ticket_url). narrowed : milestones est réduit
     (un seul jalon, ou filtre « Moi ») ; seuls les DAGs de ses ressources restent, échecs compris."""
     today = today or date.today()

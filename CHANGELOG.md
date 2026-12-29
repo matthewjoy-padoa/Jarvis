@@ -14,6 +14,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 ## [0.26.1] · 2026-12-29
 
 - **Un groupe lancé met à jour chacune de ses ressources** dans la vue « Ressources » de la colonne « Injections », quel que soit leur jalon : verte, en échec (avec la tâche), arrêtée, en cours ou en attente, d'après ses propres tâches dans le run du groupe et non l'issue du groupe entier. Le run le plus récent l'emporte, entre le groupe et le DAG de la ressource : un vieil échec ne reste plus affiché après un groupe vert. Les ressources d'un autre jalon, ou déjà terminées dans Notion, sont à jour sous « déjà passés ». Le résultat reste affiché quand le clone de l'orchestrator passe sur une branche qui n'a plus le DAG du groupe
+- **Lancer le jalon**, depuis la vue « Ressources », tient compte des groupes : une ressource que son groupe vient de passer au vert est « Déjà vert », donc pas cochée ; en échec dans le groupe, elle est cochée même si son propre DAG était vert avant. Quand le groupe la traite encore, elle est « En cours » et pas cochée. Une remarque dit quel groupe et quel résultat
 
 ## [0.26.0] · 2026-12-29
 
