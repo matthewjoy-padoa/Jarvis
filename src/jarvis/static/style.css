@@ -1347,6 +1347,7 @@ html { overscroll-behavior-y: none; }
 .save-status { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .save-status.ok { animation: save-fade 3s ease-in forwards; }
 .save-status.ko { color: var(--danger); cursor: help; }
+.save-status.both { color: var(--text); white-space: normal; }  /* note modifiée dans deux pages */
 @keyframes save-fade { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .save-status.ok { animation: none; } }
 .notes-bar .save-status { margin-left: auto; }

@@ -43,7 +43,8 @@ def folder() -> Path | None:
 
 
 def port() -> int:
-    return int(os.getenv("FLOW_DIGGER_PORT") or DEFAULT_PORT)
+    value = os.getenv("FLOW_DIGGER_PORT", "").strip()
+    return int(value) if value.isdecimal() and 0 < int(value) < 65536 else DEFAULT_PORT  # illisible : celui par défaut
 
 
 def url() -> str:

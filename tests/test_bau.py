@@ -621,3 +621,21 @@ def test_the_requests_can_be_synced_alone_every_hour_like_a_client(board, monkey
         assert bau.load_links().other  # le réglage n'efface pas les liens
     finally:
         path.write_text(before, encoding="utf-8") if before is not None else path.unlink(missing_ok=True)
+
+
+@pytest.mark.parametrize("content", ["drive: [pas: fermé".encode(), "# é\nsynchro_auto: true".encode("latin-1"), b"- une liste"])
+def test_a_hand_broken_links_file_is_never_written_over(board, content):
+    path = bau.links_path()
+    before = path.read_bytes() if path.is_file() else None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        app = TestClient(main.app, raise_server_exceptions=False)
+        assert app.get("/bau").status_code == 200
+        refused = app.post("/bau/synchro-auto", data={"actif": "1"})
+        assert refused.status_code == 409 and bau.LINKS_FILE in refused.json()["detail"]
+        links = app.post("/bau/liens", data={"other_label": "Outil", "other_url": "https://outil.test"})
+        assert bau.LINKS_FILE in links.text and "https://outil.test" in links.text  # la saisie reste dans le formulaire
+        assert path.read_bytes() == content
+    finally:
+        path.write_bytes(before) if before is not None else path.unlink(missing_ok=True)

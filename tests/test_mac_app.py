@@ -29,11 +29,13 @@ case " $* " in
     *" -O "*) exit 0 ;;  # un port ajouté à la connexion ouverte, ou retiré : fait
     *" sh -s "*)  # la séquence de connexion : joindre la VM, y lancer Jarvis s'il ne tourne pas
         echo "» ✓ Connecté à la VM"
+        if rm "$FAKE/slow" 2>/dev/null; then touch "$FAKE/waiting"; /bin/sleep 1; exit 255; fi  # réseau figé : ssh attend
         if [ -e "$FAKE/jarvis_up" ]; then echo "» ✓ Jarvis tourne déjà"; exit 0; fi
         echo "» … Lancement de Jarvis"
         touch "$FAKE/jarvis_up"
         echo "» ✓ Jarvis est lancé" ;;
-    *)  # le tunnel : tient tant que la VM répond
+    *)  # le tunnel : pose sa prise de commande, et tient tant que la VM répond
+        for arg; do case $arg in ControlPath=*) touch "${arg#ControlPath=}" ;; esac; done
         while [ -e "$FAKE/vm_up" ]; do /bin/sleep 0.05; done
         echo "Timeout, server 203.0.113.7 not responding." >&2
         exit 255 ;;
@@ -79,6 +81,7 @@ class Tunnel:
         self.retry = tmp_path / "retry"
         env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "HOME": str(tmp_path), "FAKE": str(self.state),
                "FAKE_SLEEP": second, "JARVIS_VM_DIR": "/home/moi/Jarvis", "JARVIS_RETRY_FILE": str(self.retry)}
+        self.env = env
         self.process = subprocess.Popen(["sh", str(MAC / "jarvis-tunnel.sh"), "ma-vm", "8765", "8080"], env=env,
                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
         self.lines: queue.Queue = queue.Queue()
@@ -223,6 +226,27 @@ def test_the_port_of_each_client_database_is_added_to_the_open_tunnel_without_cu
     (t.state / "ports").unlink()  # Jarvis ne répond plus à cette adresse : rien n'est retiré
     time.sleep(0.3)
     assert len(t.calls("-O cancel")) == 1 and len(t.calls("ForwardAgent=yes")) == 1  # et la connexion n'a jamais été refaite
+
+
+def test_a_tunnel_replaced_while_connecting_leaves_the_socket_of_the_new_one(tunnel, tmp_path):
+    """App quittée pendant une connexion figée puis relancée : l'ancien script finit après le nouveau. Il effaçait sa prise
+    de commande, et plus aucun port de base ne s'ajoutait au tunnel."""
+    old = tunnel()
+    (old.state / "slow").touch()
+    old.vm(up=True, jarvis=True)
+    end = time.monotonic() + 10
+    while not (old.state / "waiting").exists():
+        assert time.monotonic() < end
+        time.sleep(0.02)
+    new = subprocess.Popen(old.process.args, env=old.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # arrête l'ancien
+    try:
+        old.wait_for_call("ForwardAgent=yes")
+        old.process.wait(timeout=10)
+        assert new.poll() is None and (tmp_path / "Library" / "Caches" / "jarvis-tunnel.sock").exists()
+    finally:
+        new.terminate()
+        new.wait(timeout=10)
+    assert not (tmp_path / "Library" / "Caches" / "jarvis-tunnel.sock").exists()  # le sien, il le range
 
 
 def test_a_jarvis_port_held_by_another_program_is_named_and_taken_back_when_it_is_freed(tunnel):

@@ -6,6 +6,7 @@ import os
 
 import http_ece
 import pytest
+import requests
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi.testclient import TestClient
@@ -161,3 +162,53 @@ def test_jarvis_can_be_installed_as_an_app_with_its_logo():
     for icon in manifest["icons"]:
         png = client.get(icon["src"])
         assert png.status_code == 200 and png.headers["content-type"] == "image/png" and png.content.startswith(b"\x89PNG")
+
+
+def test_a_note_is_sent_again_once_the_network_is_back(tmp_path, store):
+    sent, network = Recorder(), {"up": False}
+
+    def send(**kwargs):
+        if not network["up"]:
+            raise requests.ConnectionError("réseau coupé")
+        sent(**kwargs)
+
+    push = WebPush(tmp_path / "push", send=send)
+    push.subscribe(SUB)
+    push.pump(store)
+    store.add("k1", "agent", "urgent", "Agent terminé")
+    store.add("k2", "sync", "info", "Autre")
+    assert push.pump(store) == [] and push.pump(store) == []
+    network["up"] = True
+    assert [n.key for n in push.pump(store)] == ["k1", "k2"] and push.pump(store) == []
+    assert len(sent.calls) == 2
+
+
+def test_one_browser_reached_is_enough_and_a_broken_subscription_is_not_retried(tmp_path, store):
+    """Pas de doublon chez celui qui a reçu, ni d'essai sans fin pour un abonnement que pywebpush ne sait pas lire."""
+    calls = []
+
+    def send(subscription_info, **kwargs):
+        calls.append(subscription_info["endpoint"])
+        if subscription_info["endpoint"].endswith("loin"):
+            raise requests.ConnectionError("injoignable")
+        if subscription_info["endpoint"].endswith("casse"):
+            raise ValueError("clé illisible")
+
+    for others in (["loin", "bon"], ["casse"]):
+        push = WebPush(tmp_path / others[0], send=send)
+        for name in others:
+            push.subscribe({**SUB, "endpoint": f"https://push.test/{name}"})
+        push.pump(store)
+        store.add(f"k-{others[0]}", "sync", "info", "N")
+        push.pump(store)
+        calls.clear()
+        assert push.pump(store) == [] and calls == []
+
+
+def test_unreadable_push_files_do_not_stop_the_round(tmp_path, store):
+    push = WebPush(tmp_path / "push", send=Recorder())
+    push.folder.mkdir()
+    push.subs_path.write_text("[{", encoding="utf-8")
+    push.state_path.write_text("{", encoding="utf-8")
+    assert push.pump(store) == [] and push.subscriptions() == []
+    assert len(list(push.folder.glob("*.illisible-*"))) == 2

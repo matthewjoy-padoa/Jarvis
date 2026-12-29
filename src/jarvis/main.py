@@ -51,7 +51,7 @@ from jarvis.sources.journal import changes_since, group_changes
 from jarvis.sources import airflow_local, client_db, intecg
 from jarvis.sources import watchers
 from jarvis.sources.notifications import Notification, NotificationStore
-from jarvis.sources.personal import PersonalStore, remind_date
+from jarvis.sources.personal import PersonalStore, note_mark, remind_date
 from jarvis.sources.pulls import PullRequests, names
 from jarvis.sources import review as agent_review
 from jarvis.sources.fiches import FicheSource
@@ -353,8 +353,8 @@ def _push_round() -> None:
     relu s'il a plus d'un jour (au démarrage, puis chaque jour) : « Ajouter un client » l'a déjà, sans attente ; enfin la
     synchro Notion part toute seule quand son intervalle est écoulé (une heure par défaut)."""
     _guarded("Catalogue des DAGs : relevé du clone", dag_source.refresh)
-    _deadline_notes()
-    web_push.pump(notifications)
+    _guarded("Notifications : échéances et rappels", _deadline_notes)
+    _guarded("Web Push", lambda: web_push.pump(notifications))
     _guarded("Annuaire des clients : relecture", client_directory.refresh_if_stale)
     _guarded("Connexion de Claude Code", _check_claude_login)
     _guarded("Code à jour", _check_restart)
@@ -2837,7 +2837,7 @@ def open_intecg(request: Request, forcer: str = Form("")):
     if not _from_jarvis(request):
         raise HTTPException(403, "Lancement refusé : la demande ne vient pas de Jarvis.")
     if not intecg.url():
-        raise HTTPException(404, "InteCG est coupé (INTECG_URL=aucun dans Réglages).")
+        raise HTTPException(404, "InteCG est coupé, ou son adresse est illisible (INTECG_URL dans Réglages).")
     launch = intecg.start(force=forcer == "1") if intecg.folder() else intecg.Launch(url=intecg.url())
     if launch.url:
         return RedirectResponse(boosters.claim_url(), status_code=303)
@@ -3648,6 +3648,7 @@ templates.env.globals["passage_label"] = lambda kind: PASSAGES.get(kind, ("", ""
 
 templates.env.globals["ticket_url"] = ticket_url
 templates.env.globals["perso"] = personal
+templates.env.globals["note_mark"] = note_mark
 
 
 def _find_ticket(d: Deployment, kind: str, ref: str):
@@ -3906,7 +3907,10 @@ def launch_agent_on_demande(request: Request, ref: str, description: str = Form(
 @app.post("/bau/synchro-auto", response_class=HTMLResponse)
 def bau_auto_sync(request: Request, actif: str = Form("")):
     """Bouton « Synchro auto » de la page BAU : Jarvis relit les demandes tout seul, ou non (non par défaut)."""
-    bau.set_auto_sync(actif == "1")
+    try:
+        bau.set_auto_sync(actif == "1")
+    except client_config.ConfigError as e:
+        raise HTTPException(409, str(e)) from None
     return templates.TemplateResponse(request, "_auto_sync.html", {"d": _bau_space()})
 
 
@@ -3977,19 +3981,46 @@ def notes_panel(request: Request):
     return templates.TemplateResponse(request, "_notes_panel.html", {"current": _current(request)})
 
 
+NOTE_MARK = "X-Note-Empreinte"  # empreinte de la note enregistrée : notes.js la renvoie avec l'enregistrement suivant
+
+
+def _save_note(slug: str, text: str, seen: str | None) -> Response:
+    """Réponse vide : l'état « Enregistré » est écrit par la page (notes.js), commun aux notes et aux to-do lists. Note
+    changée ailleurs depuis que la page l'a lue : {avant}, ce que la page met devant son texte pour montrer les deux."""
+    try:
+        before, mark = personal.set_note(slug, text, seen)
+    except ValueError as e:
+        raise HTTPException(413, str(e)) from None
+    return JSONResponse({"avant": before}, headers={NOTE_MARK: mark}) if before else Response(status_code=204, headers={NOTE_MARK: mark})
+
+
+def _read_note(slug: str) -> Response:
+    """La note telle qu'enregistrée : une page qui revient au premier plan se met à jour (notes.js)."""
+    text = personal.note(slug)
+    return JSONResponse({"texte": text}, headers={NOTE_MARK: note_mark(text)})
+
+
+@app.get("/perso/note")
+def general_note() -> Response:
+    return _read_note("")
+
+
+@app.get("/perso/note/{slug}")
+def client_note(slug: str) -> Response:
+    _get(slug)
+    return _read_note(slug)
+
+
 @app.post("/perso/note", status_code=204)
-def general_note_save(texte: str = Form("")) -> Response:
-    """Notes générales (sans client) : rangées sous la clé vide de data/perso.json. Réponse vide : l'état « Enregistré »
-    est écrit par la page (notes.js), commun aux notes et aux to-do lists."""
-    personal.set_note("", texte)
-    return Response(status_code=204)
+def general_note_save(texte: str = Form(""), empreinte: str | None = Form(None)) -> Response:
+    """Notes générales (sans client) : rangées sous la clé vide de data/perso.json."""
+    return _save_note("", texte, empreinte)
 
 
 @app.post("/perso/note/{slug}", status_code=204)
-def note_save(slug: str, texte: str = Form("")) -> Response:
+def note_save(slug: str, texte: str = Form(""), empreinte: str | None = Form(None)) -> Response:
     _get(slug)
-    personal.set_note(slug, texte)
-    return Response(status_code=204)
+    return _save_note(slug, texte, empreinte)
 
 
 def _todo_list(request: Request, slug: str | None, added: bool = False) -> HTMLResponse:
@@ -4058,6 +4089,14 @@ def _reminder_notes(deployments: list[Deployment], today: date) -> list[dict]:
 
 
 # ============================================================ Notifications
+def _set_aside_notes() -> list[dict]:
+    """data/perso.json illisible, mis de côté (safe_write.read_json) : le dire, sinon les notes semblent effacées."""
+    return [{"key": f"perso:{p.name}", "kind": "rappel", "level": "urgent", "title": "Notes et rappels illisibles, mis de côté",
+             "detail": f"Jarvis repart de notes vides. L'ancien fichier est intact : {p.name}, dans {p.parent}. Une fois réparé, "
+                       "renomme-le perso.json.", "link": "/notifications", "client": ""}
+            for p in sorted(personal.path.parent.glob("perso.illisible-*"))]
+
+
 def _deadline_notes() -> None:
     """Veilles (sources/watchers.py) : échéance du jour, synchro en retard, santé qui se dégrade, jalon proche."""
     now = datetime.now()
@@ -4070,6 +4109,7 @@ def _deadline_notes() -> None:
         + health
         + watchers.milestone_notes(deployments, now.date())
         + _reminder_notes(deployments, now.date())
+        + _set_aside_notes()
     )
     if seen != state.get("sante"):
         notifications.save_state({**state, "sante": seen})

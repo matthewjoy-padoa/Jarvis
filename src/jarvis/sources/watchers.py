@@ -48,7 +48,7 @@ def sync_late_notes(deployments: list[Deployment], now: datetime) -> list[dict]:
         if last and now - last > timedelta(hours=SYNC_LATE_HOURS):
             notes.append(_note(
                 f"sync-late:{d.slug}:{now.date()}", "sync", "urgent", f"{d.client} · synchro en retard",
-                f"Jarvis n'a rien reçu de Notion depuis le {last.strftime('%d/%m à %H:%M')}. La routine deploy-hub-sync "
+                f"Jarvis n'a rien reçu de Notion depuis le {last.strftime('%d/%m à %H:%M')}. La routine jarvis-sync "
                 "a-t-elle tourné (app Claude ouverte, Mac allumé) ?", f"/deploiements/{d.slug}", d.client))
     return notes
 
