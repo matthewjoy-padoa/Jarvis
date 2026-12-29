@@ -106,26 +106,44 @@ def problem(d: Deployment, resource: str, known: list[str], source: dict, exists
         return f"Un DAG traite déjà {resource} : il se lance d'ici."
     if not d.orchestrator:
         return f"{d.client} n'a pas de client orchestrator dans sa configuration : renseigne sa clé avant de créer un DAG."
+    return _source_problem(source)
+
+
+def _source_problem(source: dict) -> str:
     if not source.get("local") or not source.get("label"):
         return "Jarvis lit le catalogue figé du dépôt, pas ton clone orchestrator : sans clone, pas de branche où créer le DAG (réglage ORCHESTRATOR_DIR)."
     return ""
 
 
-def brief(d: Deployment, resources: "str | list[str]", branch: str, commit: str, mappings_written: bool = False) -> str:
+def group_problem(d: Deployment, group: "dict | None", source: dict) -> str:
+    """Comme problem, pour le DAG d'un groupe (sources/dags.all_groups) ; None : l'orchestrator ne définit pas ce groupe pour ce client."""
+    if not group:
+        return f"L'orchestrator ne définit pas ce groupe pour {d.client}."
+    if group["dags"]:
+        return f"Le groupe {group['groupe']} a déjà son DAG : il se lance d'ici."
+    return _source_problem(source)
+
+
+def brief(d: Deployment, resources: "str | list[str]", branch: str, commit: str, mappings_written: bool = False, group: "dict | None" = None) -> str:
     """Ce que Claude reçoit : la ou les déclarations à ajouter, sur quelle branche, et rien d'autre. Créer un DAG est une
     modification courte de l'orchestrator : pas d'exploration, pas de vérification. mappings_written : Jarvis vient d'écrire
-    les mappings de ces ressources (dag_mappings.py) : Claude n'y touche pas."""
+    les mappings de ces ressources (dag_mappings.py) : Claude n'y touche pas. group : c'est le DAG de ce groupe de ressources (sources/dags.all_groups), et non celui d'une ressource."""
     written = ("\n- Jarvis vient d'écrire les mappings de ces ressources dans le dossier du client (src/mappings, fichiers non commités) :"
                "\n  n'y touche pas et ne les relis pas." if mappings_written else "")
     names = [resources] if isinstance(resources, str) else list(resources)
     customers = ", ".join(d.orchestrator)
     what = f"du DAG qui manque pour la ressource {names[0]}" if len(names) == 1 else f"des DAGs qui manquent pour les ressources {', '.join(names)}"
+    rows = "ressources"
+    if group:
+        customers, rows = group["customer"], "groupes"
+        what = (f"du DAG ETL du groupe de ressources « {group['groupe']} » (son membre de ResourceGroup, dans la liste DagName.ETL_GROUP des DAGs actifs ;"
+                f" ce groupe est déjà défini pour ce client et réunit {', '.join(group['resources'])})")
     return f"""Ajoute dans {DECLARATIONS} la déclaration {what} du client {d.client} (logiciel {d.software} ; dans l'orchestrator : {customers}).
 
 Tu es dans le clone de travail de l'orchestrator, sur la branche {branch} (commit {commit}) : Jarvis vient d'y placer le
 clone, à la demande de la personne. Ne change pas de branche, n'en crée pas, ne committe pas et ne pousse rien.
 
-C'est une modification courte et connue : calque chaque déclaration sur celles des autres ressources de ce client dans ce
+C'est une modification courte et connue : calque chaque déclaration sur celles des autres {rows} de ce client dans ce
 fichier, et propose la modification tout de suite, en une seule fois. Pas d'exploration du dépôt, pas de test, pas de
 vérification.
 

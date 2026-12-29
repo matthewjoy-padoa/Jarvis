@@ -1,0 +1,48 @@
+{# Vue « Groupes » de la colonne « Injections » (group_view.py) : une ligne par groupe de ressources de l'orchestrator, avec
+   « Lancer » au bout, ou « Créer le DAG » s'il n'en a pas à lui. Dépliée, ses ressources dans l'ordre, comme les étapes d'un enchaînement. Relue avec la liste, toutes les 10 s
+   (_cockpit_next.html) : elle renvoie les groupes dépliés (« ouvert »), dont l'état des tâches est lu dans Airflow, et aussitôt au dépli.
+   Contexte : d, next_env, next_groups (group_view.View), next_milestone (le jalon affiché). #}
+{% import "_cockpit_bits.html" as bits %}
+{% macro group_row(g) %}
+<li class="ck-row ck-chain ck-grp">
+  <span class="ck-dot key g-{{ g.color }}" aria-hidden="true"></span>
+  <details class="ck-row-text" data-keep-open="groupe-{{ g.key }}">
+    <summary class="unfold">
+      <span class="ck-chain-title">{{ g.name }}</span>
+      <small class="ck-grp-names">{{ g.resources | map(attribute="name") | join(", ") }}</small>
+      <small>{{ g.text }}{% if g.at %} · {{ g.at | quand }}{% endif %}</small>
+    </summary>
+    <input type="hidden" class="ck-grp-open" name="ouvert" value="{{ g.key }}">
+    {{ bits.dag_progress(g.progress) }}
+    <ol class="ck-chain-steps">
+      {% for r in g.resources %}
+      {{ bits.row(r.color, r.name, loop.index ~ ". " ~ r.text ~ (" · " ~ (r.at | quand) if r.at else "") ~ (" · Notion : " ~ r.notion if r.notion else ""), "", r.href, ticket=r.href | length > 0) }}
+      {% endfor %}
+    </ol>
+    {% if g.around %}<small class="ck-grp-note is-ko">{{ g.around }}</small>{% endif %}
+    {% if g.unread %}<small class="ck-grp-note">Airflow n'a pas donné l'état des tâches de ce run.</small>{% endif %}
+    {% if g.launch and g.chained and not g.busy %}<small class="ck-grp-note">Pas de DAG de groupe : les DAGs de ses ressources partent à la suite{% if g.missing %}, sans {{ g.missing | join(", ") }} (pas de DAG){% endif %}.</small>{% endif %}
+    {% for remark in g.remarks %}<small class="ck-grp-note is-todo">{{ remark }}</small>{% endfor %}
+    {% set by_resource = g.create and g.launch %}
+    {% if g.href or ((g.others or by_resource) and not g.busy) %}
+    <div class="ck-grp-actions">
+      {% if g.href %}<a data-ticket class="ck-go" href="{{ g.href }}">Voir le suivi</a>{% endif %}
+      {% if not g.busy %}{% if by_resource %}{{ bits.launch(d.slug, next_env, g.launch, "groupe " ~ g.name, "Lancer ses " ~ g.launch | length ~ " DAGs" if g.launch | length > 1 else "Lancer son seul DAG") }}{% endif %}{% for e in g.others %}{{ bits.launch(d.slug, next_env, [e.dag_id], "groupe " ~ g.name, e.kind_label | replace(" de groupe", "")) }}{% endfor %}{% endif %}
+    </div>
+    {% endif %}
+  </details>
+  {% if g.busy %}{% if g.href %}<a data-ticket class="ck-go ck-running" href="{{ g.href }}">En cours</a>{% else %}<a class="ck-go ck-running" href="/deploiements/{{ d.slug }}/dags">En cours</a>{% endif %}
+  {% elif g.create %}<a data-ticket class="ck-go ck-create" href="{{ g.create }}" aria-label="Créer le DAG : {{ g.name }}">Créer le DAG</a>
+  {% elif g.launch %}{{ bits.launch(d.slug, next_env, g.launch, "groupe " ~ g.name) }}{% endif %}
+</li>
+{% endmacro %}
+{% set v = next_groups %}
+{% if v.here %}
+<p class="ck-subhead">{{ next_milestone.label }}</p>
+<ul>{% for g in v.here %}{{ group_row(g) }}{% endfor %}</ul>
+{% endif %}
+{% if v.others %}
+{% if v.here %}<p class="ck-subhead">Autres groupes <span class="muted">· {{ v.others | length }}</span></p>{% endif %}
+<ul>{% for g in v.others %}{{ group_row(g) }}{% endfor %}</ul>
+{% endif %}
+{% if not (v.here or v.others) %}<p class="ck-empty muted">L'orchestrator ne définit aucun groupe pour {{ d.client }}.</p>{% endif %}

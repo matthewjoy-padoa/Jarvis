@@ -86,6 +86,20 @@ def groups_for(customers: list[str], path: Path | None = None) -> list[dict]:
     return sorted(groups.values(), key=lambda g: (g["customer"], g["groupe"]))
 
 
+def all_groups(customers: list[str], path: Path | None = None) -> list[dict]:
+    """Tous les groupes de ressources que l'orchestrator définit pour ces clients, dans son ordre, avec leurs DAGs de groupe
+    s'ils en ont (même forme que groups_for). Un catalogue qui ne les liste pas (versionné, ou plus ancien) ne donne que ceux
+    qui ont un DAG."""
+    known, clients = {(g["customer"], g["groupe"]): g for g in groups_for(customers, path)}, catalogue(path)["clients"]
+    found = []
+    for customer in customers:
+        for g in (clients.get(customer) or {}).get("groupes") or ():
+            mine = known.pop((customer, g["nom"]), None)
+            if g["ressources"]:
+                found.append(mine or {"groupe": g["nom"], "customer": customer, "resources": tuple(g["ressources"]), "dags": []})
+    return found + list(known.values())
+
+
 def ced_for(customers: list[str], path: Path | None = None) -> list[dict]:
     """DAG CED de chaque client orchestrator : {customer, dag_id, ressources: {ressource: [{requete, niveau}]}}."""
     out, clients = [], catalogue(path)["clients"]

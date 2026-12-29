@@ -7,6 +7,7 @@ l'enchaînement celui de sources/dag_chain.py (/actions/chaine : le suivant ne p
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from jarvis.models import DONE, IN_PROGRESS, Deployment, milestone_number
 from jarvis.sources import dags as dag_catalogue
@@ -59,8 +60,27 @@ class DagEntry:
         if self.airflow is None:
             return watch_state(self.last) if self.runs else "none"
         state = AIRFLOW_STATES.get(self.airflow.get("state", ""), "none")
-        same = next((w for w in self.runs if w.run_id and w.run_id == self.airflow.get("run_id")), None)
-        return "warn" if state == "ok" and same and watch_state(same) == "warn" else state
+        return "warn" if state == "ok" and self.watch and watch_state(self.watch) == "warn" else state
+
+    @property
+    def run_id(self) -> str:
+        """Le run dont parle son état."""
+        if self.airflow is None:
+            return self.last.run_id if self.last else ""
+        return self.airflow.get("run_id", "")
+
+    @property
+    def watch(self):
+        """Le suivi de Jarvis de ce run ; None s'il a été lancé ailleurs."""
+        return next((w for w in self.runs if w.run_id and w.run_id == self.run_id), None)
+
+    @property
+    def at(self) -> datetime | None:
+        """Quand ce run est parti, à l'heure d'ici."""
+        try:
+            return datetime.fromisoformat(self.airflow["at"]).astimezone().replace(tzinfo=None)
+        except (KeyError, TypeError, ValueError):
+            return self.watch.started_at if self.watch else None
 
     @property
     def state_note(self) -> str:
@@ -133,6 +153,16 @@ def all_needs(needs: dict[str, set[str]]):
     return of
 
 
+def in_order(items, before) -> list:
+    """Chaque élément après ceux de before(élément) ; à égalité, ou en cas de cycle, l'ordre donné."""
+    left, found = list(items), []
+    while left:
+        ready = next((x for x in left if not (before(x) - {x}) & set(left)), left[0])  # left[0] : cycle, on suit la liste
+        found.append(ready)
+        left.remove(ready)
+    return found
+
+
 def advised_ranks(found: list[DagEntry], needs: dict[str, set[str]]) -> dict[str, int]:
     """Rang conseillé de chaque DAG pour un enchaînement : un DAG passe après ceux qui traitent une ressource dont les
     siennes ont besoin, directement ou non (needs : {ressource: ressources nécessaires}, sources/dags.dependencies). À
@@ -145,12 +175,7 @@ def advised_ranks(found: list[DagEntry], needs: dict[str, set[str]]) -> dict[str
     wanted = {e.dag_id: {r for mine in e.resources for r in needed(mine)} - own[e.dag_id] for e in found}
     # a passe avant b si b a besoin d'une ressource de a, et pas l'inverse
     after = {b: {a for a in own if a != b and own[a] & wanted[b] and not own[b] & wanted[a]} for b in own}
-    ranks, left = {}, [e.dag_id for e in found]
-    while left:
-        ready = next((dag for dag in left if not after[dag] & set(left)), left[0])  # left[0] : cycle, on suit la liste
-        ranks[ready] = len(ranks)
-        left.remove(ready)
-    return ranks
+    return {dag: rank for rank, dag in enumerate(in_order(own, after.__getitem__))}
 
 
 def facets(found: list[DagEntry]) -> dict[str, list[tuple[str, str, int]]]:

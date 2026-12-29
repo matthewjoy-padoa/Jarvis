@@ -35,7 +35,7 @@ ENDED = "fini, non vert"  # run attendu seulement pour ne pas se chevaucher : so
 INCOMPLETE = "vert mais incomplet"  # ce qu'écrit le suivi (air.py) dans son résumé pour un run vert dont des tâches ont échoué
 STEP_STATUSES = {WAITING: TODO, RUNNING: IN_PROGRESS, REPAIRING: IN_PROGRESS, GREEN: DONE, SIMULATED: DONE, ENDED: TODO}  # tout autre état (échec, arrêté…) : KO
 CHAIN_STATUSES = {"en cours": IN_PROGRESS, "terminée": DONE}  # « arrêtée… » : KO
-MAX_STEPS = 20
+MAX_STEPS = 30  # le plus grand groupe de l'orchestrator tient en un enchaînement (26 ressources)
 MAX_REPAIRS = 2  # réparations automatiques tentées par DAG ; au-delà, la chaîne s'arrête
 STEP_CARD = "Enchaînement #"  # début de la « carte » d'un lancement fait par une chaîne (sources/dag_board.py le reconnaît)
 

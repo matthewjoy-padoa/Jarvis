@@ -257,7 +257,9 @@ def main(repo: Path) -> dict:
                     "groupe": str(group),
                     "ressources": [str(r) for r in groups.get(group, ())],
                 }
-        entry = {"logiciel": str(config.get("software_version") or config.get("software")), "dags": dags}
+        entry = {"logiciel": str(config.get("software_version") or config.get("software")), "dags": dags,
+                 # tous les groupes du client, avec ou sans DAG ; une liste, pour garder leur ordre (le JSON trie ses clés)
+                 "groupes": [{"nom": str(group), "ressources": [str(r) for r in resources]} for group, resources in groups.items()]}
         if active.get(DagName.CED) is True:
             try:
                 entry["ced"] = _ced(customer, config, repo)

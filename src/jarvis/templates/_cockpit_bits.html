@@ -1,6 +1,15 @@
 {# Pièces partagées par l'écran d'un client (cockpit.html) et le volet « Ma todo » (_todo_panel.html) : la ligne d'une liste,
    et celle d'un retour inté ↔ delivery (carte de la base « Actions de déploiement » créée depuis un ticket du projet, de type
    « Demande inté » ou « Retour CDP »). Aucune ne lit le contexte : tout passe par leurs paramètres. #}
+{% import "_icons.html" as ic %}
+{# « Lancer » dans la colonne « Injections » : un DAG, ou plusieurs à la suite. Un clic lance ; cockpit.js écrit « En cours » dessus.
+   hx-swap : à la suite d'un DAG qui attend l'ouverture de la base ; errors.js retire le reste. #}
+{% macro launch(slug, env, dag_ids, card, label="Lancer") %}
+{% set chained = dag_ids | length > 1 %}
+<form class="dag-form ck-relaunch" hx-post="/actions/{{ 'chaine' if chained else 'injection' }}/{{ slug }}" hx-target="#ck-relaunch-out" hx-swap="beforeend" hx-disabled-elt="find button">
+    {% for dag_id in dag_ids %}<input type="hidden" name="dag_id" value="{{ dag_id }}">{% endfor %}<input type="hidden" name="padoa_env" value="{{ env }}">{% if not chained %}<input type="hidden" name="card" value="{{ card }}">{% endif %}<input type="hidden" name="sur_le_bouton" value="1">
+    <button type="submit" class="ck-go{{ ' ck-run' if label == 'Lancer' }}" aria-label="{{ label }} : {{ card }}" title="Lance {{ 'ses ' ~ dag_ids | length ~ ' DAGs à la suite' if chained else dag_ids[0] }} sur {{ env }}, tout de suite">{{ ic.icon("play") }}{{ label }}</button></form>
+{% endmacro %}
 {# Une ligne : la pastille de son état, son titre (un lien, qui ouvre la fenêtre de drawer.js quand ticket), un sous-texte et,
    à droite, une date ou un chiffre (late : en rouge). #}
 {% macro row(group, title, sub="", side="", href="", ticket=false, new_tab=false, late=false, cls="") %}

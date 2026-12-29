@@ -1092,14 +1092,14 @@ def test_the_last_run_of_every_dag_is_read_from_airflow_in_batches_and_kept_a_fe
             return httpx.Response(201, json={"access_token": "jeton"})
         body = __import__("json").loads(request.content)
         calls.append(body)
-        runs = [{"dag_id": "a", "dag_run_id": "a2", "state": "success", "conf": {"padoa_env": "snap"}},
+        runs = [{"dag_id": "a", "dag_run_id": "a2", "state": "success", "conf": {"padoa_env": "snap"}, "start_date": "2026-12-29T08:00:00Z"},
                 {"dag_id": "a", "dag_run_id": "a1", "state": "failed", "conf": {}},
                 {"dag_id": "b", "dag_run_id": "b1", "state": "running", "conf": None}]
         return httpx.Response(200, json={"dag_runs": runs if body["page_offset"] == 0 else []})
 
     source = AirflowSource("http://airflow.test", "u", "p", transport=httpx.MockTransport(api))
     found = source.last_runs(["b", "a", "c"])
-    assert found == {"a": {"state": "success", "run_id": "a2", "env": "snap"}, "b": {"state": "running", "run_id": "b1", "env": ""}}  # le plus récent de chacun
+    assert found == {"a": {"state": "success", "run_id": "a2", "env": "snap", "at": "2026-12-29T08:00:00Z"}, "b": {"state": "running", "run_id": "b1", "env": "", "at": ""}}  # le plus récent de chacun
     assert calls[0]["dag_ids"] == ["a", "b", "c"] and calls[0]["order_by"] == "-run_after" and calls[0]["page_limit"] == airflow_source.RUNS_PAGE
     assert source.last_runs(["a", "b", "c"]) is found and len(calls) == 1  # gardé quelques secondes : pas de nouvel appel
     assert AirflowSource("", "", "").last_runs(["a"]) is None and source.last_runs([]) is None  # non configuré, ou rien à lire
