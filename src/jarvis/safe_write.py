@@ -5,11 +5,17 @@ Le contenu va d'abord dans un fichier temporaire au nom unique du même dossier,
 l'ancien d'un bloc (os.replace) : un arrêt brutal pendant l'écriture (Jarvis tué, VM coupée) laisse l'ancien fichier intact
 au lieu d'un fichier à moitié écrit, que Jarvis relirait comme vide ; un lecteur voit l'ancien contenu ou le nouveau, jamais
 un mélange. Le fichier écrit n'est lisible que par son propriétaire (600), comme le reste des données.
+
+À la lecture (read_json), un fichier d'état abîmé (retouché à la main, disque en faute) est mis de côté.
 """
 import json
+import logging
 import os
 import tempfile
+from datetime import datetime
 from pathlib import Path
+
+log = logging.getLogger("uvicorn.error")
 
 
 def write_text(path: Path, text: str) -> None:
@@ -31,3 +37,23 @@ def write_text(path: Path, text: str) -> None:
 def write_json(path: Path, data, *, indent: int | None = None, sort_keys: bool = False, default=None) -> None:
     """Écrit data en JSON (accents gardés) dans path, d'un bloc. json.dumps en une fois : l'encodeur C, pas json.dump."""
     write_text(path, json.dumps(data, ensure_ascii=False, indent=indent, sort_keys=sort_keys, default=default))
+
+
+def read_json(path: Path, default):
+    """Contenu JSON de path ; default s'il manque. Abîmé, ou d'une autre forme que default (liste, objet) : mis de côté
+    (« <nom>.illisible-<date> », à réparer à la main), comme l'historique des agents, et Jarvis repart de default."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, type(default)):
+            return data
+    except FileNotFoundError:
+        return default
+    except ValueError:  # JSON ou UTF-8 invalide
+        pass
+    aside = path.with_suffix(f".illisible-{datetime.now():%Y%m%d-%H%M%S}")
+    try:
+        path.replace(aside)
+    except FileNotFoundError:  # une autre page l'a mis de côté au même moment
+        return default
+    log.warning(f"{path.name} illisible : mis de côté sous {aside.name}, Jarvis repart d'un fichier vide.")
+    return default

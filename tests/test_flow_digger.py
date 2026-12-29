@@ -307,3 +307,10 @@ def test_restart_stops_the_flow_digger_jarvis_launched_then_starts_it_updated(re
         assert subprocess.run(["ps", "-p", str(old_pid)], capture_output=True).returncode != 0
     finally:
         flow_digger.stop(repo)
+
+
+@pytest.mark.parametrize("value", ["abc", "0", "99999", "-1"])
+def test_an_unreadable_port_falls_back_to_the_default(monkeypatch, value):
+    monkeypatch.setenv("FLOW_DIGGER_PORT", value)
+    monkeypatch.delenv("FLOW_DIGGER_URL", raising=False)
+    assert flow_digger.port() == flow_digger.DEFAULT_PORT and flow_digger.url() == "http://localhost:4004"

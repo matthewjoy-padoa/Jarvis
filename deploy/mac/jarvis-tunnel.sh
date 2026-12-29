@@ -32,8 +32,9 @@ echo $$ > "$pidfile"
 rm -f "$retry_file"
 err=$(mktemp)  # dernier message d'erreur de ssh : la raison donnée à l'écran quand la VM est injoignable
 child=
-# Remplacé par un nouveau lancement, le fichier de PID est déjà le sien : on ne l'efface que s'il est encore le nôtre.
-trap '[ -n "$child" ] && kill "$child" 2>/dev/null; [ "$(cat "$pidfile" 2>/dev/null)" = $$ ] && rm -f "$pidfile"; rm -f "$err" "$sock"; exit 0' TERM INT HUP
+# Remplacé par un nouveau lancement, le fichier de PID est déjà le sien, et la prise de commande aussi : on ne les efface
+# que s'ils sont encore les nôtres (ce script peut finir bien après, retenu par un ssh qui attend).
+trap '[ -n "$child" ] && kill "$child" 2>/dev/null; [ "$(cat "$pidfile" 2>/dev/null)" = $$ ] && rm -f "$pidfile" "$sock"; rm -f "$err"; exit 0' TERM INT HUP
 
 # Attend $1 secondes ; s'arrête avant (code 1) si l'app demande un essai tout de suite : bouton « Réessayer maintenant »,
 # réveil du Mac, retour sur l'app (Jarvis.swift pose alors le fichier).
@@ -69,9 +70,11 @@ port=$1 folder=$2
 up() { ss -ltn 2>/dev/null | grep -q ":$port "; }
 echo "» ✓ Connecté à la VM"
 [ -n "$folder" ] || exit 0
+see="tmux attach -t jarvis"
 if up; then echo "» ✓ Jarvis tourne déjà"; exit 0; fi
 if systemctl --user is-enabled jarvis >/dev/null 2>&1; then
     systemctl --user start jarvis
+    see="journalctl --user -u jarvis"
     output() { journalctl --user -u jarvis -o cat --since "-1min" 2>/dev/null; }
 elif tmux has-session -t jarvis 2>/dev/null; then
     output() { tmux capture-pane -p -J -t jarvis -S -200 2>/dev/null; }
@@ -92,7 +95,7 @@ while [ $tries -lt 80 ]; do  # 40 s au plus
     sleep 0.5
     tries=$((tries + 1))
 done
-echo "» ✗ Jarvis ne répond pas : regarde sa sortie sur la VM (tmux attach -t jarvis)"
+echo "» ✗ Jarvis ne répond pas : regarde sa sortie sur la VM ($see)"
 exit 1
 REMOTE
     code=$?

@@ -1,21 +1,29 @@
 """Notifications de l'app : agent terminé, changements urgents après une synchro, deadline du jour.
 
 Stockées dans data/notifications.json (exclu de git : titres de retours et de cartes). Chaque notification a une clé :
-une même clé n'est jamais notifiée deux fois (ex. « deadline:<url>:<date> »). Les 500 plus récentes sont gardées.
+une même clé n'est jamais notifiée deux fois (ex. « deadline:<url>:<date> »). Les 500 plus récentes sont gardées, et les
+rappels plus anciens : un rappel pas encore fait serait sinon notifié de nouveau.
+
+La synchro Notion y écrit aussi, depuis son propre processus : lire puis réécrire se fait sous un verrou de fichier.
 """
 
-import json
+import fcntl
+import logging
 import threading
+import time
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from jarvis.safe_write import write_json
+from jarvis.safe_write import read_json, write_json
 
 MAX_KEPT = 500
+LOCK_WAIT_S = 2  # attente au plus d'un autre processus ; au-delà on écrit quand même : une page n'attend jamais davantage
 LEVELS = ("urgent", "info")
 KINDS = {"agent": "bot", "sync": "sync", "deadline": "calendar", "dag": "play", "rappel": "bell"}  # icônes de templates/_icons.html
 _lock = threading.Lock()
+log = logging.getLogger("uvicorn.error")
 
 
 @dataclass
@@ -49,15 +57,40 @@ class NotificationStore:
     def __init__(self, path: Path):
         self.path = path
 
+    @property
+    def lock_path(self) -> Path:
+        """Fichier du verrou, à part : notifications.json est remplacé à chaque écriture, un verrou posé dessus partirait avec."""
+        return self.path.with_name(f".{self.path.name}.lock")
+
+    @contextmanager
+    def _alone(self):
+        """Lire, modifier, réécrire sans qu'un autre fil ni un autre processus n'écrive entre-temps."""
+        with _lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.lock_path.open("a") as held:  # fermé : verrou rendu, même si le processus est tué
+                end = time.monotonic() + LOCK_WAIT_S
+                while True:
+                    try:
+                        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        if time.monotonic() >= end:
+                            log.warning("notifications.json : verrou tenu par un autre processus, écriture sans l'attendre.")
+                            break
+                        time.sleep(0.01)
+                    except OSError:  # disque sans verrou (partage réseau) : comme avant
+                        break
+                yield
+
     def _load(self) -> list[dict]:
-        return json.loads(self.path.read_text(encoding="utf-8")) if self.path.is_file() else []
+        return read_json(self.path, [])
 
     def _save(self, items: list[dict]) -> None:
-        write_json(self.path, items[-MAX_KEPT:])
+        write_json(self.path, [i for i in items[:-MAX_KEPT] if i["kind"] == "rappel"] + items[-MAX_KEPT:])
 
     def add_many(self, notes: list[dict]) -> list[Notification]:
         """Ajoute les notifications dont la clé est nouvelle ; renvoie celles ajoutées."""
-        with _lock:
+        with self._alone():
             items = self._load()
             keys = {i["key"] for i in items}
             next_id = max((i["id"] for i in items), default=0) + 1
@@ -93,13 +126,13 @@ class NotificationStore:
 
     def load_state(self) -> dict:
         """État des veilles (ex. dernière pastille vue par client), à côté du fichier des notifications."""
-        return json.loads(self.state_path.read_text(encoding="utf-8")) if self.state_path.is_file() else {}
+        return read_json(self.state_path, {})
 
     def save_state(self, state: dict) -> None:
         write_json(self.state_path, state)
 
     def mark_read(self, ids: list[int] | None = None) -> None:
-        with _lock:
+        with self._alone():
             items = self._load()
             for i in items:
                 if ids is None or i["id"] in ids:

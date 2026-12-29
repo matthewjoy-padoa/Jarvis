@@ -105,8 +105,23 @@ class Report:
 
 
 def normalized(name: str) -> str:
-    """Nom de fichier comparé et envoyé : minuscules, accents décomposés, apostrophes en tirets bas (comme le script)."""
+    """Nom de fichier envoyé : minuscules, accents décomposés, apostrophes en tirets bas (comme le script)."""
     return unicodedata.normalize("NFKD", name.strip().lower()).replace("'", "_")
+
+
+def _key(name: str) -> str:
+    """Pour rapprocher deux noms : normalized, sans les accents, et l'apostrophe courbe comme la droite."""
+    return "".join(c for c in normalized(name).replace("’", "_") if not unicodedata.combining(c))
+
+
+def _zip_name(info: zipfile.ZipInfo) -> str:
+    """Nom d'un fichier du zip. macOS l'écrit en UTF-8 sans poser le drapeau qui le dit : zipfile le lit alors en cp437."""
+    if info.flag_bits & 0x800:
+        return info.filename
+    try:
+        return info.filename.encode("cp437").decode("utf-8")
+    except UnicodeError:
+        return info.filename  # vraiment en cp437 (zip fait sous Windows)
 
 
 def envs() -> tuple[str, ...]:
@@ -207,7 +222,7 @@ def _wanted(named: list[tuple[str, int, object]], where: str) -> dict[str, tuple
         base = _base(name)
         if base.startswith(".") or "__MACOSX/" in name or base.rsplit(".", 1)[-1].lower() not in (*MIME_TYPES, "csv"):
             continue
-        if normalized(base) in {normalized(n) for n in kept}:
+        if _key(base) in {_key(n) for n in kept}:
             raise BrochureError(f"{where} contient deux fichiers nommés « {base} » (casse et accents ignorés) : n'en garde qu'un.")
         kept[base] = (size, content)
     return kept
@@ -224,7 +239,7 @@ def _replace(slug: str, kind: str, label: str, kept: dict[str, tuple[int, object
     try:
         (fresh / FILES).mkdir(parents=True)
         for old in already:
-            if normalized(old.name) not in {normalized(n) for n in kept}:  # un fichier redéposé remplace l'ancien
+            if _key(old.name) not in {_key(n) for n in kept}:  # un fichier redéposé remplace l'ancien
                 shutil.copy2(old, fresh / FILES / old.name)
         for base, (_, content) in kept.items():
             copy(content, fresh / FILES / base)
@@ -249,7 +264,7 @@ def save_zip(slug: str, name: str, archive) -> None:
     fichiers, à plat."""
     try:
         with zipfile.ZipFile(io.BytesIO(archive) if isinstance(archive, bytes) else archive) as z:
-            kept = _wanted([(info.filename, info.file_size, info) for info in z.infolist() if not info.is_dir()], "Le zip")
+            kept = _wanted([(_zip_name(info), info.file_size, info) for info in z.infolist() if not info.is_dir()], "Le zip")
             if not any(n.lower().endswith(".csv") for n in kept):
                 raise BrochureError("Le zip ne contient pas de fichier CSV.")
 
@@ -282,11 +297,25 @@ def save_files(slug: str, files: list[tuple[str, int, object]]) -> None:
 
 def use_folder(slug: str, folder: str) -> None:
     """Retient un dossier de la machine de Jarvis comme source : il est lu sur place à chaque fois, jamais copié."""
-    path = Path(folder.strip()).expanduser()
+    try:
+        path = Path(folder.strip()).expanduser()
+    except RuntimeError:  # « ~nom » d'un utilisateur inconnu
+        path = Path()
     if not folder.strip() or not path.is_absolute() or not path.is_dir():
         raise BrochureError(f"Dossier introuvable sur la machine de Jarvis : {folder.strip() or '(vide)'}. Donne son chemin complet.")
-    forget(slug)
+    if problem := _unreadable(path):
+        raise BrochureError(problem)
+    shutil.rmtree(store(slug) / FILES, ignore_errors=True)  # la dernière injection, elle, reste (comme dans _replace)
     write_json(store(slug) / SOURCE, {"kind": "dossier", "label": str(path), "at": datetime.now().isoformat(timespec="minutes")})
+
+
+def _unreadable(folder: Path) -> str:
+    """Pourquoi ce dossier ne peut pas être lu (droits) ; "" s'il peut l'être."""
+    try:
+        next(folder.iterdir(), None)
+    except OSError as e:
+        return f"Dossier illisible ({type(e).__name__}) : {folder}. Vérifie ses droits sur la machine de Jarvis."
+    return ""
 
 
 def forget(slug: str) -> None:
@@ -305,10 +334,13 @@ def source(slug: str) -> Source | None:
     if not folder.is_dir():
         found.problem = f"Dossier introuvable : {folder}."
         return found
+    if problem := _unreadable(folder):
+        found.problem = problem
+        return found
     entries = [p for p in sorted(folder.iterdir()) if p.is_file() and not p.is_symlink() and not p.name.startswith(".")]  # jamais un lien vers ailleurs
-    present = {normalized(p.name): p for p in entries}
+    present = {_key(p.name): p for p in entries}
     if len(present) < len(entries):
-        twins = sorted(p.name for p in entries if present[normalized(p.name)] != p)
+        twins = sorted(p.name for p in entries if present[_key(p.name)] != p)
         found.problem = f"Des fichiers portent le même nom, casse et accents ignorés ({', '.join(twins[:5])}) : n'en garde qu'un de chaque."
         return found
     sheets = [p for name, p in present.items() if name.endswith(".csv")]
@@ -320,7 +352,7 @@ def source(slug: str) -> Source | None:
     except BrochureError as e:
         found.problem = str(e)
         return found
-    listed = {b.file_name for b in found.brochures}
+    listed = {_key(b.file_name) for b in found.brochures}
     found.extra = [p.name for name, p in present.items() if name not in listed and p not in sheets]
     return found
 
@@ -344,7 +376,7 @@ def _brochures(sheet: Path, present: dict[str, Path]) -> list[Brochure]:
             name, extension = name + ".pdf", "pdf"
         name = normalized(name)
         meta = {k: (row.get(k) or "").strip() for k in META if (row.get(k) or "").strip()}
-        brochures.append(Brochure(name, title, meta, MIME_TYPES[extension], present.get(name)))
+        brochures.append(Brochure(name, title, meta, MIME_TYPES[extension], present.get(_key(name))))
     return brochures
 
 

@@ -381,3 +381,55 @@ def test_an_upload_too_big_is_refused_before_it_is_read():
     big = {**SAME, "content-length": str(brochures.MAX_BYTES + 1), "content-type": "multipart/form-data; boundary=x"}
     page = TestClient(main.app).post(f"/deploiements/{SLUG}/plaquettes/fichiers", content=b"", headers=big).text
     assert "Envoi trop gros" in page and brochures.source(SLUG) is None
+
+
+def test_a_zip_made_on_a_mac_keeps_its_accents(tmp_path):
+    """macOS écrit les noms en UTF-8 sans le dire dans le zip : zipfile les lisait en cp437."""
+    name = "Été.pdf"
+    data = archive({"liste.csv": "file_name,title\nÉté.pdf,Chaleur\n".encode(), name: b"%PDF"})
+    raw = bytearray(data)
+    for mark, offset in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):  # drapeau « nom en UTF-8 » (bit 11) retiré des deux en-têtes
+        at = raw.find(mark)
+        while at >= 0:
+            raw[at + offset + 1] &= ~0x08
+            at = raw.find(mark, at + 4)
+    assert name not in zipfile.ZipFile(io.BytesIO(bytes(raw))).namelist()
+    brochures.save_zip(SLUG, "mac.zip", bytes(raw))
+    found = brochures.source(SLUG)
+    assert [b.title for b in found.ready] == ["Chaleur"] and not found.missing and not found.extra
+
+
+def test_accents_and_apostrophes_do_not_count_but_the_sent_name_stays_the_one_of_the_script(tmp_path):
+    (tmp_path / "liste.csv").write_text("file_name,title\nL'été.pdf,Chaleur\n", encoding="utf-8")
+    (tmp_path / "l’ete.pdf").write_bytes(b"%PDF")
+    brochures.use_folder(SLUG, str(tmp_path))
+    found = brochures.source(SLUG)
+    assert [b.file_name for b in found.ready] == [brochures.normalized("L'été.pdf")] and not found.missing and not found.extra
+
+
+def test_choosing_a_folder_keeps_the_choices_of_the_last_injection(tmp_path):
+    lot = str(folder(tmp_path / "lot"))
+    brochures.save_files(SLUG, [("liste.csv", 1, io.BytesIO(CSV.encode()))])
+    brochures.keep_report(SLUG, brochures.Report("https://x", env="integration", client="autre", cookie="autre_demo"))
+    brochures.use_folder(SLUG, lot)
+    assert (last := brochures.last_report(SLUG)) and (last.env, last.client, last.cookie) == ("integration", "autre", "autre_demo")
+    assert brochures.source(SLUG).kind == "dossier" and not (brochures.store(SLUG) / brochures.FILES).exists()
+
+
+def test_a_folder_that_cannot_be_read_says_so_and_can_still_be_forgotten(tmp_path, monkeypatch):
+    lot = folder(tmp_path / "lot")
+    brochures.use_folder(SLUG, str(lot))
+    real = brochures.Path.iterdir
+
+    def iterdir(path):
+        if path == lot:
+            raise PermissionError(13, "Permission denied")
+        return real(path)
+
+    monkeypatch.setattr(brochures.Path, "iterdir", iterdir)
+    client = TestClient(main.app, raise_server_exceptions=False)
+    page = client.get(f"/deploiements/{SLUG}/plaquettes", headers=HTMX)
+    assert page.status_code == 200 and "illisible" in page.text and "Tout oublier" in page.text
+    for path in (str(lot), "~personne-de-ce-nom/lot"):
+        said = client.post(f"/deploiements/{SLUG}/plaquettes/fichiers", data={"dossier": path}, headers=SAME)
+        assert said.status_code == 200 and path in said.text and "Fichiers pris en compte" not in said.text

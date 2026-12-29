@@ -57,10 +57,14 @@ def folder() -> Path | None:
 
 def url() -> str:
     """Adresse du jeu vue depuis le navigateur du joueur : INTECG_URL, sinon celle de « npm run dev » sur son poste.
-    Vide (INTECG_URL=aucun, ou adresse qui n'est pas http) : pas de lien avec InteCG."""
+    Vide (INTECG_URL=aucun, adresse qui n'est pas http, port ou hôte illisible) : pas de lien avec InteCG."""
     value = os.getenv("INTECG_URL", "").strip().rstrip("/")
     if not value:
         return DEFAULT_URL
+    try:
+        urlsplit(value).port  # « http://localhost:abc » : ValueError
+    except ValueError:
+        return ""
     return value if value.startswith(("http://", "https://")) else ""
 
 
