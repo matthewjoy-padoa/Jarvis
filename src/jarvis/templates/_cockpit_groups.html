@@ -23,6 +23,7 @@
     {% if g.unread %}<small class="ck-grp-note">Airflow n'a pas donné l'état des tâches de ce run.</small>{% endif %}
     {% if g.launch and g.chained and not g.busy %}<small class="ck-grp-note">Pas de DAG de groupe : les DAGs de ses ressources partent à la suite{% if g.missing %}, sans {{ g.missing | join(", ") }} (pas de DAG){% endif %}.</small>{% endif %}
     {% for remark in g.remarks %}<small class="ck-grp-note is-todo">{{ remark }}</small>{% endfor %}
+    {% if g.failed and not g.busy %}{{ bits.solve(d.slug, g.failed, "le groupe " ~ g.name) }}{% endif %}
     {% set by_resource = g.create and g.launch %}
     {% if g.href or ((g.others or by_resource) and not g.busy) %}
     <div class="ck-grp-actions">

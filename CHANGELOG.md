@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.28.0] · 2026-12-29
+
+- DAGs en erreur : « Proposer une solution » lance un agent qui lit la fiche d'erreur et le rapport de fin masqués de chaque run en échec, puis le code de l'orchestrator, et propose une cause et une solution (diff ou lignes de mapping), sans rien modifier ni lancer. Le bouton est sur le suivi d'un run en échec, sur un groupe dont des DAGs ont échoué (vue « Groupes ») et sur un enchaînement arrêté : plusieurs runs ou plusieurs tâches d'un même run vont à un seul agent, qui cherche d'abord une cause commune. Seuls les runs suivis par Jarvis sont repris.
+
 ## [0.27.3] · 2026-12-29
 
 - **Lancer le jalon** : la carte se ferme dès le clic sur « Lancer », et le résultat se lit en tête de « En cours ». Elle revient seulement si rien n'est parti (refus, base du client à ouvrir, réseau coupé), avec la raison

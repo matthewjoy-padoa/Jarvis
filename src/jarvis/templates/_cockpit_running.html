@@ -51,6 +51,7 @@
         </form>
         {% endif %}
       </div>
+      {{ bits.solve(d.slug, c.steps | map(attribute="watch_id") | list, "l'enchaînement #" ~ c.id) }}
     </li>
     {% endfor %}
     {% for c in paused %}
@@ -71,6 +72,7 @@
           <button type="submit" class="ck-run" title="Passer outre : lancer les {{ c.left | length }} DAG(s) restants, sans relancer {{ stopped.dag_id }}">Continuer</button>
         </form>
       </div>
+      {{ bits.solve(d.slug, c.steps | map(attribute="watch_id") | list, "l'enchaînement #" ~ c.id) }}
     </li>
     {% endfor %}
     {# Un enchaînement : l'avancement de son étape en cours sous son titre ; au clic, il se déplie sur toutes ses étapes
