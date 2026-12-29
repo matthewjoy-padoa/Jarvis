@@ -18,7 +18,7 @@
 {# Fin du formulaire de lancement d'une ressource : la stack (de test) et le bouton. La dernière stack choisie est
    reproposée (cookie des choix de vue, clé dags.stack, la même que la page « Tous les DAGs ») ; sans choix, celle de l'étape. #}
 {% macro stack_field() %}
-<label>Stack{% if stack_kept %} <small>l'environnement choisi sur l'écran</small>{% elif stack in padoa_envs %} <small>celle de l'étape en cours</small>{% endif %}
+<label>Stack{% if stack_kept %} <small>le dernier environnement choisi</small>{% elif stack in padoa_envs %} <small>celle de l'étape en cours</small>{% endif %}
   <select name="padoa_env" aria-label="Stack cible" data-view-key="dags.stack">{% for e in padoa_envs %}<option value="{{ e }}"{{ " selected" if e == stack }}>{{ e }}</option>{% endfor %}</select></label>
 <button type="submit" class="ck-run">{{ ic.icon("play") }}Lancer le DAG</button>
 {% endmacro %}
@@ -30,9 +30,9 @@
 {% macro creation_form(name, post, mappings=false) %}
   {% if creation_problem %}<p class="muted">{{ creation_problem | reglages }}</p>
   {% else %}
-  <form class="dag-form ck-launch" hx-post="{{ fiche }}/{{ post }}" hx-target="next .dag-out"
+  <form class="dag-form ck-launch" hx-post="{{ fiche }}/{{ post }}" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]"
         hx-confirm="Ouvrir une discussion Claude qui crée le DAG {{ 'du' if kind == 'groupe' else 'de' }} {{ name }} sur la branche indiquée ? Si ce n'est pas celle de ton clone ({{ source.label }}), Jarvis l'y place d'abord. Ce que tu lui as déjà autorisé ne sera pas redemandé.">
-    {% if mappings %}<div class="ck-mappings" hx-get="{{ fiche }}/mappings?ressource={{ ref | urlencode }}" hx-target="this" hx-confirm="unset" hx-trigger="load"><p class="muted">Lecture des mappings dans ton clone…</p></div>{% endif %}
+    {% if mappings %}<div class="ck-mappings" hx-get="{{ fiche }}/mappings?ressource={{ ref | urlencode }}" hx-target="this" hx-confirm="unset" hx-disabled-elt="unset" hx-trigger="load"><p class="muted">Lecture des mappings dans ton clone…</p></div>{% endif %}
     <label class="ck-branch">Branche où créer le DAG
       <input type="text" name="branche" value="{{ default_branch }}" required spellcheck="false" autocomplete="off" autocapitalize="off" list="ck-branch-names"
              pattern="[A-Za-z0-9][A-Za-z0-9._\/\-]*" title="Nom de branche git : lettres, chiffres, . _ / -" aria-describedby="ck-branch-hint"></label>
@@ -104,13 +104,13 @@
   {% else %}
   <p class="muted">{{ missing | length }} ressource{{ "s" if missing | length > 1 }} sans DAG sur la branche <code>{{ source.label }}</code> de ton clone orchestrator (<code>{{ source.commit }}</code>).
     {% if checked %}Celles de <strong>{{ milestone.label }}</strong> qui restent à faire sont cochées ({{ checked | length }}) : ajuste si besoin.{% else %}Coche celles dont tu veux le DAG.{% endif %}</p>
-  <form class="dag-form ck-launch ck-many" hx-post="{{ fiche }}/creer-dags" hx-target="next .dag-out"
+  <form class="dag-form ck-launch ck-many" hx-post="{{ fiche }}/creer-dags" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]"
         hx-confirm="Ouvrir une discussion Claude qui ajoute les DAGs des ressources cochées sur la branche indiquée ? Si ce n'est pas celle de ton clone ({{ source.label }}), Jarvis l'y place d'abord.">
     <fieldset class="ck-many-list"><legend class="sr-only">Ressources dont créer le DAG</legend>
       {% for r in missing %}<label><input type="checkbox" name="ressource" value="{{ r }}"{{ " checked" if r in checked }}> <code>{{ r }}</code></label>{% endfor %}
     </fieldset>
     {# Les mappings des ressources cochées, relus à chaque coche (quelques secondes pour une ressource pas encore relevée). #}
-    <div class="ck-mappings" hx-get="{{ fiche }}/mappings" hx-include="closest form" hx-target="this" hx-confirm="unset"
+    <div class="ck-mappings" hx-get="{{ fiche }}/mappings" hx-include="closest form" hx-target="this" hx-confirm="unset" hx-disabled-elt="unset"
          hx-trigger="load, change[target.name=='ressource'] from:closest form delay:400ms"><p class="muted">Lecture des mappings dans ton clone…</p></div>
     <label class="ck-branch">Branche où créer les DAGs
       <input type="text" name="branche" value="{{ default_branch }}" required spellcheck="false" autocomplete="off" autocapitalize="off" list="ck-branch-names"
@@ -147,7 +147,7 @@
   {% for l in problems %}{{ report_line(l) }}
   {% else %}<p class="muted">{{ "Rien à regarder sur " ~ stack ~ " : aucun run suivi n'y a d'erreur ni d'incohérence." if quiet else "Aucun DAG de " ~ d.client ~ " n'a de run suivi sur " ~ stack ~ "." }}</p>{% endfor %}
   {% if problems %}
-  <form class="dag-form ck-launch" hx-post="{{ fiche }}/rapport-dags" hx-target="next .dag-out">
+  <form class="dag-form ck-launch" hx-post="{{ fiche }}/rapport-dags" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]">
     <input type="hidden" name="padoa_env" value="{{ stack }}">
     <button type="submit">Lancer un agent sur {{ "ces " ~ problems | length ~ " DAGs" if problems | length > 1 else "ce DAG" }}</button>
     <p class="ck-launch-hint muted">Il lit leurs rapports de fin et le code de l'orchestrator, puis propose une cause et une solution pour chacun. Il ne modifie rien et ne lance rien.</p>
@@ -256,14 +256,14 @@
   {# Lancer d'ici : le formulaire de l'onglet Injections (dag.js), sur une
      stack de test : un clic le lance. Sans carte d'injection lue, le DAG est celui que la fiche donne à la ressource. #}
   {% if choices %}
-  <form class="dag-form ck-launch" hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" data-dag-form>
+  <form class="dag-form ck-launch" hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]" data-dag-form>
     <input type="hidden" name="card" value="{{ block.label if block else resource.name }}">
     <label>DAG
       <select name="dag_id" class="dag-pick" aria-label="DAG à lancer">{% for c in choices %}<option value="{{ c.dag_id }}" title="{{ c.dag_id }}">{{ c.label }}</option>{% endfor %}</select></label>
     {{ stack_field() }}
   </form>
   {% elif resource and resource.dag_id %}
-  <form class="dag-form ck-launch" hx-post="/actions/dag/{{ resource.dag_id }}" hx-target="next .dag-out" data-dag-form>
+  <form class="dag-form ck-launch" hx-post="/actions/dag/{{ resource.dag_id }}" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]" data-dag-form>
     <input type="hidden" name="dag_id" value="{{ resource.dag_id }}"><input type="hidden" name="slug" value="{{ d.slug }}">
     <span class="ck-launch-fixed">DAG <code>{{ resource.dag_id }}</code></span>
     {{ stack_field() }}
@@ -378,7 +378,7 @@
 {% if own and not item.running %}
 <section class="ticket-section{{ ' ck-needs' if need == 'question' }}">
   <h3>{{ "Lui répondre" if need == "question" else "Lui écrire" }}</h3>
-  <form class="dag-form ck-launch ck-reply" hx-post="{{ fiche }}/agents/{{ item.id }}/message" hx-target="next .dag-out">
+  <form class="dag-form ck-launch ck-reply" hx-post="{{ fiche }}/agents/{{ item.id }}/message" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]">
     <textarea name="message" rows="3" required aria-label="Ton message à l'agent" placeholder="{{ 'Ta réponse à sa question' if need == 'question' else 'Une précision, une suite à lui donner' }}"></textarea>
     <button type="submit">Envoyer</button>
     <p class="ck-launch-hint muted">Il repart avec ton message ; tu le retrouves dans « En cours ».</p>
@@ -392,7 +392,7 @@
   {# Tant que le run tourne, la carte entière se relit : à la fin, ses boutons et son enchaînement suivent. Fenêtre fermée (cachée) : plus rien n'est demandé. #}
   {% if item.running %}<span hx-get="{{ fiche }}/carte/suivi/{{ item.id }}" hx-trigger="every 5s [!document.hidden && !this.closest('.drawer[hidden]')]" hx-target="closest article" hx-swap="outerHTML" hidden></span>{% endif %}
   <div class="ticket-actions"><a class="btn-primary" href="/agents/suivis/{{ item.id }}">Voir le suivi complet</a>
-    {% if can_relaunch %}<form class="dag-form" hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" data-dag-form>
+    {% if can_relaunch %}<form class="dag-form" hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]" data-dag-form>
       <input type="hidden" name="dag_id" value="{{ item.dag_id }}"><input type="hidden" name="padoa_env" value="{{ item.padoa_env }}"><input type="hidden" name="card" value="{{ item.card }}">
       <button type="submit" class="secondary">Lancer sur {{ item.padoa_env }}</button></form>{% endif %}</div>
   <div class="dag-out"></div>
@@ -404,7 +404,7 @@
   <h3>Enchaînement #{{ chain.id }} <span class="muted">· {{ chain.status }}</span></h3>
   {% if stopped_here %}
   <p class="muted">Il s'est arrêté sur ce DAG. Reste à lancer, dans l'ordre : {% for dag in chain.left %}<code>{{ dag }}</code>{{ ", " if not loop.last }}{% endfor %}.</p>
-  <form class="dag-form ck-launch" hx-post="/agents/chaines/{{ chain.id }}/continuer" hx-target="next .dag-out"
+  <form class="dag-form ck-launch" hx-post="/agents/chaines/{{ chain.id }}/continuer" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]"
         hx-confirm="Continuer l'enchaînement #{{ chain.id }} sur {{ chain.padoa_env }} sans relancer {{ item.dag_id }} ? Les DAGs restants partent dans l'ordre.">
     <button type="submit" class="ck-run">Continuer l'enchaînement</button>
     <small class="muted ck-launch-hint">On passe outre : <code>{{ item.dag_id }}</code> n'est pas relancé, les {{ chain.left | length }} DAG(s) suivants partent, chacun quand le précédent finit vert.</small>

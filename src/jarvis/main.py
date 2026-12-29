@@ -1808,7 +1808,8 @@ def _next_steps(request: Request, d: Deployment, etape: str, scope: SimpleNamesp
             "next_notes": {next_steps.ACTIONS: f"{todo} à faire" + (f", dont {replies} retour{'s' if replies > 1 else ''}" if replies else ""),
                            next_steps.INJECTIONS: f"{counts[DONE]} terminée{'s' if counts[DONE] > 1 else ''} sur {sum(counts.values())}"},
             "next_query": urlencode({"vue": "a-faire", "etape": etape,  # la vue affichée, quoi que dise le cookie : sinon la page se rechargerait sans fin
-                                     "qui": scope.views["qui"], "jalon": scope.jalon, "injections": "groupes" if scope.groups else "ressources"})}  # le jalon affiché, même fini entre-temps
+                                     "qui": scope.views["qui"], "jalon": scope.jalon, "injections": "groupes" if scope.groups else "ressources",  # le jalon affiché, même fini entre-temps
+                                     "stack": scope.stack})}  # l'environnement affiché : une carte ou un autre onglet a pu changer celui du cookie, et « Lancer » partirait ailleurs
 
 
 @app.get("/deploiements/{slug}/a-faire/{column}", response_class=HTMLResponse)
@@ -2429,6 +2430,9 @@ def dags_creation_start(request: Request, slug: str, ressource: list[str] = Form
     return _create_dags(request, _get(slug), ressource, branche, mappings, mapping)
 
 
+_report_starting = threading.Lock()  # préparer un rapport prend quelques secondes : un second clic attend, puis voit le premier
+
+
 @app.post("/deploiements/{slug}/rapport-dags", response_class=HTMLResponse)
 def dag_report_start(request: Request, slug: str, padoa_env: str = Form(...)):
     """Lance un agent (une discussion Claude, dans le clone de l'orchestrator) sur les DAGs à regarder du rapport de cet
@@ -2440,6 +2444,15 @@ def dag_report_start(request: Request, slug: str, padoa_env: str = Form(...)):
     problems = [l for l in dag_report.lines(d, dag_watch.watches, dag_watch.report, padoa_env) if l.problem]
     if not problems:
         return _result(request, ActionResult(False, f"Rien à analyser sur {padoa_env} : aucun run suivi n'y a d'erreur ni d'incohérence.", simulated=False))
+    with _report_starting:
+        result = _start_dag_report(d, padoa_env, problems)
+    return _discussion_opened(_result(request, result), result)
+
+
+def _start_dag_report(d: Deployment, padoa_env: str, problems: list) -> ActionResult:
+    """Ouvre la discussion du rapport, sauf si une autre travaille déjà pour ce client (double clic, autre onglet)."""
+    if working := next((r for r in claude.runs if r.running and r.about == d.slug and r.category == dag_report.CATEGORY), None):
+        return ActionResult(False, f"Un agent analyse déjà les DAGs de {d.client} (#{working.id}) : attends sa fin, il est dans « En cours ».", simulated=False)
     # Les rapports de fin recopient des morceaux de log (blocs du cleaner, valeurs de mapping) : l'agent n'en lit que la
     # version masquée (log_mask), écrite à part. Un rapport qui n'a pas pu être masqué ne lui est pas donné.
     vocabulary = log_mask.vocabulary(claude.orchestrator_dir, dag_watch.state_dir / "vocabulaire.json")
@@ -2451,7 +2464,7 @@ def dag_report_start(request: Request, slug: str, padoa_env: str = Form(...)):
         result = ActionResult(True, f"Agent lancé sur {len(problems)} DAG(s) de {padoa_env} : il lit leurs rapports de fin masqués et le code, sans rien modifier. "
                                     "Suis-le dans « En cours » : il y est mis en avant s'il attend une autorisation ou une réponse. "
                                     "Son analyse arrive ensuite dans cette carte.", result.simulated, result.run_id)
-    return _discussion_opened(_result(request, result), result)
+    return result
 
 
 @app.post("/deploiements/{slug}/agents/{run_id}/message", response_class=HTMLResponse)

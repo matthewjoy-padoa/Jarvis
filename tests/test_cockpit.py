@@ -297,7 +297,7 @@ def test_agents_and_dag_watches_have_their_row_their_card_and_their_place_in_the
     assert "PR ouverte · retour R-02" in running and "2 relance(s) automatique(s)" in running
     # La liste se relit seule toutes les 5 secondes : un DAG lancé depuis une carte y apparaît sans recharger. Un enchaînement
     # y tient en une ligne (son étape en cours, la suite), et le suivi de cette étape n'est pas répété dessous.
-    assert f'hx-get="{FICHE}/en-cours?retours=1" hx-trigger="every 5s [!document.querySelector(\'#ck-running .base-first\')]"' in running  # un ticket avec retour est montré au-dessus, à cette étape
+    assert f'hx-get="{FICHE}/en-cours?retours=1" hx-trigger="every 5s [!document.querySelector(\'#ck-running .base-first, #ck-running form.htmx-request\')]"' in running  # un ticket avec retour est montré au-dessus, à cette étape
     assert 'id="ck-en_cours-note">2 agents (1 t&#39;attend), 1 DAG, 1 ticket avec retour<' in running
     from jarvis.sources.dag_chain import DagChain, Step
     chain = DagChain(id=2, slug="client-demo", client="Client Démo", padoa_env="integration", started_at=datetime(2026, 11, 12, 9, 0),
@@ -673,7 +673,7 @@ def test_the_stack_chosen_last_is_offered_again_instead_of_the_stage_one(demo_to
     assert '<option value="recette" selected>' in first and "celle de l'étape en cours" in first and 'data-view-key="dags.stack"' in first
     c.cookies.set(main.VIEWS_COOKIE, "cockpit.qui:tous|dags.stack:integration")  # ce que filters.js note quand on choisit « integration »
     again = card(c, "ressource", "firm").text
-    assert '<option value="integration" selected>' in again and "l'environnement choisi sur l'écran" in again and '<option value="recette" selected>' not in again
+    assert '<option value="integration" selected>' in again and "le dernier environnement choisi" in again and '<option value="recette" selected>' not in again
     c.cookies.set(main.VIEWS_COOKIE, "dags.stack:prod")  # une stack que la carte ne propose pas : ignorée
     assert '<option value="recette" selected>' in card(c, "ressource", "firm").text
 

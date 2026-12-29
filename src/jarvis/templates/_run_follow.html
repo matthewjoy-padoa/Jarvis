@@ -58,7 +58,7 @@
     <h3>Journal du suivi{% if f.events | length > 1 %} · le plus récent en tête{% endif %}</h3>
     {% if f.events %}<ol class="rf-events">{% for e in f.events | reverse %}<li>{{ e }}</li>{% endfor %}</ol>
     {% else %}<p class="muted">{{ "Rien pour l'instant : le suivi démarre." if w.running else "Pas de journal." }}</p>{% endif %}
-    {% if log %}<details class="fold" data-keep-open="run-{{ w.id }}-journal"><summary>Texte brut</summary><pre class="agent-summary watch-scroll">{{ log }}</pre></details>{% endif %}
+    {% if log %}<details class="fold" data-keep-open="run-{{ w.id }}-journal"><summary>Texte brut</summary><pre class="agent-summary watch-scroll" data-keep-scroll="journal">{{ log }}</pre></details>{% endif %}
   </section>
   <div class="rf-foot">
     {% if f.url %}<a href="{{ f.url }}" target="_blank" rel="noopener">Ouvrir le run dans Airflow ↗</a>{% endif %}

@@ -7,7 +7,7 @@
   // Champ d'écriture : Entrée envoie, Maj Entrée va à la ligne (pas pendant une saisie composée) ; il grandit avec le texte.
   document.addEventListener("keydown", (e) => {
     const area = e.target.closest && e.target.closest("[data-composer] textarea");
-    if (area && e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); area.form.requestSubmit(); }
+    if (area && e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!e.repeat) area.form.requestSubmit(); }
   });
   const grow = (area) => { area.style.height = "auto"; area.style.height = Math.min(area.scrollHeight, innerHeight * .4) + "px"; };
   document.addEventListener("input", (e) => { if (e.target.matches && e.target.matches("[data-composer] textarea")) grow(e.target); });
@@ -124,7 +124,7 @@
     panel.hidden = false;
     fab.setAttribute("aria-expanded", "true");
     root.classList.add("claude-open");
-    htmx.ajax("GET", url || "/claude/panneau", { target: "#claude-body", swap: "innerHTML" });
+    htmx.ajax("GET", url || "/claude/panneau", { target: "#claude-body", swap: "innerHTML" }).catch(() => {});  // échec : dit par errors.js
   }
   function close() {
     panel.hidden = true;

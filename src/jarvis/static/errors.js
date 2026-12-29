@@ -3,7 +3,8 @@
 // va dans la zone de résultat de l'action (hx-target qui ne contient pas l'élément : .dag-out, #…-out), sinon juste après
 // le formulaire ou le bouton. Notes et to-do lists : « Non enregistré », court, dans leur état commun ([data-save-scope] →
 // [data-save-status], voir notes.js), la raison au survol.
-// Il disparaît au prochain essai. Les lectures (GET : panneaux, rafraîchissements en fond) restent silencieuses.
+// Il disparaît au prochain essai. Les rafraîchissements en fond (GET) restent silencieux ; une carte ou un panneau qu'on
+// vient d'ouvrir et qui n'arrive pas le dit à sa place, avec « Réessayer » (sinon : « Chargement… » pour toujours).
 (function () {
   const writes = (e) => (e.detail.requestConfig?.verb || "get").toLowerCase() !== "get";
   // Où écrire le message de cette action : [conteneur, avant quel nœud (null : à la fin), zone de résultat à vider ?].
@@ -52,6 +53,34 @@
     p.textContent = reason(e.detail.xhr);
     where.insertBefore(p, before);
   });
+
+  const PANELS = ".drawer-body, #claude-body, #notes-body, #todo-body";
+  function unread(e) {
+    const { target, xhr, requestConfig } = e.detail;
+    if (writes(e) || !target?.matches?.(PANELS)) return;
+    const p = document.createElement("p"), again = document.createElement("button");
+    p.className = "result ko request-error";
+    p.setAttribute("role", "alert");
+    p.textContent = xhr?.status ? `Impossible de charger : Jarvis a répondu par une erreur (${xhr.status}). ` : "Impossible de charger : Jarvis ne répond pas. ";
+    again.type = "button";
+    again.className = "secondary";
+    again.textContent = "Réessayer";
+    again.addEventListener("click", () => htmx.ajax("GET", requestConfig.path, { source: target, target, swap: "innerHTML" }).catch(() => {}));
+    p.append(again);
+    target.replaceChildren(p);
+  }
+  document.addEventListener("htmx:responseError", unread);
+  document.addEventListener("htmx:sendError", unread);
+
+  // Message envoyé à Claude, la page s'en va (HX-Redirect, HX-Refresh) : d'ici là, une seconde Entrée ouvrirait un second agent.
+  // Pendant l'envoi lui-même, c'est hx-sync="this:drop" sur le formulaire. Levé après quelques secondes : la page a pu rester.
+  document.addEventListener("htmx:beforeRequest", (e) => { if (e.detail.elt.matches?.("form[data-leaving]")) e.preventDefault(); });
+  document.addEventListener("htmx:afterRequest", (e) => {
+    const { elt, xhr } = e.detail;
+    if (!elt?.matches?.("form") || !(xhr.getResponseHeader("HX-Redirect") || xhr.getResponseHeader("HX-Refresh"))) return;
+    elt.dataset.leaving = "";
+    setTimeout(() => delete elt.dataset.leaving, 5000);
+  });
 })();
 
 // ⌘ Entrée (ou Ctrl Entrée) dans le texte d'un formulaire [data-send-on-enter] l'envoie, comme dans une messagerie :
@@ -59,5 +88,5 @@
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey)) return;
   const area = e.target.closest && e.target.closest("[data-send-on-enter] textarea");
-  if (area) { e.preventDefault(); area.form.requestSubmit(); }
+  if (area) { e.preventDefault(); if (!e.repeat) area.form.requestSubmit(); }
 });
