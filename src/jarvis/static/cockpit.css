@@ -239,12 +239,6 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 .ck-plan .is-info span { color: var(--muted); }
 .ck-plan .dag-out:not(:empty) { margin: 0 4px 10px 56px; }
 .ck-launch .ck-plan-stuck { flex: 1 1 100%; margin: 4px 0 0; font-size: 12px; line-height: 18px; }
-/* « Créer les DAGs manquants » coché : un groupe à créer part à la place des DAGs de ses ressources. */
-.ck-plan-instead { display: none; margin: -4px 4px 8px 56px; color: var(--muted); font-size: 12px; line-height: 18px; }
-.ck-launch:has([name="creer"]:checked) .is-replaced .ck-plan-instead { display: block; }
-.ck-launch:has([name="creer"]:checked) .is-replaced label { opacity: .5; pointer-events: none; }
-.ck-launch:has([name="creer"]:checked) .is-replaced label input { visibility: hidden; }
-.ck-launch:has([name="creer"]:checked) .is-replaced :is(.ck-check-notes, .badge) { display: none; }
 .ck-check-fix { display: flex; align-items: center; gap: 10px; margin: 8px 0 12px; }
 .ck-check-foot { margin: 10px 0 0; font-size: 12px; line-height: 18px; }
 .ck-launch .dg-repair { flex: 1 1 100%; flex-direction: row; flex-wrap: nowrap; align-items: baseline; gap: 8px; margin: 4px 0 0; color: var(--text); font-size: 13px; white-space: nowrap; }

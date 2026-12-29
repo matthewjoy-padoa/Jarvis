@@ -84,8 +84,9 @@ def test_the_milestone_launches_what_the_view_shows(grouped):  # noqa: F811
     assert dags(html) == ["etl-group-administratif"] and "injecte aussi zone, center" in html
     assert "injections=groupes" in re.search(r'hx-get="([^"]+)"[^>]*>Revérifier', html)[1]  # la relecture garde le choix
     assert "etl-group" not in grouped.get(link("ressources"), headers={"HX-Request": "true"}).text
-    # un groupe sans DAG à lui : ses ressources gardent les leurs, dans l'ordre
-    assert dags(grouped.get(f"{PAGE}/jalon/2/verifications?stack=snap&injections=groupes").text) == ["etl-employee", "etl-contract"]
+    # un groupe sans DAG à lui : les DAGs de ses ressources ne partent pas à sa place
+    assert dags(grouped.get(f"{PAGE}/jalon/2/verifications?stack=snap&injections=groupes").text) == []
+    assert dags(grouped.get(f"{PAGE}/jalon/2/verifications?stack=snap&injections=ressources").text) == ["etl-employee", "etl-contract"]
     grouped.cookies.set(main.VIEWS_COOKIE, "cockpit.injections:groupes")  # lien sans choix : la vue gardée
     assert dags(grouped.get(f"{PAGE}/jalon/1/verifications?stack=snap").text) == ["etl-group-administratif"]
 
@@ -96,4 +97,6 @@ def test_a_need_that_only_a_group_treats_offers_that_group_and_only_there(groupe
     group, own = entry("etl-group-base", "employee", "contract"), entry("etl-visit", "visit", kind="etl")
     notes = lambda by_groups: launch_checks.check(d, [own], {e.dag_id: e for e in (group, own)}, {"visit": {"contract"}}, "snap", [], 30, by_groups=by_groups).lines[0].notes
     assert notes(True)[0].fix.value == ("etl-group-base",) and notes(True)[0].fix.kind == launch_checks.ADD
+    group.resources = ("employee",)  # aucun groupe ne l'injecte : dit, sans proposer un DAG de ressource
+    assert "qu'aucun DAG de groupe n'injecte" in notes(True)[0].text and notes(True)[0].fix is None
     assert notes(False)[0].fix.kind == launch_checks.CREATE  # vue « Ressources » : jamais un groupe

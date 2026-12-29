@@ -2066,7 +2066,7 @@ def _milestone_plan(d: Deployment, group, stack: str, extra=(), by_groups: bool 
     """(les DAGs du jalon dans l'ordre, l'état de tous les DAGs du client sur cet environnement). extra : DAGs ajoutés.
     by_groups : les DAGs de ses groupes, plutôt que ceux de ses ressources."""
     states = next_steps.dag_states(d, dag_watch.watches, airflow.last_runs, stack)
-    groups = dag_catalogue.all_groups(d.orchestrator) if by_groups else ()
+    groups = dag_catalogue.all_groups(d.orchestrator) if by_groups else None
     return next_steps.milestone_plan(group, states, dag_catalogue.dependencies(), extra, groups, (d.orchestrator or [""])[0]), states
 
 
@@ -2660,7 +2660,7 @@ def _await_creation(chain_id: int) -> None:
                 wait, why = _loading_state(d, there, time.monotonic() - loading_since)
                 why = why or ("" if wait else step.hold)
             if not wait:
-                dags = _advised(d, chain.padoa_env, [s.dag_id for s in chain.steps if not s.creates], there)
+                dags = _advised(d, chain.padoa_env, [*(s.dag_id for s in chain.steps if not s.creates), *there])
                 return dag_chains.created(chain_id, [Step(x) for x in dags] if why else _with_waits(d, chain.padoa_env, dags), why)
             step.message = wait
         except Exception as e:  # noqa: BLE001 : un enchaînement n'attend jamais pour rien, sans le dire
@@ -2700,12 +2700,9 @@ def _loading_state(d: Deployment, dag_ids: list[str], waited: float) -> tuple[st
     return "Airflow charge les nouveaux DAGs", ""
 
 
-def _advised(d: Deployment, stack: str, dag_ids: list[str], new: list[str]) -> list[str]:
-    """Ces DAGs et ceux qui viennent d'être créés (new) dans l'ordre conseillé (dag_page.launch_order) ; un DAG hors du
-    catalogue reste à la fin. Un groupe créé part à la place des DAGs de ses ressources."""
+def _advised(d: Deployment, stack: str, dag_ids: list[str]) -> list[str]:
+    """Ces DAGs dans l'ordre conseillé (dag_page.launch_order) ; un DAG hors du catalogue reste à la fin."""
     states = next_steps.dag_states(d, dag_watch.watches, airflow.last_runs, stack)
-    groups = [states[x] for x in new if x in states and states[x].is_group]
-    dag_ids = [x for x in dag_ids if x not in states or not any(dag_page.covered(states[x], g) for g in groups)] + new
     ordered = [e.dag_id for e in dag_page.launch_order([e for x, e in states.items() if x in dag_ids], dag_catalogue.dependencies())]
     return list(dict.fromkeys([*ordered, *dag_ids]))
 
@@ -3639,7 +3636,7 @@ def chain_start(request: Request, sent: Sent, slug: str, padoa_env: str = Form(.
     jalon : demandé par la carte « Lancer le jalon » de ce numéro : il peut ne rester qu'un DAG à lancer, et les runs
     en cours qui gênent sont attendus d'abord (relus maintenant : un DAG a pu démarrer depuis l'ouverture de la carte).
     creer (« Créer les DAGs manquants ») : ceux de manquant (_open_creation, names) sont créés d'abord, sur cette branche,
-    puis tout part dans l'ordre (_await_creation). Un groupe créé remplace les DAGs de ses ressources.
+    puis tout part dans l'ordre (_await_creation).
     sur_le_bouton : le bouton dit déjà « En cours » (cockpit.js), rien à ajouter.
     reparer (« Réparer seul ») : un DAG en échec est confié à un agent de réparation avant d'arrêter la chaîne (dag_repair)."""
     d = _get(slug)

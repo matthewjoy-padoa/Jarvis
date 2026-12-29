@@ -347,7 +347,7 @@ def launchable_milestone(milestones, picked=None):
 @dataclass(frozen=True)
 class Plan:
     entries: list[dag_page.DagEntry]  # dans l'ordre où les lancer
-    missing: list[str]  # ressources du jalon à faire, sans DAG, et sans client orchestrator où le créer
+    missing: list[str]  # ressources du jalon à faire qui ne partiront pas : par groupes, celles d'aucun groupe ; sinon, sans DAG ni client orchestrator où le créer
     ordered: bool  # l'ordre suit les dépendances déclarées dans l'orchestrator ; sinon celui de la liste
     new: list[dag_page.DagEntry] = field(default_factory=list)  # DAGs qui manquent, à créer avant de lancer ; dag_id : le nom de leur création (la ressource, ou dag_creation.GROUP + clé du groupe)
 
@@ -366,10 +366,12 @@ def dags_of(states: dict, resource: str) -> list[dag_page.DagEntry]:
 
 
 def dags_before(states: dict, resource: str, by_groups: bool) -> list[dag_page.DagEntry]:
-    """Les DAGs à ajouter avant un DAG qui a besoin de cette ressource : les siens ; sans DAG à elle, et seulement quand le
-    jalon se lance par groupes, le plus petit de ses groupes (son ETL d'abord)."""
-    of = [e for e in states.values() if e.is_group and resource in e.resources] if by_groups else []
-    return dags_of(states, resource) or sorted(of, key=lambda e: (e.kind != "etl_group", len(e.resources)))[:1]
+    """Les DAGs à ajouter avant un DAG qui a besoin de cette ressource : les siens ; quand le jalon se lance par groupes, le
+    plus petit de ses groupes (son ETL d'abord)."""
+    if not by_groups:
+        return dags_of(states, resource)
+    of = [e for e in states.values() if e.is_group and resource in e.resources]
+    return sorted(of, key=lambda e: (e.kind != "etl_group", len(e.resources)))[:1]
 
 
 def groups_for(resources: list[str], states: dict, groups: list[dict]) -> list[dag_page.DagEntry]:
@@ -396,23 +398,21 @@ def _group_to_create(g: dict) -> dag_page.DagEntry:
     return dag_page.DagEntry(name, g["customer"], "etl_group", dag_creation.label(name), tuple(g["resources"]))
 
 
-def milestone_plan(group, states: dict, needs: dict, extra=(), groups=(), customer: str = "") -> Plan:
-    """Les DAGs des injections à faire d'un jalon, dans l'ordre où les lancer (dag_page.launch_order). Pour chaque ressource, la
-    sorte de DAG la plus complète (l'ETL s'il existe). groups : ceux de l'orchestrator, quand le jalon se lance par groupes
-    (vue « Groupes ») ; une ressource dont aucun groupe n'a de DAG garde alors le sien. extra : des DAGs ajoutés à la demande
-    (une ressource d'un autre jalon dont ceux-ci ont besoin). Lesquels peuvent partir : launch_checks.
-    Les DAGs qui manquent sont à part (Plan.new) : par groupes, ceux des groupes du jalon qui n'en ont pas, à côté des DAGs que
-    leurs ressources ont déjà ; sinon ceux des ressources sans DAG à elles (customer : le client orchestrator où les créer)."""
-    wanted, missing = {x for x in extra if x in states}, []
-    by_group = groups_for(group.to_inject, states, groups)
-    treated = {r for e in by_group for r in e.resources}
-    new = _cover([_group_to_create(g) for g in groups if not g["dags"]], [r for r in group.to_inject if r not in treated])
-    grouped = {r for e in new for r in e.resources}
-    wanted |= {e.dag_id for e in by_group}
-    for resource in group.to_inject:
-        covered = {e.customer for e in by_group if resource in e.resources}
-        found = dags_of(states, resource)
-        wanted |= {e.dag_id for e in found if e.customer not in covered}
-        if not found and not covered and resource not in grouped:
-            new.append(_to_create(resource, customer)) if customer else missing.append(resource)
+def milestone_plan(group, states: dict, needs: dict, extra=(), groups: list[dict] | None = None, customer: str = "") -> Plan:
+    """Les DAGs des injections à faire d'un jalon, dans l'ordre où les lancer (dag_page.launch_order), et ceux qui manquent
+    (Plan.new). Par ressources : pour chacune, la sorte de DAG la plus complète (l'ETL s'il existe), ou son DAG à créer
+    (customer : le client orchestrator où le créer). groups : ceux de l'orchestrator, quand le jalon se lance par groupes (vue
+    « Groupes ») ; seuls des DAGs de groupe partent ou se créent alors, jamais celui d'une ressource. extra : des DAGs ajoutés à
+    la demande (une ressource d'un autre jalon dont ceux-ci ont besoin). Lesquels peuvent partir : launch_checks."""
+    todo, wanted = group.to_inject, {x for x in extra if x in states and (groups is None or states[x].is_group)}
+    if groups is not None:
+        there = groups_for(todo, states, groups)
+        treated = {r for e in there for r in e.resources}
+        new = _cover([_group_to_create(g) for g in groups if not g["dags"]], [r for r in todo if r not in treated])
+        missing = [r for r in todo if r not in treated | {r for e in new for r in e.resources}]
+        wanted |= {e.dag_id for e in there}
+    else:
+        wanted |= {e.dag_id for r in todo for e in dags_of(states, r)}
+        absent = [r for r in todo if not dags_of(states, r)]
+        new, missing = ([_to_create(r, customer) for r in absent], []) if customer else ([], absent)
     return Plan(dag_page.launch_order([e for x, e in states.items() if x in wanted], needs), missing, bool(needs), new)

@@ -211,8 +211,13 @@
 {% else %}<section class="ticket-section"><p class="muted">Aucun DAG à lancer dans ce jalon.</p></section>{% endif %}
 {% if plan.missing %}
 <section class="ticket-section">
+  {% if by_groups %}
+  <h3>Dans aucun groupe <span class="muted">· {{ plan.missing | length }}</span></h3>
+  <p class="muted">{{ plan.missing | join(", ") }} : {{ "elles se lancent" if plan.missing | length > 1 else "elle se lance" }} depuis la vue « Ressources ».</p>
+  {% else %}
   <h3>Sans DAG à elle <span class="muted">· {{ plan.missing | length }}</span></h3>
   <p class="muted">{{ plan.missing | join(", ") }} : {{ "elles ne partiront pas" if plan.missing | length > 1 else "elle ne partira pas" }}. <a data-ticket href="{{ card_url(d.slug, 'creer-dags', ref) }}">Créer {{ "leurs DAGs" if plan.missing | length > 1 else "son DAG" }}</a></p>
+  {% endif %}
 </section>
 {% endif %}
 
