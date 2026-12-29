@@ -1,4 +1,5 @@
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -45,13 +46,29 @@ ENV_FILE_KEYS: set[str] = set()  # variables venues du .env : réglages de Jarvi
 PROCESS_KEYS: set[str] = set()  # variables du .env déjà fixées par l'environnement du processus (vm.conf…) : elles gagnent
 
 
+QUOTED = re.compile(r"""\s*(["'])(.*?)\1(?=\s*$|\s* #)""")  # valeur entre deux guillemets pareils, seuls avant le commentaire
+
+
 def parse_env_line(line: str) -> tuple[str, str] | None:
-    """« CLÉ=valeur  # commentaire » → (clé, valeur) ; None pour une ligne vide ou un commentaire."""
+    """« CLÉ=valeur  # commentaire » → (clé, valeur) ; None pour une ligne vide ou un commentaire. Les guillemets ne sont
+    retirés que s'ils entourent toute la valeur : ceux de « sh -c 'make airflow' » en font partie."""
     key, sep, value = line.partition("=")
     key = key.strip()
     if not sep or not key or key.startswith("#"):
         return None
-    return key, value.split(" #")[0].strip().strip('"').strip("'")
+    if quoted := QUOTED.match(value):
+        return key, quoted[2]
+    return key, value.split(" #")[0].strip()
+
+
+def env_line(key: str, value: str, old: str = "") -> str:
+    """Ligne du .env qui, relue par parse_env_line, redonne exactement cette valeur : entre guillemets si elle en a besoin.
+    old : la ligne remplacée, dont le commentaire de fin est gardé."""
+    raw = old.partition("=")[2]
+    rest = raw[quoted.end():] if (quoted := QUOTED.match(raw)) else raw[len(raw.split(" #")[0].rstrip()):]
+    note = rest if " #" in rest else ""
+    lines = (f"{key}={quote}{value}{quote}{end}" for end in (note, "") for quote in ("", '"', "'"))
+    return next((line for line in lines if parse_env_line(line) == (key, value)), f"{key}={value}")
 
 
 def load_env_file(path: Path | None = None) -> None:

@@ -332,7 +332,7 @@
 {% elif kind == "remontee" %}
 {% call head("Remontée", item.title) %}
   <div class="ticket-badges"><span class="badge">{{ item.status }}</span></div>
-  {% if item.slack_url %}<div class="ticket-actions"><a class="btn-link" href="{{ item.slack_url }}" target="_blank" rel="noopener">Ouvrir le message Slack ↗</a></div>{% endif %}
+  {% if item.slack_url and item.slack_url.startswith("https://") %}<div class="ticket-actions"><a class="btn-link" href="{{ item.slack_url }}" target="_blank" rel="noopener">Ouvrir le message Slack ↗</a></div>{% endif %}
 {% endcall %}
 <section class="ticket-section">
   <h3>Informations</h3>

@@ -237,3 +237,72 @@ def test_first_launch_notes_the_folders_found_on_the_machine_once(env, monkeypat
     monkeypatch.setenv("DB_BUILDER_DIR", str(tmp_path))
     monkeypatch.setattr(first_launch, "git_clones", lambda repos: pytest.fail("tout est réglé : pas de recherche"))
     assert first_launch.note_folders() == []
+
+
+@pytest.mark.parametrize("value", [
+    "sh -c 'make airflow'", "abc'\"", "'", '"', "'entre apostrophes'", '"entre guillemets"', "\"a\" b 'c'", "l'été", 'fin"', "mdp#1"])
+def test_a_value_is_read_back_as_it_was_typed(env, value):
+    """Écrite, puis relue au démarrage suivant : la même, guillemets de début et de fin compris."""
+    env_file.update({"AIRFLOW_START": value, "AIRFLOW_PASSWORD": value})
+    assert os.environ["AIRFLOW_START"] == value
+    assert env_file.read()["AIRFLOW_START"] == value and env_file.read()["AIRFLOW_PASSWORD"] == value
+    assert env_file.update({"AIRFLOW_START": value}) == []  # renvoyée telle quelle par la page : rien n'a changé
+
+
+@pytest.mark.parametrize(("line", "value"), [
+    ("K=simple", "simple"), ("K = espaces ", "espaces"), ("K=valeur  # note", "valeur"), ("K=      # note", ""), ("K=", ""), ('K=""', ""),
+    ('K="entre guillemets"', "entre guillemets"), ("K='entre apostrophes'", "entre apostrophes"), ('K="valeur"  # l\'usage "courant"', "valeur"),
+    ("K=mdp#1", "mdp#1"), ("K=a=b", "a=b")])
+def test_an_env_file_already_written_is_read_as_before(line, value):
+    assert config.parse_env_line(line) == ("K", value)
+
+
+def test_changing_a_value_keeps_the_note_at_the_end_of_its_line(env):
+    env.write_text("CLAUDE_BIN=claude  # garde-moi\nJARVIS_AGENT_MODEL=          # vide : celui de Claude Code\n")
+    env_file.update({"CLAUDE_BIN": "/opt/claude", "JARVIS_AGENT_MODEL": "l'autre '"})
+    assert env.read_text() == "CLAUDE_BIN=/opt/claude  # garde-moi\nJARVIS_AGENT_MODEL=l'autre '          # vide : celui de Claude Code\n"
+    assert env_file.read() == {"CLAUDE_BIN": "/opt/claude", "JARVIS_AGENT_MODEL": "l'autre '"}
+
+
+def test_a_refused_form_keeps_what_was_typed_but_never_a_secret(env):
+    form = {"JARVIS_AGENT_MODEL": "modele-saisi", "JARVIS_AGENT_EFFORT": "high", "JARVIS_AGENT_MAX": "deux",
+            "AIRFLOW_PASSWORD": "secret-saisi", "effacer_NOTION_TOKEN": "on"}
+    env.write_text("NOTION_TOKEN=jeton-enregistre\nAIRFLOW_PASSWORD=mdp-en-clair\n")
+    page = TestClient(main.app).post("/reglages", data=form, headers=SAME).text
+    assert "un nombre entier, 1 au moins" in page and "Secrets à retaper : Mot de passe Airflow" in page
+    assert 'name="JARVIS_AGENT_MODEL" value="modele-saisi"' in page and 'name="JARVIS_AGENT_MAX" value="deux"' in page
+    assert '<option value="high" selected>' in page and 'name="effacer_NOTION_TOKEN" checked' in page
+    assert not any(secret in page for secret in ("secret-saisi", "mdp-en-clair", "jeton-enregistre"))
+    assert "modele-saisi" not in env.read_text()
+
+
+@pytest.mark.parametrize(("key", "value", "why"), [
+    ("JARVIS_AGENT_MAX", "²", "un nombre entier"),
+    ("JARVIS_NOTION_ME", "Moi\u2028JARVIS_SHELL=1", "une seule ligne"),
+    ("JARVIS_NOTION_ME", "Moi\x85JARVIS_SHELL=1", "une seule ligne"),
+])
+def test_odd_characters_are_refused_not_an_error_page(env, key, value, why):
+    before = env.read_text()
+    r = TestClient(main.app, raise_server_exceptions=False).post("/reglages", data={key: value}, headers=SAME)
+    assert r.status_code == 200 and why in r.text and env.read_text() == before
+
+
+def test_an_env_file_that_cannot_be_written_is_said_and_nothing_applies(env, monkeypatch):
+    def refuse(path, text):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(env_file, "write_text", refuse)
+    r = TestClient(main.app, raise_server_exceptions=False).post("/reglages", data={"JARVIS_AGENT_MODEL": "modele-saisi"}, headers=SAME)
+    assert r.status_code == 200 and "pas pu être écrit (Permission denied)" in r.text and 'value="modele-saisi"' in r.text
+    assert "JARVIS_AGENT_MODEL" not in os.environ
+
+
+def test_an_env_file_kept_elsewhere_through_a_link_stays_a_link(env, tmp_path):
+    link = tmp_path / "lien.env"
+    link.symlink_to(env)
+    env_file.update({"JARVIS_AGENT_MODEL": "opus"}, file=link)
+    assert link.is_symlink() and "JARVIS_AGENT_MODEL=opus" in env.read_text()
+
+
+def test_the_sync_interval_ignores_a_value_that_is_not_a_number(monkeypatch):
+    monkeypatch.setenv("JARVIS_SYNC_EVERY_MIN", "²")
+    assert main.auto_sync_every() == main.SYNC_EVERY_MIN

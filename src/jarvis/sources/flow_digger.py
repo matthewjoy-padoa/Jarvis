@@ -80,6 +80,16 @@ def _last_line(result: subprocess.CompletedProcess) -> str:
     return (lines[-1] if lines else f"code {result.returncode}")[:300]
 
 
+def _merge_refusal(result: subprocess.CompletedProcess) -> str:
+    """Pourquoi l'avance rapide a échoué. Des fichiers d'ici seraient écrasés : git les liste, un par ligne décalée, et finit
+    par « Aborting », qui ne dit rien. Sinon (branche divergente), sa dernière ligne."""
+    files = [line.strip() for line in result.stderr.splitlines() if line.startswith("\t")]
+    if not files:
+        return "mise à jour impossible sans fusion (git merge --ff-only) : " + _last_line(result)
+    more = f" et {len(files) - 5} de plus" if len(files) > 5 else ""
+    return f"des fichiers modifiés ou ajoutés dans {result.args[2]} seraient écrasés, mets-les de côté d'abord : {', '.join(files[:5])}{more}"
+
+
 def behind(repo: Path, timeout: float = PULL_TIMEOUT) -> tuple[int | None, str]:
     """Commits de la branche suivie que le dossier n'a pas encore, après un « git fetch » : (n, ""). (None, "") si la
     branche ne suit aucune branche distante (ou HEAD détachée) ; (None, raison) si le fetch a échoué."""
@@ -115,7 +125,7 @@ def update(repo: Path) -> tuple[bool, str]:
     except OSError as e:
         return False, f"git introuvable ({e.strerror or e})"
     if merge.returncode:
-        return False, "mise à jour impossible sans fusion (git merge --ff-only) : " + _last_line(merge)
+        return False, _merge_refusal(merge)
     return True, f"{before} → {after}"
 
 

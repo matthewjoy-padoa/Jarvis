@@ -4,6 +4,7 @@ import json
 import socket
 import threading
 import time
+import urllib.request
 
 import pytest
 import uvicorn
@@ -102,6 +103,40 @@ def test_a_real_command_runs_in_the_pty_without_jarvis_secrets(server, monkeypat
         with pytest.raises(ConnectionClosed):  # le shell sorti, la session se ferme
             for _ in range(40):
                 ws.recv(timeout=0.5)
+
+
+def shell_threads() -> list[str]:
+    return [t.name for t in threading.enumerate() if t.name.startswith("shell-")]
+
+
+@pytest.fixture
+def deaf(server, monkeypatch, tmp_path):
+    """Un programme en plein écran occupé : il ne lit pas ce qu'on lui tape."""
+    program = tmp_path / "sourd"
+    program.write_text("#!/bin/sh\nstty raw -echo\necho pret\nexec sleep 30\n")
+    program.chmod(0o755)
+    monkeypatch.setenv("JARVIS_SHELL_PROGRAM", str(program))
+    return server
+
+
+def test_a_long_paste_nobody_reads_does_not_freeze_jarvis_nor_leave_a_thread(deaf):
+    with connect(f"ws://127.0.0.1:{deaf}/terminal/ws?token={shell.TOKEN}", origin=f"http://127.0.0.1:{deaf}", open_timeout=5) as ws:
+        read_until(ws, "pret")
+        ws.send(json.dumps({"type": "input", "data": "x" * 200_000}))
+        time.sleep(0.5)
+        with urllib.request.urlopen(f"http://127.0.0.1:{deaf}/jarvis/demarrage", timeout=5) as r:  # le reste de Jarvis répond
+            assert r.status == 200
+    end = time.time() + 8
+    while shell_threads() and time.time() < end:
+        time.sleep(0.1)
+    assert shell_threads() == []  # onglet fermé : plus rien ne tourne pour lui
+
+
+def test_keystrokes_arrive_in_the_order_they_were_typed(server):
+    with connect(f"ws://127.0.0.1:{server}/terminal/ws?token={shell.TOKEN}", origin=f"http://127.0.0.1:{server}", open_timeout=5) as ws:
+        for key in ["echo ", "", *(f"{n}." for n in range(100)), "fin | tr . -\r"]:  # « "" » : une frappe vide n'arrête rien
+            ws.send(json.dumps({"type": "input", "data": key}))
+        read_until(ws, "-".join(map(str, range(100))) + "-fin")
 
 
 def test_the_page_carries_the_token_only_when_enabled(monkeypatch):

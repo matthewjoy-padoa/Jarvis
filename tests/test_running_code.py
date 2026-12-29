@@ -243,6 +243,19 @@ def test_a_failed_update_does_not_restart(update, monkeypatch):
     assert update == []
 
 
+def test_an_agent_started_during_the_update_is_not_cut(update, monkeypatch):
+    """La mise à jour peut durer plusieurs minutes (paquets à télécharger) : ce qui tourne est revérifié juste avant de redémarrer."""
+    running = []
+    monkeypatch.setattr(main, "_restart_blockers", lambda: list(running))
+    monkeypatch.setattr(main.running_code, "sync_dependencies", lambda started: running.append("1 agent Claude en cours") or "")
+    r = app.post("/jarvis/mise-a-jour", headers=SAME)
+    assert "pas redémarré : 1 agent Claude en cours" in r.text.replace("&#39;", "'") and "data-wait-boot" not in r.text
+    assert "restart" not in update and main._published.commit  # le bandeau reste : un nouveau clic reprendra
+    running.clear()
+    monkeypatch.setattr(main.running_code, "sync_dependencies", lambda started: "")
+    assert "data-wait-boot" in app.post("/jarvis/mise-a-jour", headers=SAME).text and update[-1] == "restart"
+
+
 def test_with_uvicorn_reload_the_update_is_enough(update, monkeypatch):
     monkeypatch.setattr(main.running_code, "reloads_itself", lambda: True)
     assert "data-wait-boot" in app.post("/jarvis/mise-a-jour", headers=SAME).text
