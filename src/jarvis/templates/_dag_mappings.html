@@ -15,8 +15,8 @@
     <ul class="ck-map-lines">
       {% for line in p.lines %}
       <li>{% if first[line.name] != p.resource %}<span class="muted"><code>{{ line.name }}</code> · voir <code>{{ first[line.name] }}</code></span>
-        {% elif line.state == states.READY %}<input type="hidden" name="vu" value="{{ line.name }}"><label><input type="checkbox" name="mapping" value="{{ line.name }}"{{ " checked" if line.name not in unchecked }}> <code>{{ line.name }}</code> · {{ line.rows }} ligne{{ "s" if line.rows > 1 }} → <code>{{ line.target }}</code></label>
-        {% elif line.state == states.NO_TAB %}<input type="hidden" name="vu" value="{{ line.name }}"><label><input type="checkbox" name="mapping" value="{{ line.name }}"{{ " checked" if found and line.name not in unchecked }}> <code>{{ line.name }}</code> · {{ "sans onglet rempli" if found else "pas de feuille inversée" }} : écrit vide <code>{}</code>{{ "" if found else " si tu le coches" }}</label>
+        {% elif line.state == states.READY %}<input type="hidden" name="vu" value="{{ line.name }}"><label><input type="checkbox" name="mapping" value="{{ line.name }}"{{ " checked" if states.preselected(line, found) and line.name not in unchecked }}> <code>{{ line.name }}</code> · {{ line.rows }} ligne{{ "s" if line.rows > 1 }} → <code>{{ line.target }}</code></label>
+        {% elif line.state == states.NO_TAB %}<input type="hidden" name="vu" value="{{ line.name }}"><label><input type="checkbox" name="mapping" value="{{ line.name }}"{{ " checked" if states.preselected(line, found) and line.name not in unchecked }}> <code>{{ line.name }}</code> · {{ "sans onglet rempli" if found else "pas de feuille inversée" }} : écrit vide <code>{}</code>{{ "" if found else " si tu le coches" }}</label>
         {% elif line.state == states.UNREADABLE %}<code>{{ line.name }}</code> · {{ line.state }} : rien n'est écrit, corrige l'onglet dans la feuille puis inverse-la de nouveau
         {% else %}<span class="muted"><code>{{ line.name }}</code> · {{ line.state }}</span>{% endif %}</li>
       {% endfor %}

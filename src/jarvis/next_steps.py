@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 
-from jarvis import cockpit, dag_page, dag_report
+from jarvis import cockpit, dag_creation, dag_page, dag_report, group_view
 from jarvis.models import DONE, IN_PROGRESS, KO, TODO, Deployment
 from jarvis.resource_runs import UNREAD, Outcome
 from jarvis.sources import dags as dag_catalogue
@@ -347,8 +347,9 @@ def launchable_milestone(milestones, picked=None):
 @dataclass(frozen=True)
 class Plan:
     entries: list[dag_page.DagEntry]  # dans l'ordre où les lancer
-    missing: list[str]  # ressources du jalon à faire, sans DAG
+    missing: list[str]  # ressources du jalon à faire, sans DAG, et sans client orchestrator où le créer
     ordered: bool  # l'ordre suit les dépendances déclarées dans l'orchestrator ; sinon celui de la liste
+    new: list[dag_page.DagEntry] = field(default_factory=list)  # DAGs qui manquent, à créer avant de lancer ; dag_id : le nom de leur création (la ressource, ou dag_creation.GROUP + clé du groupe)
 
 
 def _kind_rank(e: dag_page.DagEntry) -> int:
@@ -374,7 +375,10 @@ def dags_before(states: dict, resource: str, by_groups: bool) -> list[dag_page.D
 def groups_for(resources: list[str], states: dict, groups: list[dict]) -> list[dag_page.DagEntry]:
     """Les DAGs de groupe à lancer pour ces ressources (groups : sources/dags.all_groups). Des groupes se recouvrent : celui
     qui en traite le plus d'abord, puis le plus petit, et jamais un groupe dont tout ce qui est à faire l'est déjà par un autre."""
-    dags = [states[g["dags"][0].dag_id] for g in groups if g["dags"] and g["dags"][0].dag_id in states]  # l'ETL du groupe d'abord
+    return _cover([states[g["dags"][0].dag_id] for g in groups if g["dags"] and g["dags"][0].dag_id in states], resources)  # l'ETL du groupe d'abord
+
+
+def _cover(dags: list[dag_page.DagEntry], resources: list[str]) -> list[dag_page.DagEntry]:
     todo = lambda e: {(e.customer, r) for r in e.resources if r in resources}
     left, found = {x for e in dags for x in todo(e)}, []
     while left:
@@ -383,18 +387,32 @@ def groups_for(resources: list[str], states: dict, groups: list[dict]) -> list[d
     return found
 
 
-def milestone_plan(group, states: dict, needs: dict, extra=(), groups=()) -> Plan:
+def _to_create(resource: str, customer: str) -> dag_page.DagEntry:
+    return dag_page.DagEntry(resource, customer, "etl", resource, (resource,))
+
+
+def _group_to_create(g: dict) -> dag_page.DagEntry:
+    name = dag_creation.GROUP + group_view.key_of(g)
+    return dag_page.DagEntry(name, g["customer"], "etl_group", dag_creation.label(name), tuple(g["resources"]))
+
+
+def milestone_plan(group, states: dict, needs: dict, extra=(), groups=(), customer: str = "") -> Plan:
     """Les DAGs des injections à faire d'un jalon, dans l'ordre où les lancer (dag_page.launch_order). Pour chaque ressource, la
     sorte de DAG la plus complète (l'ETL s'il existe). groups : ceux de l'orchestrator, quand le jalon se lance par groupes
     (vue « Groupes ») ; une ressource dont aucun groupe n'a de DAG garde alors le sien. extra : des DAGs ajoutés à la demande
-    (une ressource d'un autre jalon dont ceux-ci ont besoin). Lesquels peuvent partir : launch_checks."""
+    (une ressource d'un autre jalon dont ceux-ci ont besoin). Lesquels peuvent partir : launch_checks.
+    Les DAGs qui manquent sont à part (Plan.new) : par groupes, ceux des groupes du jalon qui n'en ont pas, à côté des DAGs que
+    leurs ressources ont déjà ; sinon ceux des ressources sans DAG à elles (customer : le client orchestrator où les créer)."""
     wanted, missing = {x for x in extra if x in states}, []
     by_group = groups_for(group.to_inject, states, groups)
+    treated = {r for e in by_group for r in e.resources}
+    new = _cover([_group_to_create(g) for g in groups if not g["dags"]], [r for r in group.to_inject if r not in treated])
+    grouped = {r for e in new for r in e.resources}
     wanted |= {e.dag_id for e in by_group}
     for resource in group.to_inject:
         covered = {e.customer for e in by_group if resource in e.resources}
         found = dags_of(states, resource)
         wanted |= {e.dag_id for e in found if e.customer not in covered}
-        if not found and not covered:
-            missing.append(resource)
-    return Plan(dag_page.launch_order([e for x, e in states.items() if x in wanted], needs), missing, bool(needs))
+        if not found and not covered and resource not in grouped:
+            new.append(_to_create(resource, customer)) if customer else missing.append(resource)
+    return Plan(dag_page.launch_order([e for x, e in states.items() if x in wanted], needs), missing, bool(needs), new)

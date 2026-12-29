@@ -132,6 +132,9 @@ async def lifespan(_app):
     for line in connections.lines(*checks[:2]):
         log.info(line)
     await asyncio.to_thread(dag_chains.reconcile, lambda watch_id: dag_watch.get(watch_id))
+    for chain in dag_chains.chains:
+        if chain.creating:
+            _follow_creation(chain)
     await asyncio.to_thread(_reconcile_repairs)
     await asyncio.to_thread(repair_log.adopt, dag_chains.chains, claude.find,
                             lambda step: _still_wrong(w) if (w := dag_watch.get(step.watch_id) if step.watch_id else None) else "")
@@ -1952,9 +1955,10 @@ def _run_history(d: Deployment) -> list[dict]:
             rows.append({"at": w.ended_at or w.started_at, "group": group, "title": f"DAG {w.dag_id}", "sub": f"{w.padoa_env} · {word}",
                          "href": cockpit.card_url(d.slug, "suivi", w.id), "ticket": True})
     for c in chains:
-        done = sum(s.group == DONE for s in c.steps)
+        dags = [s for s in c.steps if not s.creates]
+        done = sum(s.group == DONE for s in dags)
         last = next((s for s in reversed(c.steps) if s.watch_id), None)
-        rows.append({"at": c.ended_at or c.started_at, "group": c.group, "title": f"Enchaînement #{c.id} · {done}/{len(c.steps)} vert{'s' if done > 1 else ''}",
+        rows.append({"at": c.ended_at or c.started_at, "group": c.group, "title": f"Enchaînement #{c.id} · {done}/{len(dags)} vert{'s' if done > 1 else ''}",
                      "sub": f"{c.padoa_env} · {c.status}" + (", suite non lancée" if c.abandoned else ""), "href": cockpit.card_url(d.slug, "suivi", last.watch_id) if last else "/agents", "ticket": bool(last)})
     return sorted(rows, key=lambda r: r["at"], reverse=True)[:HISTORY_ROWS]
 
@@ -2037,7 +2041,7 @@ def _group_card(d: Deployment, ref: str) -> dict | None:
     if not (group := _find_group(d, ref)):
         return None
     source = dag_source.status(dag_catalogue.CATALOGUE)
-    return {"group": group, **_creation_context(d, f"groupe {group['groupe']}", dag_creation.GROUP + ref, dag_creation.group_problem(d, group, source), source)}
+    return {"group": group, **_creation_context(d, dag_creation.label(dag_creation.GROUP + ref), dag_creation.GROUP + ref, dag_creation.group_problem(d, group, source), source)}
 
 
 def _injection_milestone_card(d: Deployment, ref: str) -> dict | None:
@@ -2063,7 +2067,7 @@ def _milestone_plan(d: Deployment, group, stack: str, extra=(), by_groups: bool 
     by_groups : les DAGs de ses groupes, plutôt que ceux de ses ressources."""
     states = next_steps.dag_states(d, dag_watch.watches, airflow.last_runs, stack)
     groups = dag_catalogue.all_groups(d.orchestrator) if by_groups else ()
-    return next_steps.milestone_plan(group, states, dag_catalogue.dependencies(), extra, groups), states
+    return next_steps.milestone_plan(group, states, dag_catalogue.dependencies(), extra, groups, (d.orchestrator or [""])[0]), states
 
 
 def _launch_checks(d: Deployment, group, stack: str, extra=(), by_groups: bool = False):
@@ -2073,7 +2077,26 @@ def _launch_checks(d: Deployment, group, stack: str, extra=(), by_groups: bool =
     # DAG par DAG : missing_mappings ne garde qu'une fois un mapping relevé par plusieurs
     mappings = [m for e in plan.entries if e.runs for m in cockpit.missing_mappings(e.runs, dag_watch.report)]
     return plan, launch_checks.check(d, plan.entries, states, dag_catalogue.dependencies(), stack, mappings, MAX_STEPS, seen, problem, airflow.loading,
-                                     group.number, by_groups, None if by_groups else _group_outcomes(d, states, stack), _off_catalogue(d, states, stack))
+                                     group.number, by_groups, None if by_groups else _group_outcomes(d, states, stack), _off_catalogue(d, states, stack),
+                                     plan.new, group.to_inject, {e.dag_id: why for e in plan.new if (why := _cannot_create(d, e.dag_id))})
+
+
+def _creation_problem(d: Deployment, name: str) -> str:
+    """Ce qui empêche de créer ce DAG ("" : rien). name : une ressource, ou un groupe (dag_creation.GROUP + clé)."""
+    source = dag_source.status(dag_catalogue.CATALOGUE)
+    if name.startswith(dag_creation.GROUP):
+        return dag_creation.group_problem(d, _find_group(d, name.removeprefix(dag_creation.GROUP)), source)
+    return dag_creation.problem(d, name, dag_report.resources(d), source, _has_dag(d, name))
+
+
+def _being_created(d: Deployment, name: str) -> bool:
+    build = _dag_build(d, [name])
+    return bool(build and build.going)
+
+
+def _cannot_create(d: Deployment, name: str) -> str:
+    """Pourquoi « Lancer le jalon » ne propose pas de créer ce DAG ("" : il le propose)."""
+    return _creation_problem(d, name) or ("création déjà en cours, revérifie dans une minute" if _being_created(d, name) else "")
 
 
 @app.get("/deploiements/{slug}/jalon/{ref}/verifications", response_class=HTMLResponse)
@@ -2085,9 +2108,10 @@ def milestone_checks(request: Request, slug: str, ref: str, stack: str, avec: li
     if not group or stack not in _test_stacks():
         raise HTTPException(404, f"Jalon ou environnement inconnu : {ref}, {stack}")
     plan, checks = _launch_checks(d, group, stack, avec, _by_groups(request))
+    source = dag_source.status(dag_catalogue.CATALOGUE)
     return templates.TemplateResponse(request, "_cockpit_launch.html", {
         "d": d, "ref": ref, "group": group, "by_groups": _by_groups(request), "stack": stack, "added": avec, "airflow_url": airflow.base_url, "plan": plan, "checks": checks, "colors": launch_checks.COLORS, "at": datetime.now(),
-        "source": dag_source.status(dag_catalogue.CATALOGUE), "protected_branches": dag_creation.PROTECTED,
+        "source": source, "creation_branch": dag_creation.default_branch(d, "", source.get("label", "")), "protected_branches": dag_creation.PROTECTED,
         "kept": _kept(launch_checks.CATEGORY), "kept_for": launch_checks.CATEGORY})
 
 
@@ -2348,8 +2372,7 @@ def _dag_build(d: Deployment, names: list[str]) -> "dag_creation.Build | None":
     """Où en est la création des DAGs de ces ressources (ou de ce groupe), pour leur bouton ; None : rien en cours, ou c'est fait."""
     run = claude.get(max((_dag_builds.get((d.slug, n), 0) for n in names), default=0))
     if not run and len(names) == 1:  # Jarvis relancé entre-temps : la discussion qui travaille encore se reconnaît à son nom
-        group = _find_group(d, names[0].removeprefix(dag_creation.GROUP)) if names[0].startswith(dag_creation.GROUP) else None
-        title = dag_creation.title(d, f"groupe {group['groupe']}" if group else names[0])
+        title = dag_creation.title(d, dag_creation.label(names[0]))
         run = next((r for r in claude.runs if r.running and r.about == d.slug and r.category == dag_creation.CATEGORY and r.title == clean_title(title)), None)
     if not run or all(_dag_created(d, n) for n in names):
         return None
@@ -2389,7 +2412,9 @@ templates.env.globals |= {"dag_build": _dag_build, "dag_born": _dag_born}
 
 def _read_clone_soon() -> None:
     """Relève le clone sans attendre le relevé de chaque minute ; une fois toutes les deux secondes au plus, quel que soit
-    le nombre de boutons qui se remplissent (~300 ms de git)."""
+    le nombre de boutons qui se remplissent (~300 ms de git). Rien pendant une relecture : elle finit par un relevé."""
+    if dag_source.running:
+        return
     with _clone_read.lock:
         if time.monotonic() - _clone_read.at < 2:
             return
@@ -2457,11 +2482,16 @@ def _mappings(d: Deployment, resources: list[str]) -> dict:
             "writable": any(line.state in (dag_mappings.READY, dag_mappings.NO_TAB) for p in plans for line in p.lines)}
 
 
-def _write_mappings(d: Deployment, resources: list[str], chosen: list[str]) -> tuple[str, str]:
-    """Écrit dans le clone les mappings cochés de ces ressources : (ce qui a été écrit, "") ou ("", ce qui l'empêche)."""
+def _write_mappings(d: Deployment, resources: list[str], chosen: "list[str] | None") -> tuple[str, str]:
+    """Écrit dans le clone les mappings cochés de ces ressources : (ce qui a été écrit, "") ou ("", ce qui l'empêche). chosen
+    None : ceux que la carte « Créer des DAGs » coche d'avance ; ("", "") s'il n'y en a aucun."""
     m = _mappings(d, resources)
     if m["problem"]:
         return "", m["problem"]
+    if chosen is None:
+        chosen = [line.name for p in m["plans"] for line in p.lines if dag_mappings.preselected(line, m["found"])]
+        if not chosen:
+            return "", ""
     return dag_mappings.write(m["repo"], m["report"], m["found"], m["plans"], set(chosen))
 
 
@@ -2535,25 +2565,30 @@ def _creation_ended(run) -> None:
     branch_prs.update_later(start.branch, start.d.slug, _customer(start.d), commit)
 
 
-def _create_dags(request: Request, d: Deployment, resources: list[str], branche: str, mappings: bool = False,
-                 mapping: "list[str] | None" = None, group: str = "", jalon: str = "") -> HTMLResponse:
-    """Ouvre une seule discussion Claude qui ajoute les DAGs manquants de ces ressources, dans le clone de l'orchestrator, sur
+@dataclasses.dataclass
+class _Opened:
+    """Une création de DAG demandée : ce qu'on en dit, les noms créés (_dag_builds) et ce que Jarvis a changé dans le clone."""
+    result: ActionResult
+    names: list[str] = dataclasses.field(default_factory=list)
+    said: str = ""
+    trouble: bool = False  # des mappings n'ont pas pu être écrits
+
+
+def _open_creation(d: Deployment, names: list[str], branche: str, mappings: bool = False, mapping: "list[str] | None" = None) -> _Opened:
+    """Ouvre une seule discussion Claude qui ajoute ces DAGs manquants (names : des ressources, des groupes : dag_creation.GROUP + clé), dans le clone de l'orchestrator, sur
     la branche choisie dans la carte : Jarvis la crée à partir de celle où se trouve le clone, ou s'y place si elle existe ;
     vide, ou le nom de la branche actuelle : le clone reste où il est. Claude ne committe pas : à sa fin, Jarvis envoie le
     DAG sur la PR de la branche (_creation_ended). mappings : Jarvis écrit
-    d'abord, sur cette branche, les mappings cochés (mapping) de ces ressources ; un échec est dit, sans empêcher les DAGs.
-    group : la clé du groupe dont on crée le DAG, au lieu de ceux de ressources. jalon : celui de la carte, à lancer ensuite."""
-    source, known = dag_source.status(dag_catalogue.CATALOGUE), dag_report.resources(d)
-    resources = list(dict.fromkeys(resources))
-    wanted = _find_group(d, group) if group else None
-    if wanted:
-        resources = [f"groupe {wanted['groupe']}"]
-    problem = dag_creation.group_problem(d, wanted, source) if group else "Coche au moins une ressource." if not resources else next(filter(None, (dag_creation.problem(d, r, known, source, _has_dag(d, r)) for r in resources)), "")
-    names = [dag_creation.GROUP + group] if wanted else resources
-    if not problem and (going := [n for n in names if (b := _dag_build(d, [n])) and b.going]):
-        problem = f"Création déjà en cours : {'ce groupe' if wanted else ', '.join(going)}."
+    d'abord, sur cette branche, les mappings cochés (mapping ; None : ceux qui sont prêts) des ressources ; un échec est dit, sans
+    empêcher les DAGs."""
+    source, names = dag_source.status(dag_catalogue.CATALOGUE), list(dict.fromkeys(names))
+    problem = next(filter(None, (_creation_problem(d, n) for n in names)), "") if names else "Coche au moins une ressource."
     if problem:
-        return _result(request, ActionResult(False, problem, simulated=False))
+        return _Opened(ActionResult(False, problem, simulated=False))
+    if (going := [dag_creation.label(n) for n in names if _being_created(d, n)]):
+        return _Opened(ActionResult(False, f"Création déjà en cours : {', '.join(going)}.", simulated=False))
+    resources, labels = [n for n in names if not n.startswith(dag_creation.GROUP)], list(map(dag_creation.label, names))
+    groups = [_find_group(d, n.removeprefix(dag_creation.GROUP)) for n in names if n.startswith(dag_creation.GROUP)]
     checkout = dag_source.current()  # où est vraiment le clone : le catalogue peut dater d'une autre branche
     here = checkout.label if checkout else source["label"]
     branch = branche.strip() or here
@@ -2561,28 +2596,118 @@ def _create_dags(request: Request, d: Deployment, resources: list[str], branche:
     busy = _clone_edited() or (_branch_busy() if branch != here and branch not in dag_creation.PROTECTED else "")
     where, problem = ("", f"Pas maintenant : {busy}.") if busy else dag_creation.place_on_branch(repo, branch, here)
     if problem:
-        return _result(request, ActionResult(False, problem, simulated=False))
+        return _Opened(ActionResult(False, problem, simulated=False))
     commit = source["commit"] if branch == here == source["label"] else dag_creation.head(repo) or source["commit"]  # une branche rejointe a le sien
-    writing = bool(mappings and mapping)
+    writing = bool(mappings and resources and mapping != [])
     before = branch_pr.read(repo, [dag_creation.DECLARATIONS, *(_own_mappings(repo, d) if writing else [])])
-    done, trouble = _write_mappings(d, resources, mapping or []) if writing else ("", "")
+    done, trouble = _write_mappings(d, resources, mapping) if writing else ("", "")
     written = branch_pr.read(repo, _own_mappings(repo, d)) if done else {}
     wrote = f" Mappings : {done}." if done else f" Mappings non écrits : {trouble}" if trouble else ""
-    result = claude.launch_about(dag_creation.brief(d, resources, branch, commit, bool(done), wanted), dag_creation.title(d, resources), d.slug, dag_creation.CATEGORY)
+    result = claude.launch_about(dag_creation.brief(d, resources, branch, commit, bool(done), groups), dag_creation.title(d, labels), d.slug, dag_creation.CATEGORY)
     if result.ok and result.run_id:
-        _creation_starts[int(result.run_id)] = _Creation(branch, d, resources, before, {f: c for f, c in written.items() if c != before.get(f)})
+        _creation_starts[int(result.run_id)] = _Creation(branch, d, labels, before, {f: c for f, c in written.items() if c != before.get(f)})
         if (run := claude.get(int(result.run_id))) and not run.running:  # déjà fini : sa fin est passée avant cette ligne
             _creation_ended(run)
     # Ce qui a changé dans le clone est dit, que la discussion ait pu s'ouvrir ou non.
     moved = f" Ton clone orchestrator est maintenant {where}." if branch != here else ""
     if not result.ok:
-        return _result(request, ActionResult(False, f"{result.message}{moved}{wrote}", result.simulated))
+        return _Opened(ActionResult(False, f"{result.message}{moved}{wrote}", result.simulated))
     _dag_builds.update({(d.slug, n): int(result.run_id or 0) for n in names})
+    return _Opened(result, names, f"{moved}{wrote}".strip(), bool(trouble))
+
+
+def _create_dags(request: Request, d: Deployment, names: list[str], branche: str, mappings: bool = False,
+                 mapping: "list[str] | None" = None, jalon: str = "") -> HTMLResponse:
+    """Crée ces DAGs depuis leur carte (_open_creation). jalon : celui de la carte, à lancer ensuite."""
+    opened = _open_creation(d, names, branche, mappings, mapping)
+    if not opened.result.ok:
+        return _result(request, opened.result)
     # Le bouton du formulaire se remplit à sa place, et ceux de l'écran, derrière la carte, avec lui (évènement ck-creation).
     return templates.TemplateResponse(request, "_dag_build.html", {
-        "d": d, "names": names, "where": "carte", "build": dag_creation.Build("run", int(result.run_id or 0)), "jalon": jalon, "said": f"{moved}{wrote}".strip(), "trouble": bool(trouble)},
+        "d": d, "names": opened.names, "where": "carte", "build": dag_creation.Build("run", int(opened.result.run_id or 0)), "jalon": jalon, "said": opened.said, "trouble": opened.trouble},
         headers={"HX-Retarget": "find button[type=submit]", "HX-Reswap": "outerHTML",
-                 "HX-Trigger": json.dumps({"ck-discussion": "", "ck-creation": {"noms": names}})})
+                 "HX-Trigger": _creation_event(opened.names)})
+
+
+def _creation_event(names: list[str]) -> str:
+    """Les évènements d'une création qui part : les boutons « Créer le DAG » de l'écran se remplissent (ck-creation)."""
+    return json.dumps({"ck-discussion": "", "ck-creation": {"noms": names}})
+
+
+CREATION_POLL_S = 3  # un enchaînement regarde où en sont les DAGs qu'il attend
+LOADING_S = 10 * 60  # Airflow relit ses fichiers toutes les 30 s environ : au-delà de ce délai, il ne chargera pas ces DAGs seul
+
+
+def _follow_creation(chain) -> None:
+    for name in chain.creating.creates:  # Jarvis relancé : la création se retrouve par son agent
+        _dag_builds.setdefault((chain.slug, name), chain.creating.creator)
+    threading.Thread(target=_await_creation, args=(chain.id,), name=f"jarvis-creation-{chain.id}", daemon=True).start()
+
+
+def _await_creation(chain_id: int) -> None:
+    """Attend que les DAGs d'un enchaînement soient créés, lus dans le clone et chargés par Airflow, puis lance la suite, remise
+    dans l'ordre avec eux. S'il en manque un, rien ne part : l'enchaînement s'arrête en disant pourquoi."""
+    loading_since = None
+    while (chain := dag_chains.get(chain_id)) and (step := chain.creating):
+        try:
+            d = fiches.get_deployment(chain.slug)
+            if not d:
+                return dag_chains.created(chain_id, why="fiche du client introuvable")
+            wait, why = _creation_state(d, step)
+            there = [x for n in step.creates if _dag_created(d, n) for x in _launchable(d, n)]
+            if not wait and not why:
+                loading_since = loading_since or time.monotonic()
+                wait, why = _loading_state(d, there, time.monotonic() - loading_since)
+                why = why or ("" if wait else step.hold)
+            if not wait:
+                dags = _advised(d, chain.padoa_env, [s.dag_id for s in chain.steps if not s.creates], there)
+                return dag_chains.created(chain_id, [Step(x) for x in dags] if why else _with_waits(d, chain.padoa_env, dags), why)
+            step.message = wait
+        except Exception as e:  # noqa: BLE001 : un enchaînement n'attend jamais pour rien, sans le dire
+            log.exception("enchaînement #%s : suivi de la création impossible", chain_id)
+            return dag_chains.created(chain_id, why=f"Jarvis n'a pas pu suivre la création ({type(e).__name__})")
+        time.sleep(CREATION_POLL_S)
+
+
+def _creation_state(d: Deployment, step) -> tuple[str, str]:
+    """(ce qu'on attend encore, ce qui a échoué) d'une création ; deux vides : tous ses DAGs sont au catalogue."""
+    run = claude.get(step.creator)
+    if run and run.running:  # même si tous y sont déjà : il modifie encore le clone, que l'Airflow local exécute
+        return ("Claude attend ton autorisation" if _agent_need(run) else "Claude les ajoute dans ton clone"), ""
+    missing = [n for n in step.creates if not _dag_created(d, n)]
+    if not missing:
+        return "", ""
+    _read_clone_soon()
+    build = _dag_build(d, missing)
+    if build and build.going:
+        return "Jarvis relit ton clone", ""
+    if run and _agent_need(run):
+        return "Claude te pose une question", ""
+    return "", f"{', '.join(map(dag_creation.label, missing))} : {build.why if build else 'la création ne répond plus.'}"
+
+
+def _loading_state(d: Deployment, dag_ids: list[str], waited: float) -> tuple[str, str]:
+    """(ce qu'on attend encore, ce qui bloque) : Airflow a-t-il chargé ces DAGs tout juste créés ? Un Airflow qui ne répond pas
+    ne fait pas attendre : le lancement dira pourquoi il est refusé."""
+    trouble = airflow.trouble(d.orchestrator, [e.dag_id for e in dag_page.entries(d)])  # la même question que l'écran : une seule lecture d'Airflow, gardée
+    missing = [x for x in trouble.missing if x in dag_ids] if trouble else []
+    if not missing:
+        return "", ""
+    if set(trouble.inactive) >= set(d.orchestrator):
+        return "", f"DAGs créés, mais {', '.join(trouble.inactive)} n'est pas dans les clients actifs d'Airflow."
+    if waited > LOADING_S:
+        return "", f"DAGs créés, mais Airflow ne charge pas {', '.join(missing)}."
+    return "Airflow charge les nouveaux DAGs", ""
+
+
+def _advised(d: Deployment, stack: str, dag_ids: list[str], new: list[str]) -> list[str]:
+    """Ces DAGs et ceux qui viennent d'être créés (new) dans l'ordre conseillé (dag_page.launch_order) ; un DAG hors du
+    catalogue reste à la fin. Un groupe créé part à la place des DAGs de ses ressources."""
+    states = next_steps.dag_states(d, dag_watch.watches, airflow.last_runs, stack)
+    groups = [states[x] for x in new if x in states and states[x].is_group]
+    dag_ids = [x for x in dag_ids if x not in states or not any(dag_page.covered(states[x], g) for g in groups)] + new
+    ordered = [e.dag_id for e in dag_page.launch_order([e for x, e in states.items() if x in dag_ids], dag_catalogue.dependencies())]
+    return list(dict.fromkeys([*ordered, *dag_ids]))
 
 
 @app.post("/deploiements/{slug}/creer-dag/{resource}", response_class=HTMLResponse)
@@ -2595,7 +2720,7 @@ def dag_creation_start(request: Request, slug: str, resource: str, branche: str 
 @app.post("/deploiements/{slug}/creer-dag-groupe/{key}", response_class=HTMLResponse)
 def group_dag_creation_start(request: Request, slug: str, key: str, branche: str = Form("")):
     """Crée le DAG d'un groupe de ressources (bouton de sa carte) : voir _create_dags."""
-    return _create_dags(request, _get(slug), [], branche, group=key)
+    return _create_dags(request, _get(slug), [dag_creation.GROUP + key], branche)
 
 
 @app.post("/deploiements/{slug}/creer-dags", response_class=HTMLResponse)
@@ -3508,18 +3633,22 @@ def trigger_injection(request: Request, sent: Sent, slug: str, dag_id: str = For
 
 @app.post("/actions/chaine/{slug}", response_class=HTMLResponse)
 def chain_start(request: Request, sent: Sent, slug: str, padoa_env: str = Form(...), dag_id: list[str] = Form([]), ordre: str = Form(""), reparer: bool = Form(False),
-                jalon: str = Form(""), sur_le_bouton: bool = Form(False), base: str = Form("")):
+                jalon: str = Form(""), sur_le_bouton: bool = Form(False), base: str = Form(""),
+                manquant: list[str] = Form([]), branche: str = Form(""), creer: bool = Form(False)):
     """Enchaînement : les DAG cochés, dans l'ordre des clics (« ordre »), sinon dans celui de la liste. Jamais en prod.
     jalon : demandé par la carte « Lancer le jalon » de ce numéro : il peut ne rester qu'un DAG à lancer, et les runs
     en cours qui gênent sont attendus d'abord (relus maintenant : un DAG a pu démarrer depuis l'ouverture de la carte).
+    creer (« Créer les DAGs manquants ») : ceux de manquant (_open_creation, names) sont créés d'abord, sur cette branche,
+    puis tout part dans l'ordre (_await_creation). Un groupe créé remplace les DAGs de ses ressources.
     sur_le_bouton : le bouton dit déjà « En cours » (cockpit.js), rien à ajouter.
     reparer (« Réparer seul ») : un DAG en échec est confié à un agent de réparation avant d'arrêter la chaîne (dag_repair)."""
     d = _get(slug)
     wanted = [x for x in ordre.split(",") if x]
     dag_ids = wanted if sorted(wanted) == sorted(set(dag_id)) else list(dict.fromkeys(dag_id))
-    problem = ("Coche au moins un DAG à lancer." if jalon and not dag_ids
+    new = manquant if jalon and creer else []
+    problem = ("Coche au moins un DAG à lancer." if jalon and not dag_ids and not new
                else "Coche au moins deux DAG à enchaîner." if len(dag_ids) < 2 and not jalon
-               else f"Pas plus de {MAX_STEPS} DAG par enchaînement." if len(dag_ids) > MAX_STEPS
+               else f"Pas plus de {MAX_STEPS} DAG par enchaînement." if len(dag_ids) + len(new) > MAX_STEPS
                else "Un enchaînement ne part jamais en prod." if padoa_env == "prod"
                else f"Stack inconnue : {padoa_env}" if padoa_env not in PADOA_ENVS
                else next((f"{x} n'est pas un DAG de {d.client} dans le catalogue." for x in dag_ids if not dag_catalogue.known_dag(d.orchestrator, x)), ""))
@@ -3527,6 +3656,8 @@ def chain_start(request: Request, sent: Sent, slug: str, padoa_env: str = Form(.
         return _result(request, ActionResult(False, problem, simulated=False))
     if waiting := _base_answer(request, d, base, sent):
         return waiting
+    if new:
+        return _create_then_launch(request, d, padoa_env, dag_ids, new, branche, reparer, base == WITHOUT_BASE)
     steps = _with_waits(d, padoa_env, dag_ids) if jalon else [Step(x) for x in dag_ids]
     if len(steps) > MAX_STEPS:
         return _result(request, ActionResult(False, f"Pas plus de {MAX_STEPS} DAG par enchaînement, avec ceux dont il attend la fin.", simulated=False))
@@ -3542,6 +3673,27 @@ def chain_start(request: Request, sent: Sent, slug: str, padoa_env: str = Form(.
     repair = (f" · réparation automatique : un DAG en échec est confié à un agent ({dag_repair.MAX_REPAIRS} tentatives au plus), puis relancé" if reparer else "")
     return _result(request, ActionResult(True, f"Enchaînement #{chain.id} lancé sur {padoa_env} : chaque DAG part quand le précédent finit vert"
                                                f" · {' → '.join(f'fin de {s.dag_id}' if s.adopted else s.dag_id for s in steps)}{repair} · à suivre dans « En cours » et dans Agents → DAG", simulated=False))
+
+
+def _create_then_launch(request: Request, d: Deployment, stack: str, dag_ids: list[str], new: list[str], branch: str,
+                        repair: bool, without_base: bool) -> HTMLResponse:
+    """« Lancer le jalon » avec des DAGs à créer : la création part, l'enchaînement attend qu'ils existent (_await_creation)."""
+    with _chain_departure(dag_ids, stack, d) as refusal:
+        if refusal:
+            return _result(request, ActionResult(False, refusal, simulated=False))
+        opened = _open_creation(d, new, branch, mappings=True)
+        if not opened.result.ok or not opened.result.run_id:
+            return _result(request, ActionResult(False, f"Rien n'est lancé : {opened.result.message}", simulated=False))
+        n = len(opened.names)
+        first = Step(f"Création de {n} DAG{'s' if n > 1 else ''}", dag_chain.CREATING, creates=opened.names, creator=int(opened.result.run_id),
+                     hold=f"DAGs créés, mais rien n'est lancé. {opened.said}" if opened.trouble else "")
+        chain = dag_chains.start(d.slug, d.client, stack, [first, *(Step(x) for x in dag_ids)], repair=repair, without_base=without_base)
+    _follow_creation(chain)
+    made = ", ".join(map(dag_creation.label, opened.names))
+    after = "mais rien ne partira tout seul" if opened.trouble else f"puis tout part dans l'ordre sur {stack}"
+    response = _result(request, ActionResult(not opened.trouble, f"Enchaînement #{chain.id} : je crée d'abord {made}, {after}. À suivre dans « En cours ».{' ' + opened.said if opened.said else ''}", simulated=False))
+    response.headers["HX-Trigger"] = _creation_event(opened.names)
+    return response
 
 
 @app.post("/agents/chaines/{chain_id}/continuer", response_class=HTMLResponse)

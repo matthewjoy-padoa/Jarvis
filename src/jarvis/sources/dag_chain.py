@@ -10,6 +10,10 @@ un agent de réparation (dag_repair.py, par ChainRunner.repairer), l'étape pass
 (repair_ended) le DAG est relancé si le correctif est sûr, sinon la chaîne s'arrête en disant quoi valider. Une chaîne
 arrêtée peut aussi repartir en relançant le DAG qui l'a arrêtée (rerun), au lieu de passer outre (resume).
 
+Un jalon dont des DAGs manquent commence par les créer (Step.creates, DagChain.creating) : cette étape-là ne lance rien, elle
+attend que Jarvis (main._await_creation) dise les DAGs créés et chargés (created), puis la suite part. Création non
+terminée : la chaîne s'arrête avant d'avoir lancé quoi que ce soit, et le reste peut partir sans eux (resume).
+
 Chaque étape passe par le lancement habituel (main._launch_watched) : c'est le suivi du run (sources/dag_watch.py) qui dit
 quand il est fini et s'il est vert. Sans Airflow configuré, rien ne part : la chaîne s'arrête à la première étape.
 Jamais en prod. État : data/airflow/chaines.json (noms de DAG et de client seulement).
@@ -17,7 +21,7 @@ Jamais en prod. État : data/airflow/chaines.json (noms de DAG et de client seul
 
 import logging
 import threading
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
@@ -28,6 +32,8 @@ from jarvis.sources.dag_watch import RUN_STOPPED
 log = logging.getLogger(__name__)
 
 WAITING, RUNNING, GREEN, SIMULATED, SKIPPED = "en attente", "en cours", "vert", "simulé", "non lancé"
+CREATING, CREATED = "en création", "créé"  # première étape d'un jalon dont des DAGs manquent : rien ne part avant qu'ils existent
+NOT_CREATED = "création non terminée"  # Step.message dit pourquoi ; les autres DAGs de la chaîne peuvent partir sans eux
 REPAIRING = "en réparation"  # en échec, un agent de réparation travaille : la chaîne attend sa fin
 TO_VALIDATE = "réparation à valider"  # l'agent a fini sans que Jarvis puisse relancer seul : à toi de voir
 BASE_CLOSED = "base fermée"  # pas lancé : la base du client ne répondait plus (ChainRunner.refuse) ; on l'ouvre et on relance
@@ -35,7 +41,7 @@ REFUSED, BROKEN = "non lancé : refusé", "non lancé : erreur"  # le lancement 
 UNSURE = "lancement incertain"  # Jarvis s'est arrêté pendant le lancement : le run est peut-être parti, jamais relancé seul
 ENDED = "fini, non vert"  # run attendu seulement pour ne pas se chevaucher : son échec n'empêche pas la suite
 INCOMPLETE = "vert mais incomplet"  # ce qu'écrit le suivi (air.py) dans son résumé pour un run vert dont des tâches ont échoué
-STEP_STATUSES = {WAITING: TODO, RUNNING: IN_PROGRESS, REPAIRING: IN_PROGRESS, GREEN: DONE, SIMULATED: DONE, ENDED: TODO}  # tout autre état (échec, arrêté…) : KO
+STEP_STATUSES = {WAITING: TODO, RUNNING: IN_PROGRESS, REPAIRING: IN_PROGRESS, CREATING: IN_PROGRESS, CREATED: DONE, GREEN: DONE, SIMULATED: DONE, ENDED: TODO}  # tout autre état (échec, arrêté…) : KO
 CHAIN_STATUSES = {"en cours": IN_PROGRESS, "terminée": DONE}  # « arrêtée… » : KO
 STOPPED_BY_HAND = "arrêtée à la main"
 MAX_STEPS = 30  # le plus grand groupe de l'orchestrator tient en un enchaînement (26 ressources)
@@ -56,6 +62,9 @@ class Step:
     adopted: bool = False  # run déjà parti quand la chaîne a été lancée (watch_id) : elle attend sa fin, sans le relancer ni le réparer
     needed: bool = True  # pour un run attendu : il doit finir vert ; sinon (chevauchement seulement) la chaîne continue quoi qu'il arrive
     soft: bool = False  # réparation d'un DAG fini vert (erreurs non bloquantes de son compte rendu) : sans correctif, la chaîne continue
+    creates: list[str] = field(default_factory=list)  # DAGs à créer avant la suite (noms de main._dag_builds) ; dag_id est alors le titre de l'étape
+    creator: int | None = None  # l'agent qui les crée
+    hold: str = ""  # ce qui empêche de lancer la suite toute seule, même une fois les DAGs créés (mappings non écrits)
 
     @property
     def group(self) -> str:
@@ -117,11 +126,17 @@ class DagChain:
         return next((s for s in self.steps if s.status == REPAIRING), None) if self.running else None
 
     @property
+    def creating(self) -> "Step | None":
+        """L'étape qui crée les DAGs manquants, tant qu'elle n'est pas finie."""
+        return next((s for s in self.steps if s.status == CREATING), None) if self.running else None
+
+    @property
     def to_validate(self) -> bool:
         """Arrêtée sur une réparation que Jarvis n'a pas pu conclure seul, ou sur un DAG qui n'a pas pu partir (base du client
-        fermée, lancement refusé, en erreur ou incertain) : on peut relancer le DAG et continuer."""
+        fermée, lancement refusé, en erreur ou incertain) : on peut relancer le DAG et continuer. Ou sur des DAGs qui n'ont pas
+        pu être créés : on peut lancer les autres."""
         step = self.stopped_step
-        return bool(step) and step.status in (TO_VALIDATE, BASE_CLOSED, REFUSED, BROKEN, UNSURE) and not self.abandoned and self.rerunnable
+        return bool(step) and step.status in (TO_VALIDATE, BASE_CLOSED, REFUSED, BROKEN, UNSURE, NOT_CREATED) and not self.abandoned and self._last_reached(step)
 
     @property
     def base_closed(self) -> bool:
@@ -133,7 +148,11 @@ class DagChain:
         """On peut relancer le DAG sur lequel la chaîne s'est arrêtée : elle ne tourne plus, et rien n'est parti après lui
         (une chaîne continuée en passant outre, puis finie ou arrêtée plus loin, ne revient pas en arrière)."""
         step = self.stopped_step
-        return bool(step) and all(s.status == SKIPPED for s in self.steps[self.steps.index(step) + 1:])
+        return bool(step) and not step.creates and self._last_reached(step)
+
+    def _last_reached(self, step: Step) -> bool:
+        """Rien n'est parti après cette étape."""
+        return all(s.status == SKIPPED for s in self.steps[self.steps.index(step) + 1:])
 
 
 class ChainRunner:
@@ -176,12 +195,12 @@ class ChainRunner:
         return chain
 
     def _advance(self, chain: DagChain) -> None:
-        """Lance l'étape suivante ; en simulation (pas de suivi), enchaîne jusqu'au bout."""
+        """Lance l'étape suivante ; en simulation (pas de suivi), enchaîne jusqu'au bout. Rien tant que des DAGs se créent (created)."""
         with self._lock:
-            while chain.running:
+            while chain.running and not chain.creating:
                 n, step = next(((n, s) for n, s in enumerate(chain.steps, 1) if s.status == WAITING), (0, None))
                 if not step:
-                    self._finish(chain, "terminée", "info", f"Les {len(chain.steps)} DAG sont passés, dans l'ordre.")
+                    self._finish(chain, "terminée", "info", f"Les {sum(not s.creates for s in chain.steps)} DAG sont passés, dans l'ordre.")
                     break
                 if step.adopted:
                     seen = self.get_watch(step.watch_id) if self.get_watch else None
@@ -211,6 +230,24 @@ class ChainRunner:
                 else:
                     step.status, chain.simulated = SIMULATED, True
             self._save()
+
+    def created(self, chain_id: int, steps: "list[Step] | None" = None, why: str = "") -> None:
+        """Fin de l'étape de création : la suite part. steps : ce qu'elle est maintenant, DAGs créés compris, dans l'ordre (None :
+        inchangée). why : ce qui a manqué ; la chaîne s'arrête alors avant de rien lancer, et la suite peut être reprise."""
+        with self._lock:
+            chain = self.get(chain_id)
+            step = chain.creating if chain else None
+            if not step:  # arrêtée entre-temps
+                return
+            n = chain.steps.index(step) + 1
+            if steps is not None:
+                chain.steps[n:] = steps
+            if why:
+                self._stop_at(chain, n, step, NOT_CREATED, why)
+                self._save()
+            else:
+                step.status, step.message = CREATED, ""
+                self._advance(chain)
 
     def _waited(self, chain: DagChain, n: int, step: Step, watch) -> None:
         """Le run attendu par cette étape est fini (watch None : son suivi a disparu) : la chaîne peut continuer, ou s'arrête si elle en avait besoin."""
@@ -371,7 +408,7 @@ class ChainRunner:
         Une étape dont le lancement a été coupé n'est jamais relancée d'ici : son run est peut-être parti."""
         for chain in list(self.chains):
             step = chain.in_progress
-            if not step and chain.running and not chain.repairing:
+            if not step and chain.running and not chain.repairing and not chain.creating:
                 step = next((s for s in chain.steps if s.status == WAITING), None)  # rien ne tourne et rien ne viendra la faire avancer
             if not step:
                 continue
@@ -445,6 +482,8 @@ class ChainRunner:
             for s in chain.steps:
                 if s.status == REPAIRING:  # son agent peut finir : la chaîne, elle, ne repartira pas seule
                     s.status, s.repair_note = "réparation abandonnée", "enchaînement arrêté à la main"
+                elif s.status == CREATING:
+                    s.status, s.message = "création laissée à part", "les DAGs se créent quand même, mais ne partiront pas"
             chain.status, chain.ended_at = STOPPED_BY_HAND, datetime.now()
             self._save()
             return True

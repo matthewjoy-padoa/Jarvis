@@ -23,6 +23,13 @@ DECLARATIONS = "dags/config_deployment.py"  # où l'orchestrator déclare les DA
 
 
 GROUP = "groupe:"  # début du nom d'une création quand c'est celle du DAG d'un groupe, suivi de sa clé (group_view.key_of)
+
+
+def label(name: str) -> str:
+    """Le nom d'une création, à lire : la ressource, ou « groupe <nom> »."""
+    return f"groupe {name.removeprefix(GROUP).partition('.')[2]}" if name.startswith(GROUP) else name
+
+
 # Remplissage du bouton : (secondes, part remplie). Une estimation : une création dure de 15 à 30 s, plus la relecture du
 # clone ; la barre ralentit donc ensuite et ne finit qu'avec le DAG. Mêmes étapes que @keyframes ck-fill (cockpit.css).
 FILL = ((0, 0.0), (10, 0.4), (25, 0.75), (60, 0.92))
@@ -152,20 +159,18 @@ def group_problem(d: Deployment, group: "dict | None", source: dict) -> str:
     return _source_problem(source)
 
 
-def brief(d: Deployment, resources: "str | list[str]", branch: str, commit: str, mappings_written: bool = False, group: "dict | None" = None) -> str:
+def brief(d: Deployment, resources: "str | list[str]", branch: str, commit: str, mappings_written: bool = False, groups: "list[dict] | tuple" = ()) -> str:
     """Ce que Claude reçoit : la ou les déclarations à ajouter, sur quelle branche, et rien d'autre. Créer un DAG est une
     modification courte de l'orchestrator : pas d'exploration, pas de vérification. mappings_written : Jarvis vient d'écrire
-    les mappings de ces ressources (dag_mappings.py) : Claude n'y touche pas. group : c'est le DAG de ce groupe de ressources (sources/dags.all_groups), et non celui d'une ressource."""
+    les mappings de ces ressources (dag_mappings.py) : Claude n'y touche pas. groups : les groupes de ressources (sources/dags.all_groups) dont créer aussi le DAG."""
     written = ("\n- Jarvis vient d'écrire les mappings de ces ressources dans le dossier du client (src/mappings, fichiers non commités) :"
                "\n  n'y touche pas et ne les relis pas." if mappings_written else "")
     names = [resources] if isinstance(resources, str) else list(resources)
-    customers = ", ".join(d.orchestrator)
-    what = f"du DAG qui manque pour la ressource {names[0]}" if len(names) == 1 else f"des DAGs qui manquent pour les ressources {', '.join(names)}"
-    rows = "ressources"
-    if group:
-        customers, rows = group["customer"], "groupes"
-        what = (f"du DAG ETL du groupe de ressources « {group['groupe']} » (son membre de ResourceGroup, dans la liste DagName.ETL_GROUP des DAGs actifs ;"
-                f" ce groupe est déjà défini pour ce client et réunit {', '.join(group['resources'])})")
+    customers = ", ".join(d.orchestrator if names else dict.fromkeys(g["customer"] for g in groups))
+    what = [f"du DAG qui manque pour la ressource {names[0]}" if len(names) == 1 else f"des DAGs qui manquent pour les ressources {', '.join(names)}"] if names else []
+    what += [(f"du DAG ETL du groupe de ressources « {g['groupe']} » (son membre de ResourceGroup, dans la liste DagName.ETL_GROUP des DAGs actifs"
+              f"{' de ' + g['customer'] if len(d.orchestrator) > 1 else ''} ; ce groupe est déjà défini pour ce client et réunit {', '.join(g['resources'])})") for g in groups]
+    what, rows = ", et celle ".join(what), " et ".join([*(["ressources"] if names else []), *(["groupes"] if groups else [])])
     return f"""Ajoute dans {DECLARATIONS} la déclaration {what} du client {d.client} (logiciel {d.software} ; dans l'orchestrator : {customers}).
 
 Tu es dans le clone de travail de l'orchestrator, sur la branche {branch} (commit {commit}) : Jarvis vient d'y placer le

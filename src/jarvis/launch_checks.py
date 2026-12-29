@@ -10,7 +10,8 @@ Pour chaque DAG du jalon (next_steps.milestone_plan) :
 
 Un problème n'est jamais un mur : il vient avec de quoi le régler (Fix), ou se règle seul (un run en cours : l'enchaînement
 attend sa fin). Seul un DAG qu'Airflow ne connaît pas ne peut pas être coché ; tous les autres se lancent quand même si la
-personne le décide. Rien n'est lancé d'ici.
+personne le décide. Les DAGs qui n'existent pas encore ne sont pas des lignes : une seule case propose de les créer d'abord
+(Checks.new). Rien n'est lancé ni créé d'ici.
 """
 from __future__ import annotations
 
@@ -60,6 +61,7 @@ class Line:
     green: bool = False  # tout ce qu'il traite est déjà vert sur cet environnement
     unseen: bool = False  # Airflow n'a rien pu dire : jamais « Prêt »
     checked: bool = False
+    instead: str = ""  # le groupe à créer qui traite déjà toutes ses ressources : créé, il part à la place de ce DAG
 
     @property
     def blocked(self) -> bool:
@@ -79,6 +81,8 @@ class Line:
 class Checks:
     lines: list[Line]
     problem: str = ""  # ce qui empêche tout lancement (Airflow non configuré, injoignable…) : dit une fois, pas par DAG
+    new: list[dag_page.DagEntry] = field(default_factory=list)  # DAGs qui manquent et que Jarvis peut créer avant de lancer
+    stuck: dict[str, list[str]] = field(default_factory=dict)  # {ce qui empêche de les créer: les DAGs qui manquent}
 
     @property
     def counts(self) -> dict[str, int]:
@@ -86,7 +90,7 @@ class Checks:
 
     @property
     def launchable(self) -> bool:
-        return not self.problem and any(not line.blocked for line in self.lines)
+        return not self.problem and (bool(self.new) or any(not line.blocked for line in self.lines))
 
 
 def previews(dag_ids: list[str], stack: str, preview) -> tuple[dict, str]:
@@ -183,7 +187,7 @@ def _unready(line: Line, d: Deployment, settled: set[str], ready: set[str], need
     return dict(sorted(found.items()))
 
 
-def _needs_say(line: Line, d: Deployment, before: dict[str, Line], states: dict, needs: dict, wants: set[str], milestone: int | None, by_groups: bool, planned_dags: set[str], ready: set[str]) -> None:
+def _needs_say(line: Line, d: Deployment, before: dict[str, Line], states: dict, needs: dict, wants: set[str], milestone: int | None, by_groups: bool, planned_dags: set[str], ready: set[str], coming: set[str]) -> None:
     """Les ressources dont ce DAG a besoin : bloquées dans ce jalon, ou pas prêtes ailleurs. Celles prévues à un jalon suivant
     sont seulement signalées : l'ordre des jalons est un choix, et une dépendance ne sert pas chez tous les clients."""
     waited = {r for e in line.after for r in e.resources}
@@ -213,7 +217,9 @@ def _needs_say(line: Line, d: Deployment, before: dict[str, Line], states: dict,
         line.notes.append(Note(f"il lui faut {', '.join(addable)}, pas encore {'terminée' if len(addable) == 1 else 'terminées'} : {risk}",
                                fix=Fix(ADD, "Lancer avant" if len(dags) == 1 else f"Lancer les {len(dags)} avant", tuple(dags))))
     for resource in unready:
-        if resource not in with_dag:
+        if resource in coming:
+            line.notes.append(Note(f"il lui faut {resource}, sans DAG pour l'instant : laisse « Créer les DAGs manquants » coché", INFO))
+        elif resource not in with_dag:
             line.notes.append(Note(f"il lui faut {resource}, qui n'a pas de DAG : {risk}", fix=Fix(CREATE, "Créer son DAG", (resource,))))
 
 
@@ -240,7 +246,8 @@ def _last_run_says(line: Line, d: Deployment, stack: str, mappings: list, own: O
 
 
 def check(d: Deployment, entries: list, states: dict, needs: dict, stack: str, mappings: list, limit: int, seen: dict | None = None,
-          problem: str = "", loading=None, milestone: int | None = None, by_groups: bool = False, outcomes: dict | None = None, others=()) -> Checks:
+          problem: str = "", loading=None, milestone: int | None = None, by_groups: bool = False, outcomes: dict | None = None, others=(),
+          new=(), todo=(), unable: dict[str, str] | None = None) -> Checks:
     """Le verdict de chaque DAG (entries, dans l'ordre de lancement). seen : les aperçus d'Airflow (previews) ; sans eux, seul
     ce que Jarvis sait déjà est regardé (contrôle refait au moment du lancement, main.chain_start). loading(client) : pourquoi
     ses DAGs manquent (AirflowSource.loading), demandé seulement si l'un d'eux est refusé, une fois par client. Cochés
@@ -248,12 +255,22 @@ def check(d: Deployment, entries: list, states: dict, needs: dict, stack: str, m
     « Lancer » relance le jalon, sauf si un groupe en traite encore une partie. milestone : le numéro
     du jalon lancé. by_groups : il se lance par groupes, une ressource nécessaire peut donc venir de son groupe.
     outcomes : ce que les groupes ont donné depuis pour les ressources (resource_runs.by_customer), quand il se lance ressource par ressource.
-    others : les DAGs sortis du catalogue (resource_runs.off_catalogue), qui peuvent tourner encore."""
+    others : les DAGs sortis du catalogue (resource_runs.off_catalogue), qui peuvent tourner encore.
+    new : les DAGs qui manquent (next_steps.Plan.new), sauf ceux dont les ressources à faire (todo) sont déjà vertes ou en
+    cours par un autre DAG ; unable : {DAG qui manque: ce qui empêche de le créer}."""
     # un groupe fini en échec sans le détail de ses tâches ne dit rien d'une ressource : c'est peut-être une autre
     known = {k: x for k, x in (outcomes or {}).items() if x.state != UNREAD or x.running}
     ready = {r for (_, r), x in known.items() if x.green} | {
         r for e in states.values() if e.state == "ok" and e.kind != dag_page.CED for r in e.resources if (e.customer, r) not in known}
     running, needed, asked = [e for e in [*states.values(), *others] if _runs_here(e, stack)], dag_page.all_needs(needs), {}
+
+    settled = ready | {r for (_, r), x in known.items() if x.running}
+    absent, unable = [e for e in new if set(e.resources) & set(todo) - settled], unable or {}
+    creatable, stuck = [e for e in absent if e.dag_id not in unable], {}
+    for e in absent:
+        if e.dag_id in unable:
+            stuck.setdefault(unable[e.dag_id], []).append(e.name)
+    coming = {r for e in creatable for r in e.resources}
 
     def why(customer: str):
         if customer not in asked:
@@ -268,17 +285,18 @@ def check(d: Deployment, entries: list, states: dict, needs: dict, stack: str, m
         _runs_say(line, running, stack, wants, own)
         if seen and entry.dag_id in seen:
             _airflow_says(line, seen[entry.dag_id], why)
-        _needs_say(line, d, before, states, needs, wants, milestone, by_groups, {e.dag_id for e in entries}, ready)
+        _needs_say(line, d, before, states, needs, wants, milestone, by_groups, {e.dag_id for e in entries}, ready, coming)
         _last_run_says(line, d, stack, mappings, own)
+        line.instead = next((e.name for e in creatable if e.is_group and dag_page.covered(entry, e)), "")
         lines.append(line)
         before |= {r: line for r in entry.resources}
     free = [] if problem else [line for line in lines if not line.blocked and not line.held]
     left = [line for line in free if not line.green]
-    if not left and not any(line.by_group for line in lines):
+    if not left and not creatable and not any(line.by_group for line in lines):
         left = free
-    for line in left[:limit]:
+    for line in left[:max(0, limit - len(creatable))]:
         line.checked = True
-    return Checks(lines, problem)
+    return Checks(lines, problem, creatable, stuck)
 
 
 def brief(d: Deployment, dag_id: str, stack: str, loading) -> str:
