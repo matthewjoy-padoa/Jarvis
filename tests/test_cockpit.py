@@ -156,12 +156,16 @@ def test_without_a_client_jarvis_opens_on_the_home_page(monkeypatch):
     assert "<title>Accueil" in page and 'class="ck-home"' not in page
 
 
-def test_every_page_of_the_cockpit_has_a_button_back_to_it():
+def test_the_client_button_leads_back_to_the_cockpit_and_its_arrow_lists_the_other_clients():
     c = in_cockpit()
     c.get(FICHE)
     for path in ("/accueil", "/clients", "/agents", "/reglages", f"{FICHE}/recette", f"{FICHE}/dags"):
         bar = c.get(path).text.split('<header class="topbar ck-bar">', 1)[1].split("</header>", 1)[0]
-        assert f'<a class="ck-home" href="{FICHE}" aria-label' in bar, path
+        assert f'<a class="ck-home" href="{FICHE}" title="Ouvrir le cockpit de Client Démo' in bar, path
+        name, menu = bar.split('<details class="client-switch"', 1)
+        assert 'class="client-name">Client Démo<' in name and 'aria-label="Changer de client"' in menu, path
+        assert 'href="/client/client-exemple?vers=/deploiements/client-exemple"' in menu and ">Cockpit</a>" in menu, path
+        assert "Ouvrir la fiche de Client Démo" not in menu, path  # le nom y mène déjà
     assert f'<a class="ck-home" href="{FICHE}" aria-current="page"' in c.get(f"{FICHE}?etape=recette").text
 
 

@@ -13,7 +13,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 ## [0.24.0] · 2026-12-29
 
-- **Jarvis s'ouvre sur le cockpit** du client en cours, au lancement de l'app comme d'un clic sur le logo. Un bouton **« Cockpit »**, à côté du nom du client, y ramène de toutes les pages, et ⌘K le trouve. L'accueil (retards, échéances, brief, « Quoi de neuf ») a son adresse, `/accueil`, dans le menu « ⋯ »
+- **Jarvis s'ouvre sur le cockpit** du client en cours, au lancement de l'app comme d'un clic sur le logo. Le **bouton du client** y ramène de toutes les pages : un clic sur le nom ouvre son cockpit, un clic sur la flèche change de client. ⌘K le trouve aussi (« Cockpit »). L'accueil (retards, échéances, brief, « Quoi de neuf ») a son adresse, `/accueil`, dans le menu « ⋯ »
 - Le cockpit devient l'interface de tout navigateur qui n'a rien choisi. « Revenir à l'ancienne version » reste dans la barre du haut, et ce choix est maintenant gardé
 - Ancienne interface : « Vue cockpit » mène toujours à l'écran du client, d'où qu'on vienne ; avant, on restait sur la même page
 
