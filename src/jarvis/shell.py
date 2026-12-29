@@ -15,6 +15,7 @@ import json
 import os
 import pty
 import pwd
+import queue
 import secrets
 import signal
 import struct
@@ -40,6 +41,14 @@ def enabled() -> bool:
     return os.environ.get("JARVIS_SHELL") == "1"
 
 
+def is_local_name(host: str) -> bool:
+    """Hôte demandé (en-tête Host, avec ou sans port) : est-ce un nom de cette machine ? Illisible ou absent : non."""
+    try:
+        return urlsplit(f"//{host}").hostname in LOCAL_NAMES
+    except ValueError:
+        return False
+
+
 def refusal(ws: WebSocket) -> str:
     """Raison du refus, ou "" si la connexion est acceptable."""
     if not enabled():
@@ -47,7 +56,7 @@ def refusal(ws: WebSocket) -> str:
     if not ws.client or ws.client.host not in LOCAL_HOSTS:
         return "Connexion refusée : le shell n'accepte que les connexions locales (transfert de port)."
     origin, host = ws.headers.get("origin", ""), ws.headers.get("host", "")
-    if urlsplit(f"//{host}").hostname not in LOCAL_NAMES:
+    if not is_local_name(host):
         return "Connexion refusée : Jarvis doit être ouvert par localhost (transfert de port)."
     if not origin or urlsplit(origin).netloc != host:
         return "Connexion refusée : la page ne vient pas de Jarvis."
@@ -118,7 +127,9 @@ async def bridge(ws: WebSocket) -> None:
     await ws.accept()
     proc, fd = spawn()
     loop = asyncio.get_running_loop()
-    queue: asyncio.Queue[bytes] = asyncio.Queue()
+    shown: asyncio.Queue[bytes] = asyncio.Queue()
+    typed: queue.SimpleQueue[bytes | None] = queue.SimpleQueue()  # frappes à écrire, dans l'ordre ; None : session finie
+    ended = threading.Event()
 
     def read_pty() -> None:
         """Lecture bloquante dans un thread : kqueue (macOS) ne signale pas un pseudo-terminal prêt, epoll (Linux) si ;
@@ -129,18 +140,30 @@ async def bridge(ws: WebSocket) -> None:
             except OSError:
                 data = b""
             try:
-                loop.call_soon_threadsafe(queue.put_nowait, data)
+                loop.call_soon_threadsafe(shown.put_nowait, data)
             except RuntimeError:  # boucle déjà fermée : la session est finie
                 return
             if not data:
                 return
 
+    def write_pty() -> None:
+        """Écriture dans un thread : quand le programme ne lit pas ce qu'on lui colle, le pseudo-terminal se remplit et
+        os.write attend ; dans la boucle, c'est tout Jarvis qui attendrait."""
+        while (data := typed.get()) is not None:
+            try:
+                while data and not ended.is_set():  # finie : le descripteur va être fermé, et son numéro réutilisé
+                    data = data[os.write(fd, data):]
+            except OSError:  # shell sorti
+                return
+
     async def to_browser() -> None:
-        while data := await queue.get():
+        while data := await shown.get():
             await ws.send_bytes(data)
         await ws.close(code=1000, reason="Session terminée.")
 
     threading.Thread(target=read_pty, name=f"shell-{proc.pid}", daemon=True).start()
+    writer = threading.Thread(target=write_pty, name=f"shell-frappes-{proc.pid}", daemon=True)
+    writer.start()
     pump = asyncio.create_task(to_browser())
     try:
         while True:
@@ -150,12 +173,15 @@ async def bridge(ws: WebSocket) -> None:
             if message.get("text"):
                 event = json.loads(message["text"])
                 if event.get("type") == "input":
-                    os.write(fd, str(event.get("data", "")).encode())
+                    typed.put(str(event.get("data", "")).encode())
                 elif event.get("type") == "resize":
                     _resize(fd, int(event.get("cols", 100)), int(event.get("rows", 30)))
     except (WebSocketDisconnect, RuntimeError, OSError, ValueError):
         pass
     finally:
         pump.cancel()
-        await _end(proc)
+        ended.set()
+        typed.put(None)
+        await _end(proc)  # le shell tué, une écriture en attente échoue et son thread finit
+        await asyncio.to_thread(writer.join, 2)
         os.close(fd)

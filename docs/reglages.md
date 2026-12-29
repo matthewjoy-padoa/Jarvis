@@ -2,6 +2,10 @@
 
 Tous facultatifs. La page **Réglages** (accessible seulement en local, par exemple par le transfert de port de la VM) les modifie et les enregistre dans `.env` ; modèle commenté : [`.env.example`](../.env.example). Les réglages lus au démarrage (dossiers, `ORCHESTRATOR_DIR`) s'appliquent au prochain lancement de Jarvis, la page le dit.
 
+Jarvis ne s'ouvre que par `http://localhost:<port>` ou `http://127.0.0.1:<port>`, transfert de port compris : demandé sous un autre nom, il refuse, pour qu'un site hostile ne puisse pas se faire passer pour lui.
+
+Dans `.env`, une valeur peut être entourée de guillemets (`"…"` ou `'…'`) ; ceux qui ne l'entourent pas toute en font partie.
+
 | Variable | Rôle |
 |---|---|
 | `JARVIS_CONFIG_DIR`, `JARVIS_DATA_DIR` | Emplacement de la configuration et des données |

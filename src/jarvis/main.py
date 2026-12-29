@@ -255,7 +255,7 @@ _auto_sync_next = datetime.now() + timedelta(seconds=SYNC_RETRY_S)  # pas avant 
 def auto_sync_every() -> int:
     """Minutes entre deux synchros automatiques (0 : jamais). Relu à chaque fois : un changement dans Réglages s'applique."""
     value = os.getenv("JARVIS_SYNC_EVERY_MIN", "").strip()
-    return int(value) if value.isdigit() else SYNC_EVERY_MIN
+    return int(value) if value.isdecimal() else SYNC_EVERY_MIN
 
 
 def auto_sync_plan() -> tuple[list[str], datetime | None]:
@@ -379,6 +379,28 @@ def _same_origin(headers) -> bool | None:
     return (bool(host) and urlsplit(source).netloc == host) if source else None
 
 
+def _from_another_site(headers) -> bool:
+    """Le navigateur dit que la requête part de la page d'un autre site (« same-site » : un autre port de cette machine)."""
+    return _same_origin(headers) is False or headers.get("sec-fetch-site") in ("cross-site", "same-site")
+
+
+class LocalNamesOnly:
+    """Refuse toute requête, lecture comprise, qui demande Jarvis sous un autre nom que localhost ou 127.0.0.1. Un site hostile
+    peut faire pointer son propre nom vers cette machine (DNS rebinding) : pour le navigateur, ses pages et Jarvis auraient
+    alors la même origine, et il pourrait tout lire et tout lancer. Le Shell (websocket) fait le même contrôle, avec sa
+    propre réponse (shell.refusal)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and not shell.is_local_name(Headers(scope=scope).get("host", "")):
+            port = (scope.get("server") or ("", None))[1] or 8765
+            refusal = PlainTextResponse(f"Jarvis ne s'ouvre que par une adresse locale. Ouvre http://localhost:{port}", status_code=403)
+            return await refusal(scope, receive, send)
+        await self.app(scope, receive, send)
+
+
 class SameOriginOnly:
     """Refuse toute écriture (POST…) envoyée par la page d'un autre site : ouverte dans le même navigateur, elle pourrait
     sinon lancer un DAG ou un agent, ou changer un réglage, sans que personne clique dans Jarvis. Un navigateur annonce
@@ -389,15 +411,15 @@ class SameOriginOnly:
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http" and scope["method"] not in SAFE_METHODS:
-            headers = Headers(scope=scope)
-            if _same_origin(headers) is False or headers.get("sec-fetch-site") == "cross-site":
+            if _from_another_site(Headers(scope=scope)):
                 refusal = PlainTextResponse("Demande refusée : elle ne vient pas d'une page de Jarvis.", status_code=403)
                 return await refusal(scope, receive, send)
         await self.app(scope, receive, send)
 
 
 class SaysItsCode:
-    """Dit dans chaque réponse quel code tourne (X-Jarvis-Code) : une page ouverte avant une mise à jour se recharge (base.html)."""
+    """Dit dans chaque réponse quel code tourne (X-Jarvis-Code) : une page ouverte avant une mise à jour se recharge (base.html).
+    Et interdit à un autre site d'afficher Jarvis dans un cadre : il pourrait y faire cliquer sans qu'on le voie."""
 
     def __init__(self, app):
         self.app = app
@@ -405,7 +427,9 @@ class SaysItsCode:
     async def __call__(self, scope, receive, send):
         async def named(message):
             if message["type"] == "http.response.start":
-                MutableHeaders(scope=message)["X-Jarvis-Code"] = _code_started[:7]
+                headers = MutableHeaders(scope=message)
+                headers["X-Jarvis-Code"] = _code_started[:7]
+                headers["X-Frame-Options"] = "SAMEORIGIN"
             await send(message)
         await self.app(scope, receive, named if scope["type"] == "http" else send)
 
@@ -413,6 +437,7 @@ class SaysItsCode:
 app = FastAPI(title="Jarvis", lifespan=lifespan)
 app.add_middleware(SameOriginOnly)
 app.add_middleware(SaysItsCode)
+app.add_middleware(LocalNamesOnly)  # ajouté en dernier, donc passé en premier : rien n'est lu sous un autre nom
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 # Choix d'affichage de ce navigateur, connus de tous les gabarits, fragments htmx compris : `plain`, la vue classique (cookie
 # STYLE_COOKIE) ; `still`, animations coupées (MOTION_COOKIE). Un gabarit relu sur le disque avant la relance, par un processus
@@ -2589,8 +2614,12 @@ def jarvis_update(request: Request):
                 log.info(f"Jarvis mis à jour depuis l'app : {moved}.")
         if error := running_code.sync_dependencies(_code_started):
             return answer(f"Code mis à jour, mais pas les dépendances ({error}) : Jarvis n'est pas redémarré.")
+        reloads = running_code.reloads_itself()  # avec « uvicorn --reload », le surveillant relance déjà le serveur
+        if not reloads and (blockers := _restart_blockers()):  # lancé pendant la mise à jour, qui peut durer des minutes
+            return answer(f"Code mis à jour, mais Jarvis n'est pas redémarré : {', '.join(blockers)}, que le redémarrage couperait. "
+                          "Reclique quand ce sera fini.")
         _published = running_code.Published()
-        if not running_code.reloads_itself():  # avec « uvicorn --reload », le surveillant relance déjà le serveur
+        if not reloads:
             log.warning("Redémarrage de Jarvis demandé depuis l'app.")
             running_code.restart()
         return answer()
@@ -2775,8 +2804,9 @@ def _guard_settings(request: Request, what: str = "Réglages") -> None:
         raise HTTPException(403, f"{what} : la demande ne vient pas de Jarvis.")
 
 
-def _settings_page(request: Request, message: str = "", error: str = "") -> HTMLResponse:
-    return _render(request, "reglages.html", "/reglages", fields=env_file.view(), sections=env_file.SECTIONS, env_path=env_file.path(),
+def _settings_page(request: Request, message: str = "", error: str = "", typed: dict | None = None, clear: set[str] = frozenset()) -> HTMLResponse:
+    """typed et clear : la saisie refusée, réaffichée telle quelle, sans ses secrets."""
+    return _render(request, "reglages.html", "/reglages", fields=env_file.view(typed=typed, clear=clear), sections=env_file.SECTIONS, env_path=env_file.path(),
                    message=message, error=error)
 
 
@@ -2795,7 +2825,9 @@ async def settings_save(request: Request):
     try:
         changed = env_file.update(values, clear)
     except env_file.EnvError as e:
-        return _settings_page(request, error=str(e))
+        secrets_typed = [env_file.BY_KEY[k].label for k, v in values.items() if env_file.BY_KEY[k].kind == "secret" and v.strip()]
+        again = f". Secrets à retaper : {', '.join(secrets_typed)}" if secrets_typed else ""
+        return _settings_page(request, error=f"{e}{again}", typed=values, clear=clear)
     if not changed:
         return _settings_page(request, message="Rien n'a changé.")
     await asyncio.to_thread(_reload_connections)
@@ -3691,7 +3723,8 @@ def bau_description(request: Request, ref: str, relire: bool = False):
     """Description de la demande (corps de sa page Notion) : celle gardée si elle est à jour, sinon Jarvis la fait lire
     et la page redemande toutes les 3 secondes jusqu'à ce qu'elle arrive. relire : relit même si elle est à jour."""
     x = _demande(ref)
-    descriptions.ensure(x, again=relire)
+    if not _from_another_site(request.headers):  # une image posée sur un autre site ne fait pas travailler Claude
+        descriptions.ensure(x, again=relire)
     return templates.TemplateResponse(request, "_demande_description.html", {
         "x": x, "saved": descriptions.saved(x.ref), "fresh": descriptions.is_fresh(x), "reading": descriptions.reading(x.ref),
         "problem": descriptions.problem()})

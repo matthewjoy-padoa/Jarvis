@@ -26,6 +26,10 @@ os.environ["INTECG_DIR"] = tempfile.mkdtemp()  # dossier vide : pas le dépôt d
 os.environ["FLOW_DIGGER_DIR"] = tempfile.mkdtemp()
 os.environ["DB_BUILDER_DIR"] = tempfile.mkdtemp()  # dossier vide : pas le script de connexion aux bases du développeur
 
+# Le nom d'hôte du TestClient : admis ici seulement, le code livré ne connaît que les noms locaux (main.LocalNamesOnly).
+from jarvis import shell  # noqa: E402
+shell.LOCAL_NAMES = shell.LOCAL_NAMES | {"testserver"}
+
 import json
 import sys
 import threading
