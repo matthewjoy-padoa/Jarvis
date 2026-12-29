@@ -10,6 +10,11 @@
     {% for dag_id in dag_ids %}<input type="hidden" name="dag_id" value="{{ dag_id }}">{% endfor %}<input type="hidden" name="padoa_env" value="{{ env }}">{% if not chained %}<input type="hidden" name="card" value="{{ card }}">{% endif %}<input type="hidden" name="sur_le_bouton" value="1">
     <button type="submit" class="ck-go{{ ' ck-run' if label == 'Lancer' }}{{ ' is-born' if born is not none }}"{% if born is not none %} style="--from: {{ born }}"{% endif %} aria-label="{{ label }} : {{ card }}" title="Lance {{ 'ses ' ~ dag_ids | length ~ ' DAGs à la suite' if chained else dag_ids[0] }} sur {{ env }}, tout de suite">{{ ic.icon("play") }}{{ label }}</button></form>
 {% endmacro %}
+{# Ce que lance le DAG d'un groupe dans un jalon : ses ressources à faire, puis celles qu'il injecte avec. #}
+{% macro group_scope(entry, milestone) %}{% if entry.is_group %}
+{% set also = entry.resources | reject("in", milestone.to_inject) | list %}
+<p class="ck-plan-scope">{{ entry.resources | select("in", milestone.to_inject) | join(", ") or "Rien à faire dans ce jalon" }}{% if also %} <span class="is-also">· injecte aussi {{ also | join(", ") }}, hors de ce qui reste à faire dans ce jalon</span>{% endif %}</p>
+{% endif %}{% endmacro %}
 {# « Lancer » qui ouvre la carte d'une ressource, où se choisissent le DAG et la stack (affichage d'avant). Avec ses ressources, il
    est doublé d'un « En cours » : les deux sont dans la page, un seul est montré, et cockpit.js bascule à chaque relecture de la
    liste « En cours » (5 s), sans recharger l'écran. *born* : la part de la barre déjà remplie quand son DAG vient d'être créé. #}
