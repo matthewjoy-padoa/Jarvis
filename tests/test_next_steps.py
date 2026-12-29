@@ -352,7 +352,8 @@ def test_the_milestone_card_opens_at_once_then_checks_its_dags_in_the_advised_or
     checked = client.get(f"{PAGE}/jalon/1/verifications?stack=snap").text
     assert "</svg>Lancer sur snap</button>" in checked and "Réparer seul" in checked and "ordre conseillé par" in checked and "1 prêt<" in checked
     second = client.get(f"{PAGE}/carte/lancer-jalon/2", headers={"HX-Request": "true"}).text
-    assert "med_tag" in second and f"{PAGE}/carte/creer-dags/2" in second  # sans DAG : dit, avec de quoi le créer
+    assert "med_tag" not in second  # sans DAG : la case « Créer les DAGs manquants » arrive avec les vérifications
+    assert 'name="manquant" value="med_tag"' in client.get(f"{PAGE}/jalon/2/verifications?stack=snap").text
     assert client.get(f"{PAGE}/carte/lancer-jalon/99").status_code == client.get(f"{PAGE}/jalon/99/verifications?stack=snap").status_code == 404
     assert client.get(f"{PAGE}/jalon/1/verifications?stack=prod").status_code == 404
     assert "stack=recette&injections=ressources\" hx-trigger" in client.get(f"{PAGE}/carte/lancer-jalon/1?stack=recette", headers={"HX-Request": "true"}).text
@@ -557,6 +558,8 @@ def test_a_dag_whose_need_is_blocked_can_still_be_launched_on_purpose(client, mo
 
 def test_a_need_without_a_dag_leads_to_creating_it(client, monkeypatch):
     monkeypatch.setattr(main.dag_catalogue, "dependencies", lambda path=None: {"vaccine": {"med_tag"}})
+    assert verdicts(client, 2)["etl-vaccine"][3] == [("il lui faut med_tag, sans DAG pour l'instant : laisse « Créer les DAGs manquants » coché", "")]
+    monkeypatch.setattr(main.dag_source, "status", lambda *a, **k: {"local": False, "label": "", "commit": ""})  # rien à créer d'ici : l'ancien chemin
     assert verdicts(client, 2)["etl-vaccine"][3] == [("il lui faut med_tag, qui n'a pas de DAG : sinon des lignes risquent de ne pas se lier", "Créer son DAG")]
 
 
@@ -572,7 +575,9 @@ def test_a_need_planned_for_a_later_milestone_is_only_mentioned(client, monkeypa
     needs["vaccine"] = {"site"}
     for early in (J1, J2, ""):  # prévue avant, dans ce jalon, ou on ne sait pas quand : un vrai manque
         client.d.actions = ACTIONS + [injection(9, "site", early)]
-        assert verdicts(client, 2)["etl-vaccine"][3] == [("il lui faut site, qui n'a pas de DAG : sinon des lignes risquent de ne pas se lier", "Créer son DAG")]
+        said = ("il lui faut site, sans DAG pour l'instant : laisse « Créer les DAGs manquants » coché", "") if early == J2 else (
+            "il lui faut site, qui n'a pas de DAG : sinon des lignes risquent de ne pas se lier", "Créer son DAG")  # dans ce jalon : la case s'en charge
+        assert verdicts(client, 2)["etl-vaccine"][3] == [said]
 
 
 def test_the_last_run_is_part_of_the_checks(client, monkeypatch):

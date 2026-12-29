@@ -203,9 +203,9 @@
     {%- for e in stacks %}<a data-ticket href="{{ card_url(d.slug, 'lancer-jalon', ref) }}?stack={{ e }}&injections={{ "groupes" if by_groups else "ressources" }}" class="{{ 'active' if e == stack }}" data-view="dags.stack:{{ e }}">{{ e }}</a>{% endfor -%}
   </p>
 {% endcall %}
-{% if plan.entries %}
+{% if plan.entries or plan.new %}
 <section class="ticket-section" data-launch hx-get="/deploiements/{{ d.slug }}/jalon/{{ ref }}/verifications?stack={{ stack }}&injections={{ "groupes" if by_groups else "ressources" }}" hx-trigger="load" hx-swap="outerHTML">
-  <p class="ck-checking" role="status">Je vérifie que {{ "ce DAG peut" if plan.entries | length == 1 else "ces " ~ plan.entries | length ~ " DAGs peuvent" }} partir sur {{ stack }}…</p>
+  <p class="ck-checking" role="status">{% if not plan.entries %}Je regarde quels DAGs créer…{% else %}Je vérifie que {{ "ce DAG peut" if plan.entries | length == 1 else "ces " ~ plan.entries | length ~ " DAGs peuvent" }} partir sur {{ stack }}…{% endif %}</p>
   <ol class="ck-plan">{% for e in plan.entries %}<li><span class="ck-plan-row"><code>{{ e.dag_id }}</code><small>en attente</small></span>{{ bits.group_scope(e, group) }}</li>{% endfor %}</ol>
 </section>
 {% else %}<section class="ticket-section"><p class="muted">Aucun DAG à lancer dans ce jalon.</p></section>{% endif %}
