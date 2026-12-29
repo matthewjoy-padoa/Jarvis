@@ -44,7 +44,6 @@
     {% for e in checks.new %}<input type="hidden" name="manquant" value="{{ e.dag_id }}">{% endfor %}
     {% endif %}
     {% for why, names in checks.stuck.items() %}<p class="ck-plan-stuck muted">Sans DAG, {{ "ne partira pas" if names | length == 1 else "ne partiront pas" }} : {{ names | join(", ") }}. {{ why | reglages }}</p>{% endfor %}
-    {% if checks.settled %}<p class="ck-plan-stuck muted">Déjà vert ou en cours, rien à créer : {{ checks.settled | join(", ") }}.</p>{% endif %}
     {% if checks.launchable %}
     {% include "_chain_repair.html" %}
     <button type="submit" class="ck-run">{{ ic.icon("play") }}Lancer sur {{ stack }}</button>
