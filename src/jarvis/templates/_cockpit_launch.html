@@ -5,8 +5,9 @@
    kept, kept_for : ce que tu as déjà autorisé aux agents de « Chercher la cause ».
    Contexte : d, ref, stack, added (DAGs ajoutés d'un autre jalon), airflow_url, plan (next_steps.Plan), checks (launch_checks.Checks), at, source, protected_branches. #}
 {% import "_icons.html" as ic %}
+{% import "_cockpit_bits.html" as bits %}
 {% set fiche = "/deploiements/" ~ d.slug %}
-{% macro checks_url(more=[]) %}{{ fiche }}/jalon/{{ ref }}/verifications?stack={{ stack }}{% for x in added + more %}&avec={{ x | urlencode }}{% endfor %}{% endmacro %}
+{% macro checks_url(more=[]) %}{{ fiche }}/jalon/{{ ref }}/verifications?stack={{ stack }}&injections={{ "groupes" if by_groups else "ressources" }}{% for x in added + more %}&avec={{ x | urlencode }}{% endfor %}{% endmacro %}
 {% macro fix_button(fix, dag_id) %}
 {% if fix.kind == "add" %}<button type="button" class="ck-go" hx-get="{{ checks_url(fix.value | list) }}" hx-target="closest [data-launch]" hx-swap="outerHTML" hx-disabled-elt="this" title="Ajoute {{ fix.value | join(', ') }} à cet enchaînement, à sa place dans l'ordre">{{ fix.label }}</button>
 {% elif fix.kind == "create" %}<a data-ticket class="ck-go" href="{{ card_url(d.slug, 'ressource', fix.value[0]) }}">{{ fix.label }}</a>
@@ -28,6 +29,7 @@
       {% for l in checks.lines %}
       <li>
         <label><input type="checkbox" name="dag_id" value="{{ l.entry.dag_id }}"{{ " checked" if l.checked }}{{ " disabled" if l.blocked or checks.problem }}> <code>{{ l.entry.dag_id }}</code><span class="badge g-{{ l.color }}">{{ l.verdict }}</span></label>
+        {{ bits.group_scope(l.entry, group) }}
         {% if l.notes %}<ul class="ck-check-notes">{% for t in l.notes %}<li class="is-{{ t.level }}"><span>{{ t.text }}</span>{% if t.fix %}{{ fix_button(t.fix, l.entry.dag_id) }}{% endif %}</li>{% endfor %}</ul>
         <div class="dag-out"></div>{% endif %}
       </li>

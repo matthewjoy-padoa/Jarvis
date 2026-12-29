@@ -1768,7 +1768,7 @@ def _cockpit_scope(request: Request, d: Deployment, etape: str) -> SimpleNamespa
     outdated = picked and picked.done and "jalon" not in request.query_params  # gardé par le navigateur, fini depuis
     if listed and views["jalon"] != ALL_MILESTONES and (not picked or outdated):
         picked = next_steps.current_milestone(milestones)
-    groups = listed and bool(d.orchestrator) and _views(request, "cockpit", "injections")["injections"] == "groupes"  # colonne « Injections » : vue « Groupes »
+    groups = listed and bool(d.orchestrator) and _by_groups(request)  # colonne « Injections » : vue « Groupes »
     return SimpleNamespace(shown=shown, real=real, listed=listed, groups=groups, jalon=picked.ref if picked else ALL_MILESTONES, views=views, who=who, by_ticket=by_ticket, tickets=cockpit.tickets(d, by_ticket, who),
                            milestones=milestones, picked=picked, stack=_page_stack(request, d))
 
@@ -2018,23 +2018,30 @@ def _milestone_launch_card(d: Deployment, ref: str) -> dict | None:
     demande leurs vérifications (milestone_checks) : elles interrogent Airflow, quelques secondes."""
     group = cockpit.milestone_group(d, ref)
     return group and {"group": group, "stacks": _test_stacks(), "stack": cockpit.airflow_env(cockpit.STAGES[cockpit.stage_index(d)]),
-                      "for_stack": lambda stack: {"plan": _milestone_plan(d, group, stack)[0]}}
+                      "for_stack": lambda request, stack: {"by_groups": _by_groups(request), "plan": _milestone_plan(d, group, stack, by_groups=_by_groups(request))[0]}}
 
 
-def _milestone_plan(d: Deployment, group, stack: str, extra=()):
-    """(les DAGs du jalon dans l'ordre, l'état de tous les DAGs du client sur cet environnement). extra : DAGs ajoutés."""
+def _by_groups(request: Request) -> bool:
+    """Vue « Groupes » de la colonne « Injections » : « Lancer le jalon » y lance des groupes."""
+    return _views(request, "cockpit", "injections")["injections"] == "groupes"
+
+
+def _milestone_plan(d: Deployment, group, stack: str, extra=(), by_groups: bool = False):
+    """(les DAGs du jalon dans l'ordre, l'état de tous les DAGs du client sur cet environnement). extra : DAGs ajoutés.
+    by_groups : les DAGs de ses groupes, plutôt que ceux de ses ressources."""
     states = next_steps.dag_states(d, dag_watch.watches, airflow.last_runs, stack)
-    return next_steps.milestone_plan(group, states, dag_catalogue.dependencies(), extra), states
+    groups = dag_catalogue.all_groups(d.orchestrator) if by_groups else ()
+    return next_steps.milestone_plan(group, states, dag_catalogue.dependencies(), extra, groups), states
 
 
-def _launch_checks(d: Deployment, group, stack: str, extra=()):
+def _launch_checks(d: Deployment, group, stack: str, extra=(), by_groups: bool = False):
     """Le plan d'un jalon et le verdict de chacun de ses DAGs (launch_checks)."""
-    plan, states = _milestone_plan(d, group, stack, extra)
+    plan, states = _milestone_plan(d, group, stack, extra, by_groups)
     seen, problem = launch_checks.previews([e.dag_id for e in plan.entries], stack, airflow.preview)
     # DAG par DAG : missing_mappings ne garde qu'une fois un mapping relevé par plusieurs
     mappings = [m for e in plan.entries if e.runs for m in cockpit.missing_mappings(e.runs, dag_watch.report)]
     return plan, launch_checks.check(d, plan.entries, states, dag_catalogue.dependencies(), stack, mappings, MAX_STEPS, seen, problem, airflow.loading,
-                                     group.number)
+                                     group.number, by_groups)
 
 
 @app.get("/deploiements/{slug}/jalon/{ref}/verifications", response_class=HTMLResponse)
@@ -2045,9 +2052,9 @@ def milestone_checks(request: Request, slug: str, ref: str, stack: str, avec: li
     group = cockpit.milestone_group(d, ref)
     if not group or stack not in _test_stacks():
         raise HTTPException(404, f"Jalon ou environnement inconnu : {ref}, {stack}")
-    plan, checks = _launch_checks(d, group, stack, avec)
+    plan, checks = _launch_checks(d, group, stack, avec, _by_groups(request))
     return templates.TemplateResponse(request, "_cockpit_launch.html", {
-        "d": d, "ref": ref, "stack": stack, "added": avec, "airflow_url": airflow.base_url, "plan": plan, "checks": checks, "colors": launch_checks.COLORS, "at": datetime.now(),
+        "d": d, "ref": ref, "group": group, "by_groups": _by_groups(request), "stack": stack, "added": avec, "airflow_url": airflow.base_url, "plan": plan, "checks": checks, "colors": launch_checks.COLORS, "at": datetime.now(),
         "source": dag_source.status(dag_catalogue.CATALOGUE), "protected_branches": dag_creation.PROTECTED,
         "kept": _kept(launch_checks.CATEGORY), "kept_for": launch_checks.CATEGORY})
 
@@ -2137,7 +2144,7 @@ def _dag_report_card(d: Deployment, ref: str) -> dict | None:
     chaque DAG et ce qu'il faut y regarder ; de là, un agent à lancer sur les DAGs à regarder, et les analyses déjà faites.
     Le rapport est calculé pour l'environnement que la carte retient (for_stack) : cockpit_card le fixe après coup."""
     return {"stacks": _test_stacks(), "stack": cockpit.airflow_env(cockpit.STAGES[cockpit.stage_index(d)]),
-            "for_stack": lambda stack: {"lines": dag_report.lines(d, dag_watch.watches, dag_watch.report, stack)},
+            "for_stack": lambda request, stack: {"lines": dag_report.lines(d, dag_watch.watches, dag_watch.report, stack)},
             "reports": _dag_reports(d)[:5], "kept": claude.kept_labels(dag_report.CATEGORY), "kept_for": dag_report.CATEGORY}
 
 
@@ -2803,7 +2810,7 @@ def _card(request: Request, d: Deployment, kind: str, ref: str, born: bool = Fal
     if (for_stack := context.pop("for_stack", None)):  # ce qui dépend de l'environnement retenu (rapport des DAGs, lancement d'un jalon)
         if context["stack"] not in context["stacks"]:
             context["stack"] = context["stacks"][0]
-        context |= for_stack(context["stack"])
+        context |= for_stack(request, context["stack"])
     if request.headers.get("HX-Request"):
         return templates.TemplateResponse(request, "_cockpit_card.html", context)
     return _render(request, "cockpit_card.html", f"/deploiements/{d.slug}", **context)

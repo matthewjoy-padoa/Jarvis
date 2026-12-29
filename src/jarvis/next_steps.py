@@ -297,17 +297,37 @@ def dags_of(states: dict, resource: str) -> list[dag_page.DagEntry]:
     return [e for e in of if _kind_rank(e) == best]
 
 
-def milestone_plan(group, states: dict, needs: dict, extra=()) -> Plan:
-    """Les DAGs des injections à faire d'un jalon, dans l'ordre conseillé (dag_page.advised_ranks). Pour chaque ressource, la
-    sorte de DAG la plus complète (l'ETL s'il existe). extra : des DAGs ajoutés à la demande (une
-    ressource d'un autre jalon dont ceux-ci ont besoin). Lesquels peuvent partir : launch_checks."""
-    entries = list(states.values())
-    ranks = dag_page.advised_ranks(entries, needs)
-    order = {e.dag_id: ranks.get(e.dag_id, i) for i, e in enumerate(entries)}
-    wanted, missing = {x: states[x] for x in extra if x in states}, []
+def dags_before(states: dict, resource: str, by_groups: bool) -> list[dag_page.DagEntry]:
+    """Les DAGs à ajouter avant un DAG qui a besoin de cette ressource : les siens ; sans DAG à elle, et seulement quand le
+    jalon se lance par groupes, le plus petit de ses groupes (son ETL d'abord)."""
+    of = [e for e in states.values() if e.is_group and resource in e.resources] if by_groups else []
+    return dags_of(states, resource) or sorted(of, key=lambda e: (e.kind != "etl_group", len(e.resources)))[:1]
+
+
+def groups_for(resources: list[str], states: dict, groups: list[dict]) -> list[dag_page.DagEntry]:
+    """Les DAGs de groupe à lancer pour ces ressources (groups : sources/dags.all_groups). Des groupes se recouvrent : celui
+    qui en traite le plus d'abord, puis le plus petit, et jamais un groupe dont tout ce qui est à faire l'est déjà par un autre."""
+    dags = [states[g["dags"][0].dag_id] for g in groups if g["dags"] and g["dags"][0].dag_id in states]  # l'ETL du groupe d'abord
+    todo = lambda e: {(e.customer, r) for r in e.resources if r in resources}
+    left, found = {x for e in dags for x in todo(e)}, []
+    while left:
+        found.append(min(dags, key=lambda e: (-len(todo(e) & left), len(e.resources))))
+        left -= todo(found[-1])
+    return found
+
+
+def milestone_plan(group, states: dict, needs: dict, extra=(), groups=()) -> Plan:
+    """Les DAGs des injections à faire d'un jalon, dans l'ordre où les lancer (dag_page.launch_order). Pour chaque ressource, la
+    sorte de DAG la plus complète (l'ETL s'il existe). groups : ceux de l'orchestrator, quand le jalon se lance par groupes
+    (vue « Groupes ») ; une ressource dont aucun groupe n'a de DAG garde alors le sien. extra : des DAGs ajoutés à la demande
+    (une ressource d'un autre jalon dont ceux-ci ont besoin). Lesquels peuvent partir : launch_checks."""
+    wanted, missing = {x for x in extra if x in states}, []
+    by_group = groups_for(group.to_inject, states, groups)
+    wanted |= {e.dag_id for e in by_group}
     for resource in group.to_inject:
+        covered = {e.customer for e in by_group if resource in e.resources}
         found = dags_of(states, resource)
-        wanted |= {e.dag_id: e for e in found}
-        if not found:
+        wanted |= {e.dag_id for e in found if e.customer not in covered}
+        if not found and not covered:
             missing.append(resource)
-    return Plan(sorted(wanted.values(), key=lambda e: order[e.dag_id]), missing, bool(ranks))
+    return Plan(dag_page.launch_order([e for x, e in states.items() if x in wanted], needs), missing, bool(needs))
