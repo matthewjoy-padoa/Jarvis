@@ -36,6 +36,7 @@ Tu n'as plus de transfert de port à faire dans VS Code.
 
 | | |
 |---|---|
+| **Cockpit** | La page d'ouverture : l'écran du client en cours, rangé par étape du projet (à traiter, injections, ce qui tourne). |
 | **Accueil** | Retards, échéances, injections KO, prochains jalons, ce qui a changé depuis ta dernière visite. |
 | **Fiche client** | Synthèse, jalons, injections par ressource, actions par équipe, retours de recette, règles de reprise, CED, PR. |
 | **BAU** | Les demandes de l'équipe, en liste ou en kanban, par squad. |

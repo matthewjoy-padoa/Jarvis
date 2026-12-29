@@ -45,7 +45,7 @@ def test_empty_query_suggests_what_is_urgent_then_where_to_go():
     assert titles(r, "À traiter")[0] == "Préparer la recette 2"  # l'échéance du jour avant les retards
     assert "Retour R-02 · Visites historiques" in titles(r, "À traiter")
     assert "Recevoir l'extraction complète" not in titles(r)  # en retard sur le papier, mais terminée
-    assert titles(r, "Pages")[:2] == ["Accueil", "Clients"]
+    assert titles(r, "Pages")[:3] == ["Cockpit", "Accueil", "Clients"]
 
 
 def test_a_client_name_restricts_the_search_and_shows_its_card():

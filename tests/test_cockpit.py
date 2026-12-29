@@ -17,6 +17,7 @@ from jarvis.sources.dags import DagChoice
 
 FICHE = "/deploiements/client-demo"
 TODAY = date(2026, 11, 12)
+COCKPIT_BY_DEFAULT = main.DEFAULT_INTERFACE  # le vrai défaut, lu avant que conftest.py ne le remplace dans chaque test
 
 
 @pytest.fixture(autouse=True)
@@ -127,7 +128,7 @@ def test_the_classic_interface_has_a_visible_button_to_the_cockpit_in_its_bar_an
     # Dans le cockpit : un seul bouton, vers l'écran du client en cours (pas un par client, pas de bascule d'interface)
     inside = in_cockpit()
     inside.get(FICHE)  # Client Démo devient le client en cours
-    top = inside.get("/").text
+    top = inside.get("/accueil").text
     top = top[top.index('class="to-cockpit-home"'):top.index('class="page-head"')]
     assert re.findall(r'<a class="btn-primary" href="([^"]+)">([^<]+)</a>', top) == [(FICHE, "Ouvrir l&#39;écran de Client Démo")] or \
         re.findall(r'<a class="btn-primary" href="([^"]+)">([^<]+)</a>', top) == [(FICHE, "Ouvrir l'écran de Client Démo")]
@@ -137,13 +138,52 @@ def test_the_classic_interface_has_a_visible_button_to_the_cockpit_in_its_bar_an
     assert "to-cockpit" not in in_cockpit().get(FICHE).text  # une fois dans le cockpit, le bouton n'a plus lieu d'être
 
 
-def test_old_interface_by_default_with_the_cockpit_one_click_away():
+def test_jarvis_opens_on_the_cockpit_of_the_current_client(monkeypatch):
+    monkeypatch.setattr(main, "DEFAULT_INTERFACE", COCKPIT_BY_DEFAULT)
+    c = TestClient(app)  # un navigateur qui n'a rien choisi
+    c.get("/client/client-exemple")
+    r = c.get("/", follow_redirects=False)
+    assert r.status_code == 307 and r.headers["location"] == "/deploiements/client-exemple"
+    assert 'data-interface="cockpit"' in c.get("/").text
+    assert "<title>Accueil" in c.get("/accueil").text  # l'accueil garde son adresse
+    c.post("/interface", data={"interface": "classique", "vers": "/"})  # qui préfère l'ancienne version la garde
+    assert "<title>Accueil" in c.get("/").text and 'data-interface="cockpit"' not in c.get("/").text
+
+
+def test_without_a_client_jarvis_opens_on_the_home_page(monkeypatch):
+    monkeypatch.setattr(main.fiches, "list_deployments", lambda: [])
+    page = in_cockpit().get("/").text
+    assert "<title>Accueil" in page and 'class="ck-home"' not in page
+
+
+def test_the_client_button_leads_back_to_the_cockpit_and_its_arrow_lists_the_other_clients():
+    c = in_cockpit()
+    c.get(FICHE)
+    for path in ("/accueil", "/clients", "/agents", "/reglages", f"{FICHE}/recette", f"{FICHE}/dags"):
+        bar = c.get(path).text.split('<header class="topbar ck-bar">', 1)[1].split("</header>", 1)[0]
+        assert f'<a class="ck-home" href="{FICHE}" title="Ouvrir le cockpit de Client Démo' in bar, path
+        name, menu = bar.split('<details class="client-switch"', 1)
+        assert 'class="client-name">Client Démo<' in name and 'aria-label="Changer de client"' in menu, path
+        assert 'href="/client/client-exemple?vers=/deploiements/client-exemple"' in menu and ">Cockpit</a>" in menu, path
+        assert "Ouvrir la fiche de Client Démo" not in menu, path  # le nom y mène déjà
+    assert f'<a class="ck-home" href="{FICHE}" aria-current="page"' in c.get(f"{FICHE}?etape=recette").text
+
+
+def test_the_old_interface_button_always_leads_to_the_client_screen():
+    c = TestClient(app)
+    c.get(f"{FICHE}/synthese")
+    for path in ("/agents", "/reglages", "/accueil"):
+        form = c.get(path).text.split('class="tool-launch to-cockpit">', 1)[1].split("</form>", 1)[0]
+        assert f'name="vers" value="{FICHE}"' in form, path
+
+
+def test_old_interface_keeps_the_cockpit_one_click_away():
     c = TestClient(app)
     r = c.get(FICHE, follow_redirects=False)
     assert r.status_code == 307 and r.headers["location"] == f"{FICHE}/synthese"
     page = c.get(f"{FICHE}/synthese").text
     assert 'data-interface="cockpit"' not in page and "cockpit.css" not in page
-    assert 'name="interface" value="cockpit"' in page and "Essayer le cockpit" in page  # bascule du pied de page
+    assert 'name="interface" value="cockpit"' in page and "Ouvrir le cockpit" in page  # bascule du pied de page
     assert 'class="console-fab"' in page and 'class="dock"' in page
 
 
@@ -184,7 +224,7 @@ def test_every_stage_screen_renders(demo_today, stage):
 
 def test_other_pages_keep_working_under_the_cockpit_bar():
     c = in_cockpit()
-    for path in ("/", "/clients", "/agents", "/deadlines", "/reglages", f"{FICHE}/recette"):
+    for path in ("/accueil", "/clients", "/agents", "/deadlines", "/reglages", f"{FICHE}/recette"):
         r = c.get(path)
         assert r.status_code == 200 and '<header class="topbar ck-bar">' in r.text, path
 
@@ -209,7 +249,7 @@ def test_switch_back_to_the_old_interface():
     c = in_cockpit()
     r = c.post("/interface", data={"interface": "classique", "vers": f"{FICHE}/recette"}, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == f"{FICHE}/recette"
-    assert INTERFACE_COOKIE not in c.cookies
+    assert c.cookies.get(INTERFACE_COOKIE) == "classique"
     assert c.get(FICHE, follow_redirects=False).status_code == 307
     assert c.post("/interface", data={"interface": "cockpit", "vers": "https://ailleurs.example"}, follow_redirects=False).headers["location"] == "/"
 

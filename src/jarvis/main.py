@@ -566,14 +566,15 @@ templates.env.globals["dag_source_status"] = lambda: dag_source.status(dag_catal
 # On travaille sur un client à la fois : la barre du haut montre le client en cours (sélecteur) et NAV_PAGES ;
 # « Clients » (tous les clients, réglages) se rejoint depuis le sélecteur. PAGES reste la liste complète (palette ⌘K).
 PAGES = [
-    ("/", "Accueil"),
+    ("/", "Cockpit"),  # la page d'ouverture : l'écran du client en cours (opening_page)
+    ("/accueil", "Accueil"),
     ("/clients", "Clients"),
     ("/deadlines", "Deadlines"),
     ("/agents", "Agents"),
     ("/claude", "Claude"),
     ("/bau", "BAU"),
 ]
-NAV_PAGES = [p for p in PAGES if p[0] not in ("/clients", "/claude")]  # « BAU » toujours : la page de l'équipe intégration est suivie par défaut
+NAV_PAGES = [p for p in PAGES if p[0] not in ("/", "/clients", "/claude")]  # « BAU » toujours : la page de l'équipe intégration est suivie par défaut
 
 
 CLIENT_COOKIE = "jarvis_client"  # client en cours : celui de la dernière fiche ouverte
@@ -583,13 +584,14 @@ CLIENT_COOKIE = "jarvis_client"  # client en cours : celui de la dernière fiche
 # telle quelle dès le premier affichage. Les noms affichés des vues ne sont écrits qu'ici : « sobre » (cookie, data-style,
 # sobre.css) et `plain` (gabarits) désignent la vue « Classique » de l'écran ; l'identifiant reste, pour les cookies déjà posés.
 STYLE_COOKIE, MOTION_COOKIE = "jarvis_affichage", "jarvis_animations"
-# Interface, par navigateur : « cockpit » (cockpit.py, _cockpit_bar.html, cockpit.html) ou, sans cookie, celle d'avant. Chacun
-# passe de l'une à l'autre par la bascule de la barre du haut (cockpit) ou du pied de page (interface d'avant).
-INTERFACE_COOKIE = "jarvis_interface"
+# Interface, par navigateur : « cockpit » (cockpit.py, _cockpit_bar.html, cockpit.html), celle de tout navigateur qui n'a rien
+# choisi, ou « classique », celle d'avant. Chacun passe de l'une à l'autre par la bascule de la barre du haut (les deux) ou du
+# pied de page (interface d'avant).
+INTERFACE_COOKIE, DEFAULT_INTERFACE = "jarvis_interface", "cockpit"
 
 
 def _in_cockpit(request: Request) -> bool:
-    return request.cookies.get(INTERFACE_COOKIE) == "cockpit"
+    return (request.cookies.get(INTERFACE_COOKIE) or DEFAULT_INTERFACE) == "cockpit"
 
 
 def _me() -> str:
@@ -718,10 +720,8 @@ def interface(interface: str = Form(""), vers: str = Form("")):
     """Bascule entre le cockpit et l'interface d'avant, pour ce navigateur. Retour à la page d'où vient le choix ; depuis un
     onglet de fiche, le cockpit s'ouvre sur l'écran du client (c'est lui qu'on vient essayer)."""
     target = _local_path(vers, "/")
-    if interface != "cockpit":
-        response = RedirectResponse(target, status_code=303)
-        response.delete_cookie(INTERFACE_COOKIE)
-        return response
+    if interface != "cockpit":  # choix gardé : sans cookie, ce navigateur reviendrait au cockpit
+        return _keep(RedirectResponse(target, status_code=303), INTERFACE_COOKIE, "classique")
     if (m := re.match(r"^(/deploiements/[^/]+)/([a-z]+)$", target.partition("?")[0])) and m[2] in dict(DEPLOYMENT_TABS):
         target = m[1]
     return _keep(RedirectResponse(target, status_code=303), INTERFACE_COOKIE, "cockpit")
@@ -805,6 +805,14 @@ def _tile_link(items: list, list_url: str, ticket_of=lambda i: i.get("url")) -> 
 
 
 @app.get("/", response_class=HTMLResponse)
+def opening_page(request: Request):
+    """Page sur laquelle Jarvis s'ouvre (app, logo) : le cockpit du client en cours. Dans l'interface d'avant, ou sans client
+    suivi, l'accueil."""
+    current = _current(request)
+    return RedirectResponse(f"/deploiements/{current.slug}") if current and _in_cockpit(request) else today_page(request)
+
+
+@app.get("/accueil", response_class=HTMLResponse)
 def today_page(request: Request):
     """Ce qui demande de l'attention aujourd'hui chez le client en cours : retards, échéances, KO, jalons, « Quoi de neuf »."""
     current = _current(request)
@@ -819,7 +827,7 @@ def today_page(request: Request):
     return _render(
         request,
         "today.html",
-        "/",
+        "/accueil",
         now=datetime.now(),
         deployments=deployments,
         late=by_period["retard"],
@@ -2959,7 +2967,7 @@ async def settings_test(request: Request):
 
 
 # Pages globales qui restent ouvertes quand on change de client dans le menu : leur client par défaut est celui du menu.
-CLIENT_FILTERED_PAGES = ("/", "/brief", "/deadlines", "/actions", "/recette", "/injections", "/agents", "/notifications")
+CLIENT_FILTERED_PAGES = ("/", "/accueil", "/brief", "/deadlines", "/actions", "/recette", "/injections", "/agents", "/notifications")
 
 
 @app.get("/client/{slug}")
@@ -4065,7 +4073,7 @@ def brief_page(request: Request, tous: bool = False):
     current = _current(request)
     deployments = [current] if current and not tous else sorted(_deployments(request), key=_closest_go_live)
     today = date.today()
-    return _render(request, "brief.html", "/", all_clients=tous or not current,
+    return _render(request, "brief.html", "/accueil", all_clients=tous or not current,
                    text=brief.build(deployments, _deadlines(deployments), personal.due(today), today, _in_period))
 
 
@@ -4185,7 +4193,7 @@ def _reminder_notes(deployments: list[Deployment], today: date) -> list[dict]:
     """Rappels arrivés à échéance : une notification chacun, qui mène au ticket (ou à l'accueil pour un rappel libre)."""
     names = {d.slug: d.client for d in deployments} | ({bau.KEY: bau.LABEL} if bau.enabled() else {})
     return [{"key": f"rappel:{r.id}:{r.due.isoformat()}", "kind": "rappel", "level": "info", "title": f"Rappel : {r.label}",
-             "detail": names.get(r.slug, ""), "link": ticket_url(r.slug, r.kind, r.ref) if r.kind else "/", "client": names.get(r.slug, "")}
+             "detail": names.get(r.slug, ""), "link": ticket_url(r.slug, r.kind, r.ref) if r.kind else "/accueil", "client": names.get(r.slug, "")}
             for r in personal.due(today) if not r.slug or r.slug in names]  # rappel libre, ou d'un client suivi (pas archivé)
 
 

@@ -1133,7 +1133,7 @@ def sync_notes(slug: str, client: str, events: list[dict], caches: dict[str, dic
             others += 1
     if others:
         notes.append({"key": f"sync:{slug}:{when}", "kind": "sync", "level": "info", "title": f"{client} · synchro",
-                      "detail": f"{others} autre(s) changement(s) depuis la synchro précédente", "link": "/#whats-new", "client": client})
+                      "detail": f"{others} autre(s) changement(s) depuis la synchro précédente", "link": "/accueil#whats-new", "client": client})
     return notes
 
 

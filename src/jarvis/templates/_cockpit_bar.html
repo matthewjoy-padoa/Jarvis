@@ -1,4 +1,5 @@
-{# Barre du haut du cockpit (base.html, quand `cockpit`) : le client, la recherche, puis cinq icônes : notes, console, retour à
+{# Barre du haut du cockpit (base.html, quand `cockpit`) : le client (son nom ouvre son écran, à un clic de toutes les pages ; la
+   flèche change de client ; le logo mène aussi à l'écran), la recherche, puis cinq icônes : notes, console, retour à
    l'interface d'avant, notifications et « ⋯ », le menu de tout ce que Jarvis fait. Pas de navigation : on passe d'un écran à
    l'autre par le client, la recherche (⌘K) et ce menu. Les icônes portent les mêmes attributs que les boutons flottants de
    l'interface d'avant (data-notes-open, data-console-open), que notes.js et console.js écoutent ; les menus se ferment par
@@ -7,7 +8,7 @@
 {% import "_icons.html" as ic %}
 <header class="topbar ck-bar">
   <div class="ck-bar-side">
-    <a href="/" class="brand" aria-label="Jarvis, accueil" title="Accueil">{{ ic.jarvis_mark(26) }}</a>
+    <a href="/" class="brand" aria-label="Jarvis, {{ 'cockpit' if current else 'accueil' }}" title="{{ 'Cockpit' if current else 'Accueil' }}">{{ ic.jarvis_mark(26) }}</a>
     {% include "_client_switch.html" %}
   </div>
   <button type="button" class="ck-search" data-palette-open aria-label="Rechercher dans Jarvis" title="Demander à Jarvis">{{ ic.icon("search") }}<span class="ck-search-label">Rechercher, lancer un DAG, ouvrir une page…</span><kbd data-palette-key>⌘K</kbd></button>
@@ -54,7 +55,7 @@
           <a href="/claude">Sessions Claude</a>
           <a href="/agents/archives">Archives</a>
           <h2>Équipe</h2>
-          <a href="/">Accueil</a>
+          <a href="/accueil">Accueil</a>
           <a href="/deadlines">Échéances</a>
           <a href="/clients">Tous les clients</a>
           <a href="/clients/nouveau">Ajouter un client</a>
