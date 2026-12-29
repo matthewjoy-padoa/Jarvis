@@ -381,3 +381,24 @@ def test_an_unreadable_personal_file_is_set_aside_and_said(client, content):
     finally:
         for left in main.personal.path.parent.glob("perso.illisible-*"):
             left.unlink()
+
+
+def test_an_unreadable_history_is_kept_and_said(client):
+    """Enchaînements, réparations, PR des branches : le fichier abîmé était écrasé au premier enregistrement, sans un mot."""
+    from jarvis.repairs import Repairs
+    from jarvis.sources.dag_chain import ChainRunner
+    files = (main.dag_chains.state_file, main.repair_log.state_file, main.branch_prs.state_file)
+    before = {file: file.read_bytes() if file.exists() else None for file in files}
+    try:
+        for file in files:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(b"[{")
+        assert ChainRunner(files[0], None).chains == [] and Repairs(files[1]).items == [] and main.branch_prs.get("b") == {}
+        kept = [next(file.parent.glob(f"{file.stem}.illisible-*")) for file in files]
+        assert all(p.read_bytes() == b"[{" for p in kept)
+        main._deadline_notes()
+        assert [sum(p.name in n.detail for n in main.notifications.all()) for p in kept] == [1, 1, 1]
+    finally:
+        for file, content in before.items():
+            [left.unlink() for left in file.parent.glob(f"{file.stem}.illisible-*")]
+            file.unlink(missing_ok=True) if content is None else file.write_bytes(content)

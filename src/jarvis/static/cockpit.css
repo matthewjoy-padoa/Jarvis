@@ -266,7 +266,6 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 .ck-paused-go { flex: none; margin: 0; }
 .ck-paused-go button { min-height: 28px; padding: 0 14px; border-radius: 8px; border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 600; }
 .ck-paused-go .ck-paused-skip { border-color: var(--border); background: transparent; color: var(--text); font-weight: 500; }
-.ck-paused .result { margin: 0; font-size: 12.5px; }
 /* Sous-titre dans une colonne (« Historique » sous « En cours ») ; ses lignes sont un peu en retrait de ton. */
 .ck-subhead { margin: 0; padding: 10px 20px 6px; border-top: 1px solid var(--border); background: var(--bg); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 .ck-subhead .muted { font-weight: 400; letter-spacing: 0; text-transform: none; }

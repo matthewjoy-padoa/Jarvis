@@ -7,8 +7,6 @@ du même DAG parti après la réparation, lancé par Jarvis ou par la personne.
 """
 from __future__ import annotations
 
-import json
-import logging
 import threading
 from collections import Counter
 from dataclasses import asdict, dataclass, field
@@ -17,9 +15,8 @@ from pathlib import Path
 
 from jarvis.dag_repair import FIXED, GIVEN_UP, OUTSIDE, QUESTION, TO_VALIDATE, TRANSIENT, outcome
 from jarvis.models import DONE, IN_PROGRESS, KO, TODO
-from jarvis.safe_write import write_json
+from jarvis.safe_write import read_items, write_json
 
-log = logging.getLogger(__name__)
 STOPPED = "arrêté"  # l'agent n'a pas fini
 # Conclusion → (d'où vient l'erreur, ce que dit la pastille tant que le DAG n'est pas reparti, ce qu'il reste à faire).
 CONCLUSIONS = {
@@ -131,16 +128,10 @@ class Repairs:
         self.items: list[Repair] = self._load()  # la plus récente d'abord
 
     def _load(self) -> list[Repair]:
-        try:
-            found = json.loads(self.state_file.read_text(encoding="utf-8"))
-            known = Repair.__dataclass_fields__  # un champ d'une autre version de Jarvis est ignoré
-            return [Repair(**{**{k: v for k, v in i.items() if k in known}, "started_at": datetime.fromisoformat(i["started_at"]),
-                              **{k: datetime.fromisoformat(i[k]) if i.get(k) else None for k in ("ended_at", "raised_at")}}) for i in found]
-        except FileNotFoundError:
-            return []
-        except (OSError, ValueError, KeyError, TypeError):
-            log.warning("reparations.json illisible : les réparations passées ne sont pas reprises")
-            return []
+        known = Repair.__dataclass_fields__  # un champ d'une autre version de Jarvis est ignoré
+        return read_items(self.state_file, lambda i: Repair(**{
+            **{k: v for k, v in i.items() if k in known}, "started_at": datetime.fromisoformat(i["started_at"]),
+            **{k: datetime.fromisoformat(i[k]) if i.get(k) else None for k in ("ended_at", "raised_at")}}))
 
     def _save(self) -> None:
         write_json(self.state_file, [asdict(r) for r in self.items], default=datetime.isoformat)

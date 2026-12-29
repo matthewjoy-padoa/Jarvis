@@ -32,7 +32,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from jarvis.bau import KEY as BAU_KEY, LABEL as BAU_LABEL, Demande
-from jarvis.safe_write import write_json
+from jarvis.safe_write import aside, write_json
 from jarvis.config import ORCHESTRATOR_REPO, child_environment, git_origin, git_repos
 from jarvis.models import DONE, IN_PROGRESS, KO, TODO, Deployment, RetourRecette, status_group
 from jarvis import permission_hook
@@ -844,11 +844,10 @@ class ClaudeRunner:
             return []
         try:
             items = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):  # fichier abîmé : mis de côté, Jarvis démarre quand même
-            path.replace(path.with_suffix(f".illisible-{datetime.now():%Y%m%d-%H%M%S}"))
-            return []
-        if not isinstance(items, list):  # du JSON, mais pas l'historique
-            path.replace(path.with_suffix(f".illisible-{datetime.now():%Y%m%d-%H%M%S}"))
+        except (OSError, ValueError):
+            items = None
+        if not isinstance(items, list):  # abîmé, ou du JSON qui n'est pas l'historique : mis de côté, Jarvis démarre quand même
+            path.replace(aside(path))
             return []
         runs, corrected, unreadable = [], False, False
         for item in items:
@@ -869,7 +868,7 @@ class ClaudeRunner:
                 corrected = True
             runs.append(run)
         if unreadable:  # l'original est gardé à côté, puis le fichier réécrit sans elles : une seule copie, pas une par lecture
-            shutil.copy2(path, path.with_suffix(f".illisible-{datetime.now():%Y%m%d-%H%M%S}"))
+            shutil.copy2(path, aside(path))
             corrected = True
         if corrected:  # une fois pour toutes : les journaux ne sont pas relus à chaque chargement
             write_json(path, [asdict(r) for r in runs], default=datetime.isoformat)
@@ -1452,9 +1451,9 @@ class ClaudeRunner:
         permis d'avance (réparation automatique d'un DAG). denied : règles interdites, même si on les lui autorise ensuite.
         forbid : mots qui écartent une autorisation retenue d'une discussion d'avant (un « toujours » donné une fois à
         une commande risquée ne doit pas valoir pour toutes les réparations). Son compte rendu se lit sur la fiche du client."""
-        kept = self.kept(category)  # ce que tu as déjà autorisé dans une discussion de cette sorte : permis d'avance
+        kept = self.kept(category, forbid)  # ce que tu as déjà autorisé dans une discussion de cette sorte : permis d'avance
         return self._launch(FREE_KEY, FREE_LABEL, free_subject(text), "", text, category, title=_clean_title(title), about=about,
-                            grants=list(dict.fromkeys([*tools, *(r for r in kept["rules"] if not any(word in r for word in forbid))])), denied=list(denied),
+                            grants=list(dict.fromkeys([*tools, *kept["rules"]])), denied=list(denied),
                             permission_mode="acceptEdits" if edits or kept["edits"] else "")
 
     # --- autorisations retenues d'une discussion à l'autre (discussions ouvertes par Jarvis) -------------------------
@@ -1465,18 +1464,18 @@ class ClaudeRunner:
             return {}
         return found if isinstance(found, dict) else {}
 
-    def kept(self, category: str) -> dict:
+    def kept(self, category: str, forbid: tuple[str, ...] = ()) -> dict:
         """Ce que tu as autorisé dans les discussions de cette sorte (« rapport DAG », « création DAG ») et qui reste permis
-        aux suivantes : {"edits": modifier des fichiers sans redemander, "rules": règles comme pour --allowedTools}."""
+        aux suivantes : {"edits": modifier des fichiers sans redemander, "rules": règles comme pour --allowedTools}. forbid : mots
+        qui écartent une règle (launch_about)."""
         found = self._all_kept().get(category)
         found = found if isinstance(found, dict) else {}
-        return {"edits": bool(found.get("edits")), "rules": [r for r in found.get("rules") or [] if isinstance(r, str)]}
+        return {"edits": bool(found.get("edits")), "rules": [r for r in found.get("rules") or [] if isinstance(r, str) and not any(word in r for word in forbid)]}
 
     def kept_labels(self, category: str, forbid: tuple[str, ...] = ()) -> list[str]:
-        """Les mêmes, en clair, pour la carte qui ouvre ces discussions. forbid : mots qui écartent une règle, comme au
-        lancement (launch_about)."""
-        kept = self.kept(category)
-        return granted_labels(kept["edits"], [r for r in kept["rules"] if not any(word in r for word in forbid)])
+        """Les mêmes, en clair, pour la carte qui ouvre ces discussions. forbid : comme au lancement."""
+        kept = self.kept(category, forbid)
+        return granted_labels(kept["edits"], kept["rules"])
 
     def _keep_for(self, category: str, edits: bool, rules: list[str]) -> None:
         with self._lock:

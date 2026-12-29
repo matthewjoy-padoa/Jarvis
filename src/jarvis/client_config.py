@@ -287,6 +287,11 @@ def _sorted_out(root: Path) -> tuple[list[ClientConfig], dict[str, str]]:
     return read, broken
 
 
+def base_moves(before: ClientConfig, db_name: str, db_port) -> bool:
+    """Cette saisie change la base ou le port d'un client qui en avait : son tunnel ouvert ne vaudrait plus."""
+    return bool(before.db_name) and (before.db_name, before.db_port) != (db_name.strip(), _port(db_port))
+
+
 def all_configs(root: Path = PROJECT_ROOT) -> list[ClientConfig]:
     """Clients configurés dont le yaml se lit, archivés compris ; les autres : unreadable."""
     return _sorted_out(root)[0]

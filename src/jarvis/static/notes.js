@@ -78,8 +78,7 @@
   // ({avant}). La même note peut être affichée deux fois (ici et sur la fiche) : même texte, même empreinte.
   const NOTES = "textarea[hx-post^='/perso/note']";
   const copies = (url) => [...document.querySelectorAll(NOTES)].filter((area) => area.getAttribute("hx-post") === url);
-  const saved = new WeakMap();  // dernier texte enregistré de chaque zone (au départ : celui de la page)
-  const typed = (area) => area.value !== (saved.has(area) ? saved.get(area) : area.defaultValue);
+  const typed = (area) => area.value !== area.defaultValue;  // defaultValue : le dernier texte enregistré (base.html s'en sert aussi)
   const busy = new Map();  // adresse → zone à renvoyer une fois l'enregistrement en cours fini (null : aucune)
   document.addEventListener("input", (e) => {
     if (!e.target.matches?.(NOTES)) return;
@@ -108,8 +107,8 @@
         // Une copie relue entre-temps avec un autre texte garde son ancienne empreinte : les deux textes seront réunis.
         new Set([area, ...copies(url).filter((other) => other.value === now)]).forEach((zone) => {
           zone.dataset.empreinte = mark;
-          saved.set(zone, before + sent);
           if (before) putBefore(zone, before);
+          zone.defaultValue = before + sent;
         });
       }
       if (again?.isConnected) htmx.trigger(again, "change");
@@ -140,7 +139,7 @@
           if (typed(area) || area.dataset.empreinte === mark || area.dataset.empreinte !== seen.get(area)) return;
           area.value = text;
           area.dataset.empreinte = mark;
-          saved.set(area, text);
+          area.defaultValue = text;
         });
       } catch (err) { /* Jarvis injoignable : la note reste telle quelle, l'enregistrement le dira */ }
     });

@@ -249,6 +249,9 @@ def test_the_base_does_not_change_while_a_dag_of_the_client_runs(app, cut, monke
             assert refused.status_code == 200 and "Un DAG de Acme tourne encore" in refused.text
             assert "Un DAG de Acme tourne encore" in app.post("/clients/acme/base", data=window).text
             assert _saved(app, existing_slug="acme", db_name="base-acme", db_port="15440", software="Pulse").status_code == 303  # base inchangée
+    monkeypatch.setattr(main, "_departures", [main._Departure("acme", "acme-etl-firm", "snap")])  # il part : pas encore de suivi
+    assert "Un DAG de Acme tourne encore" in app.post("/clients/acme/base", data=window).text and main._branch_busy()
+    monkeypatch.setattr(main, "_departures", [])
     assert cut == [] and client_config.load("acme").db_port == 15440
     app.post("/clients/acme/base", data=window)
     assert cut == [("acme", "base-acme", 15440)] and client_config.load("acme").db_port == 15441

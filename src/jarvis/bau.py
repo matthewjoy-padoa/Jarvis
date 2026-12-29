@@ -216,16 +216,16 @@ def _settings(root: Path = PROJECT_ROOT) -> dict:
     return _read_settings(root) or {}
 
 
-def _write_settings(data: dict, root: Path = PROJECT_ROOT) -> Path:
-    """Réécrit le fichier ; ConfigError s'il est illisible : ce qu'il contient (les liens) serait perdu."""
+def _update_settings(changes: dict, root: Path = PROJECT_ROOT) -> Path:
+    """Change ces réglages, garde les autres ; ConfigError s'il est illisible : ce qu'il contient (les liens) serait perdu."""
     import yaml
     from jarvis.safe_write import write_text
     path = links_path(root)
-    if _read_settings(root) is None:
+    if (data := _read_settings(root)) is None:
         raise ConfigError(f"{path} est illisible (retouché à la main ?) : corrige-le ou renomme-le, rien n'a été écrit")
     path.parent.mkdir(parents=True, exist_ok=True)
     write_text(path, "# Équipe BAU (page BAU de Jarvis) : configuration locale, hors git, modifiable depuis l'app.\n"
-               + yaml.safe_dump(data, allow_unicode=True, sort_keys=False))
+               + yaml.safe_dump({**data, **changes}, allow_unicode=True, sort_keys=False))
     return path
 
 
@@ -235,7 +235,7 @@ def auto_sync(root: Path = PROJECT_ROOT) -> bool:
 
 
 def set_auto_sync(on: bool, root: Path = PROJECT_ROOT) -> None:
-    _write_settings({**_settings(root), "synchro_auto": on}, root)
+    _update_settings({"synchro_auto": on}, root)
 
 
 def load_links(root: Path = PROJECT_ROOT) -> Links:
@@ -248,7 +248,7 @@ def load_links(root: Path = PROJECT_ROOT) -> Links:
 
 def save_links(links: Links, root: Path = PROJECT_ROOT) -> Path:
     """Enregistre les liens ; le reste du fichier (synchro automatique) est gardé."""
-    return _write_settings({**_settings(root), "drive": links.drive, "notion": links.notion, "autres": links.other}, root)
+    return _update_settings({"drive": links.drive, "notion": links.notion, "autres": links.other}, root)
 
 
 # ------------------------------------------------------------------------------------------------------------ synchro
