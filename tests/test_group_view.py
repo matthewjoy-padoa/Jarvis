@@ -188,7 +188,7 @@ def test_the_tasks_of_a_run_are_read_page_by_page_and_kept(monkeypatch):
 
     source = AirflowSource("http://airflow.test", "u", "p", transport=httpx.MockTransport(answer))
     found = source.run_tasks("etl-group", "manual__2026-12-29T09:00:00+00:00", True)
-    assert len(found) == 130 and found[0] == {"task": "t0", "state": "success", "start": ""}
+    assert len(found) == 130 and found[0] == {"task": "t0", "state": "success", "start": "", "end": "", "tries": 0, "index": -1}
     assert [offset for _, offset in asked] == [0, 100] and "manual__2026-12-29T09%3A00%3A00%2B00%3A00/taskInstances" in asked[0][0]
     assert source.run_tasks("etl-group", "manual__2026-12-29T09:00:00+00:00", True) == found and len(asked) == 2  # gardées
     down.append(1)

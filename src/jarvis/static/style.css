@@ -2444,3 +2444,22 @@ main > h1:first-child { margin-top: 0; }
 .ck-chain-title { font-weight: 500; }
 .ck-chain-steps { list-style: none; margin: 6px 0 2px; padding: 0 0 0 4px; }
 .ck-chain-steps > .ck-row { padding: 3px 0; border: 0; }
+
+/* Suivi d'un run (_run_follow.html) : le déroulé, étape par étape, chacune dépliable sur ses tâches. */
+.rf ol { list-style: none; margin: 0; padding: 0; }
+.rf-status { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 10px 0; }
+.rf-now, .rf-remarks { margin: 8px 0; font-size: 13px; }
+.rf-broken { margin: 10px 0; padding: 10px 14px; border: 1px solid var(--st-ko); border-radius: 10px; background: color-mix(in srgb, var(--st-ko) 8%, transparent); font-size: 13px; overflow-wrap: anywhere; }
+.rf-broken p { margin: 4px 0; }
+.rf-part + .rf-part { border-top: 1px solid var(--border); }
+.rf-part summary.unfold, .rf-task { display: flex; align-items: baseline; gap: 8px; margin: 0; padding: 8px 26px 8px 0; color: var(--text); font-size: 13.5px; }
+.rf-part summary.unfold::after { top: 12px; }
+.rf-part .key { flex: none; align-self: center; margin: 0; }
+.rf-part strong, .rf-part code { flex: none; max-width: 60%; overflow-wrap: anywhere; }
+.rf-facts { flex: 1; min-width: 0; color: var(--muted); font-size: 12.5px; text-align: right; overflow-wrap: anywhere; }
+.rf-part ol { margin: 0 0 6px 5px; padding-left: 14px; border-left: 1px solid var(--border); }
+.rf-task { padding-block: 5px; }
+.rf-events li { padding: 5px 0; font-size: 13px; overflow-wrap: anywhere; }
+.rf-report td:not(:first-child), .rf-report th:not(:first-child) { text-align: right; }
+.rf-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin: 12px 2px; font-size: 13px; }
+.rf-foot form { margin: 0; }

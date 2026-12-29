@@ -123,7 +123,7 @@ class AirflowSource:
         self.user, self.password = user, password  # transmis à air.py par l'environnement, jamais affichés
         self.runs: list[DagRun] = []
         self._last_runs, self._trouble = Kept(), Kept()
-        self._tasks: dict[tuple[str, str], tuple[float, bool, list[dict] | None]] = {}  # (DAG, run) → (lu à, run fini, ses tâches)
+        self._tasks: dict[tuple[str, str], tuple[float, bool, list[dict] | None]] = {}  # (DAG, run) → (gardé jusqu'à, run fini, ses tâches)
         self._silent_until = 0.0  # Airflow injoignable : aucune tâche demandée d'ici là, chaque groupe déplié attendrait RUNS_TIMEOUT
         self.http = httpx.Client(base_url=f"{self.base_url}/api/v2", auth=TokenAuth(self.base_url, user, password), timeout=20, transport=transport) if self.live else None
 
@@ -332,18 +332,20 @@ class AirflowSource:
         return found
 
     def run_tasks(self, dag_id: str, run_id: str, over: bool) -> list[dict] | None:
-        """Les tâches d'un run et leur état : [{"task", "state", "start"}], une entrée par lot pour une tâche découpée. Jamais
-        leurs logs. over : le run est fini, sa lecture est gardée plus longtemps. None : pas lu."""
+        """Les tâches d'un run et leur état : [{"task", "state", "start", "end", "tries", "index"}], une entrée par lot pour une tâche découpée. Jamais
+        leurs logs. over : le run est fini, sa lecture est gardée plus longtemps ; longue à lire (gros run), elle l'est aussi. None : pas lu."""
         if not self.live or not run_id:
             return None
         now = time.monotonic()
-        at, was_over, found = self._tasks.get((dag_id, run_id), (0.0, False, None))
-        if at and was_over == over and now - at < (TASKS_KEPT if over and found is not None else RUNS_KEPT):
+        until, was_over, found = self._tasks.get((dag_id, run_id), (0.0, False, None))
+        if was_over == over and now < until:
             return found
         if now < self._silent_until:
             return None
         found = self._read_tasks(dag_id, run_id)
-        self._tasks = {k: v for k, v in self._tasks.items() if now - v[0] < TASKS_KEPT} | {(dag_id, run_id): (now, over, found)}
+        read = time.monotonic()
+        until = read + (TASKS_KEPT if over and found is not None else max(RUNS_KEPT, 4 * (read - now)))
+        self._tasks = {k: v for k, v in self._tasks.items() if read < v[0]} | {(dag_id, run_id): (until, over, found)}
         return found
 
     def _read_tasks(self, dag_id: str, run_id: str) -> list[dict] | None:
@@ -354,7 +356,8 @@ class AirflowSource:
                                   params={"limit": RUNS_PAGE, "offset": page * RUNS_PAGE})
                 r.raise_for_status()
                 tasks = r.json().get("task_instances") or []
-                found += [{"task": t["task_id"], "state": t.get("state") or "", "start": t.get("start_date") or ""} for t in tasks]
+                found += [{"task": t["task_id"], "state": t.get("state") or "", "start": t.get("start_date") or "", "end": t.get("end_date") or "",
+                           "tries": t.get("try_number") or 0, "index": t.get("map_index", -1)} for t in tasks]
                 if len(tasks) < RUNS_PAGE:
                     return found
         except httpx.TransportError:

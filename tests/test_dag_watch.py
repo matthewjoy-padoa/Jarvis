@@ -216,7 +216,7 @@ def test_a_real_launch_starts_the_watch_and_the_agents_pages_show_it(live_app):
     listing = app.get("/agents").text
     assert 'id="suivi-1"' in listing and 'href="/agents/suivis/1"' in listing and "Rapport de fin" in listing  # sa carte
     detail = app.get("/agents/suivis/1").text
-    assert "Rapport de fin" in detail and "## rapport de test" in detail and "Arrêter le suivi" not in detail
+    assert "Rapport de fin" in detail and "<h2>rapport de test</h2>" in detail and "Arrêter le suivi" not in detail
     assert app.get("/agents/suivis/1/journal").status_code == 200 and app.get("/agents/suivis/9").status_code == 404
 
 

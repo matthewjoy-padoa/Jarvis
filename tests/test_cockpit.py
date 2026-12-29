@@ -345,7 +345,7 @@ def test_agents_and_dag_watches_have_their_row_their_card_and_their_place_in_the
     waiting, answered, watched = card(c, "agent", 1).text, card(c, "agent", 3).text, card(c, "suivi", 7).text
     assert 'href="/agents/1#repondre">Répondre' in waiting and "Je garde les examens sans date" in waiting
     assert 'href="/agents/3">Ouvrir' in answered and "#repondre" not in answered
-    assert "dag_7" in watched and 'href="/agents/suivis/7"' in watched and "Relances automatiques" in watched
+    assert "dag_7" in watched and 'href="/agents/suivis/7"' in watched and "Déroulé" in watched
     history = card(c, "etape", "recette").text
     assert "Agent #1 · retour R-01" in history and "DAG dag_7" in history and "DAG lancés" in history and "Agents lancés" in history
     assert {f"{FICHE}/carte/agent/1", f"{FICHE}/carte/suivi/7", f"{FICHE}/carte/jalon/recette_1"} <= assert_cards_open(c, history)  # l'historique ouvre ses cartes

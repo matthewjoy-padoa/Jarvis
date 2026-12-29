@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.23.0] · 2026-12-29
+
+- **Un vrai suivi de run** : « Voir le suivi » montre le déroulé du DAG étape par étape (préparation, extraction, transformation, nettoyage, comparaison, injection, fin ; ressource par ressource pour un groupe), en direct, chaque étape dépliable jusqu'à ses tâches, avec état et durée. En tête : l'avancement, ce qui tourne maintenant, la durée du dernier run vert, et la tâche en échec avec sa cause et son lien Airflow. À la fin : ce qui a été injecté et ce qu'il faut regarder. La page du suivi (Agents → DAG) montre la même chose
+
 ## [0.22.0] · 2026-12-29
 
 - Cockpit, colonne « Injections » : une vue **« Groupes »** à côté de « Ressources ». Elle liste **tous** les groupes applicables au client, ceux que l'orchestrator définit pour lui ou son logiciel (`administratif`, `firm_base`, `ressource_a_1`…), ceux du jalon affiché d'abord, avec « Lancer » au bout. Déplié, un groupe montre ses ressources dans l'ordre, comme les étapes d'un enchaînement : verte, en cours (quelle tâche), en échec (quelle tâche), arrêtée par un échec avant elle. Le choix de la vue est gardé
