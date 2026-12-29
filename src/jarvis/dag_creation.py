@@ -4,14 +4,15 @@ Quand aucun DAG du catalogue ne traite une ressource, le cockpit propose de le c
 par défaut celle où se trouve le clone, à remplacer par le nom d'une autre. Jarvis crée alors cette branche à partir de
 l'actuelle (ou s'y place si elle existe déjà), puis ouvre une discussion Claude dans le clone.
 Claude n'y modifie rien sans qu'on l'accepte dans la discussion, ne committe pas et ne lance aucun DAG : à sa fin, Jarvis
-envoie le DAG sur la PR de la branche (branch_pr.py). Une fois le
-fichier changé, Jarvis régénère le catalogue (sources/dag_source.py suit la branche du clone) et le bouton « Lancer »
-remplace « Créer le DAG ».
+envoie le DAG sur la PR de la branche (branch_pr.py). Pendant ce temps, l'écran ne montre que le bouton « Créer le DAG »
+qui se remplit (Build, main._dag_build). Une fois le fichier changé, Jarvis régénère le catalogue (sources/dag_source.py
+suit la branche du clone) et le bouton devient « Lancer ».
 """
 from __future__ import annotations
 
 import re
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
 from jarvis.config import child_environment
@@ -19,6 +20,33 @@ from jarvis.models import Deployment
 
 CATEGORY = "création DAG"  # AgentRun.category de ces discussions
 DECLARATIONS = "dags/config_deployment.py"  # où l'orchestrator déclare les DAGs de chaque client
+
+
+GROUP = "groupe:"  # début du nom d'une création quand c'est celle du DAG d'un groupe, suivi de sa clé (group_view.key_of)
+# Remplissage du bouton : (secondes, part remplie). Une estimation : une création dure de 15 à 30 s, plus la relecture du
+# clone ; la barre ralentit donc ensuite et ne finit qu'avec le DAG. Mêmes étapes que @keyframes ck-fill (cockpit.css).
+FILL = ((0, 0.0), (10, 0.4), (25, 0.75), (60, 0.92))
+
+
+@dataclass(frozen=True)
+class Build:
+    """Où en est la création d'un DAG, pour son bouton."""
+    state: str  # « run » : en cours ; « ask » : Claude attend une autorisation ; « failed » : finie sans DAG
+    agent: int
+    seconds: int = 0  # depuis son début
+    why: str = ""  # failed : ce qui s'est passé
+
+    @property
+    def going(self) -> bool:
+        return self.state != "failed"
+
+    @property
+    def filled(self) -> float:
+        """Part du bouton déjà remplie : « Lancer » reprend la barre où elle en est."""
+        for (t0, y0), (t1, y1) in zip(FILL, FILL[1:]):
+            if self.seconds < t1:
+                return round(y0 + (y1 - y0) * (self.seconds - t0) / (t1 - t0), 2)
+        return FILL[-1][1]
 
 
 PROTECTED = ("main", "master")  # on n'y va pas pour créer un DAG : une branche par sujet

@@ -1,5 +1,6 @@
 """Interface « cockpit » : bascule par navigateur (cookie), barre du haut réduite, écran d'un client rangé par étape."""
 
+import json
 import re
 from dataclasses import replace
 from datetime import date, datetime, timedelta
@@ -666,8 +667,10 @@ def test_a_resource_without_dag_offers_to_create_it_on_the_branch_of_the_clone(d
     placed = []
     monkeypatch.setattr(main.dag_creation, "place_on_branch", lambda repo, name, current: placed.append((name, current)) or (f"sur la branche {name}, où se trouve ton clone", ""))
     opened = c.post(f"{FICHE}/creer-dag/amt_task", data={"branche": " ma-branche "})
-    assert "ajoute le DAG de amt_task sur la branche ma-branche" in opened.text and "il la demande ici même" in opened.text
-    assert opened.headers["HX-Trigger"] == "ck-discussion"  # les bandeaux d'autorisations de la page se relisent aussitôt
+    assert "Création du DAG…" in opened.text and "result" not in opened.text  # le bouton se remplit ; le clone n'a pas bougé : rien d'autre à dire
+    assert opened.headers["HX-Retarget"] == "find button[type=submit]"
+    # les bandeaux d'autorisations de la page se relisent aussitôt, et le bouton de cette ressource se remplit derrière la carte
+    assert json.loads(opened.headers["HX-Trigger"]) == {"ck-discussion": "", "ck-creation": {"noms": ["amt_task"]}}
     text, title, about, category = asked[0]  # une discussion dans le clone, sans outil permis d'avance : chaque modification se demande
     assert (title, about, category) == ("Créer le DAG · Client Démo · amt_task", "client-demo", "création DAG")
     assert "sur la branche ma-branche (commit abc1234)" in text and "ne committe pas" in text and "dags/config_deployment.py" in text
@@ -687,8 +690,11 @@ def test_a_resource_without_dag_offers_to_create_it_on_the_branch_of_the_clone(d
     assert len(asked) == 2  # deux discussions ouvertes ; ni un refus ni une ressource déjà servie n'en ouvrent
     asking = AgentRun(id=4, slug="_libre", client="Libre", subject="Crée le DAG", branch="", prompt="", started_at=datetime(2026, 11, 12, 9, 0),
                       status="en cours", about="client-demo", category="création DAG", title="Créer le DAG · Client Démo · amt_task")
-    monkeypatch.setattr(main.claude, "runs", [asking])  # déjà demandée : la carte y renvoie
-    assert f'href="{FICHE}/carte/agent/4">Création déjà demandée' in card(c, "ressource", "amt_task").text
+    monkeypatch.setattr(main.claude, "runs", [asking])  # déjà demandée : la barre, pas le formulaire, et une seconde est refusée
+    underway = card(c, "ressource", "amt_task").text
+    assert "Création du DAG…" in underway and "creer-dag/amt_task" not in underway and "Agent #4" not in underway
+    assert "Création déjà en cours : amt_task." in c.post(f"{FICHE}/creer-dag/amt_task", data={"branche": "ma-branche"}).text
+    monkeypatch.setattr(main.claude, "runs", [])
     assert "Déjà autorisé" not in card(c, "ressource", "amt_task").text  # rien de retenu : rien à oublier
     kept, forgotten = {"création DAG": ["modifications de fichiers", "Bash(uv run *)"]}, []
     monkeypatch.setattr(main.claude, "kept_labels", lambda category: kept.get(category, []))
@@ -762,7 +768,8 @@ def test_several_missing_dags_are_created_at_once_in_one_discussion(demo_today, 
     monkeypatch.setattr(main.dag_creation, "place_on_branch", lambda repo, name, current: placed.append(name) or (f"sur la branche {name}, créée à partir de {current}", ""))
     monkeypatch.setattr(main.dag_creation, "head", lambda repo: "def5678")
     done = c.post(f"{FICHE}/creer-dags", data={"ressource": ["amt_task", "vaccine_injection"], "branche": "demo_dags"})
-    assert "ajoute les 2 DAGs (amt_task, vaccine_injection) sur la branche demo_dags, créée à partir de ma-branche" in done.text and done.headers["HX-Trigger"] == "ck-discussion"
+    assert "Création de 2 DAGs…" in done.text and "Ton clone orchestrator est maintenant sur la branche demo_dags, créée à partir de ma-branche." in done.text
+    assert json.loads(done.headers["HX-Trigger"])["ck-creation"] == {"noms": ["amt_task", "vaccine_injection"]}
     text, title, about, category = asked[0]  # une seule discussion, une seule branche
     assert len(asked) == 1 and placed == ["demo_dags"] and (title, about, category) == ("Créer 2 DAGs · Client Démo", "client-demo", "création DAG")
     assert "des DAGs qui manquent pour les ressources amt_task, vaccine_injection" in text and "sur la branche demo_dags (commit def5678)" in text
@@ -791,9 +798,17 @@ def test_claude_asks_for_permission_on_the_client_screen_and_is_answered_there(d
     monkeypatch.setattr(main.claude, "pending", lambda run: [])
     after = c.post(f"{FICHE}/autorisations/7/a1", data={"choix": "oui"}).text
     assert answered == [(7, "a1", "oui")] and "Claude veut" not in after
-    # l'avancement, relu toutes les 3 s : depuis quand, combien d'actions, la dernière
-    assert "<strong>Claude travaille</strong> · Créer le DAG · Client Démo · amt_task" in after and "2 actions" in after and "Modifie dags/config_deployment.py" in after
-    done = replace(chat, status="terminé", ended_at=datetime.now())  # finie à l'instant : annoncée, la page relit encore
+    # une création de DAG ne montre que ses demandes : son avancement est la barre de son bouton ; le bandeau reste relu
+    assert "Claude travaille" not in after and 'data-live="1"' in after
+    assert "Agent #7" not in column(c.get(FICHE).text, "en_cours")
+    monkeypatch.setattr(main.claude, "runs", [replace(chat, status="terminé", ended_at=datetime.now())])
+    assert "Claude a fini" not in c.get(f"{FICHE}/autorisations").text
+    # une analyse des DAGs, elle, dit son avancement, relu toutes les 3 s : depuis quand, combien d'actions, la dernière
+    report = replace(chat, category="rapport DAG", title="Analyse des DAGs")
+    monkeypatch.setattr(main.claude, "runs", [report])
+    working = c.get(f"{FICHE}/autorisations").text
+    assert "<strong>Claude travaille</strong> · Analyse des DAGs" in working and "2 actions" in working and "Modifie dags/config_deployment.py" in working
+    done = replace(report, status="terminé", ended_at=datetime.now())  # finie à l'instant : annoncée, la page relit encore
     monkeypatch.setattr(main.claude, "runs", [done])
     finished = c.get(f"{FICHE}/autorisations").text
     assert "<strong>Claude a fini</strong>" in finished and f'href="{FICHE}/carte/agent/7"' in finished and 'data-live="1"' in finished
@@ -805,8 +820,6 @@ def test_claude_asks_for_permission_on_the_client_screen_and_is_answered_there(d
     monkeypatch.setattr(main.claude, "runs", [])
     idle = c.get(f"{FICHE}/autorisations").text
     assert 'data-live=""' in idle and "ck-ask" not in idle.replace("ck-asks", "")  # plus rien : le bandeau ne prend aucune place et ne se relit plus
-    creating = c.get(f"{FICHE}/autorisations").text if monkeypatch.setattr(main.claude, "runs", [chat]) is None else ""
-    assert "creation=1&" in creating and "vu=" in creating  # une création de DAG : la page suit aussi la liste des DAGs
     # une création de DAG ne s'ajoute pas à la page Claude : ni dans sa liste, ni dans le champ « Demande à Claude… », ni en pastille
     # ni une analyse des DAGs : ces agents se suivent sur l'écran du client, colonne « En cours »
     free = replace(chat, id=9, about="", category="", title="Question libre", unread=True)

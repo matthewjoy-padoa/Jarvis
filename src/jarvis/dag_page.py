@@ -209,6 +209,37 @@ def advised_ranks(found: list[DagEntry], needs: dict[str, set[str]]) -> dict[str
     return {dag: rank for rank, dag in enumerate(in_order(own, after.__getitem__))}
 
 
+def launch_order(found: list[DagEntry], needs: dict[str, set[str]]) -> list[DagEntry]:
+    """Ces DAGs dans l'ordre où les lancer à la suite : chacun après ceux du même client qui traitent une ressource dont les
+    siennes ont besoin, directement ou non ; à égalité, l'ordre donné. Seuls ces DAGs comptent, pas le reste du catalogue.
+    Deux groupes peuvent avoir besoin l'un de l'autre : le premier est alors celui à qui il manquera le moins de ressources."""
+    needed = all_needs(needs)
+    own = {e.dag_id: {(e.customer, r) for r in e.resources} for e in found}
+    wanted = {e.dag_id: {(e.customer, r) for mine in e.resources for r in needed(mine)} - own[e.dag_id] for e in found}
+    left, order, done = list(own), [], set()
+
+    def blockers(dag: str) -> set[str]:
+        """Les DAGs à placer avant lui, de proche en proche."""
+        seen, follow = set(), [dag]
+        while follow:
+            wants = wanted[follow.pop()]
+            new = [x for x in left if x not in seen and own[x] & wants]
+            seen.update(new)
+            follow += new
+        return seen - {dag}
+
+    while left:
+        before = {dag: blockers(dag) for dag in left}
+        # Prêt, ou dans une boucle que rien d'autre ne retient : un DAG derrière la boucle attend qu'elle soit passée.
+        free = [dag for dag in left if all(dag in before[x] for x in before[dag])]
+        coming = set().union(*(own[x] for x in left)) - done
+        first = min(free, key=lambda dag: (bool(before[dag]), len(wanted[dag] & coming)))
+        order.append(first)
+        left.remove(first)
+        done |= own[first]
+    return sorted(found, key=lambda e: order.index(e.dag_id))
+
+
 def facets(found: list[DagEntry]) -> dict[str, list[tuple[str, str, int]]]:
     """Filtres de la page : (valeur, libellé, nombre de DAGs) pour le type, le dernier run et le jalon ; rien de vide, sauf
     les états du dernier run, tous listés : la page les met à jour en direct, et un état vide peut se remplir."""

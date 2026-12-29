@@ -12,7 +12,8 @@
 <li class="ck-row{{ ' ck-sub' if nested }}"{% if s.ticket %} data-ticket-card{% endif %}>
   {% if nested %}<span class="ck-sub-mark" aria-hidden="true">↳</span>{% else %}<span class="ck-dot key g-{{ s.group }}" aria-hidden="true"></span>{% endif %}
   <span class="ck-row-text"><a {% if s.ticket %}data-ticket {% endif %}href="{{ s.href }}">{{ s.title }}</a><small>{% if s.kind %}{{ bits.kind(s.kind) }} {% endif %}{% if s.due %}<b class="ck-due{{ ' is-late' if s.late }}">{{ s.due.strftime("%d/%m") }}</b> · {% endif %}{% if s.run and s.button %}<a {% if s.ticket %}data-ticket {% endif %}href="{{ s.href }}">{{ s.button }}</a> · {% endif %}{{ s.sub }}{% if s.at %} · {{ s.at | quand }}{% endif %}</small></span>
-  {% if s.run %}{{ bits.launch(d.slug, next_env, [s.run], s.title) }}
+  {% if s.run %}{{ bits.launch(d.slug, next_env, [s.run], s.title, born=dag_born(d, s.title)) }}
+  {% elif key == "creer" and s.button == "Créer le DAG" %}{{ bits.create_dag(d.slug, s.title, s.title, s.href, "liste", dag_build(d, [s.title])) }}
   {% else %}<a {% if s.ticket %}data-ticket {% endif %}class="ck-go{{ ' ck-run' if key == 'lancer' }}{{ ' ck-create' if key == 'creer' }}{{ ' ck-running' if s.running }}" href="{{ s.href }}" aria-label="{{ s.button }} : {{ s.title }}">{% if key == "lancer" %}{{ ic.icon("play") }}{% endif %}{{ s.button }}</a>{% endif %}
 </li>
 {% for r in s.replies %}{{ step_row(r, key, nested=true) }}{% endfor %}

@@ -4,12 +4,43 @@
 {% import "_icons.html" as ic %}
 {# « Lancer » dans la colonne « Injections » : un DAG, ou plusieurs à la suite. Un clic lance ; cockpit.js écrit « En cours » dessus.
    hx-swap : à la suite d'un DAG qui attend l'ouverture de la base ; errors.js retire le reste. #}
-{% macro launch(slug, env, dag_ids, card, label="Lancer") %}
+{% macro launch(slug, env, dag_ids, card, label="Lancer", born=none) %}
 {% set chained = dag_ids | length > 1 %}
 <form class="dag-form ck-relaunch" hx-post="/actions/{{ 'chaine' if chained else 'injection' }}/{{ slug }}" hx-target="#ck-relaunch-out" hx-swap="beforeend" hx-disabled-elt="find button">
     {% for dag_id in dag_ids %}<input type="hidden" name="dag_id" value="{{ dag_id }}">{% endfor %}<input type="hidden" name="padoa_env" value="{{ env }}">{% if not chained %}<input type="hidden" name="card" value="{{ card }}">{% endif %}<input type="hidden" name="sur_le_bouton" value="1">
-    <button type="submit" class="ck-go{{ ' ck-run' if label == 'Lancer' }}" aria-label="{{ label }} : {{ card }}" title="Lance {{ 'ses ' ~ dag_ids | length ~ ' DAGs à la suite' if chained else dag_ids[0] }} sur {{ env }}, tout de suite">{{ ic.icon("play") }}{{ label }}</button></form>
+    <button type="submit" class="ck-go{{ ' ck-run' if label == 'Lancer' }}{{ ' is-born' if born is not none }}"{% if born is not none %} style="--from: {{ born }}"{% endif %} aria-label="{{ label }} : {{ card }}" title="Lance {{ 'ses ' ~ dag_ids | length ~ ' DAGs à la suite' if chained else dag_ids[0] }} sur {{ env }}, tout de suite">{{ ic.icon("play") }}{{ label }}</button></form>
 {% endmacro %}
+{# Ce que lance le DAG d'un groupe dans un jalon : ses ressources à faire, puis celles qu'il injecte avec. #}
+{% macro group_scope(entry, milestone) %}{% if entry.is_group %}
+{% set also = entry.resources | reject("in", milestone.to_inject) | list %}
+<p class="ck-plan-scope">{{ entry.resources | select("in", milestone.to_inject) | join(", ") or "Rien à faire dans ce jalon" }}{% if also %} <span class="is-also">· injecte aussi {{ also | join(", ") }}, hors de ce qui reste à faire dans ce jalon</span>{% endif %}</p>
+{% endif %}{% endmacro %}
+{# « Lancer » qui ouvre la carte d'une ressource, où se choisissent le DAG et la stack (affichage d'avant). Avec ses ressources, il
+   est doublé d'un « En cours » : les deux sont dans la page, un seul est montré, et cockpit.js bascule à chaque relecture de la
+   liste « En cours » (5 s), sans recharger l'écran. *born* : la part de la barre déjà remplie quand son DAG vient d'être créé. #}
+{% macro launch_card(card, resources=(), busy=false, born=none) -%}
+{% if resources %}<a data-ticket class="ck-go ck-running" data-ck-line="{{ resources | join(' ') }}"{{ " hidden" if not busy }} href="{{ card }}" title="Un DAG de cette ressource tourne en ce moment dans Airflow">En cours</a>{% endif -%}
+<a data-ticket class="ck-go ck-run{{ ' is-born' if born is not none }}"{% if born is not none %} style="--from: {{ born }}"{% endif %}{% if resources %} data-ck-line="{{ resources | join(' ') }}"{% endif %}{{ " hidden" if busy }} href="{{ card }}" title="Choisir le DAG et la stack, puis lancer">{{ ic.icon("play") }}Lancer</a>
+{%- endmacro %}
+{# Adresse où un bouton de création relit son état (main.dag_build_button). #}
+{% macro build_url(slug, names, where, jalon="") -%}
+/deploiements/{{ slug }}/creation-dag?lieu={{ where }}{% for n in names %}&nom={{ n | urlencode }}{% endfor %}{% if jalon %}&jalon={{ jalon | urlencode }}{% endif %}
+{%- endmacro %}
+{# « Créer le DAG » au bout d'une ligne : ouvre la carte *card*. Pendant la création, le bouton se remplit (Build), puis devient
+   « Lancer ». L'évènement ck-creation, envoyé quand une création part de la carte, le fait commencer aussitôt. *name* : celui de
+   main._dag_builds. *where* : « liste » ou « colonnes ». #}
+{% macro create_dag(slug, name, label, card, where, build=none, title="") -%}
+{% set url = build_url(slug, [name], where) %}
+{% if build and build.going %}{% set asks = build.state == "ask" %}
+<a data-ticket class="ck-go ck-building{{ ' is-waiting' if asks }}" style="--since: -{{ build.seconds }}s" href="{{ card_url(slug, 'agent', build.agent) if asks else card }}" aria-label="{{ 'Autoriser' if asks else 'Création du DAG en cours' }} : {{ label }}" hx-get="{{ url }}&etat={{ build.state }}" hx-trigger="every 2s" hx-target="this" hx-swap="outerHTML">{{ "Autoriser" if asks else "Création…" }}</a>
+{%- else %}
+<a data-ticket class="ck-go ck-create{{ ' is-failed' if build }}" href="{{ card }}"{% if title or build %} title="{{ build.why if build else title }}"{% endif %} aria-label="{{ 'À revoir' if build else 'Créer le DAG' }} : {{ label }}" data-build="{{ name }}" hx-get="{{ url }}" hx-trigger="ck-creation[detail.noms.includes(this.dataset.build)] from:body" hx-target="this" hx-swap="outerHTML">{{ "À revoir" if build else "Créer le DAG" }}</a>
+{%- endif %}
+{%- endmacro %}
+{# Le même, à la place du bouton d'envoi d'une carte : la barre seule, le reste du formulaire s'efface (cockpit.css). #}
+{% macro building(slug, names, build, jalon="") -%}
+<span class="ck-run ck-building{{ ' is-waiting' if build.state == 'ask' }}" role="status" style="--since: -{{ build.seconds }}s" hx-get="{{ build_url(slug, names, 'carte', jalon) }}&etat={{ build.state }}" hx-trigger="every 2s" hx-target="this" hx-swap="outerHTML" hx-confirm="unset" hx-disabled-elt="unset">{% if build.state == "ask" %}Attend ton autorisation{% elif names | length > 1 %}Création de {{ names | length }} DAGs…{% else %}Création du DAG…{% endif %}</span>
+{%- endmacro %}
 {# « Arrêter » un DAG en cours, après confirmation : le run lui-même, dans Airflow (AirflowSource.stop_run), pas seulement son suivi. url : la route,
    run : {dag_id, run_id} d'un run que Jarvis ne suit pas ; chain : le numéro de l'enchaînement qui s'arrête avec lui. #}
 {% macro stop_dag(url, dag_id, env, target, chain=none, run=none, label="Arrêter", cls="ck-stop") %}

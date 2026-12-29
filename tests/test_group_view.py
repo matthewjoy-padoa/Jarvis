@@ -246,7 +246,7 @@ def test_a_group_without_its_dag_offers_to_create_it(clone):
 def test_creating_the_dag_of_a_group_asks_claude_for_that_group_only(clone):
     answer = clone.post("/deploiements/acme/creer-dag-groupe/acme.planning", data={"branche": "ma-branche"}).text
     (brief, title, category), = clone.asked
-    assert "le DAG du groupe planning" in answer and category == dag_creation.CATEGORY and title.endswith("groupe planning")
+    assert "Création du DAG…" in answer and category == dag_creation.CATEGORY and title.endswith("groupe planning")
     assert "groupe de ressources « planning »" in brief and "DagName.ETL_GROUP" in brief and "dans l'orchestrator : acme)" in brief and "celles des autres groupes" in brief
     assert "a déjà son DAG" in clone.post("/deploiements/acme/creer-dag-groupe/acme.administratif").text
     assert "ne définit pas ce groupe" in clone.post("/deploiements/acme/creer-dag-groupe/acme.inconnu").text and len(clone.asked) == 1

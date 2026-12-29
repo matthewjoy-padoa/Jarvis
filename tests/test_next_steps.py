@@ -325,7 +325,7 @@ def test_the_milestone_card_opens_at_once_then_checks_its_dags_in_the_advised_or
     monkeypatch.setattr(main.airflow, "preview", lambda dag_id, env: asked.append((dag_id, env)) or ok(dag_id, env))
     card = client.get(f"{PAGE}/carte/lancer-jalon/1", headers={"HX-Request": "true"}).text
     assert re.findall(r"<code>([^<]+)</code>", card) == ["etl-employee", "etl-contract"]  # l'ETL, pas le transform & load ; contract a besoin d'employee
-    assert f'hx-get="{PAGE}/jalon/1/verifications?stack=snap" hx-trigger="load"' in card and "ck-run" not in card and not asked  # rien à lancer avant le verdict
+    assert f'hx-get="{PAGE}/jalon/1/verifications?stack=snap&injections=ressources" hx-trigger="load"' in card and "ck-run" not in card and not asked  # rien à lancer avant le verdict
     assert verdicts(client) == {"etl-employee": ("Déjà vert", False, True, []), "etl-contract": ("Prêt", True, True, [])}
     assert sorted(asked) == [("etl-contract", "snap"), ("etl-employee", "snap")]
     checked = client.get(f"{PAGE}/jalon/1/verifications?stack=snap").text
@@ -334,7 +334,7 @@ def test_the_milestone_card_opens_at_once_then_checks_its_dags_in_the_advised_or
     assert "med_tag" in second and f"{PAGE}/carte/creer-dags/2" in second  # sans DAG : dit, avec de quoi le créer
     assert client.get(f"{PAGE}/carte/lancer-jalon/99").status_code == client.get(f"{PAGE}/jalon/99/verifications?stack=snap").status_code == 404
     assert client.get(f"{PAGE}/jalon/1/verifications?stack=prod").status_code == 404
-    assert "stack=recette\" hx-trigger" in client.get(f"{PAGE}/carte/lancer-jalon/1?stack=recette", headers={"HX-Request": "true"}).text
+    assert "stack=recette&injections=ressources\" hx-trigger" in client.get(f"{PAGE}/carte/lancer-jalon/1?stack=recette", headers={"HX-Request": "true"}).text
     assert not main.dag_chains.chains  # vérifier ne lance rien
 
 
@@ -515,7 +515,7 @@ def test_a_missing_need_can_be_launched_before(client):
     assert verdicts(client, 2)["etl-contract"] == ("Prêt", True, True, [
         ("il lui faut employee, firm, pas encore terminées : sinon des lignes risquent de ne pas se lier", "Lancer les 2 avant")])
     html = client.get(f"{PAGE}/jalon/2/verifications?stack=snap").text
-    more = re.search(r"verifications\?stack=snap(&(?:amp;)?avec=etl-employee&(?:amp;)?avec=etl-firm)", html)[1].replace("&amp;", "&")
+    more = re.search(r"verifications\?stack=snap&injections=ressources(&(?:amp;)?avec=etl-employee&(?:amp;)?avec=etl-firm)", html)[1].replace("&amp;", "&")
     found = verdicts(client, 2, more=more)
     order = [x for x in found if x in ("etl-firm", "etl-employee", "etl-contract")]
     assert order == ["etl-firm", "etl-employee", "etl-contract"] and found["etl-contract"] == ("Prêt", True, True, [])  # à leur place, avant lui

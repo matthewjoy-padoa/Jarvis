@@ -11,9 +11,17 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
-## [0.25.1] · 2026-12-29
+## [0.26.1] · 2026-12-29
 
 - **Un groupe lancé met à jour chacune de ses ressources** dans la vue « Ressources » de la colonne « Injections », quel que soit leur jalon : verte, en échec (avec la tâche), arrêtée, en cours ou en attente, d'après ses propres tâches dans le run du groupe et non l'issue du groupe entier. Le run le plus récent l'emporte, entre le groupe et le DAG de la ressource : un vieil échec ne reste plus affiché après un groupe vert. Les ressources d'un autre jalon, ou déjà terminées dans Notion, sont à jour sous « déjà passés ». Le résultat reste affiché quand le clone de l'orchestrator passe sur une branche qui n'a plus le DAG du groupe
+
+## [0.26.0] · 2026-12-29
+
+- **Lancer le jalon** : depuis la vue « Groupes », ce sont les DAGs des groupes du jalon qui partent, plus ceux des ressources. Chacun passe après les groupes dont il a besoin ; quand deux groupes ont besoin l'un de l'autre, le premier est celui à qui il manque le moins. Un groupe déjà compris dans un autre n'est pas lancé en plus, et une ressource sans DAG de groupe garde le sien. La carte dit, pour chaque groupe, ce qu'il injecte en plus du jalon. La vue « Ressources » ne lance toujours que les DAGs des ressources
+
+## [0.25.1] · 2026-12-29
+
+- **Créer un DAG** : plus de suivi d'agent. Le bouton « Créer le DAG » se remplit pendant la création, sur la ligne de la ressource comme dans sa carte, puis devient « Lancer ». L'écran ne se recharge plus. L'agent n'apparaît que s'il a besoin de toi : une autorisation à donner (le bouton dit « Autoriser »), une question, ou une création finie sans DAG (« À revoir », avec la raison). Une création déjà en cours ne peut plus être demandée deux fois
 
 ## [0.25.0] · 2026-12-29
 
