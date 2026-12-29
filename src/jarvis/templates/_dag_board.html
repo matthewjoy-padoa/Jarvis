@@ -3,13 +3,15 @@
 {# Onglet DAG de la page Agents : une carte par run lancé depuis Jarvis (sources/dag_board.py). Attend : cards.
    Une carte dit qui, quoi, où (client, DAG, stack), où ça en est (état, durée), ce qui s'est passé (dernière nouvelle du
    suivi, relances automatiques) et mène au suivi. Un enchaînement est une seule carte, avec ses étapes.
-   Les cartes sont rangées par état : en cours, en échec ou arrêtés, terminés, simulations. #}
-<p class="muted">Une carte par run lancé depuis Jarvis. Après chaque lancement réel, <code>air.py</code> suit le run : relances automatiques des erreurs passagères, notifications, rapport à la fin.</p>
+   Les cartes sont rangées par état : à regarder, en cours, en échec ou arrêtés, terminés, simulations. #}
 {% if cards %}
-{# Une section par état, celles qui demandent un regard d'abord ; une section vide (ou vidée par les filtres) ne s'affiche pas. #}
+{# Une section par état : les échecs encore d'actualité d'abord (c.fresh), dépliés ; ceux d'avant, plus bas, avec les arrêts. Une
+   section vide (ou vidée par les filtres) ne s'affiche pas. #}
+{% set failed = cards | selectattr("group", "equalto", "ko") | list %}
 <div class="run-board" data-filterable data-items=".run-card" data-filters="Client:client,Stack:stack">
-  {% for group, heading in (("in_progress", "En cours"), ("ko", "En échec ou arrêtés"), ("done", "Terminés"), ("other", "Simulations")) %}
-  {% set found = cards | selectattr("group", "equalto", group) | list %}
+  {% for heading, found in (("À regarder", failed | selectattr("fresh") | list), ("En cours", cards | selectattr("group", "equalto", "in_progress") | list),
+                            ("En échec ou arrêtés", failed | rejectattr("fresh") | list), ("Terminés", cards | selectattr("group", "equalto", "done") | list),
+                            ("Simulations", cards | selectattr("group", "equalto", "other") | list)) %}
   {% if found %}
   <section class="run-section" aria-label="{{ heading }}">
   <h2>{{ heading }} <span class="muted">· {{ found | length }}</span></h2>
@@ -23,7 +25,7 @@
       <span class="run-tags">
         {% if c.kind %}<span class="badge">{{ c.kind }}</span>{% endif %}
         <span class="badge {{ 'g-ko' if c.padoa_env == 'prod' }}">{{ c.padoa_env }}</span>
-        <span class="badge g-{{ c.group }}">{{ c.status }}{% if c.watch_id or c.steps %} · {{ c.duration | duree }}{% endif %}</span>
+        <span class="badge g-{{ "todo" if c.status | etat in ("Suivi interrompu", "Arrêté") else c.group }}">{{ c.status | etat(c.summary) }}{% if c.watch_id or c.steps %} · {{ c.duration | duree }}{% endif %}</span>
         {% if c.simulated %}{{ ic.icon("flask", "Simulation", "ic-muted") }}{% endif %}
       </span>
     </header>
@@ -31,7 +33,7 @@
     <ol class="run-steps" aria-label="Étapes de l'enchaînement">
       {% for s in c.steps %}
       <li class="g-{{ s.group }}"><span class="run-dot" aria-hidden="true">{{ loop.index }}</span>
-        {% if s.watch_id %}<a href="/agents/suivis/{{ s.watch_id }}" data-ticket title="{{ s.dag_id }}">{{ s.name }}</a>{% else %}<span title="{{ s.dag_id }}">{{ s.name }}</span>{% endif %} <span class="muted"{% if s.message %} title="{{ s.message }}"{% endif %}>{{ s.status }}</span></li>
+        {% if s.watch_id %}<a href="/agents/suivis/{{ s.watch_id }}" data-ticket title="{{ s.dag_id }}">{{ s.name }}</a>{% else %}<span title="{{ s.dag_id }}">{{ s.name }}</span>{% endif %} <span class="muted"{% if s.message %} title="{{ s.message }}"{% endif %}>{{ s.status | etat(s.message) }}</span></li>
       {% endfor %}
     </ol>
     {% endif %}
@@ -42,8 +44,8 @@
       {% if c.clears %}<span class="run-clears">{{ ic.icon("sync") }} {{ c.clears }} relance{{ "s" if c.clears > 1 }} automatique{{ "s" if c.clears > 1 }}</span>{% endif %}
       {% if c.report %}<a href="{{ suivi }}">Rapport de fin</a>{% elif suivi %}<a href="{{ suivi }}">Journal du suivi</a>{% endif %}
       {% if c.running and c.watch_id and c.padoa_env != "prod" and (not c.steps or c.steps | selectattr("watch_id", "equalto", c.watch_id) | selectattr("status", "equalto", "en cours") | list) %}
-      {{ bits.stop_dag("/agents/suivis/" ~ c.watch_id ~ "/arreter-dag", (c.steps | selectattr("watch_id", "equalto", c.watch_id) | first).dag_id if c.steps else c.dag_id, c.padoa_env, "next .dag-out", chain=c.chain_id, label="Arrêter le DAG", cls="secondary") }}{% endif %}
-      {% if c.running and c.chain_id %}<form method="post" action="/agents/chaines/{{ c.chain_id }}/arreter"><button type="submit" class="secondary" title="Le run en cours continue ; les DAG suivants ne partent pas">Arrêter la chaîne</button></form>
+      {{ bits.stop_dag("/agents/suivis/" ~ c.watch_id ~ "/arreter-dag", (c.steps | selectattr("watch_id", "equalto", c.watch_id) | first).dag_id if c.steps else c.dag_id, c.padoa_env, "next .dag-out", chain=c.chain_id, cls="secondary danger") }}{% endif %}
+      {% if c.running and c.chain_id %}<form method="post" action="/agents/chaines/{{ c.chain_id }}/arreter"><button type="submit" class="secondary" title="Le run en cours continue ; les DAGs suivants ne partent pas">Arrêter la suite</button></form>
       {% elif c.running and c.watch_id %}<form method="post" action="/agents/suivis/{{ c.watch_id }}/arreter" onsubmit="return confirm('Arrêter le suivi #{{ c.watch_id }} ? Le run continue dans Airflow, sans relances automatiques.')"><button type="submit" class="secondary">Arrêter le suivi</button></form>{% endif %}
     </footer>
     <div class="dag-out"></div>

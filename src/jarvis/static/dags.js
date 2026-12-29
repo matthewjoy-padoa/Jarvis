@@ -1,5 +1,5 @@
 // Page « Tous les DAGs » (dags.html) : filtres et recherche sur la liste, et enchaînement des DAGs cochés, dans l'ordre
-// des coches. Le lancement d'un DAG seul reste celui de dag.js (un clic, aperçu seulement pour la prod) ; ici, rien ne part tout seul.
+// des coches. Le lancement d'un DAG seul est celui de dag.js (un clic, aperçu seulement pour la prod) ; ici, sa ligne dit « En cours ».
 (function () {
   const root = document.querySelector("[data-dags]");
   if (!root) return;
@@ -33,22 +33,21 @@
   search.addEventListener("input", apply);
 
   // --- États en direct : le dernier run de chaque DAG, relu dans Airflow toutes les dix secondes (page visible seulement) :
-  // la pastille de la ligne, son info-bulle, et les compteurs du filtre « Dernier run ». -----------------------------------------
-  const DOTS = { ok: "done", ko: "ko", warn: "todo", run: "in_progress", lost: "todo", none: "other" };
+  // l'état de la ligne et son bouton, et les compteurs du filtre « Dernier run ». ---------------------------------------------
+  const DOTS = JSON.parse(root.dataset.dots), SENT = 30000;  // SENT : le temps qu'Airflow montre un DAG tout juste lancé
   async function refreshStates() {
     if (document.hidden || !root.dataset.states) return;
     let states;
     try { states = await (await fetch(root.dataset.states, { headers: { Accept: "application/json" } })).json(); } catch { return; }
     rows.forEach((row) => {
-      const [state, note] = states[row.dataset.dag] || [];
+      const [state, note, word, when, busy] = states[row.dataset.dag] || [];
       if (!state || !(state in DOTS)) return;
-      const dot = row.querySelector("[data-dg-dot]");
-      if (row.dataset.state !== state) {
-        dot.classList.remove(...Object.values(DOTS).map((g) => `g-${g}`));
-        dot.classList.add(`g-${DOTS[state]}`);
-        row.dataset.state = state;
-      }
-      dot.title = note || "";
+      row.querySelector("[data-dg-dot]").className = `ck-dot key g-${DOTS[state]}`;
+      row.dataset.state = state;
+      row.querySelector("[data-dg-state]").title = note || "";
+      row.querySelector("[data-dg-word]").textContent = word;
+      row.querySelector("[data-dg-when]").textContent = when;
+      if (busy || Date.now() - (row.dataset.sent || 0) > SENT) row.toggleAttribute("data-busy", busy);
     });
     root.querySelectorAll('[data-dg-facet="state"][data-value]').forEach((button) => {
       const count = rows.filter((row) => row.dataset.state === button.dataset.value).length;
@@ -60,6 +59,17 @@
   setInterval(refreshStates, 10000);
   document.addEventListener("visibilitychange", refreshStates);
 
+  // « Lancer » d'une ligne : « En cours » dès le clic. Réponse vide : le DAG est parti ; sinon le refus s'écrit sous la ligne.
+  document.addEventListener("htmx:beforeRequest", (e) => {
+    if (e.target.matches?.(".dg-run")) e.target.closest(".dg-row").toggleAttribute("data-busy", true);
+  });
+  document.addEventListener("htmx:afterRequest", (e) => {
+    if (!e.target.matches?.(".dg-run")) return;
+    const row = e.target.closest(".dg-row"), gone = e.detail.successful && !e.detail.xhr.responseText.trim();
+    if (gone) row.dataset.sent = Date.now();
+    row.toggleAttribute("data-busy", gone);
+  });
+
   // --- Enchaînement : l'ordre des coches est l'ordre de passage ; gardé le temps de la visite (changer de stack recharge). ---
   const form = root.querySelector("[data-dg-chain]"), steps = form.querySelector("[data-dg-steps]"), go = form.querySelector("[data-dg-go]");
   const label = form.querySelector("[data-dg-go-label]"), counter = form.querySelector("[data-dg-count]"), clear = form.querySelector("[data-dg-clear]");
@@ -69,17 +79,10 @@
   // donne l'ordre qui respecte les dépendances entre ressources. Absent : le catalogue ne les connaît pas, rien n'est proposé.
   const advice = form.querySelector("[data-dg-advice]"), adviceText = form.querySelector("[data-dg-advice-text]"), toAdvised = form.querySelector("[data-dg-advised]");
   const advisedOrder = () => [...order].sort((a, b) => Number(byDag.get(a).dataset.rank) - Number(byDag.get(b).dataset.rank));
-  // Doublons : un DAG de groupe coché traite déjà toutes les ressources d'un autre DAG coché (l'ETL d'un groupe couvre l'ETL
-  // et le transform & load de ses ressources ; le transform & load d'un groupe, leur transform & load). Lancés tous les
-  // deux, la ressource tournerait deux fois.
+  // Doublons : un DAG coché fait déjà le travail d'un autre (data-covers, dag_page.covers). Lancés tous les deux, la ressource
+  // tournerait deux fois.
   const dups = form.querySelector("[data-dg-dups]"), dupsText = form.querySelector("[data-dg-dups-text]");
-  const resourcesOf = (dag) => (byDag.get(dag).dataset.resources || "").split(" ").filter(Boolean);
-  const covers = (group, other) => {
-    const kind = byDag.get(group).dataset.kind, otherKind = byDag.get(other).dataset.kind;
-    const reach = kind === "etl_group" ? ["etl", "transform_and_load"] : kind === "transform_and_load-group" ? ["transform_and_load"] : [];
-    const mine = new Set(resourcesOf(group)), theirs = resourcesOf(other);
-    return reach.includes(otherKind) && theirs.length > 0 && theirs.every((r) => mine.has(r));
-  };
+  const covers = (dag, other) => (byDag.get(dag).dataset.covers || "").split(" ").includes(other);
   const duplicates = () => order.filter((dag) => order.some((group) => group !== dag && covers(group, dag)));
   let order = [];
   try { order = JSON.parse(sessionStorage.getItem(memory) || "[]").filter((dag) => byDag.has(dag)); } catch { order = []; }
@@ -107,8 +110,8 @@
     const twice = duplicates();
     dups.hidden = !twice.length;
     if (twice.length) {
-      const group = order.find((g) => twice.some((dag) => covers(g, dag)));
-      dupsText.textContent = `${twice.map((dag) => byDag.get(dag).dataset.name).join(", ")} ${twice.length > 1 ? "sont déjà traités" : "est déjà traité"} par ${byDag.get(group).dataset.name} : lancés tous les deux, ${twice.length > 1 ? "ils tourneraient" : "il tournerait"} deux fois.`;
+      const say = (dag) => `${byDag.get(dag).dataset.kindLabel} ${byDag.get(dag).dataset.name}`.replace("groupe groupe", "groupe");
+      dupsText.textContent = twice.map((dag) => `${say(dag)} : déjà fait par ${say(order.find((g) => g !== dag && covers(g, dag)))}.`).join(" ");
     }
     if (advice) {
       const advised = advisedOrder(), same = advised.every((dag, i) => dag === order[i]);
@@ -118,7 +121,7 @@
       toAdvised.hidden = same;
     }
     form.elements.ordre.value = order.join(",");
-    counter.textContent = order.length ? `${order.length} DAG${order.length > 1 ? "s" : ""} coché${order.length > 1 ? "s" : ""}` : "aucun DAG coché";
+    counter.textContent = order.length || "";
     clear.hidden = !order.length;
     hint.hidden = order.length >= 2;
     go.disabled = order.length < 2;

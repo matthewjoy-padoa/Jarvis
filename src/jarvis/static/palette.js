@@ -56,6 +56,18 @@
     results.prepend(section);
   }
 
+  // Éléments qui pressent un bouton de la page plutôt que d'ouvrir une adresse. Bouton absent (ancienne interface, base d'un
+  // autre client que celui affiché) : l'adresse de l'élément s'ouvre. Le thème change sans fermer la palette.
+  const BUTTONS = { theme: "#theme-toggle", "flow-digger": 'form[action="/outils/flow-digger"] button', todo: "[data-todo-open]", notes: "[data-notes-open]",
+    console: "[data-console-open]", base: ".client-db:not(:has(.client-db-state)) > button" };  // base déjà ouverte ou en cours d'ouverture : son premier bouton ferait autre chose
+  function press(item) {
+    const { palAction, palClient } = item.dataset, button = document.querySelector(BUTTONS[palAction]);
+    const elsewhere = palClient && !button?.closest(`[hx-get="/clients/${palClient}/base"]`);
+    if (!button || elsewhere) { if (item.getAttribute("href") !== "#") location.href = item.href; return; }
+    if (palAction !== "theme") close();
+    button.click();
+  }
+
   // Récents : gardés dans le navigateur, montrés quand le champ est vide. Les commandes (hx-*, thème, verbes) n'y vont pas.
   function remember(item) {
     if (item.dataset.palAction || item.dataset.palFillInput || item.matches("[hx-get], [hx-post]")) return;
@@ -152,7 +164,7 @@
     }
     const item = e.target.closest("[data-pal-item]");
     if (!item || e.button !== 0) return;
-    if (item.dataset.palAction === "theme") { e.preventDefault(); document.getElementById("theme-toggle").click(); return; }
+    if (item.dataset.palAction) { e.preventDefault(); e.stopPropagation(); press(item); return; }  // sans remonter : ce clic fermerait ce qu'il vient d'ouvrir
     remember(item);
     if (item.hasAttribute("data-ticket") && !(e.metaKey || e.ctrlKey || e.shiftKey)) close();  // drawer.js prend le relais du clic
   });

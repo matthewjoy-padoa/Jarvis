@@ -1,27 +1,32 @@
 {% extends "base.html" %}
-{% block title %}Agent #{{ run.id }} · Jarvis{% endblock %}
-{% block content %}
-<p class="muted"><a href="/agents">← Agents</a></p>
 {% import "_icons.html" as ic %}
-<div class="page-head agent-head">
-  <h1>{% if run.pinned %}{{ ic.icon("pin", "Épinglé", "ic-pin") }} {% endif %}{{ run.name }} <span class="muted">· agent #{{ run.id }} · {{ run.client }}</span></h1>
-  <form method="post" action="/agents/{{ run.id }}/epingler"><button type="submit" class="secondary">{{ ic.icon("pin") }} {{ "Désépingler" if run.pinned else "Épingler" }}</button></form>
+{% block title %}Agent #{{ run.id }} · Jarvis{% endblock %}
+{# Fiche d'un agent : ce qu'il attend de toi, son verdict et sa PR, son journal ; à côté, ce qu'il est et ce qu'il a consommé.
+   La tête et le brief sont fixes ; le reste (_agent_log.html, _agent_side.html) se relit tant qu'il travaille. #}
+{% block content %}
+{% if not cockpit %}<link rel="stylesheet" href="/static/agents.css?v=1">
+<p class="muted"><a href="/agents">← Agents</a></p>{% endif %}
+<div class="ck-split ag-page">
+  <div class="ck-sheet">
+    <header class="ck-head">
+      <h1>{% if run.pinned %}{{ ic.icon("pin", "Épinglé", "ic-pin") }} {% endif %}{{ run.name }} <span class="muted">#{{ run.id }}</span></h1>
+      <div class="ck-head-end">
+        <details class="ag-rename" data-ck-menu><summary class="quiet">Renommer</summary>
+          <form method="post" action="/agents/{{ run.id }}/renommer">
+            <label class="sr-only" for="titre-{{ run.id }}">Nom de l'agent</label>
+            <input id="titre-{{ run.id }}" name="titre" value="{{ run.title }}" maxlength="120" placeholder="{{ run.subject }}">
+            <button type="submit">Enregistrer</button></form>
+        </details>
+        <form method="post" action="/agents/{{ run.id }}/epingler"><button type="submit" class="quiet">{{ ic.icon("pin") }} {{ "Désépingler" if run.pinned else "Épingler" }}</button></form>
+      </div>
+    </header>
+    {% include "_agent_log.html" %}
+    <details class="ag-fold" id="brief"><summary>Brief envoyé à l'agent</summary><pre class="agent-brief">{{ run.prompt }}</pre></details>
+  </div>
+  <aside class="ck-side" aria-label="Détails de l'agent">{% include "_agent_side.html" %}</aside>
 </div>
-<details class="agent-rename"><summary>Renommer</summary>
-  <form method="post" action="/agents/{{ run.id }}/renommer" class="toolbar">
-    <label class="sr-only" for="titre-{{ run.id }}">Nom de l'agent</label>
-    <input id="titre-{{ run.id }}" name="titre" value="{{ run.title }}" maxlength="120" placeholder="{{ run.subject }}">
-    <button type="submit">Enregistrer</button><span class="muted">Vide : le sujet, « {{ run.subject }} ».</span>
-  </form>
-</details>
-<dl class="meta-list">
-  <dt>Sujet</dt><dd><a href="{{ run_origin(run) }}"{% if run.slug == "_bau" %} data-ticket{% endif %}>{{ run.subject }}</a></dd>
-  <dt>Branche</dt><dd>{% if run.branch %}<code>{{ run.branch }}</code>{% else %}aucune : discussion dans le clone, sur la branche qui s'y trouve{% endif %}</dd>
-  {% if run.reply_to %}<dt>Reprend</dt><dd><a href="/agents/{{ run.reply_to }}">l'agent #{{ run.reply_to }}</a>, avec ta réponse{{ " (même session Claude)" if run.resume }}</dd>{% endif %}
-  {% if run.relaunch_of %}<dt>Relance</dt><dd>de <a href="/agents/{{ run.relaunch_of }}">l'agent #{{ run.relaunch_of }}</a>, fini en erreur</dd>{% endif %}
-  {% if run.worktree %}<dt>{{ "Dossier" if run.chat else "Worktree" }}</dt><dd><code>{{ run.worktree }}</code></dd>{% endif %}
-  <dt>Lancé</dt><dd>{{ run.started_at.strftime("%d/%m/%Y %H:%M") }}{% if run.ended_at %} · fini à {{ run.ended_at.strftime("%H:%M") }}{% endif %}</dd>
-</dl>
-{% include "_agent_log.html" %}
-<details class="panel" id="brief"><summary>Brief envoyé à l'agent</summary><pre class="agent-brief">{{ run.prompt }}</pre></details>
+{% if run.running %}<script>
+  // Agent qui travaille : son journal s'ouvre sur la dernière ligne, et y reste à chaque relecture (data-keep-scroll, base.html).
+  document.querySelectorAll(".agent-log").forEach((log) => { log.scrollTop = log.scrollHeight; });
+</script>{% endif %}
 {% endblock %}

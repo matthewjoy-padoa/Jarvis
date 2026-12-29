@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from jarvis.models import DONE
+from jarvis.rendu import compte
 from jarvis.sources.claude_runner import AgentRun, _events, _tool_line, message_of
 
 TEST_COMMAND = re.compile(r"\b(pytest|unittest)\b")
@@ -95,7 +96,7 @@ def build(run: AgentRun, log: Path) -> Review:
     paths = [f[0] for f in review.files]
     add = lambda ok, yes, no: review.checks.append((OK, yes) if ok else (WARN, no))  # noqa: E731
     add(bool(run.pr_url), "PR ouverte.", "Pas de PR : rien n'a été proposé à la relecture.")
-    add(bool(paths), f"{len(paths)} fichier(s) modifié(s).", "Aucun fichier modifié.")
+    add(bool(paths), f"{compte(len(paths), 'fichier modifié')}.", "Aucun fichier modifié.")
     if not review.tests:
         review.checks.append((WARN, "Aucun test lancé par l'agent : le correctif n'est pas vérifié."))
     else:
@@ -109,11 +110,11 @@ def build(run: AgentRun, log: Path) -> Review:
         review.checks.append((WARN, f"Étape commune à tous les clients touchée (clean, compare ou load) : {', '.join(shared[:5])}."))
     software = [p for p in paths if SOFTWARE_LEVEL.search(p)]
     if software:
-        review.checks.append((WARN, f"Correctif au niveau logiciel ({len(software)} fichier(s)) : d'autres clients sont concernés."))
+        review.checks.append((WARN, f"Correctif au niveau logiciel ({compte(len(software), 'fichier')}) : d'autres clients sont concernés."))
     if review.uncommitted:
-        review.checks.append((WARN, f"{review.uncommitted} fichier(s) non commité(s) dans le worktree : absents de la PR."))
+        review.checks.append((WARN, f"{compte(review.uncommitted, 'fichier')} sans commit dans le worktree : pas dans la PR."))
     if review.refused:
-        review.checks.append((WARN, f"{len(review.refused)} appel(s) d'outil refusé(s) ou en erreur : ce que l'agent n'a pas pu faire."))
+        review.checks.append((WARN, f"{compte(len(review.refused), 'action refusée')} ou en erreur : ce que l'agent n'a pas pu faire."))
     if run.group != DONE:
         review.checks.append((WARN, f"Agent {run.status} : son travail est peut-être incomplet."))
     return review

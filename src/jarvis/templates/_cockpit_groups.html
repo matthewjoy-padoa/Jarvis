@@ -1,15 +1,14 @@
-{# Vue « Groupes » de la colonne « Injections » (group_view.py) : une ligne par groupe de ressources de l'orchestrator, avec
+{# Vue « Groupes » d'« Injections » (group_view.py) : une ligne par groupe de ressources de l'orchestrator, avec
    « Lancer » au bout, ou « Créer le DAG » s'il n'en a pas à lui. Dépliée, ses ressources dans l'ordre, comme les étapes d'un enchaînement. Relue avec la liste, toutes les 10 s
    (_cockpit_next.html) : elle renvoie les groupes dépliés (« ouvert »), dont l'état des tâches est lu dans Airflow, et aussitôt au dépli.
    Contexte : d, next_env, next_groups (group_view.View), next_milestone (le jalon affiché). #}
 {% import "_cockpit_bits.html" as bits %}
 {% macro group_row(g) %}
-<li class="ck-row ck-chain ck-grp">
+<li class="ck-line ck-chain ck-grp">
   <span class="ck-dot key g-{{ g.color }}" aria-hidden="true"></span>
-  <details class="ck-row-text" data-keep-open="groupe-{{ g.key }}">
+  <details class="ck-line-text" data-keep-open="groupe-{{ g.key }}">
     <summary class="unfold">
-      <span class="ck-chain-title">{{ g.name }}</span>
-      <small class="ck-grp-names">{{ g.resources | map(attribute="name") | join(", ") }}</small>
+      <span class="ck-chain-title" title="{{ g.resources | map(attribute='name') | join(', ') }}">{{ g.name }}</span>
       <small>{{ g.text }}{% if g.at %} · {{ g.at | quand }}{% endif %}</small>
     </summary>
     <input type="hidden" class="ck-grp-open" name="ouvert" value="{{ g.key }}">
@@ -26,23 +25,23 @@
     {% set by_resource = g.create and g.launch %}
     {% if g.href or ((g.others or by_resource) and not g.busy) %}
     <div class="ck-grp-actions">
-      {% if g.href %}<a data-ticket class="ck-go" href="{{ g.href }}">Voir le suivi</a>{% endif %}
+      {% if g.href %}<a data-ticket class="btn-link" href="{{ g.href }}">Voir le suivi</a>{% endif %}
       {% if not g.busy %}{% if by_resource %}{{ bits.launch(d.slug, next_env, g.launch, "groupe " ~ g.name, "Lancer ses " ~ g.launch | length ~ " DAGs" if g.launch | length > 1 else "Lancer son seul DAG") }}{% endif %}{% for e in g.others %}{{ bits.launch(d.slug, next_env, [e.dag_id], "groupe " ~ g.name, e.kind_label | replace(" de groupe", "")) }}{% endfor %}{% endif %}
     </div>
     {% endif %}
   </details>
-  {% if g.busy %}{% if g.href %}<a data-ticket class="ck-go ck-running" href="{{ g.href }}">En cours</a>{% else %}<a class="ck-go ck-running" href="/deploiements/{{ d.slug }}/dags">En cours</a>{% endif %}
-  {% elif g.create %}{{ bits.create_dag(d.slug, "groupe:" ~ g.key, "groupe " ~ g.name, g.create, "liste", dag_build(d, ["groupe:" ~ g.key])) }}
+  {% if g.busy %}{% if g.href %}<a data-ticket class="ck-going" href="{{ g.href }}">En cours</a>{% else %}<a class="ck-going" href="/deploiements/{{ d.slug }}/dags">En cours</a>{% endif %}
+  {% elif g.create %}{{ bits.create_dag(d.slug, "groupe:" ~ g.key, "groupe " ~ g.name, g.create, dag_build(d, ["groupe:" ~ g.key])) }}
   {% elif g.launch %}{{ bits.launch(d.slug, next_env, g.launch, "groupe " ~ g.name, born=dag_born(d, "groupe:" ~ g.key)) }}{% endif %}
 </li>
 {% endmacro %}
 {% set v = next_groups %}
 {% if v.here %}
-<p class="ck-subhead">{{ next_milestone.label }}</p>
-<ul>{% for g in v.here %}{{ group_row(g) }}{% endfor %}</ul>
+<h3 class="ck-group-title">{{ next_milestone.label }}</h3>
+<ul class="ck-lines">{% for g in v.here %}{{ group_row(g) }}{% endfor %}</ul>
 {% endif %}
 {% if v.others %}
-{% if v.here %}<p class="ck-subhead">Autres groupes <span class="muted">· {{ v.others | length }}</span></p>{% endif %}
-<ul>{% for g in v.others %}{{ group_row(g) }}{% endfor %}</ul>
+{% if v.here %}<h3 class="ck-group-title">Autres groupes <span>{{ v.others | length }}</span></h3>{% endif %}
+<ul class="ck-lines">{% for g in v.others %}{{ group_row(g) }}{% endfor %}</ul>
 {% endif %}
-{% if not (v.here or v.others) %}<p class="ck-empty muted">L'orchestrator ne définit aucun groupe pour {{ d.client }}.</p>{% endif %}
+{% if not (v.here or v.others) %}<p class="ck-nothing">L'orchestrator ne définit aucun groupe pour {{ d.client }}.</p>{% endif %}

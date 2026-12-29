@@ -7,7 +7,7 @@ import pytest
 from jarvis.config import PROJECT_ROOT
 
 STATIC = PROJECT_ROOT / "src" / "jarvis" / "static"
-STYLE, COCKPIT, REPORT = ((STATIC / name).read_text(encoding="utf-8") for name in ("style.css", "cockpit.css", "rapport.css"))
+STYLE, CADRE, COCKPIT, DAGS, REPORT = ((STATIC / f"{name}.css").read_text(encoding="utf-8") for name in ("style", "cadre", "cockpit", "dags", "rapport"))
 
 
 def rule(css: str, selector: str) -> str:
@@ -51,8 +51,7 @@ def test_todo_written_as_text_is_readable_on_white(name):
     share = int(re.search(r"--todo-text: light-dark\(color-mix\(in srgb, var\(--st-todo\) (\d+)%, var\(--text\)\)", STYLE).group(1)) / 100
     text, surface = mix(rgb(colors["st-todo"]), share, rgb(colors["text"])), rgb(colors["surface"])
     assert contrast(text, surface) >= 4.5 and contrast(text, mix(rgb(colors["accent-soft"]), .4, surface)) >= 4.5
-    for selector in (".ck-group-check", ".ck-row-text .ck-grp-note.is-todo"):
-        assert "color: var(--todo-text)" in rule(COCKPIT, selector)
+    assert "color: var(--todo-text)" in rule(COCKPIT, ".ck-grp-note.is-todo")
 
 
 @pytest.mark.parametrize("name", THEMES)
@@ -95,7 +94,7 @@ def test_the_top_bar_gives_way_before_overflowing():
     bar = bar[:bar.index("@media (min-width: 1980px)")]
     assert "grid-template-columns" not in bar and "flex: 0 99999 460px" in bar and ".bar-left { flex: 0 1 auto; min-width: 0; }" in bar
     assert "text-overflow: ellipsis" in rule(STYLE, ".client-chip.strong .client-name") and "min-width: 0" in rule(STYLE, ".client-switch")
-    assert "flex-shrink: 1" in rule(COCKPIT, ".ck-bar-side:first-child")
+    assert "text-overflow: ellipsis" in rule(CADRE, ".ck-home .client-name")  # menu de gauche du cockpit
 
 
 def test_panels_stay_on_the_screen():
@@ -110,7 +109,7 @@ def test_long_words_do_not_widen_the_page():
     assert "overflow-wrap: break-word" in rule(STYLE, "body")
     assert ".refresh { flex-wrap: wrap; }" in STYLE and "min-width: 0" in rule(STYLE, ".deadline-client-pick select")
     assert ".last-sync, .to-cockpit-fiche button { white-space: normal; }" in STYLE
-    assert "max-width: 100%" in rule(COCKPIT, ".dg-facets li")
+    assert "max-width: 100%" in rule(DAGS, ".dg-facets li")
 
 
 def test_the_footer_is_read_above_the_claude_button():
@@ -119,8 +118,8 @@ def test_the_footer_is_read_above_the_claude_button():
 
 
 def test_the_dots_menu_of_the_bar_is_not_styled_as_a_list_line():
-    """« ck-more » nomme le menu « ⋯ » et la ligne « + n autres » : le retrait et le trait ne vont qu'à la ligne."""
-    assert "border-top" in rule(COCKPIT, "li.ck-more") and "border-top" not in rule(COCKPIT, ".ck-more")
+    """« ck-more » nomme le menu des réglages : aucune règle de liste ne le vise (« + n autres » est .ck-rest)."""
+    assert "li.ck-more" not in COCKPIT and not re.search(r"^\.ck-more \{", COCKPIT + CADRE, re.M)
 
 
 def test_escape_closes_the_claude_panel_and_puts_out_the_bell():

@@ -1,0 +1,184 @@
+/* Interface « cockpit » : lancer et suivre un DAG (« Tous les DAGs », fiche d'un run, fenêtre d'une carte, réparations). Chargée après cockpit.css. */
+/* ── Page « Tous les DAGs » (dags.html) : filtres et liste dense sur la feuille, enchaînement et DAG choisi dans le côté ── */
+.ck-split.dg { --side-w: 360px; }
+.dg-source { font-size: 12.5px; }
+.dg-failures { margin-bottom: 20px; }
+.dg-failures .ck-do { min-width: 0; }
+.dg-report { margin-left: auto; color: var(--muted); font-weight: 500; }
+.dg-body { display: grid; grid-template-columns: 176px minmax(0, 1fr); align-items: start; gap: 24px; }
+[data-interface="cockpit"] .dg-facets h2 { margin: 18px 8px 4px; color: var(--muted); font-size: 12.5px; font-weight: 600; letter-spacing: 0; }
+[data-interface="cockpit"] .dg-facets h2:first-child { margin-top: 6px; }
+.dg-facets ul, .dg-rows, .dg-steps { margin: 0; padding: 0; list-style: none; }
+.dg-facets button { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-height: 28px; padding: 0 8px; border: 0; background: none; color: var(--text); font-weight: 400; text-align: left; }
+.dg-facets button:hover:not(:disabled) { background: var(--hover); }
+.dg-facets button.active { background: var(--hold); font-weight: 600; }
+.dg-facets button > span:last-child { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 400; }
+.dg-facet-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dg-list { min-width: 0; }
+.dg-search { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-bottom: 6px; }
+.dg-search input { flex: 1 1 200px; min-width: 0; box-sizing: border-box; height: 32px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 7px; background: var(--page); font-size: 13px; }
+.dg-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) minmax(0, 196px) 84px; align-items: center; column-gap: 12px; min-height: 34px; border-top: 1px solid var(--border); }
+.dg-row:first-child { border-top: 0; }
+.dg-row[hidden] { display: none; }
+.dg-row:hover { background: var(--hover); }
+.dg-row.is-picked { background: var(--hold); }
+.dg-check { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; }
+.dg-check input { position: absolute; inset: 0; width: 18px; height: 18px; margin: 0; opacity: 0; cursor: pointer; }
+.dg-rank { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border: 1.5px solid var(--faint); border-radius: 5px; color: var(--on-accent); font-size: 11.5px; font-weight: 700; }
+.dg-check input:checked + .dg-rank { border-color: var(--accent); background: var(--accent); }
+.dg-check input:focus-visible + .dg-rank { outline: 2px solid var(--run); outline-offset: 2px; }
+.dg-name { min-width: 0; display: flex; align-items: baseline; justify-content: flex-start; gap: 8px; min-height: 32px; padding: 0; border: 0; background: none; color: var(--text); text-align: left; }
+.dg-name:hover:not(:disabled) { background: none; }
+.dg-name:hover code { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+.dg-name code { flex: 0 1 auto; min-width: 0; overflow: hidden; background: none; font-size: 13px; font-weight: 500; line-height: 32px; text-overflow: ellipsis; white-space: nowrap; }
+.dg-name small { flex: 0 1000 auto; min-width: 3.5em; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 12px; font-weight: 400; white-space: nowrap; }
+.dg-state { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; font-size: 12.5px; white-space: nowrap; }
+:is(.dg-state, .dg-facets, .dg-detail) .ck-dot { margin: 0; }
+.dg-state small { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; }
+.dg-row[data-state="none"] .dg-state { color: var(--muted); }
+.dg-run { display: grid; margin: 0; }
+.dg-run > .ck-going, .dg-row[data-busy] .dg-run > button, .dg-row[data-busy] [data-dg-word] { display: none; }
+.dg-row[data-busy] .dg-run > .ck-going { display: inline-flex; min-height: 26px; }
+.dg-run button { width: 100%; min-height: 28px; }
+.dg-row > .dag-out { grid-column: 2 / -1; padding-bottom: 8px; }
+:is(.dg-row > .dag-out, .dg .ck-side > .dag-out):empty { display: none; }
+.dg-none { margin: 16px 0; }
+.dg-chain header { display: flex; align-items: baseline; gap: 8px; min-height: 60px; line-height: 60px; }
+[data-interface="cockpit"] :is(.dg-chain header h2, .dg-detail h2) { font-size: 15px; font-weight: 600; letter-spacing: 0; }
+.dg-chain header button { margin-left: auto; }
+.dg-steps li { display: flex; align-items: center; gap: 10px; min-height: 34px; border-top: 1px solid var(--border); }
+.dg-steps b { width: 12px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.dg-steps code { min-width: 0; overflow: hidden; background: none; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.dg-steps small { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.dg-steps button { flex: none; width: 24px; min-height: 24px; padding: 0; border: 0; background: none; color: var(--muted); }
+.dg-steps button:hover:not(:disabled) { background: var(--hold); color: var(--text); }
+.dg-hint { margin: 0 0 12px; font-size: 13px; }
+.dg-repair { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin: 12px 0; font-size: 13px; font-weight: 600; }
+.dg-repair small { font-weight: 400; }
+.ck-chain-repair { color: var(--accent); font-weight: 600; }
+/* Sous les étapes : l'ordre conseillé, discret quand les coches le suivent ; sur fond ambre quand il y a quelque chose à revoir. */
+.dg-advice { margin: 10px 0; color: var(--muted); font-size: 13px; }
+.dg-advice.is-off { padding: 8px 10px; border-radius: 7px; background: var(--wait-soft); color: var(--text); }
+.dg-advice.is-off button { display: flex; min-height: 26px; margin: 2px 0 0 -8px; color: var(--text); font-weight: 600; }
+.dg-go { width: 100%; }
+.dg-detail:not(:empty) { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border); }
+.dg-detail h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.dg-detail h2 small { color: var(--muted); font-size: 13px; font-weight: 400; }
+.dg-detail h2 .badge { margin-left: auto; }
+.dg-detail p { margin: 4px 0 0; font-size: 13px; }
+.dg-detail-meta code { overflow-wrap: anywhere; }
+.dg-detail .ck-lines { margin-top: 10px; font-size: 12.5px; }
+.dg-detail .ck-line-text .muted { font-weight: 400; }
+.dg-alone { margin: 12px 0 0; }
+@media (min-width: 1181px) { .dg > .ck-side { position: sticky; top: 0; box-sizing: border-box; height: 100vh; overflow-y: auto; } }  /* la liste est longue : l'enchaînement reste en vue */
+@media (max-width: 900px) {
+  .dg-body { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .dg-facets ul { display: flex; flex-wrap: wrap; gap: 4px; }
+  .dg-facets li { max-width: 100%; }
+  .dg-facets button { width: auto; max-width: 100%; }
+  [data-interface="cockpit"] .dg-facets h2 { margin: 8px 0 2px; }
+}
+@media (max-width: 700px) {
+  .dg-row { grid-template-columns: 24px minmax(0, 1fr) 84px; padding: 4px 0; }
+  .dg-check, .dg-check input { width: 24px; height: 40px; }
+  .dg-state { grid-column: 2; grid-row: 2; padding-bottom: 6px; }
+  .dg-run { grid-column: 3; grid-row: 1 / 3; align-self: center; }
+  .dg-run button, .dg-row[data-busy] .dg-run > .ck-going { min-height: 40px; }
+}
+
+/* ── Fiche d'un run (_run_follow.html) : la même en page et en fenêtre ── */
+[data-interface="cockpit"] .rf-title { overflow-wrap: anywhere; }
+main > .rf { max-width: 980px; }
+.rf-status { margin: 0 0 12px; font-size: 13px; }
+.ck-card .ticket-section :is(.rf-status, .rf-broken):first-child { margin-top: 0; }
+[data-interface="cockpit"] .rf .gauge-track { height: 4px; border-radius: 2px; }
+.rf-now { margin: 8px 0; font-size: 13px; }
+[data-interface="cockpit"] .rf-broken { margin: 8px 0; padding: 10px 12px; border: 0; border-radius: 7px; background: var(--ko-soft); }
+[data-interface="cockpit"] .rf-broken p { margin: 0; }
+[data-interface="cockpit"] :is(.rf-broken, .rf-steps, .rf-now) code { padding: 0; background: none; }
+[data-interface="cockpit"] .rf-broken .rf-why { display: block; margin-top: 4px; font-size: 13px; font-weight: 600; white-space: pre-wrap; }
+.rf-remarks { margin: 8px 0; padding-left: 18px; font-size: 13px; }
+.rf-do { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+.rf-do form { margin: 0; }
+.rf-do > .quiet:first-child { margin-left: -8px; }
+[data-interface="cockpit"] .rf-do .ck-stop { font-size: 13px; }
+[data-interface="cockpit"] .rf .btn-link.quiet { border-color: transparent; background: none; }
+/* Une ligne par étape : son nom, sa barre à sa place dans la durée du run, son état et sa durée. */
+[data-interface="cockpit"] :is(.rf-part summary.unfold, .rf-task) { display: grid; grid-template-columns: minmax(0, 170px) minmax(0, 1fr) minmax(0, 250px); align-items: center; column-gap: 14px; min-height: 32px; margin: 0; padding: 0 22px 0 0; font-size: 13px; }
+[data-interface="cockpit"] .rf-part :is(strong, code) { max-width: none; overflow: hidden; background: none; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.rf-part summary.unfold::after { top: 9px; }
+.rf-bar { position: relative; height: 4px; border-radius: 2px; background: var(--hold); }
+.rf-bar i { position: absolute; top: 0; bottom: 0; min-width: 3px; border-radius: 2px; background: var(--faint); }
+.rf-bar .g-done { background: var(--ok); } .rf-bar .g-in_progress { background: var(--run); } .rf-bar .g-ko { background: var(--ko); }
+.rf-facts { font-size: 12.5px; }
+[data-interface="cockpit"] .rf-facts.is-ko { color: var(--ko); font-weight: 600; } [data-interface="cockpit"] .rf-facts.is-in_progress { color: color-mix(in srgb, var(--run) 88%, var(--text)); }
+[data-interface="cockpit"] .rf-part ol { margin: 0 0 6px; padding-left: 14px; border-left: 0; }
+.rf-part ol .rf-part + .rf-part { border-top-color: var(--hold); }
+.rf-table { overflow-x: auto; }
+[data-interface="cockpit"] .rf-table .rf-alert { color: var(--ko); font-weight: 600; }
+[data-interface="cockpit"] .rf-table table { width: 100%; margin: 0; font-size: 13px; }
+.rf-table :is(td, th) { overflow-wrap: normal; word-break: normal; } .rf-table td { white-space: nowrap; }
+.rf-table :is(td, th):not(:first-child) { text-align: right; }
+.rf-maps, .rf-steps { margin: 0; padding: 0; list-style: none; }
+.rf-maps li { padding: 8px 0; } .rf-maps li + li { border-top: 1px solid var(--border); }
+.rf-maps p { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; }
+.rf-copies { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.rf-maps .fold { margin: 0; }
+.rf-steps li { padding: 4px 0; }
+
+/* .dag-form button (style.css) les rapetisse pour les tableaux de l'ancienne interface. */
+[data-interface="cockpit"] :is(.ck-card, .rf, .dg-detail) .dag-form button { height: auto; min-height: 30px; padding: 0 12px; font-size: 13px; }
+
+/* ── Fenêtre d'une carte (_cockpit_card.html) : ni cadre ni capitales, des parties séparées par un trait ── */
+[data-interface="cockpit"] :is(.ck-card, .rf) .ticket-section { margin: 0; padding: 14px 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: none; box-shadow: none; }
+[data-interface="cockpit"] .ck-card .ticket-head { padding-bottom: 14px; }
+[data-interface="cockpit"] .rf > .rf-top { padding-top: 0; border-top: 0; }
+[data-interface="cockpit"] .ck-card:has(> .rf) .ticket-head { padding-bottom: 0; border-bottom: 0; }
+[data-interface="cockpit"] :is(.ck-card, .rf) .ticket-section :is(h3, h4) { margin: 0 0 8px; color: var(--text); font-size: 14px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+[data-interface="cockpit"] :is(.ck-card, .rf) .ticket-section > .fold { margin: 0; }
+[data-interface="cockpit"] :is(.ck-card, .rf) .ticket-section .fold > summary { padding: 4px 0; font-size: 13px; }
+[data-interface="cockpit"] .ck-card .ticket-title { overflow-wrap: anywhere; font-size: 18px; }
+.ck-card .ck-asks.is-inline .ck-ask { border-color: var(--wait-dot); border-radius: 7px; box-shadow: none; }
+[data-interface="cockpit"] .ck-card .badge.is-wait { background: var(--wait-soft); color: var(--wait); }
+.ck-card .ticket-actions > .quiet:first-child { margin-left: -8px; }
+.ck-card .ticket-actions:not(:has(*)) { display: none; }
+[data-interface="cockpit"] .ck-card .btn-link.quiet { border-color: transparent; background: none; }
+.ck-answer .ck-reply { display: grid; gap: 12px; margin-top: 12px; justify-items: start; }
+.ck-answer .ck-reply textarea { box-sizing: border-box; width: 100%; min-height: 56px; }
+.ck-question { display: grid; gap: 6px; width: 100%; box-sizing: border-box; min-width: 0; margin: 0; padding: 0; border: 0; }
+.ck-question legend { padding: 0 0 6px; font-weight: 600; }
+.ck-question p { margin: 0; font-size: 13px; }
+.ck-question .agent-option { width: 100%; box-sizing: border-box; font-size: 13.5px; }
+.ck-reply:has(+ .dag-out > .result.ok) { display: none; }  /* réponse partie : le formulaire a servi */
+@media (max-width: 700px) {
+  [data-interface="cockpit"] :is(.rf-part summary.unfold, .rf-task) { grid-template-columns: minmax(0, 1fr) auto; row-gap: 5px; padding-block: 7px; }
+  .rf-bar { grid-column: 1 / -1; grid-row: 2; }
+  .rf-copies { margin-left: 0; }
+  .rf-table th { white-space: nowrap; }
+}
+
+/* ── Runs lancés depuis Jarvis (_dag_board.html, page Agents) : des lignes, pas des cartes ── */
+[data-interface="cockpit"] .run-cards { gap: 0; margin: 4px 0 24px; }
+[data-interface="cockpit"] .run-card { padding: 10px 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: none; box-shadow: none; }
+[data-interface="cockpit"] .run-card h3 { font-size: 14px; font-weight: 600; }
+[data-interface="cockpit"] .run-card:target { background: var(--hold); }
+.run-foot form ~ form { margin-left: 0; }
+[data-interface="cockpit"] :is(.run-news, .run-foot) { margin-top: 4px; font-size: 13px; }
+
+/* ── Rapport des réparations : vérifier, puis trancher ── */
+.ck-repair textarea { width: 100%; box-sizing: border-box; }
+[data-interface="cockpit"] .ck-card .ck-repair.ticket-section h4 { margin-top: 20px; }
+[data-interface="cockpit"] .ck-repair h3 code { background: none; font: inherit; }
+.ck-repair .ck-raise { margin: 0; }
+.ck-check textarea { padding: 10px 12px; border: 0; border-radius: 7px; background: var(--hold); font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; tab-size: 2; white-space: pre; overflow-x: auto; }
+.ck-check form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; justify-items: start; margin-top: 8px; }
+.ck-check-actions { display: flex; gap: 6px; }
+.ck-check-out { margin: 8px 0; overflow-x: auto; }
+.ck-check-result table { width: auto; }
+.ck-check-error { color: var(--danger); white-space: pre-wrap; }
+.ck-decide { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; margin: 8px 0; }
+.ck-raise { flex: 1 1 280px; min-width: 0; }
+.ck-raise form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; justify-items: start; margin-top: 10px; }
+.ck-raise .field { width: 100%; }
+.ck-raise select { max-width: 100%; }
+.ck-revert { min-width: 0; display: grid; gap: 4px; border: 1px solid var(--border); border-radius: 8px; }

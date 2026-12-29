@@ -72,7 +72,7 @@ def test_index_lists_deployments():
         ("/actions", "Préparer la recette 2"),
         ("/recette", "Visites historiques"),
         ("/deadlines", "Freeze"),
-        ("/agents", "Agents lancés"),
+        ("/agents", "<h1>Agents</h1>"),
         ("/claude", "Sur quoi on travaille"),
         ("/sources", "non connecté"),
     ],
@@ -97,7 +97,7 @@ def test_recette_hides_closed_retours_unless_asked(vue):
     default, everything = client.get(f"/recette?x=1{vue}").text, client.get(f"/recette?tous=true{vue}").text
     assert " hidden data-out" in _tag(default, "<code>R-01</code>")  # R-01 : vérifié en intégration, donc terminé
     assert "data-out" not in _tag(default, "<code>R-02</code>")
-    assert 'data-out-label="terminé(s)"' in default
+    assert 'data-out-label="terminés"' in default
     assert "<code>R-01</code>" in everything and " hidden data-out" not in everything
 
 
@@ -178,7 +178,7 @@ def test_dag_and_resource_actions(fake_airflow):
 @pytest.mark.parametrize("path", ["/injections?vue=liste", "/actions", "/deadlines", "/deploiements/client-demo/regles", "/deploiements/client-demo/accompagnement", "/agents"])
 def test_tables_are_filterable(path):
     r = client.get(path).text
-    assert "<table data-filterable" in r and "<th data-filter" in r and "/static/filters.js" in r
+    assert re.search(r"<table[^>]* data-filterable", r) and re.search(r"<th[^>]* data-filter", r) and "/static/filters.js" in r
 
 
 def test_recette_cards_carry_filter_and_sort_attributes():
@@ -230,7 +230,7 @@ def test_filters_script_searches_without_accents_and_offers_hidden_matches():
     js = client.get("/static/filters.js").text
     assert 'normalize("NFD")' in js and "data-out" in js and "more-out" in js
     assert "filters-toggle" in js and "data-fold-filters" in js  # menus déroulants derrière « Filtres » sur la fiche
-    assert "filters.js?v=14" in client.get("/actions").text
+    assert "filters.js?v=" in client.get("/actions").text
 
 
 def test_filters_are_remembered_per_page_in_the_browser():
@@ -260,9 +260,9 @@ def test_each_filter_accepts_several_values():
         ("/deploiements/client-demo/injections?vue=liste", ["Répartition des injections", 'class="segbar"']),
         ("/deploiements/client-demo/recette", ["Statut des retours", "Retours ouverts par type de données"]),
         ("/deploiements/client-demo/regles", ["Règles par type"]),
-        ("/actions", ['class="counts"', "en retard", "point(s) de vigilance", "date(s) clé(s) à venir"]),
-        ("/deadlines", ["Dans les 7 jours"]),
-        ("/clients", ['class="segbar"']),
+        ("/actions", ['class="counts"', "en retard", "de vigilance", "à venir"]),
+        ("/deadlines?client=tous", ["Échéances", "en retard", "7 jours"]),
+        ("/clients", ['class="pg-bar"', "Ce qui bloque"]),
     ],
 )
 def test_summaries_are_rendered(path, expected):
@@ -368,7 +368,7 @@ def test_the_palette_and_the_settings_stop_naming_christmas_on_the_first_of_janu
         return client.get("/reglages").text.split('id="affichage"')[1].split("</section>")[0]
 
     monkeypatch.setattr(main, "christmas", lambda today: True)
-    assert "et le thème Noël" in display_settings() and "pas de thème Noël" in display_settings()
+    assert 'data-theme-pick="noel"' in display_settings() and 'data-theme-pick="noel-clair"' in display_settings()
     monkeypatch.setattr(main, "christmas", lambda today: False)
     assert "Noël" not in display_settings()
 
@@ -671,8 +671,8 @@ def test_an_agent_with_questions_can_be_answered_from_its_page():
     assert "<li>client : apst2607 seul</li>" in page  # détail de la question, sous elle, mis en forme
     assert "Ce que l'agent a constaté" in page and "<p>Rien modifié.</p>" in page  # le contexte écrit avant les questions
     schema = client.get("/agents").text  # dans le schéma : parmi les « en cours », marqué « en attente » (« ? », autre couleur)
-    assert 'class="flow-lane flow-in_progress"' in schema and schema.count('<a class="flow-node flow-bot is-waiting"') == 1
-    assert schema.index("flow-lane flow-in_progress") < schema.index("flow-bot is-waiting") < schema.index("flow-lane flow-done")
+    assert schema.count('<article class="ag-agent is-wait"') == 1 and "Client ou logiciel ?" in schema  # sa question est la ligne d'activité
+    assert schema.index('data-lane="in_progress"') < schema.index('class="ag-agent is-wait"') < schema.index('data-lane="done"')
     empty = client.post(f"/agents/{run.id}/repondre", data={"reponse": " "})
     assert "Écris ta réponse" in empty.text and "HX-Redirect" not in empty.headers
     count = len(claude.runs)
@@ -684,6 +684,86 @@ def test_an_agent_with_questions_can_be_answered_from_its_page():
     assert run.status != WAITING and run.passages[-1]["status"] == WAITING and run.passages[-1]["next"] == "réponse"
     page = client.get(f"/agents/{run.id}").text
     assert "2 passages sur cette fiche" in page and "puis ta réponse" in page
+
+
+def _agents(monkeypatch, *runs):
+    """Page Agents avec ces agents-là : (numéro, état, reste)."""
+    import jarvis.main as main
+    from jarvis.sources.claude_runner import AgentRun
+    made = [AgentRun(**{"id": n, "slug": "client-demo", "client": "Client Démo", "subject": f"retour R-0{n}", "branch": f"fix-{n}", "prompt": "Brief",
+                        "started_at": datetime(2026, 11, 17, 9), "status": status, **more}) for n, status, more in runs]
+    monkeypatch.setattr(main.claude, "runs", made)
+    monkeypatch.setattr(main.claude, "archived", lambda: [])
+    return made
+
+
+def test_an_agent_waiting_for_a_permission_is_answered_on_the_agents_page(monkeypatch):
+    """Une autorisation demandée compte comme une question : « ? », en tête, commande entière et boutons ; le tableau dit pareil."""
+    from html import unescape
+    import jarvis.main as main
+    from jarvis.sources.claude_runner import Ask
+    asking, _ = _agents(monkeypatch, (2, "en cours", {"slug": "_libre", "branch": ""}), (1, "terminé", {"summary": "Corrigé."}))
+    monkeypatch.setattr(main.claude, "pending", lambda run: [Ask("a1", "Bash", {"command": "git commit -m 'essai'", "description": "Committer"})] if run is asking else [])
+    page = unescape(client.get("/agents").text)
+    assert '<article class="ag-agent is-wait" data-agent="2"' in page and "Veut lancer une commande : Committer" in page
+    assert 'hx-post="/claude/2/autorisation/a1"' in page and "git commit -m 'essai'</pre>" in page
+    assert 'name="choix" value="oui">Autoriser' in page and 'name="choix" value="non" class="quiet">Refuser' in page
+    assert "1 t'attend<" in page and "demande une autorisation</td>" in page
+    fiche = unescape(client.get("/agents/2").text)  # sur sa fiche : avant le journal
+    assert fiche.index("L'agent veut lancer une commande") < fiche.index("<h2>Journal</h2>")
+
+
+def test_a_single_question_with_options_is_answered_from_the_agents_page(monkeypatch):
+    import json
+    from jarvis.sources.claude_runner import WAITING
+    ask = {"questions": [{"question": "Quel filtre ?", "options": [{"libelle": "strict"}, {"libelle": "large"}], "recommandation": "large"}]}
+    _agents(monkeypatch, (1, WAITING, {"summary": f"<questions>{json.dumps(ask)}</questions>"}))
+    page = client.get("/agents").text
+    assert 'hx-post="/agents/1/repondre"' in page and 'name="choix_1" value="1"' in page and 'name="choix_1" value="2"' in page
+    assert 'data-ticket href="/agents/1#repondre">Autre réponse</a>' in page
+    window = client.get("/agents/1", headers={"HX-Request": "true"}).text  # la fenêtre : la question seule, pas la page
+    assert 'id="repondre"' in window and "<html" not in window and 'id="agent-log"' not in window
+
+
+def test_answering_from_the_agents_page_stays_on_it(monkeypatch):
+    import jarvis.main as main
+    _agents(monkeypatch, (1, "terminé", {}))
+    monkeypatch.setattr(main.claude, "say", lambda run_id, message: main.ActionResult(True, "Reparti", run_id=1))
+    there = client.post("/agents/1/continuer", data={"message": "x"}, headers={"HX-Current-URL": "http://testserver/agents"})
+    assert there.headers["HX-Refresh"] == "true" and "HX-Redirect" not in there.headers
+    assert client.post("/agents/1/continuer", data={"message": "x"}).headers["HX-Redirect"] == "/agents/1"
+
+
+def test_the_agents_page_reads_activity_and_reloads_only_when_a_state_changes(monkeypatch):
+    import jarvis.main as main
+    run, = _agents(monkeypatch, (1, "en cours", {}))
+    monkeypatch.setattr(main, "_progress", lambda r: (3, "Lit transform.py"))
+    page = client.get("/agents").text
+    url = re.search(r'hx-get="(/agents/activite\?vu=\w+)"', page).group(1)
+    same = client.get(url)
+    assert 'id="ag-line-1" hx-swap-oob="true"' in same.text and "Lit transform.py" in same.text and "HX-Refresh" not in same.headers
+    run.status = "terminé"
+    assert client.get(url).headers["HX-Refresh"] == "true"
+
+
+def test_the_claude_button_state_is_read_without_reloading(monkeypatch):
+    run, = _agents(monkeypatch, (1, "en cours", {"slug": "_libre", "branch": ""}))
+    assert client.get("/claude/etat").json()["text"] == "Claude travaille"
+    run.status, run.unread = "terminé", False
+    assert client.get("/claude/etat").json() == {"kind": "", "unread": 0}
+
+
+def test_a_finished_agent_shows_its_verdict_and_pr_before_its_tokens_and_folds_the_long_forms(monkeypatch):
+    _agents(monkeypatch, (1, "terminé", {"summary": "Corrigé.", "pr_url": "https://github.com/a/b/pull/7", "input_tokens": 1000, "session_id": "s"}))
+    page = client.get("/agents/1").text
+    assert page.index("Relire la PR") < page.index("Relecture guidée") < page.index("Compte rendu") < page.index("<h2>Journal</h2>") < page.index('id="tokens"')
+    assert '<details class="ag-fold" id="continuer">' in page
+
+
+def test_the_agents_page_opens_without_any_agent(monkeypatch):
+    _agents(monkeypatch)
+    page = client.get("/agents").text
+    assert "Aucun agent lancé." in page and "data-archive-zone" not in page and "/agents/activite" not in page
 
 
 def test_each_agent_draws_a_head_and_keeps_it():
@@ -715,16 +795,16 @@ def test_kanban_columns_follow_notion_order():
 
 
 def test_charts_are_readable_and_lead_to_the_tickets_they_count(demo_today):
-    """Accueil, page Clients et synthèse : jauge d'avancement, barres fines Injections et Recette, tout cliquable."""
+    """Accueil d'avant et synthèse : jauge d'avancement, barres fines Injections et Recette, tout cliquable. Clients : une ligne
+    chacun, son avancement et ce qui bloque, qui mène à sa liste."""
     home = client.get("/").text
     glance = home.split('class="panel glance"', 1)[1].split("</section>", 1)[0]
     slug = re.search(r'class="gauge-link" href="/deploiements/([^/"]+)/synthese"', glance)[1]  # la jauge mène à la fiche
     assert f'data-filter-href="/deploiements/{slug}/injections?vue=liste"' in glance
     assert f'data-filter-href="/deploiements/{slug}/recette"' in glance and 'data-filter-set="groupe=' in glance
     assert home.index('class="panel glance"') < home.index('id="whats-new"')  # « Quoi de neuf » passe en bas
-    cards = client.get("/clients").text
-    assert cards.count('class="card-charts"') == 2 and cards.count('class="gauge') >= 2 and "legend-slim" in cards
-    assert 'class="gauge-link"' not in cards  # la carte est déjà un lien vers la fiche
+    rows = client.get("/clients").text
+    assert rows.count('class="pg-bar"') == 2 and 'href="/deadlines?client=client-demo&periode=retard"' in rows and 'href="/deploiements/client-demo/recette#groupe=ko"' in rows
     synthese = client.get("/deploiements/client-demo/synthese").text
     assert 'class="gauge' in synthese
     marks = re.findall(r'<a class="tl-mark[^"]*" href="([^"]+)"', synthese)  # jalons de la frise → calendrier des deadlines
@@ -754,7 +834,7 @@ def test_agent_tokens_are_read_from_the_result_event_and_shown(tmp_path):
 
 
 def test_agents_page_shows_tokens_chart(monkeypatch):
-    """Page Agents : bilan des tokens (un seul anneau), schéma des agents par état, onglet DAG ; ni coût en argent ni exemples."""
+    """Page Agents : bilan des tokens (des barres, pas d'anneau), schéma des agents par état, onglet DAG ; ni coût en argent ni exemples."""
     import jarvis.main as main
     from jarvis.sources.claude_runner import AgentRun, read_tokens
 
@@ -769,10 +849,10 @@ def test_agents_page_shows_tokens_chart(monkeypatch):
                                               agent(1, "terminé", 1_200_000)])
     page = TestClient(main.app).get("/agents").text
     assert "Coût" not in page and "badge example" not in page  # ni coût en argent, ni agents fictifs
-    assert page.count('<svg class="ring') <= 1 and "ring-cell" not in page  # au plus un anneau : le bilan
+    assert '<svg class="ring' not in page and 'class="ag-bar' in page
     assert "Tokens et durée" in page and "Cache relu" in page and "4,6 M" in page  # 2 agents finis : 3 421 000 + 1 221 000
     assert 'href="#dags" data-pane="pane-dags"' in page and page.index('id="pane-dags"') < page.index("Aucun DAG lancé depuis Jarvis")  # onglet DAG
-    assert 'class="flow-lane flow-in_progress"' in page and page.count('<a class="flow-node') == 3 and '<tr data-agent="2" data-ticket-card' in page
+    assert page.count('class="ag-lane ') == 4 and page.count('<article class="ag-agent') == page.count("<tr data-agent=") == 3 and '<tr data-agent="2" data-ticket-card' in page
 
 
 
@@ -896,7 +976,7 @@ def test_agents_are_archived_from_their_page_or_by_drag_and_drop_and_can_be_reor
     for run in (first, second):
         run.status = "terminé"
     page = client.get("/agents").text
-    assert "data-archive-zone" in page and "data-fly" in page and 'href="/agents/archives">Archivés (' in page
+    assert "data-archive-zone" in page and "data-fly" in page and 'href="/agents/archives">Archivés <b>' in page
     assert f'hx-post="/agents/{first.id}/archiver"' in client.get(f"/agents/{first.id}").text
     assert client.post("/agents/ordre", data={"ids": f"{first.id},{second.id}"}).status_code == 204
     page = client.get("/agents").text
@@ -953,8 +1033,6 @@ def test_the_whole_agent_card_opens_the_agent():
     assert f'class="ticket-run" data-ticket-card' in client.get("/deploiements/client-demo/ticket/retour/R-03").text
     claude.archive(run.id)
     assert f'<a href="/agents/{run.id}" data-row-link>' in client.get("/agents/archives").text
-    css = (__import__("pathlib").Path(__file__).parents[1] / "src" / "jarvis" / "static" / "style.css").read_text()
-    assert ".flow-tip::before" in css  # la bulle du schéma reste ouverte quand la souris la rejoint
 
 
 SOBER = {"jarvis_affichage": "sobre"}  # cookie posé par POST /affichage
@@ -977,7 +1055,7 @@ def test_sober_display_is_chosen_per_browser_and_has_no_christmas():
     assert '{ noel: "dark", "noel-clair": "light" }' in head  # un thème Noël retenu s'affiche en Nuit ou en Clair
     assert "window.jarvisNoel = !sober && !over" in head  # bouton de thème sans Noël
     settings = browser.get("/reglages").text
-    assert 'id="affichage"' in settings and '<span class="badge">vue classique</span>' in settings
+    assert 'id="affichage"' in settings and 'value="sobre" class="secondary" aria-pressed="true"' in settings and "Noël" not in settings.split('id="affichage"')[1].split("</section>")[0]
     back = browser.post("/affichage", data={"affichage": "jarvis"}, follow_redirects=False)
     assert back.headers["location"] == "/reglages#affichage"
     assert "<html lang=\"fr\">" in browser.get("/").text
@@ -998,7 +1076,8 @@ def test_animations_are_switched_off_per_browser_in_both_views():
     assert 'class="bot"' in TestClient(app).get("/agents").text
     browser.post("/affichage", data={"affichage": "sobre"})  # changer de vue garde le réglage des animations
     assert '<html lang="fr" data-style="sobre" data-motion="off">' in browser.get("/").text
-    assert '<span class="badge">vue classique · sans animation</span>' in browser.get("/reglages").text
+    settings = browser.get("/reglages").text
+    assert 'value="sobre" class="secondary" aria-pressed="true"' in settings and 'value="off" class="secondary" aria-pressed="true"' in settings
     browser.post("/affichage", data={"animations": "on"})  # et l'inverse : la vue reste
     assert '<html lang="fr" data-style="sobre">' in browser.get("/").text
     assert ':root[data-motion="off"] :not(.spinner, .save-status)' in client.get("/static/style.css").text
@@ -1043,12 +1122,12 @@ def test_sober_agents_page_is_counters_and_a_table_without_suits():
     sober = TestClient(app, cookies=SOBER)
     page = sober.get("/agents").text
     assert "<strong>1</strong><span>Terminés, sans PR</span>" in page and "<span>En attente de ta réponse</span>" in page
-    assert f'<tr data-agent="{run.id}"' in page and 'href="/agents/archives">Archivés (' in page
-    for decor in ('class="bot"', "agent-face", "data-fly", "data-archive-zone", "il s'envole", "takeOff", "agent-flow"):
+    assert f'<tr data-agent="{run.id}"' in page and 'href="/agents/archives">Archivés <b>' in page
+    for decor in ('class="bot"', "agent-face", "data-fly", "data-archive-zone", "il s'envole", "takeOff", 'class="ag-lanes"'):
         assert decor not in page, decor
     assert f'hx-post="/agents/{run.id}/archiver"' in sober.get(f"/agents/{run.id}").text
     animated = TestClient(app).get("/agents").text
-    assert 'class="bot"' in animated and "data-archive-zone" in animated and 'class="panel agent-flow"' in animated
+    assert 'class="bot"' in animated and "data-archive-zone" in animated and 'class="ag-lanes"' in animated
 
 
 def test_sober_agents_page_lists_waiting_agents_first_with_a_link_to_the_reply_form():
@@ -1063,8 +1142,8 @@ def test_sober_agents_page_lists_waiting_agents_first_with_a_link_to_the_reply_f
     assert 'id="en-attente"' not in sober.get("/agents").text
     run.status, run.summary = WAITING, "Rien modifié.\nQuestions :\n1. Client ou logiciel ?\n2. Avec un test ?\n"
     page = sober.get("/agents").text
-    assert f'href="/agents/{run.id}#repondre">Répondre</a>' in page and "Client ou logiciel ?" in page and "(+ 1)" in page
-    assert page.index('id="en-attente"') < page.index('<div class="stats">') < page.index("<table data-filterable>")
+    assert f'href="/agents/{run.id}#repondre">Répondre</a>' in page and "Client ou logiciel ?" in page and "2 questions" in page
+    assert page.index('id="en-attente"') < page.index('<div class="stats">') < page.index('<table class="ag-table" data-filterable>')
     assert 'class="stat stat-todo stat-link" href="#en-attente"' in page  # le compteur y mène
     assert '<section class="panel agent-waiting" id="repondre">' in sober.get(f"/agents/{run.id}").text
     assert 'id="en-attente"' not in TestClient(app).get("/agents").text  # l'affichage animé garde ses armures « ? »

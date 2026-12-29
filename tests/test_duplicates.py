@@ -139,7 +139,7 @@ def test_recette_tab_lists_possible_duplicates_without_deciding(fiche):
     client = TestClient(main.app)
     for vue in ("", "?vue=kanban"):
         html = client.get(RECETTE + vue).text
-        assert "Doublons possibles" in html and "1 groupe(s) à vérifier" in html
+        assert "Doublons possibles" in html and "1 groupe à vérifier" in html
         block = html.split("Doublons possibles")[1].split("</details>")[0]
         assert "60 % de mots communs : conclusion, visites, reprise" in block and "<strong>Visites historiques</strong>" in block
         assert "Ce ne sont que des propositions" in block and "Jarvis ne modifie rien" in block

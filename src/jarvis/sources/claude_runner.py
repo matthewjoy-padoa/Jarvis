@@ -1139,7 +1139,7 @@ class ClaudeRunner:
             return ""
         if any(r.running and r.branch == run.branch for r in self.runs if r is not run):
             return f"Un agent travaille déjà sur la branche {run.branch} : attends sa fin ou arrête-le (Agents)."
-        return f"Déjà {self.max_running} agent(s) en cours : attends qu'un se termine." if self._full() else ""
+        return f"Déjà {self.max_running} agent{'s' if self.max_running > 1 else ''} en cours : attends qu'un se termine." if self._full() else ""
 
     def workplace(self, run: AgentRun) -> Path:
         """Dossier où tourne le process : pour une discussion, le dossier choisi (le clone de l'orchestrator par défaut),

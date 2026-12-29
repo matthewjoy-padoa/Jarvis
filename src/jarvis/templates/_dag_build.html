@@ -1,14 +1,14 @@
 {# Le bouton d'un DAG en création, à sa place (main.dag_build_button, main._create_dags) : la barre, puis « Lancer ».
-   Contexte : d, names, where (« liste », « colonnes », « carte »), build (dag_creation.Build ou None) ; quand il a fini : created,
+   Contexte : d, names, where (« liste », « carte »), build (dag_creation.Build ou None) ; quand il a fini : created,
    card, label, env, dags (ceux que lance le bouton), filled (la part remplie au moment où « Lancer » arrive), jalon ;
    said : ce que la création a changé dans le clone, dit sous le formulaire. #}
 {% import "_cockpit_bits.html" as bits %}
 {% if where == "carte" and build and build.going %}{{ bits.building(d.slug, names, build, jalon) }}
 {% elif where == "carte" %}
 <span class="ck-built"><strong>Les {{ names | length }} DAGs sont créés.</strong>
-  {% if jalon and jalon != "tous" %}<a data-ticket class="ck-go ck-run is-born" style="--from: {{ filled }}" href="{{ card_url(d.slug, 'lancer-jalon', jalon) }}">Lancer le jalon</a>
-  {% else %}{% for n in names %}<a data-ticket class="ck-go ck-run is-born" style="--from: {{ filled }}" href="{{ card_url(d.slug, 'ressource', n) }}">Lancer {{ n }}</a>{% endfor %}{% endif %}</span>
+  {% if jalon and jalon != "tous" %}<a data-ticket class="btn-link is-born" style="--from: {{ filled }}" href="{{ card_url(d.slug, 'lancer-jalon', jalon) }}">Lancer le jalon</a>
+  {% else %}{% for n in names %}<a data-ticket class="btn-link is-born" style="--from: {{ filled }}" href="{{ card_url(d.slug, 'ressource', n) }}">Lancer {{ n }}</a>{% endfor %}{% endif %}</span>
 {% elif created and where == "liste" and dags | length == 1 %}{{ bits.launch(d.slug, env, dags, label, born=filled) }}
-{% elif created %}{{ bits.launch_card(card, names if where == "colonnes" else (), born=filled) }}
-{% else %}{{ bits.create_dag(d.slug, name, label, card, where, build) }}{% endif %}
+{% elif created %}{{ bits.launch_card(card, born=filled) }}
+{% else %}{{ bits.create_dag(d.slug, name, label, card, build) }}{% endif %}
 {% if said is defined %}<div id="ck-build-said" hx-swap-oob="innerHTML">{% if said %}<p class="result {{ 'ko' if trouble else 'ok' }}">{{ said }}</p>{% endif %}</div>{% endif %}

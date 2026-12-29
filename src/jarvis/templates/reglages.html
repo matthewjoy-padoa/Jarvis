@@ -1,13 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Réglages · Jarvis{% endblock %}
 {% block content %}
-<div class="page-head">
+<div class="pg pg-settings">
+<div class="page-head ck-head">
   <h1>Réglages</h1>
-  <a href="/sources" class="btn-link">État des systèmes →</a>
+  <div class="ck-head-end"><a href="/sources" class="btn-link">État des systèmes</a></div>
 </div>
 <nav class="settings-nav" aria-label="Parties des réglages">
+  <a href="#affichage">{{ ic.icon("sun") }} Affichage</a>
   <a href="#notifications">{{ ic.icon("bell") }} Notifications</a>
-  <a href="#affichage">{{ ic.icon("gear") }} Affichage</a>
   <span class="settings-nav-sep" aria-hidden="true"></span>
   {% for name, part in sections.items() %}<a href="#{{ part.anchor }}">{{ ic.icon(part.icon) }} {{ name }}</a>
   {% endfor %}
@@ -16,40 +17,58 @@
 {% if error %}<p class="result ko settings-flash" role="alert">{{ error }}</p>{% endif %}
 
 <div class="settings-chapter">
-  <h2>Accès et notifications</h2>
-  <p class="muted">Pris en compte tout de suite, sur cette machine et ce navigateur. Rien n'est écrit dans <code>.env</code>.</p>
+  <h2>Ce navigateur</h2>
+  <p class="muted">Pris en compte tout de suite. Rien n'est écrit dans <code>.env</code>.</p>
 </div>
+
+{# Tout ce qui change l'aspect de Jarvis, au même endroit. Le thème passe par le bouton du menu (base.html), qui le retient dans le
+   navigateur ; les autres choix sont des cookies (POST /affichage, /interface). #}
+{% macro choice(title, help, action, name, options, chosen) %}
+<div class="settings-choice">
+  <div><h3>{{ title }}</h3><p class="muted">{{ help }}</p></div>
+  <form method="post" action="{{ action }}" class="segmented style-choice" role="group" aria-label="{{ title }}"><input type="hidden" name="vers" value="/reglages#affichage">
+    {%- for value, label in options %}<button type="submit" name="{{ name }}" value="{{ value }}" class="secondary" aria-pressed="{{ 'true' if value == chosen else 'false' }}">{{ label }}</button>{% endfor -%}
+  </form>
+</div>
+{% endmacro %}
+<section class="panel settings-part" id="affichage">
+  <div class="panel-head"><h2>{{ ic.icon("sun") }} Affichage</h2></div>
+  {# « is defined » : après un « git pull » sans relance, l'ancien processus relit ce gabarit sans connaître christmas. #}
+  {% set noel = christmas is defined and christmas() and not plain %}
+  <div class="settings-choice">
+    <div><h3>Thème</h3><p class="muted">Auto suit le Mac.</p></div>
+    <div class="segmented style-choice" role="group" aria-label="Thème">
+      {%- for value, label in [("", "Auto"), ("light", "Clair"), ("dark", "Nuit")] + ([("noel-clair", "Noël clair"), ("noel", "Noël nuit")] if noel else []) %}<button type="button" class="secondary" data-theme-pick="{{ value }}" aria-pressed="false">{{ label }}</button>{% endfor -%}
+    </div>
+  </div>
+  {{ choice("Vue", style_names.sobre ~ " : gris neutres, un seul bleu.", "/affichage", "affichage", [("jarvis", style_names.jarvis), ("sobre", style_names.sobre)], "sobre" if plain else "jarvis") }}
+  {{ choice("Interface", "L'ancienne garde la barre du haut et les onglets.", "/interface", "interface", [("cockpit", "Cockpit"), ("classique", "Ancienne")], "cockpit" if cockpit else "classique") }}
+  {{ choice("Animations", "Coupées, plus rien ne bouge.", "/affichage", "animations", [("on", "Activées"), ("off", "Désactivées")], "off" if still else "on") }}
+</section>
+<script>
+  // Thème : on presse le bouton du menu jusqu'au thème voulu, lui seul sait l'appliquer et le retenir.
+  (function () {
+    const root = document.documentElement, picks = [...document.querySelectorAll("[data-theme-pick]")];
+    const show = () => picks.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.themePick === (root.dataset.theme || ""))));
+    picks.forEach((b) => b.addEventListener("click", () => {
+      for (let i = 0; i < 5 && (root.dataset.theme || "") !== b.dataset.themePick; i++) document.getElementById("theme-toggle").click();
+    }));
+    new MutationObserver(show).observe(root, { attributeFilter: ["data-theme"] });
+    show();
+  })();
+</script>
 
 <section class="panel settings-part" id="notifications" data-browser-notifs>
   <div class="panel-head"><h2>{{ ic.icon("bell") }} Notifications du Mac</h2><span class="badge" data-notifs-state>…</span></div>
-  <p class="muted">Agent terminé, DAG en échec, échéances, rappels : Jarvis les affiche sur le Mac, même onglet fermé (le navigateur doit rester lancé). Le choix vaut pour ce navigateur ; rien n'est écrit dans <code>.env</code>.</p>
+  <p class="muted">Agent terminé, DAG en échec, échéances, rappels : Jarvis les affiche sur le Mac, même onglet fermé (le navigateur doit rester lancé).</p>
   <button type="button" data-enable-browser-notifs hidden>Activer les notifications du Mac</button>
   <button type="button" class="secondary" data-disable-browser-notifs hidden>Désactiver sur ce navigateur</button>
   <p class="muted" data-notifs-help hidden></p>
 </section>
 
-<section class="panel settings-part" id="affichage">
-  <div class="panel-head"><h2>{{ ic.icon("gear") }} Affichage</h2><span class="badge">vue {{ (style_names.sobre if plain else style_names.jarvis) | lower }}{{ " · sans animation" if still }}</span></div>
-  <p class="muted">Deux réglages indépendants, pour ce navigateur seulement ; rien n'est écrit dans <code>.env</code>. Les informations et les fonctions sont les mêmes partout.</p>
-  <h3>Vue</h3>
-  {# « is defined » : après un « git pull » sans relance, l'ancien processus relit ce gabarit sans connaître christmas. #}
-  {% set noel = christmas is defined and christmas() %}
-  <p class="muted">{{ style_names.jarvis }} : l'habillage d'origine, coloré et arrondi, avec les armures de la page Agents (tant que les animations sont activées){{ ' et le thème Noël' if noel }}. {{ style_names.sobre }} : le même menu en haut, mais gris neutres et un seul bleu, formes plus carrées, accueil en tableau de bord, page Agents en compteurs et tableau{{ ', pas de thème Noël' if noel }}.</p>
-  <form method="post" action="/affichage" class="style-choice">
-    <button type="submit" name="affichage" value="jarvis" class="secondary" aria-pressed="{{ 'false' if plain else 'true' }}">{{ style_names.jarvis }}</button>
-    <button type="submit" name="affichage" value="sobre" class="secondary" aria-pressed="{{ 'true' if plain else 'false' }}">{{ style_names.sobre }}</button>
-  </form>
-  <h3>Animations</h3>
-  <p class="muted">Dans les deux vues. Désactivées : plus rien ne bouge ni ne glisse (logo, survols, ouvertures, booster InteCG), et la page Agents passe en compteurs et tableau, sans armures ; restent l'indicateur d'attente et l'avancement d'une synchro. Le réglage « réduire les animations » du système les coupe aussi, sans passer par ici.</p>
-  <form method="post" action="/affichage" class="style-choice">
-    <button type="submit" name="animations" value="on" class="secondary" aria-pressed="{{ 'false' if still else 'true' }}">Activées</button>
-    <button type="submit" name="animations" value="off" class="secondary" aria-pressed="{{ 'true' if still else 'false' }}">Désactivées</button>
-  </form>
-</section>
-
 <div class="settings-chapter">
   <h2>Configuration de Jarvis</h2>
-  <p class="muted settings-intro">Enregistrée dans <code>{{ env_path }}</code> (hors git, droits 600).</p>
+  <p class="muted settings-intro">Enregistrée dans <code>{{ env_path }}</code>, hors git.</p>
 </div>
 
 <form class="settings-form" method="post" action="/reglages" autocomplete="off">
@@ -104,4 +123,5 @@
   window.addEventListener("load", showSetting);
   window.addEventListener("hashchange", showSetting);  // lien vers un réglage depuis la page elle-même (Tester les connexions)
 </script>
+</div>
 {% endblock %}

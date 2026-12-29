@@ -1,23 +1,27 @@
-"""Ce qui attend sur l'écran d'un client (cockpit), trié, un bouton par ligne : colonnes « Actions à faire » et « Injections ».
+"""L'écran d'un client (cockpit) : « À toi de jouer », une seule liste rangée par échéance (agenda), et les injections, une ligne par
+ressource (injections).
 
-Chaque ligne ouvre la carte ou le ticket où l'on agit déjà ; un DAG déjà passé ici se lance de sa ligne (Step.run), quel que soit
-son état, sauf s'il tourne ou va partir. Ce qu'attend un agent ou un enchaînement arrêté est dans la troisième colonne, « En cours ».
+Chaque ligne ouvre la carte ou le ticket où l'on agit déjà ; un DAG se lance de sa ligne (Step.run), quel que soit son état,
+sauf s'il tourne ou va partir. Ce qu'attend un agent ou un enchaînement arrêté est en tête de « À toi de jouer » (main._waiting).
 « Injections » ne montre que des ressources : les DAGs de groupe ont leur vue (group_view.py). Une ressource que son groupe vient de
 traiter dit quand même où elle en est, mais ne lance jamais ce groupe : sans DAG à elle, sa ligne propose de le créer.
 Le même état des DAGs sert à préparer le lancement d'un jalon (milestone_plan) : ses DAGs dans l'ordre conseillé.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import date, datetime
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime, timedelta
 
-from jarvis import cockpit, dag_page, dag_report
-from jarvis.models import DONE, IN_PROGRESS, KO, TODO, Deployment
+from jarvis import cockpit, dag_page, report
+from jarvis.models import DONE, IN_PROGRESS, KO, TODO, Deployment, due_gap, milestone_number
 from jarvis.sources import dags as dag_catalogue
+from jarvis.sources.journal import DAYS
 
-ACTIONS, INJECTIONS = "actions", "injections"  # les colonnes
+ACTIONS, INJECTIONS = "actions", "injections"  # les deux listes relues par la page
 UNLINKED = "sans-ressource"  # la sorte des cartes d'injection sans ressource liée, montrée aussi dans la vue « Groupes »
-SHOWN = 3  # lignes montrées par sorte dans « Actions à faire » ; le reste se déplie, pour qu'une sorte nombreuse ne cache pas les suivantes
+SHOWN = 8  # lignes montrées par groupe dans « À toi de jouer » ; le reste se déplie, pour qu'un groupe nombreux ne cache pas les suivants
+WEEKDAYS = tuple(f"{day[:3]}." for day in DAYS)
+TEAMS = {"INTE": "Inté"}  # nom d'une équipe sur l'étiquette d'une action ; les autres gardent leur sigle
 
 
 @dataclass(frozen=True)
@@ -31,11 +35,25 @@ class Step:
     due: date | None = None
     late: bool = False
     at: datetime | None = None  # moment du run dont parle la ligne
-    kind: str = ""  # type d'un retour inté ↔ delivery (« Demande inté », « Retour CDP »)
+    tag: tuple[str, str] = ("", "")  # étiquette de gauche : ce que c'est, puis son numéro ou son équipe
     replies: tuple[Step, ...] = ()  # retours ouverts sur cette carte, montrés dessous
     ticket: bool = True  # s'ouvre dans la fenêtre des cartes ; sinon, une page
     run: str = ""  # DAG que lance le bouton de la ligne ; `button` devient alors un lien (vide : aucun)
     running: bool = False  # son DAG tourne : le bouton dit « En cours » et ouvre son suivi
+    new_tab: bool = False  # mène hors de Jarvis (GitHub)
+
+    @property
+    def when(self) -> str:
+        """Son échéance : « 3 j de retard », « aujourd'hui », « demain », « jeu. 31/12 »."""
+        if not self.due:
+            return ""
+        days = (self.due - date.today()).days
+        return due_gap(self.due, date.today())[1] if days < 2 else f"{WEEKDAYS[self.due.weekday()]} {self.due:%d/%m}"
+
+    @property
+    def first_due(self) -> date | None:
+        """L'échéance la plus proche, la sienne ou celle d'un retour qu'elle porte."""
+        return min(filter(None, (self.due, *(r.due for r in self.replies))), default=None)
 
 
 @dataclass(frozen=True)
@@ -53,10 +71,10 @@ class Live:
 class Section:
     """Les lignes d'une même sorte, dans l'ordre où les traiter."""
     key: str
-    column: str  # la colonne où elle se range
-    more: str  # « autres actions » : ce que dit la ligne qui déplie le reste ; vide : tout est montré, sans repli
+    more: str  # « autres » : ce que dit la ligne qui déplie le reste ; vide : tout est montré, sans repli
     steps: list[Step] = field(default_factory=list)
     shown: int = SHOWN
+    title: str = ""  # titre du groupe dans « À toi de jouer »
 
     @property
     def first(self) -> list[Step]:
@@ -85,7 +103,7 @@ def _superseded(entry: dag_page.DagEntry | None, line) -> bool:
     return entry.airflow.get("run_id") not in (None, "", line.watch.run_id) or entry.state == "run" or (line.state == "ko" and entry.state == "ok")
 
 
-def _failures(d: Deployment, states: dict, report_lines, busy: set[str], stack: str) -> tuple[list[Step], list[Step], set[str]]:
+def _failures(d: Deployment, states: dict, report_lines, busy: set[str]) -> tuple[list[Step], list[Step], set[str]]:
     """Les DAGs en échec, les verts dont le compte rendu relève quelque chose, et les ressources dont ils parlent (pas une
     seconde ligne plus bas)."""
     found, noted, told = [], [], set()
@@ -94,15 +112,15 @@ def _failures(d: Deployment, states: dict, report_lines, busy: set[str], stack: 
         if not line.problem or line.entry.dag_id in busy or _superseded(entry, line):
             continue
         told.add(line.entry.dag_id)
-        broken = line.state != "ok"
+        broken, (group, word) = line.state != "ok", cockpit.run_issue(line.state, line.watch)
         (found if broken else noted).append(
-            Step(line.entry.name, " · ".join([line.state_label if broken else "Vert", stack, *line.notes]), "Voir l'erreur" if broken else "Voir le détail",
-                 cockpit.card_url(d.slug, "suivi", line.watch.id), KO if broken else IN_PROGRESS, at=line.watch.started_at, run=line.entry.dag_id))
+            Step(line.entry.name, " · ".join([word, *line.notes]), "",
+                 cockpit.card_url(d.slug, "suivi", line.watch.id), group if broken else IN_PROGRESS, at=line.watch.started_at, run=line.entry.dag_id))
     # en échec d'après Airflow, sans suivi de Jarvis : pas de carte à ouvrir, la page des DAGs montre le run
     for e in states.values():
         if e.state == "ko" and e.airflow and e.dag_id not in told | busy:
             told.add(e.dag_id)
-            found.append(Step(e.name, f"En échec · {stack} · lancé hors de Jarvis", "Voir", f"/deploiements/{d.slug}/dags", KO, ticket=False, run=e.dag_id))
+            found.append(Step(e.name, "En échec · lancé hors de Jarvis", "", f"/deploiements/{d.slug}/dags", KO, ticket=False, run=e.dag_id))
     return found, noted, {r for dag_id in told if dag_id in states for r in states[dag_id].resources}
 
 
@@ -111,11 +129,11 @@ def _run_link(d: Deployment, watch) -> dict:
     return {"href": cockpit.card_url(d.slug, "suivi", watch.id) if watch else f"/deploiements/{d.slug}/dags", "ticket": bool(watch)}
 
 
-def _others(d: Deployment, states: dict, live: dict[str, Live], shown: set[str], stack: str) -> list[Step]:
+def _others(d: Deployment, states: dict, live: dict[str, Live], shown: set[str]) -> list[Step]:
     """states : ses DAGs de ressource. Les autres DAGs du client déjà passés sur cet environnement, tous jalons et injections terminées compris : de quoi
     relancer n'importe lequel. shown : ceux qui ont déjà leur ligne."""
-    return [Step(e.name, " · ".join((dag_page.STATES[e.state], stack, e.kind_label)), "Voir le suivi" if e.last else "", group=dag_report.GROUPS[e.state],
-                 at=e.last.started_at if e.last else None, run=e.dag_id, **_run_link(d, e.last))
+    return [Step(e.name, f"{cockpit.run_issue(e.state, e.watch)[1]} · {e.kind_label}", "", group=cockpit.run_issue(e.state, e.watch)[0],
+                 at=e.at, run=e.dag_id, **_run_link(d, e.watch))
             for e in sorted(states.values(), key=lambda e: (e.name, e.dag_id))
             if e.state in ("ok", "warn", "ko", "lost") and e.dag_id not in shown and (e.dag_id not in live or live[e.dag_id].stopped_on)]
 
@@ -133,63 +151,108 @@ def _resources_to_do(d: Deployment, milestones) -> dict[str, str]:
     for group in milestones:
         for line, _ in group.todo:
             for resource in line["resources"]:
-                found.setdefault(resource, group.label)
+                found.setdefault(resource, short_label(group))
     return found
 
 
-def tally(sections: list[Section]) -> tuple[int, int]:
-    """(ce qui est à faire, dont les retours inté ↔ delivery) : une carte qui porte des retours compte pour eux, pas pour elle."""
-    todo = [r for section in sections for s in section.steps for r in (s.replies or (s,))]
-    return len(todo), sum(bool(r.kind) for r in todo)
+# --- À toi de jouer -----------------------------------------------------------------------------------------------------------
+
+def _tag(card) -> tuple[str, str]:
+    """L'étiquette d'une carte Notion : un retour inté ↔ delivery (son type), une injection (son jalon), une action (son équipe)."""
+    if card.retour_type:
+        what, _, who = card.retour_type.partition(" ")
+        return what, who[:1].upper() + who[1:]
+    if card.injection:
+        number = milestone_number(card.milestone)
+        return ("Injection", "") if number is None else ("Jalon", str(number))
+    return "Action", next((TEAMS.get(t, t) for t in card.teams), "")
 
 
-def _with_replies(d: Deployment, exchanges_of, loose, card_step, opens, today: date) -> list[Step]:
-    """Les cartes Notion qui portent un retour inté ↔ delivery ouvert (action, injection, d'une autre équipe…), chacune avec
-    ses retours dessous, les retards en tête ; puis les retours dont la carte n'est pas connue (loose : sans carte)."""
-    def reply(x, where: str = "") -> Step:
-        return Step(x.title, " · ".join(filter(None, (x.status.lower(), ", ".join(x.owners) or "à prendre", where))), "Répondre" if x.is_exchange else "Ouvrir", group=x.group,
-                    kind=x.retour_type, **opens(x), **_due(x, today))
+def _card(d: Deployment, a, ticket_url, today: date, replies=(), where: str = "") -> Step:
+    """La ligne d'une carte Notion (action, injection, retour inté ↔ delivery), avec les retours ouverts dessus. Sans référence
+    Notion, elle n'a pas de fenêtre à ouvrir : la page des actions."""
+    who = ", ".join(a.owners) or "à prendre" if a.retour_type else ", ".join(a.responsibles)
+    return Step(a.title, " · ".join(filter(None, (a.status, who, where))), "Ouvrir", ticket_url(d.slug, "action", a.ref) if a.ref else f"/deploiements/{d.slug}/actions",
+                a.group, tag=_tag(a), ticket=bool(a.ref), replies=tuple(_card(d, x, ticket_url, today) for x in replies), **_due(a, today))
 
+
+def pulls_to_read(agent_prs, branch_pr: dict) -> list[Step]:
+    """Les PR à relire : celle de la branche du clone (branch_pr.py), celles qu'un agent a ouvertes."""
+    number = lambda url: "#" + url.rstrip("/").rsplit("/", 1)[-1] if url else ""
+    found = []
+    if branch_pr:
+        said = f"Pas à jour : {branch_pr['problem']}" if branch_pr["problem"] else "À relire sur GitHub"
+        found.append(Step(f"Branche {branch_pr['branch']}", said, "Relire" if branch_pr["url"] else "", branch_pr["url"], KO if branch_pr["problem"] else TODO,
+                          tag=("PR", number(branch_pr["url"])), at=branch_pr["at"], ticket=False, new_tab=True))
+    return found + [Step(r.name, f"Agent #{r.id} · à relire sur GitHub", "Relire", r.pr_url, tag=("PR", number(r.pr_url)), ticket=False, new_tab=True) for r in agent_prs]
+
+
+def agenda(d: Deployment, *, cards, exchanges_of, loose, retours, ticket_url, pulls=(), today: date | None = None) -> list[Section]:
+    """« À toi de jouer » : une seule liste, par échéance. Aujourd'hui (retards en tête), cette semaine, ensuite ; dans chaque
+    groupe ce qui est KO d'abord, puis la date. Un groupe sans ligne n'y est pas.
+
+    cards (actions), exchanges_of (ce qui va sous chaque carte : cockpit.subtasks_by_ticket), loose (les retours sans carte) et
+    retours (de recette) : déjà réduits à ce qui est à moi quand le filtre « Moi » est actif. Une carte se range à la plus proche
+    échéance de ce qu'elle porte. pulls : pulls_to_read. ticket_url(client, sorte, référence) : l'adresse d'un ticket (main.ticket_url)."""
+    today = today or date.today()
+    card = lambda a, replies=(), where="": _card(d, a, ticket_url, today, replies, where)
     known: dict[str, object] = {}
     for a in d.actions:
         known.setdefault(a.ref, a)
-    cards, alone = [], [reply(x, "sans carte") for x in loose]
-    for ref, refs in exchanges_of.items():
-        card = known.get(ref)
-        if not card:  # rattachée à une carte que la synchro n'a pas lue
-            alone += [reply(x, "carte non lue") for x in refs]
-            continue
-        cards.append(card_step(card, tuple(map(reply, refs))))
-    return sorted(cards + alone, key=lambda s: not (s.late or any(r.late for r in s.replies)))
+    found = [card(x, where="sans carte") for x in loose]
+    for ref, refs in exchanges_of.items():  # une carte non lue par la synchro : ses retours restent, seuls
+        found += [card(known[ref], refs)] if ref in known else [card(x, where="carte non lue") for x in refs]
+    found += [card(a) for a in cards if a.ref not in exchanges_of]
+    found += [Step(r.subject, " · ".join(filter(None, (r.status, r.resource))), "Traiter",
+                   ticket_url(d.slug, "retour", r.id), r.group, tag=("Retour", r.id), **_due(r, today)) for r in retours]
+    # les PR d'abord : à échéance égale (aucune), elles passent devant les cartes sans date
+    found = sorted([*pulls, *found], key=lambda s: (s.first_due is None or s.first_due >= today, s.group != KO, s.first_due or date.max))
+    sunday = today + timedelta(days=6 - today.weekday())
+    groups = [Section("aujourdhui", "autres", title="Aujourd'hui"), Section("semaine", "autres", title="Cette semaine"), Section("ensuite", "autres", title="Ensuite")]
+    for s in found:
+        due = s.first_due
+        groups[2 if due is None or due > sunday else 1 if due > today else 0].steps.append(s)
+    return [g for g in groups if g.steps]
 
 
-def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours, states, report_lines, busy: set[str], stack: str,
-             can_create: bool, ticket_url, live: dict[str, Live] | None = None, narrowed: bool = False, today: date | None = None) -> list[Section]:
-    """Les lignes des deux colonnes, sorte par sorte, dans l'ordre où les traiter ; une sorte sans ligne n'y est pas.
+def blocking(d: Deployment, vigilance, exchanges_of, ticket_url, today: date | None = None) -> Section:
+    """Avant la mise en production : les ressources et les types de retour qui ont un KO, puis les points de vigilance."""
+    points = [Step(p["label"], f"{p['open']} {'injection' if p['kind'] == 'injection' else 'retour'}{'s' if p['open'] > 1 else ''} à fermer", "Ouvrir", cockpit.card_url(d.slug, "ressource", p["resources"][0]) if p["resources"] else p["href"], KO,
+                   tag=("Injection" if p["kind"] == "injection" else "Recette", f"{p['counts'][KO]} KO"), ticket=bool(p["resources"])) for p in d.blocking_points]
+    watched = [replace(_card(d, a, ticket_url, today or date.today(), exchanges_of.get(a.ref, ())), tag=("Vigilance", _tag(a)[1])) for a in vigilance]
+    return Section("bloquants", "autres", points + watched, title="Ce qui bloque la prod")
 
-    tickets, exchanges_of (par carte, ce qui va dessous : cockpit.subtasks_by_ticket), loose (ceux sans carte) et retours (de recette) : déjà
-    réduits à ce qui est à moi quand le filtre « Moi » est actif. states : dag_states. report_lines : dag_report.lines.
-    busy : DAGs dont un enchaînement s'occupe. live : où en sont les DAGs lancés, qui gardent leur ligne. can_create : Jarvis peut créer un DAG sur la branche du clone.
-    ticket_url(client, sorte, référence) : l'adresse d'un ticket (main.ticket_url). narrowed : milestones est réduit
-    à un seul jalon ; seuls les DAGs de ses ressources restent, échecs compris."""
+
+def from_production(d: Deployment) -> Section:
+    """Après le déploiement : les remontées lues dans Notion."""
+    return Section("remontees", "autres", [Step(m.title, " · ".join(filter(None, (m.contexte, m.status))), "Ouvrir", cockpit.card_url(d.slug, "remontee", cockpit.card_key(m)), "other",
+                                                tag=("Remontée", f"{m.posted:%d/%m}" if m.posted else "")) for m in d.remontees], title="Remontées de la prod")
+
+
+def ahead(d: Deployment, sections: list[Section], today: date | None = None) -> list[Step]:
+    """Quand rien n'attend : la prochaine injection à lancer (sections : injections), puis le prochain jalon du projet."""
     today = today or date.today()
-    late, later = [], []
-    # une carte sans référence Notion n'a pas de fenêtre à ouvrir : la page des actions
-    opens = lambda a: {"href": ticket_url(d.slug, "action", a.ref) if a.ref else f"/deploiements/{d.slug}/actions", "ticket": bool(a.ref)}
+    first = next((s for kind in ("erreurs", "lancer", "creer") for x in sections if x.key == kind for s in x.steps if not s.running), None)
+    mark = next((m for m in report.milestones(d, today) if m.state == "next"), None)
+    left = sum(a.group != DONE and a.due is not None and a.due <= mark.day for a in d.actions) if mark else 0
+    return [*([replace(first, tag=("Injection", "À lancer" if first.run else "À voir"))] if first else []),
+            *([Step(mark.label, f"{left} carte{'s' if left > 1 else ''} à finir avant" if left else "Aucune carte à finir avant", "Ouvrir", cockpit.card_url(d.slug, "jalon", mark.key),
+                    tag=("Jalon", f"J-{mark.delta}" if mark.delta else "Jour J"), due=mark.day)] if mark else [])]
 
-    def card_step(a, replies: tuple[Step, ...] = ()) -> Step:
-        what = ("Injection", a.milestone) if a.injection else (a.status, ", ".join(a.responsibles))
-        return Step(a.title, " · ".join(filter(None, what)), "Ouvrir", group=a.group, replies=replies, **opens(a), **_due(a, today))
 
-    asked = _with_replies(d, exchanges_of, loose, card_step, opens, today)
-    for a in tickets:
-        if a.ref in exchanges_of:
-            continue  # plus haut, avec ses retours
-        step = card_step(a)
-        (late if step.late else later).append(step)
-    fixes = [Step(r.ligne or r.data_type or "Type de données non précisé", " · ".join(filter(None, (r.id, r.resource, r.status))), "Traiter",
-                  ticket_url(d.slug, "retour", r.id), r.group, **_due(r, today)) for r in retours]
+# --- Injections ---------------------------------------------------------------------------------------------------------------
 
+def injections(d: Deployment, *, milestones, states, report_lines, busy: set[str], stack: str, can_create: bool, ticket_url,
+               live: dict[str, Live] | None = None, narrowed: bool = False, today: date | None = None) -> list[Section]:
+    """Les ressources à injecter, sorte par sorte, dans l'ordre où les traiter ; une sorte sans ligne n'y est pas.
+
+    milestones : les jalons inté, déjà réduits à ce qui m'attend quand le filtre « Moi » est actif. states : dag_states.
+    report_lines : dag_report.lines. busy : DAGs dont un enchaînement s'occupe. live : où en sont les DAGs lancés, qui gardent leur
+    ligne. can_create : Jarvis peut créer un DAG sur la branche du clone. narrowed : milestones est réduit (un seul jalon, ou
+    filtre « Moi ») ; seuls les DAGs de ses ressources restent, échecs compris."""
+    today = today or date.today()
+    alone = len(milestones) == 1  # un seul jalon à l'écran : son nom est au-dessus de la liste, pas sur chaque ligne
+    say = lambda label, *parts: " · ".join(filter(None, ("" if alone else label, *parts)))
     launched = live or {}
     # un DAG de groupe n'a jamais sa propre ligne ici (il a sa vue) : il ne sert qu'à dire où en est une ressource
     groups = {k for k, e in states.items() if e.is_group}
@@ -200,9 +263,9 @@ def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours
         states = {k: e for k, e in states.items() if own & set(e.resources)}
         own_states = {k: e for k, e in everything.items() if k in states}
         report_lines = [line for line in report_lines if line.entry.dag_id in states]
-    failures, noted, told = _failures(d, own_states, report_lines, busy, stack)
-    launch, create, close, following = [], [], [], []
-    unlinked = [Step(a.title, f"{group.label} · sans ressource liée", "Ouvrir", group=a.group, **opens(a), **_due(a, today))
+    failures, noted, told = _failures(d, own_states, report_lines, busy)
+    launch, create, close, following, finished = [], [], [], [], []
+    unlinked = [replace(_card(d, a, ticket_url, today), sub=say(short_label(group), "Sans ressource liée"))
                 for group in milestones for a in group.unlinked]  # aucun DAG à lancer : elles s'ouvrent, comme une action
     dags = [e for e in states.values() if e.kind != dag_page.CED]  # le DAG des documents n'injecte pas la ressource
     live = {k: x for k, x in launched.items() if k in states}
@@ -212,56 +275,77 @@ def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours
     shown: set[str] = set()  # DAGs lancés dont une ressource à faire a dit où ils en sont
     own_dag = {r.name: r.dag_id for r in d.resources if r.dag_id and r.dag_id not in groups}  # DAG nommé dans la fiche, sans être au catalogue
 
-    def follow(dag_id: str, title: str, what: str, card: str = "", run: str | None = None) -> tuple[int, Step]:
+    def follow(dag_id: str, title: str, what: str = "", card: str = "", run: str | None = None) -> tuple[int, Step]:
         """La ligne d'un DAG lancé ; card : ce qu'elle ouvre tant qu'il n'a pas de suivi ; run : le DAG à relancer, si ce n'est pas lui (vide : aucun)."""
         x = live[dag_id]
         again = x.stopped_on == stack  # arrêté sur un autre environnement : le relancer partirait sur celui de l'écran
         run = dag_id if run is None else run
-        button = ("En cours" if x.running else "Suivre") if not again else "Voir le suivi" if x.href else "" if run else "Ouvrir"
-        return x.rank, Step(title, f"{x.text} · {what}", button, x.href or card or f"/deploiements/{d.slug}/dags", x.group, ticket=bool(x.href or card), run=run if again else "", running=x.running)
+        button = ("En cours" if x.running else "Suivre") if not again else "" if run else "Ouvrir"
+        return x.rank, Step(title, " · ".join(filter(None, (x.text[:1].upper() + x.text[1:], what))), button, x.href or card or f"/deploiements/{d.slug}/dags", x.group,
+                            ticket=bool(x.href or card), run=run if again else "", running=x.running)
 
-    for resource, label in _resources_to_do(d, milestones).items():
+    todo = _resources_to_do(d, milestones)
+    for resource, label in todo.items():
         card, of = cockpit.card_url(d.slug, "ressource", resource), [e for e in dags if resource in e.resources]
         best, newest = dags_of(states, resource), dag_page.latest(of)
         first = best[0].dag_id if best else own_dag.get(resource, "")  # celui que lance sa ligne : le sien, jamais celui de son groupe
         if not of and not first:
-            if can_create:
-                create.append(Step(resource, f"{label} · pas encore de DAG", "Créer le DAG", card))
+            create.append(Step(resource, say(label, "Pas encore de DAG"), "Créer le DAG" if can_create else "Ouvrir", card))
         elif lives := [e.dag_id for e in of if e.dag_id in live]:
             shown.update(lives)
             followed = states[min(lives, key=lambda dag_id: live[dag_id].rank)]
-            again, what = (first, f"{followed.name} · {label}") if followed.is_group else (followed.dag_id, label)
+            again, what = (first, say(label, followed.name)) if followed.is_group else (followed.dag_id, say(label))
             following.append(follow(followed.dag_id, resource, what, card, again))
         elif resource in told or any(e.state in ("ko", "warn") and not e.is_group for e in of):
             continue  # plus haut avec son erreur
         elif newest and newest.state in ("ko", "warn", "lost"):  # son groupe : l'échec est peut-être celui d'une autre ressource, la ligne le nomme
-            failures.append(Step(resource, f"{newest.name} : {dag_page.STATES[newest.state].lower()} · {stack}", "Voir l'erreur" if newest.watch else "Voir",
-                                 group=dag_report.GROUPS[newest.state], at=newest.at, run=first, **_run_link(d, newest.watch)))
+            failures.append(Step(resource, f"{newest.name} : {cockpit.run_issue(newest.state, newest.watch)[1].lower()}", "", group=cockpit.run_issue(newest.state, newest.watch)[0], at=newest.at, run=first,
+                                 **_run_link(d, newest.watch)))
         elif newest:  # vert : le sien qui l'est, sinon celui qu'elle lance d'habitude
             green = min((e for e in of if e.state == "ok" and not e.is_group), key=_kind_rank, default=None)
             run = green.dag_id if green else first
-            close.append(Step(resource, f"{label} · vert sur {stack}, pas encore terminé dans Notion", "" if run else "Ouvrir", card, IN_PROGRESS, run=run))
+            close.append(Step(resource, say(label, "Réussi, à terminer dans Notion"), "" if run else "Ouvrir", card, IN_PROGRESS, run=run))
         elif not first:  # seul son groupe la traite : il se lance de sa vue, pas d'ici
-            create.append(Step(resource, f"{label} · pas de DAG à elle, seulement celui du {min(of, key=_kind_rank).name}", "Créer le DAG" if can_create else "Ouvrir", card))
+            create.append(Step(resource, say(label, f"Seulement le DAG du {min(of, key=_kind_rank).name}"), "Créer le DAG" if can_create else "Ouvrir", card))
         else:
             choices = [e.dag_id for e in best] or [first]
             only = choices[0] if len(choices) == 1 else ""  # plusieurs DAGs au choix : sa carte les propose
-            launch.append(Step(resource, f"{label} · pas encore lancé sur {stack}", "" if only else "Lancer", card, run=only))
+            launch.append(Step(resource, say(label, "Pas encore lancé"), "" if only else "Lancer", card, run=only))
     for dag_id in (live.keys() & own_states.keys()) - shown:  # lancé sur une ressource déjà terminée dans Notion : il garde aussi sa ligne
         e = states[dag_id]
-        following.append(follow(dag_id, e.name, e.kind_label))
-    found = [Section("erreurs", INJECTIONS, "", failures),
-             Section("retours-cdp", ACTIONS, "autres cartes avec un retour", asked, shown=5),
-             Section("tickets", ACTIONS, "autres actions", late + later, shown=7),  # les retards en tête
-             Section("recette", ACTIONS, "autres retours de recette", fixes),
-             Section("suivre", INJECTIONS, "", [s for _, s in sorted(following, key=lambda x: (x[0], x[1].title))]),  # lancés : ils restent à l'écran
-             Section("lancer", INJECTIONS, "", launch),  # colonne « Injections » : tout est montré, elle défile
-             Section(UNLINKED, INJECTIONS, "", unlinked),
-             Section("verts", INJECTIONS, "", noted + close)]
+        shown.add(dag_id)
+        following.append(follow(dag_id, e.name))
+    for resource, label in _finished(d, milestones).items():  # le jalon se lit en entier : ce qui est fini se relance aussi
+        own_dags = [e for e in own_states.values() if resource in e.resources]
+        if resource in todo or resource in told or any(e.dag_id in shown or e.state in ("ko", "warn") for e in own_dags):
+            continue
+        best = dags_of(own_states, resource)
+        run = best[0].dag_id if len(best) == 1 else own_dag.get(resource, "") if not best else ""
+        finished.append(Step(resource, say(label, "Terminé"), "" if run else "Lancer" if best else "Ouvrir", cockpit.card_url(d.slug, "ressource", resource), DONE, run=run))
+    found = [Section("erreurs", "", failures),
+             Section("suivre", "", [s for _, s in sorted(following, key=lambda x: (x[0], x[1].title))]),  # lancés : ils restent à l'écran
+             Section("lancer", "", launch),  # tout est montré, la liste défile
+             Section(UNLINKED, "", unlinked),
+             Section("verts", "", noted + close),
+             Section("creer", "", create),
+             Section("terminees", "terminée" + "s" * (len(finished) > 1), finished, shown=len(finished) if alone else 0)]
     lines = {s.run for section in found for s in section.steps}
-    found += [Section("passes", INJECTIONS, f"déjà passés sur {stack}", _others(d, everything, launched, lines, stack), shown=0),
-              Section("creer", INJECTIONS, "", create)]
+    others = _others(d, everything, launched, lines)
+    found.append(Section("passes", f"déjà passé{'s' * (len(others) > 1)} sur {stack}", others, shown=0))
     return [s for s in found if s.steps]
+
+
+def short_label(milestone) -> str:
+    """« Jalon 2 », sans son intitulé, pour une ligne ; sans numéro, son nom."""
+    return milestone.label if milestone.number is None else f"Jalon {milestone.number}"
+
+
+def _finished(d: Deployment, milestones) -> dict[str, str]:
+    """Les ressources dont toutes les cartes d'injection sont terminées : {ressource: jalon}. Sans carte, comme _resources_to_do."""
+    if not d.injection_cards:
+        return {r.name: "" for r in d.resources if r.group == DONE}
+    left = {id(line) for group in milestones for line, _ in group.todo}
+    return {r: short_label(group) for group in reversed(milestones) for line, _ in group.lines if id(line) not in left for r in line["resources"]}
 
 
 # --- Lancer un jalon ----------------------------------------------------------------------------------------------------------

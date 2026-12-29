@@ -2,6 +2,6 @@
 {# Une carte du cockpit ouverte en grand (lien dans un nouvel onglet) ; dans l'écran, elle s'ouvre dans la fenêtre de drawer.js. #}
 {% block title %}{{ d.client }} · Jarvis{% endblock %}
 {% block content %}
-<p class="muted"><a href="/deploiements/{{ d.slug }}">← {{ d.client }}</a></p>
+{% if not cockpit %}<p class="muted"><a href="/deploiements/{{ d.slug }}">← {{ d.client }}</a></p>{% endif %}
 <div class="ticket-page panel">{% include "_cockpit_card.html" %}</div>
 {% endblock %}

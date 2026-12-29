@@ -46,7 +46,7 @@ def test_key_milestone_at_j7_and_j1():
     notes = {n["title"]: n for n in watchers.milestone_notes([d], today)}
     assert set(notes) == {"Acme · Freeze demain (10/11)", "Acme · Déploiement dans 7 jours (16/11)"}  # formation : pas un jalon suivi
     assert notes["Acme · Freeze demain (10/11)"]["level"] == "urgent"
-    assert notes["Acme · Freeze demain (10/11)"]["detail"] == "Reste 1 injection(s) non terminée(s) dont 0 KO, et 1 retour(s) de recette ouvert(s)."
+    assert notes["Acme · Freeze demain (10/11)"]["detail"] == "Reste 1 injection à finir, dont 0 KO, et 1 retour ouvert."
     assert notes["Acme · Déploiement dans 7 jours (16/11)"]["level"] == "info"
     assert watchers.milestone_notes([d], today + timedelta(days=2)) == []
 

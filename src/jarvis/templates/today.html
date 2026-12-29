@@ -6,32 +6,28 @@
 {% set days = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"] %}
 {% set months = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"] %}
 {% set hour = now.hour %}
-{# En tête de la page qui s'ouvre au lancement de l'app : un seul bouton, vers l'écran du client en cours, rangé par étape
-   du projet. Dans le cockpit, c'est un lien direct. Dans l'interface classique, le bouton y fait d'abord passer ce
-   navigateur (POST /interface) ; sans client en cours, il ouvre seulement le cockpit. #}
-{% if current or not cockpit %}
+{# Accueil de l'interface d'avant (celui du cockpit : accueil.html). Un bouton y mène, vers l'écran du client en cours. #}
 <section class="to-cockpit-home" aria-label="Écran du client">
   <div class="to-cockpit-home-text">
-    <strong>{% if cockpit %}Écran de {{ current.client }}{% else %}Vue cockpit{% endif %}</strong>
-    <span>Ce qu'il y a à traiter, les injections, les DAGs et ce qui tourne, rangés par étape du projet.</span>
+    <strong>Vue cockpit</strong>
+    <span>Ce qu'il y a à traiter, les injections, les DAGs et ce qui tourne, par étape du projet.</span>
   </div>
-  {% if cockpit %}<a class="btn-primary" href="/deploiements/{{ current.slug }}">Ouvrir l'écran de {{ current.client }}</a>
-  {% else %}<form method="post" action="/interface"><input type="hidden" name="vers" value="{{ '/deploiements/' ~ current.slug if current else '/' }}">
-    <button type="submit" name="interface" value="cockpit">Ouvrir le cockpit{% if current %} · {{ current.client }}{% endif %}</button></form>{% endif %}
+  <form method="post" action="/interface"><input type="hidden" name="vers" value="{{ '/deploiements/' ~ current.slug if current else '/' }}">
+    <button type="submit" name="interface" value="cockpit">Ouvrir le cockpit{% if current %} · {{ current.client }}{% endif %}</button></form>
 </section>
-{% endif %}
 <div class="page-head">
   <div>
     {# `plain` (base.html) : vue classique, titre et phrases factuels, sans salutation #}
     <h1>{% if plain %}Tableau de bord{% else %}{{ "Bonsoir" if hour >= 18 or hour < 5 else "Bonjour" }}.{% endif %} <span class="muted">{{ days[today.weekday()] | capitalize }} {{ today.day }} {{ months[today.month - 1] }}</span></h1>
     <p class="jarvis-line">
-      {% if not deployments and bau_board.synced %}Aucun client suivi : l'équipe a <a class="count-link" href="/bau"><strong>{{ bau_board.open | length }}</strong> demande(s) BAU ouverte(s)</a>.
+      {% if not deployments and bau_board.synced %}Aucun client suivi : l'équipe a <a class="count-link" href="/bau">{{ bau_board.open | length | compte("demande BAU ouverte", "demandes BAU ouvertes") }}</a>.
       {% elif not deployments %}Aucun client suivi pour l'instant.
       {% elif late or ko or due_today %}{{ "À traiter :" if plain else "Jarvis a relevé" }}
-        {%- if late %} <a class="count-link" href="{{ links.retard.href }}"{% if links.retard.ticket %} data-ticket{% endif %}><strong>{{ late | length }}</strong> élément(s) en retard</a>{% endif %}
-        {%- if due_today %}{{ "," if late }} <a class="count-link" href="{{ links.aujourdhui.href }}"{% if links.aujourdhui.ticket %} data-ticket{% endif %}><strong>{{ due_today | length }}</strong> échéance(s) aujourd'hui</a>{% endif %}
-        {%- if ko %}{{ " et" if late or due_today }} <a class="count-link" href="{{ links.ko.href }}"{% if links.ko.ticket %} data-ticket{% endif %}><strong>{{ ko | length }}</strong> injection(s) KO</a>{% endif %}.{% if not plain %} Par quoi commence-t-on ?{% endif %}
-      {% else %}{{ "Rien en retard, aucune échéance aujourd'hui, aucune injection KO." if plain else "Tous les systèmes sont au vert. Rien d'urgent aujourd'hui." }}{% endif %}
+        {%- if late %} <a class="count-link" href="{{ links.retard.href }}"{% if links.retard.ticket %} data-ticket{% endif %}>{{ late | length | compte("élément en retard", "éléments en retard") }}</a>{% endif %}
+        {%- if due_today %}{{ "," if late }} <a class="count-link" href="{{ links.aujourdhui.href }}"{% if links.aujourdhui.ticket %} data-ticket{% endif %}>{{ due_today | length | compte("échéance") }} aujourd'hui</a>{% endif %}
+        {%- if ko %}{{ " et" if late or due_today }} <a class="count-link" href="{{ links.ko.href }}"{% if links.ko.ticket %} data-ticket{% endif %}>{{ ko | length | compte("injection KO") }}</a>{% endif %}.{% if not plain %} Par quoi commence-t-on ?{% endif %}
+      {% else %}Rien en retard ni à faire aujourd'hui{{ " dans ce que Jarvis a lu" if unknown }}.{% endif %}
+      {% for u in unknown %}<br><span class="muted">{{ u }}.</span>{% endfor %}
     </p>
   </div>
   <div class="head-side"><a class="{{ 'btn-link' if plain else 'btn-primary' }}" href="/brief" title="Le résumé du jour en texte, à copier pour Slack ou le daily">{% if plain %}Brief du jour{% else %}{{ ic.icon("sun") }} Brief du matin{% endif %}</a></div>
@@ -50,7 +46,7 @@
 {% set bau_open = bau_board.open %}
 {% set bau_late = bau_open | selectattr("due") | selectattr("due", "lt", today) | list %}
 <section class="panel glance">
-  <h2 class="glance-title"><a href="/bau">BAU</a><span class="badge">{{ bau_open | length }} demande(s) ouverte(s)</span>{% if bau_late %}<span class="badge g-ko">{{ bau_late | length }} en retard</span>{% endif %}</h2>
+  <h2 class="glance-title"><a href="/bau">BAU</a><span class="badge">{{ bau_open | length | compte("demande ouverte") }}</span>{% if bau_late %}<span class="badge g-ko">{{ bau_late | length }} en retard</span>{% endif %}</h2>
   <div class="glance-wide">{{ charts.segbar("", bau_board.groups, "demandes", slim=true, filter_key="groupe", href="/bau", hrefs={"done": "/bau?tous=true"}) }}</div>
 </section>
 {% endif %}
@@ -89,9 +85,9 @@
       </li>
       {% endfor %}
     </ul>
-    <a class="todo-all muted" href="/deadlines?periode={{ periode }}">{{ title }} : voir dans Deadlines →</a>
+    <a class="todo-all muted" href="/deadlines?periode={{ periode }}">{{ title }} : voir dans Échéances →</a>
     </div>
-    {% else %}<p class="muted">Rien en retard ni à échéance cette semaine.{% if not plain %} Jarvis reste en veille.{% endif %}</p>{% endfor %}
+    {% else %}<p class="muted">Rien en retard ni à échéance cette semaine.</p>{% endfor %}
     <script>
       // Onglets de « À traiter » : affichent la liste de leur période, masquent les autres.
       document.querySelectorAll("[data-todo-tab]").forEach((tab) => tab.addEventListener("click", () => {
@@ -112,7 +108,7 @@
           {% if a.ref %}<a data-ticket href="{{ ticket_url(d.slug, 'action', a.ref) }}">{{ a.title }}</a>{% else %}{{ a.title }}{% endif %}
           <span class="muted">· {% for r in a.resources %}<code class="res">{{ r }}</code> {% endfor %}{{ d.client if deployments | length > 1 }}</span>
           <a class="btn-link" href="/deploiements/{{ d.slug }}/injections?vue=ressources#{{ d.slug }}-{{ a.resources | join('-') or 'sans-ressource' }}">Relancer ↗</a></li>
-        {% else %}<li class="muted">Aucune injection KO. Tous les systèmes sont opérationnels.</li>{% endfor %}
+        {% else %}<li class="muted">Aucune injection KO.</li>{% endfor %}
       </ul>
     </section>
     <section class="panel">
@@ -126,56 +122,5 @@
 </div>
 
 
-<section class="panel whats-new-panel" id="whats-new">
-  <div class="panel-head">
-    <h2>Quoi de neuf</h2>
-    <div class="segmented" role="group" aria-label="Période">
-      <a href="#" data-since="visit" class="active">Depuis ma dernière visite</a><a href="#" data-since="1">24 h</a><a href="#" data-since="7">7 jours</a>
-      <button type="button" class="secondary" id="mark-seen" title="Les changements actuels ne seront plus affichés comme nouveaux">Tout marquer comme vu</button>
-    </div>
-  </div>
-  <div id="whats-new-body" hx-get="/quoi-de-neuf" hx-trigger="load-changes from:body" hx-swap="innerHTML"><p class="muted">{{ "Chargement…" if plain else "Jarvis consulte le journal…" }}</p></div>
-</section>
-
-<script>
-  // « Dernière visite » : mémorisée dans le navigateur quand on clique « Tout marquer comme vu ».
-  (function () {
-    const KEY = "deploy-hub-last-seen", body = document.getElementById("whats-new-body");
-    const get = () => { try { return localStorage.getItem(KEY); } catch (e) { return null; } };
-    let mode = "visit";
-    function load() {
-      const since = mode === "visit" ? (get() || new Date(Date.now() - 864e5).toISOString())
-                                     : new Date(Date.now() - Number(mode) * 864e5).toISOString();
-      body.setAttribute("hx-get", "/quoi-de-neuf?depuis=" + encodeURIComponent(since){% if current %} + "&client={{ current.slug }}"{% endif %});  // client en cours
-      htmx.process(body);
-      htmx.trigger(document.body, "load-changes");
-    }
-    document.querySelectorAll("#whats-new [data-since]").forEach((a) => a.addEventListener("click", (e) => {
-      e.preventDefault();
-      mode = a.dataset.since;
-      document.querySelectorAll("#whats-new [data-since]").forEach((x) => x.classList.toggle("active", x === a));
-      load();
-    }));
-    document.getElementById("mark-seen").addEventListener("click", () => {
-      try { localStorage.setItem(KEY, new Date().toISOString()); } catch (e) {}
-      load();
-    });
-    // Filtre du bloc : tout, éléments dont le statut a changé, retours de recette, cartes.
-    document.getElementById("whats-new").addEventListener("click", (e) => {
-      const btn = e.target.closest("[data-wn-filter]");
-      if (!btn) return;
-      e.preventDefault();
-      const f = btn.dataset.wnFilter;
-      btn.parentElement.querySelectorAll("[data-wn-filter]").forEach((x) => x.classList.toggle("active", x === btn));
-      body.querySelectorAll(".wn-item").forEach((it) => {
-        it.hidden = !!f && !(f === "status" ? it.dataset.status === "yes" : it.dataset.kind === f);
-      });
-      body.querySelectorAll(".wn-list").forEach((ul) => {
-        const day = ul.previousElementSibling;
-        if (day) day.hidden = ![...ul.children].some((li) => !li.hidden);
-      });
-    });
-    document.addEventListener("DOMContentLoaded", load);
-  })();
-</script>
+{% include "_news.html" %}
 {% endblock %}

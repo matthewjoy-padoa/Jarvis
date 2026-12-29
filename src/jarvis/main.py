@@ -13,6 +13,9 @@ from functools import lru_cache
 import signal
 import threading
 import time
+import zlib
+from collections import Counter
+from itertools import groupby
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -29,27 +32,27 @@ from markupsafe import Markup, escape
 from jarvis import client_config
 from jarvis.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
 from jarvis.models import (ACTION_STATUSES, DONE, IN_PROGRESS, INJECTION_STATUSES, KO, TODO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
-                               actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
-from jarvis import bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, duplicates, env_file, first_launch, group_view, history, launch_checks, log_mask, next_steps, repairs, run_follow, report, shell, sync_notion
+                               actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, retours_by_urgency, status_group)
+from jarvis import bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, duplicates, env_file, first_launch, group_view, history, launch_checks, log_mask, next_steps, rail, repairs, run_follow, report, shell, sync_notion
 from jarvis.search import Index, christmas
 from jarvis.sources import ALREADY_RUNNING, ActionResult
 from jarvis.sources import brochures
 from jarvis.sources import dags as dag_catalogue
 from jarvis.sources.airflow import CONFIRM_PROD, PADOA_ENVS, AirflowSource
-from jarvis.rendu import md, md_inline
+from jarvis.rendu import compte, md, md_inline
 from jarvis.sources.claude_runner import (AGENT_STATUSES, FREE_KEY, PASSAGES, TO_FILL, WAITING, ClaudeRunner, agent_questions, answer_text, chosen_answer, clean_title,
                                               demande_prompt, duration_text, read_log, report_of, retour_prompt, session_folders, session_groups, thread, tokens_text,
                                               usage)
 from jarvis.sources.dag_board import board
 from jarvis.sources.dag_chain import ChainRunner, MAX_STEPS, REPAIRING, Step
 from jarvis.sources.dag_source import DagSource
-from jarvis.sources.dag_watch import RUN_STOPPED, DagWatcher
+from jarvis.sources.dag_watch import DagWatcher
 from jarvis.sources.bau_details import DescriptionReader
 from jarvis.sources.client_directory import ClientDirectory, form_of, name_key, orchestrator_keys_of, software_of
 from jarvis.sources.sync_routine import SyncRoutine
 from jarvis.sources import connections, notion_comment, dag_chain, flow_digger, notion_api, running_code
 from jarvis.sources.external import external_statuses
-from jarvis.sources.journal import changes_since, group_changes
+from jarvis.sources.journal import changes_since, day_label, day_text, group_changes
 from jarvis.sources import airflow_local, client_db, intecg
 from jarvis.sources import watchers
 from jarvis.sources.notifications import Notification, NotificationStore
@@ -478,6 +481,7 @@ def when_text(moment: datetime | None) -> str:
 
 
 templates.env.filters["quand"] = when_text
+templates.env.filters["jour"] = day_text  # « mardi 29 décembre »
 # Réglages cités dans un message (« renseigne ORCHESTRATOR_DIR dans Réglages ») → lien vers leur champ de la page Réglages ;
 # Le plus long d'abord : JARVIS_AGENT_MAX ne doit pas couper JARVIS_AGENT_MAX_TURNS.
 SETTING_MENTION = re.compile(r"\b(" + "|".join(sorted(map(re.escape, env_file.BY_KEY), key=len, reverse=True)) + r")\b")
@@ -510,6 +514,10 @@ def since_text(iso: str | None) -> str:
 
 templates.env.filters["depuis"] = since_text  # tâche d'un DAG en cours depuis… (colonne « En cours »)
 templates.env.filters["agent_group"] = lambda status: status_group(status, AGENT_STATUSES)  # passages d'un agent
+templates.env.filters["etat"] = dag_page.state_word  # état d'un run ou d'une étape, avec les mots de tous les écrans
+templates.env.filters["etat_couleur"] = dag_report.watch_group
+templates.env.globals["RUN_ALERT"] = run_follow.ALERT
+templates.env.globals["DAG_COLORS"] = dag_report.GROUPS  # couleur de l'état du dernier run d'un DAG (dag_page.STATES)
 templates.env.filters["agent_report"] = report_of  # compte rendu sans le bloc de questions en JSON
 templates.env.filters["tokens"] = tokens_text
 
@@ -529,11 +537,13 @@ def when_iso(iso: str) -> str:
 
 
 templates.env.filters["quand_iso"] = when_iso
+templates.env.filters["compte"] = compte  # {{ 3 | compte("retour ouvert") }} → « 3 retours ouverts »
 templates.env.filters["md"] = md
 templates.env.filters["md_inline"] = md_inline
 templates.env.globals["status_group"] = lambda s: status_group(s, INJECTION_STATUSES)
 templates.env.globals["kanban_columns"] = kanban_columns
 templates.env.globals["actions_by_urgency"] = actions_by_urgency  # tableau des actions : retards en tête
+templates.env.globals["retours_by_urgency"] = retours_by_urgency  # recette : KO, retards et échéances proches en tête
 templates.env.globals["due_gap"] = due_gap
 templates.env.filters["group_counts"] = group_counts  # [groupe, …] → {groupe: nombre} (barre de répartition)
 templates.env.globals["auto_sync_every"] = auto_sync_every  # bouton « Synchro auto » d'une fiche
@@ -572,7 +582,7 @@ PAGES = [
     ("/", "Cockpit"),  # la page d'ouverture : l'écran du client en cours (opening_page)
     ("/accueil", "Accueil"),
     ("/clients", "Clients"),
-    ("/deadlines", "Deadlines"),
+    ("/deadlines", "Échéances"),
     ("/agents", "Agents"),
     ("/claude", "Claude"),
     ("/bau", "BAU"),
@@ -636,7 +646,6 @@ DEPLOYMENT_TABS = [
     ("regles", "Règles"),
     ("accompagnement", "Accompagnement"),
 ]
-templates.env.globals["deployment_tabs"] = DEPLOYMENT_TABS  # menu « ⋯ » du cockpit : les onglets de la fiche, en vues en grand
 TABS_COOKIE = "jarvis_onglets"  # vue de la fiche, par navigateur : « simple:injections.recette.pr » ou « complete:… » (pas de virgule dans un cookie)
 SIMPLE_TABS = ("injections", "recette", "pr")  # onglets que garde la vue simplifiée tant qu'on n'en a pas choisi d'autres
 
@@ -740,6 +749,35 @@ def _remember(response, slug: str):
     return _keep(response, CLIENT_COOKIE, slug)
 
 
+def _rail_badges(d: Deployment | None) -> dict[str, rail.Badge]:
+    """Compteurs du menu de gauche du cockpit : ce que le client attend de moi, et ce qui tourne."""
+    needs = [r for r in claude.runs if _agent_need(r)]
+    stopped = sum(len(some) for key, some in _client_chains(d).items() if key != "chains") if d else 0
+    return rail.badges(d, waiting=stopped + sum(d.slug in (r.slug, r.about) for r in needs) if d else 0,
+                       dags_running=sum(w.running for w in dag_watch.watches if w.slug == d.slug) if d else 0,
+                       agents_running=sum(r.running for r in claude.runs), agents_waiting=len(needs))
+
+
+def _rail(request: Request) -> SimpleNamespace:
+    d = _current(request)
+    return SimpleNamespace(client_pages=rail.CLIENT_PAGES, team_pages=rail.TEAM_PAGES, tabs=rail.tabs(d), badges=_rail_badges(d),
+                           page=rail.current_page(request.url.path, d), **rail.route(d))
+
+
+@app.get("/menu/compteurs", response_class=HTMLResponse)
+def rail_badges(request: Request, client: str = ""):
+    """Compteurs du menu de gauche, relus par chaque page du cockpit. client : celui de la page, pas celui d'un autre onglet."""
+    d = fiches.get_deployment(client) if client else None
+    pages = (*(rail.CLIENT_PAGES if d else ()), *rail.TEAM_PAGES)
+    return templates.TemplateResponse(request, "_rail_badges.html", {"badges": _rail_badges(d), "keys": [key for key, *_ in pages], "tab_keys": [key for key, *_ in rail.tabs(d)]})
+
+
+def _flash(request: Request) -> str:
+    """Confirmation affichée une fois par-dessus l'écran d'un client (base.html), après l'enregistrement de sa configuration."""
+    d = _current(request)
+    return f"{d.client} : configuration enregistrée." if d and request.query_params.get("enregistre") and request.url.path.startswith(f"/deploiements/{d.slug}") else ""
+
+
 def _render(request: Request, template: str, active: str, **context) -> HTMLResponse:
     return templates.TemplateResponse(
         request,
@@ -748,9 +786,10 @@ def _render(request: Request, template: str, active: str, **context) -> HTMLResp
             "pages": NAV_PAGES,
             "current": _current(request),
             # Dock de l'équipe BAU (ses liens) : sur ses pages, et partout quand aucun client n'est suivi (sinon : celui du client).
-            "bau_dock": bau.load_links() if bau.enabled() and (active == "/bau" or _current(request) is None) else None,
+            "bau_dock": bau.load_links() if bau.enabled() and (active == "/bau" or (_current(request) is None and not _in_cockpit(request))) else None,
             "shell_token": shell.TOKEN if shell.enabled() else "",  # onglet « Shell » de la console (JARVIS_SHELL=1, VM)
             "cross_pages": CROSS_PAGES,
+            "flash": _flash(request),
             "clients": _deployments(request),
             "active": active,
             "claude_problem": claude.problem(),
@@ -764,7 +803,8 @@ def _render(request: Request, template: str, active: str, **context) -> HTMLResp
             "notion_ready": notion_api.load_token() is not None or sync_routine.problem() is None,  # jeton, ou routine via Claude
             "sync_running": sync_routine.running,  # synchro lancée avant ce chargement : le bouton reprend son avancement
             "today": date.today(),
-            "todo_count": _todo(_deployments(request)).count if _in_cockpit(request) else 0,  # pastille de « Ma todo » (barre du cockpit)
+            "todo_count": _todo(_deployments(request)).count if _in_cockpit(request) else 0,  # pastille de « Ma todo » (menu du cockpit)
+            "rail": _rail(request) if _in_cockpit(request) else None,
             **context,
         },
     )
@@ -794,7 +834,7 @@ def _result(request: Request, result: ActionResult) -> HTMLResponse:
     return templates.TemplateResponse(request, "_action_result.html", {"result": result})
 
 
-PERIODS = {"retard": "En retard", "aujourdhui": "À échéance aujourd'hui", "semaine": "Dans les 7 jours"}
+PERIODS = {"retard": "En retard", "aujourdhui": "Aujourd'hui", "semaine": "7 jours"}
 
 
 def _in_period(item: dict, periode: str, today: date) -> bool:
@@ -803,6 +843,40 @@ def _in_period(item: dict, periode: str, today: date) -> bool:
         return False
     return {"retard": item["date"] < today, "aujourdhui": item["date"] == today,
             "semaine": today < item["date"] <= today + timedelta(days=7)}[periode]
+
+
+def _deadline_groups(items: list[dict], today: date) -> list[tuple[str, str, list[dict]]]:
+    """Échéances par urgence, [(clé, titre, échéances)], sans groupe vide. Un jalon passé n'est pas un retard : il est fait."""
+    week = today + timedelta(days=7)
+    def key(i: dict) -> str:
+        if i["date"] < today:
+            return "passes" if i["kind"] == "Jalon" else "retard"
+        return "aujourdhui" if i["date"] == today else "semaine" if i["date"] <= week else "plus-tard"
+    titles = PERIODS | {"plus-tard": "Plus tard", "passes": "Jalons passés"}
+    return [(k, title, found) for k, title in titles.items() if (found := [i for i in items if key(i) == k])]
+
+
+def _waiting(deployments: list[Deployment]) -> list[dict]:
+    """Ce que Jarvis attend de moi, tous clients (accueil) : agents qui demandent une autorisation ou une réponse, enchaînements arrêtés."""
+    found = []
+    for r in claude.runs:
+        if not (need := _agent_need(r)):
+            continue
+        asks = claude.pending(r) if need == "autorisation" else []
+        if need == "autorisation" and not asks:
+            continue  # répondue à l'instant
+        asked = asks[0].title if asks else ""
+        url = f"/claude/{r.id}" if r.chat else f"/agents/{r.id}"
+        if r.about:
+            url = f"/deploiements/{r.about}?autorisation={r.id}" if asked else cockpit.card_url(r.about, "agent", r.id)
+        found.append({"who": "Agent", "ref": f"#{r.id}", "title": f"Claude veut {asked}" if asked else "Claude te pose une question", "sub": r.name, "client": r.client,
+                      "url": url, "ticket": bool(r.about and not asked), "do": "Autoriser" if asked else "Répondre"})
+    for d in deployments:
+        chains = _client_chains(d)
+        found += [{"who": "Suite", "ref": f"#{c.id}", "title": f"{c.stopped_step.dag_id} : {'des tâches ont échoué' if c.paused else c.stopped_step.status}",
+                   "sub": f"Reste {', '.join(c.left)}" if c.left else "", "client": d.client, "url": f"/deploiements/{d.slug}", "ticket": False, "do": "Voir"}
+                  for c in chains["paused"] + chains["to_validate"]]
+    return found
 
 
 def _tile_link(items: list, list_url: str, ticket_of=lambda i: i.get("url")) -> dict | None:
@@ -825,7 +899,10 @@ def opening_page(request: Request):
 
 @app.get("/accueil", response_class=HTMLResponse)
 def today_page(request: Request):
-    """Ce qui demande de l'attention aujourd'hui chez le client en cours : retards, échéances, KO, jalons, « Quoi de neuf »."""
+    """Ce qui demande de l'attention aujourd'hui : dans le cockpit, tous clients confondus ; dans l'interface d'avant, chez le
+    client en cours (retards, échéances, KO, jalons, « Quoi de neuf »)."""
+    if _in_cockpit(request):
+        return _home(request)
     current = _current(request)
     deployments = [current] if current else []
     today = date.today()
@@ -840,6 +917,7 @@ def today_page(request: Request):
         "today.html",
         "/accueil",
         now=datetime.now(),
+        unknown=[u for d in deployments for u in watchers.unknowns(d, datetime.now())],
         deployments=deployments,
         late=by_period["retard"],
         due_today=by_period["aujourdhui"],
@@ -854,6 +932,25 @@ def today_page(request: Request):
     )
 
 
+def _home(request: Request) -> HTMLResponse:
+    """Accueil du cockpit : ce qui m'attend, puis les clients, avec ce que Jarvis ne sait pas d'eux (watchers.unknowns)."""
+    everyone, today, now = sorted(_deployments(request), key=_closest_go_live), date.today(), datetime.now()
+    items = _deadlines(everyone)
+    return _render(
+        request, "accueil.html", "/accueil", now=now, deployments=everyone,
+        waiting=_waiting(everyone), groups=[g for g in _deadline_groups([i for i in items if i["kind"] != "Jalon"], today) if g[0] in PERIODS],
+        ko=[(d, a) for d in everyone for a in d.injection_cards if a.group == KO],
+        milestones=[i for i in items if i["kind"] == "Jalon" and today <= i["date"] <= today + timedelta(days=21)],
+        pins=[p for d in everyone for p in _pinned(d)] + _bau_pins(), bau_board=bau.load(), **_client_rows(everyone, now, items), **_reminders_context(""))
+
+
+def _client_rows(deployments: list[Deployment], now: datetime, items: list[dict]) -> dict:
+    """Ce que les lignes de clients (_client_rows.html) montrent en plus de la fiche : ses retards (items : _deadlines), et ce
+    qu'on ne sait pas."""
+    late = Counter(i["d"].slug for i in items if _in_period(i, "retard", now.date()))
+    return {"late_of": late, "unknowns": {d.slug: watchers.unknowns(d, now) for d in deployments}}
+
+
 _index: tuple[tuple, Index] | None = None  # index de la palette, refait quand une fiche, le catalogue des DAGs, le jour ou un agent change
 
 
@@ -861,9 +958,10 @@ def _search_index(deployments: list[Deployment]) -> Index:
     """Les fiches sont gardées en mémoire par FicheSource : tant que ce sont les mêmes objets, l'index reste valable.
     La clé compare des id() : sûr parce que l'Index garde ces fiches en vie (self.deployments), Python ne peut pas réutiliser leurs id."""
     global _index
-    key = (tuple(id(d) for d in deployments), dag_catalogue.catalogue(), date.today(), tuple((r.id, r.status) for r in claude.runs))
+    key = (tuple(id(d) for d in deployments), dag_catalogue.catalogue(), date.today(), tuple((r.id, r.status) for r in claude.runs),
+           os.environ.get("PADOA_ENV_URL"))
     if _index is None or _index[0] != key:
-        _index = (key, Index(deployments, claude.runs, date.today(), PAGES + CROSS_PAGES, DEPLOYMENT_TABS, ticket_url))
+        _index = (key, Index(deployments, claude.runs, date.today(), PAGES + CROSS_PAGES, DEPLOYMENT_TABS, ticket_url, _env_links))
     return _index[1]
 
 
@@ -918,15 +1016,16 @@ def whats_new(request: Request, depuis: str = "", client: str = ""):
 
 
 @app.get("/clients", response_class=HTMLResponse)
-def index(request: Request, enregistre: str = "", retire: str = "", archive: str = "", desarchive: str = ""):
+def index(request: Request, retire: str = "", archive: str = "", desarchive: str = ""):
     everyone = _deployments(request)
     deployments = [d for d in everyone if not d.pending]  # cartes : clients synchronisés
     broken = [d for d in everyone if d.unreadable]  # fiche ou configuration illisible : à réparer, signalées en tête
     pending = [c for d in everyone if d.pending and not d.unreadable and (c := client_config.load(d.slug))]  # configurés, pas encore synchronisés
     archived = sorted(fiches.archived_deployments(), key=lambda d: d.client.lower())
     names = {d.slug: d.client for d in everyone + archived}  # les messages nomment le client, pas son identifiant
-    return _render(request, "index.html", "/clients", deployments=deployments, pending=pending, broken=broken, archived=archived, saved=enregistre,
-                   retired=retire, archived_now=names.get(archive, archive), restored=names.get(desarchive, desarchive))
+    return _render(request, "index.html", "/clients", deployments=deployments, pending=pending, broken=broken, archived=archived,
+                   retired=retire, archived_now=names.get(archive, archive), restored=names.get(desarchive, desarchive),
+                   **_client_rows(deployments, datetime.now(), _deadlines(deployments)))
 
 
 @app.exception_handler(client_config.UnreadableConfig)
@@ -1082,7 +1181,7 @@ async def client_save(request: Request, background: BackgroundTasks):
     if moved:
         await asyncio.to_thread(databases.close, previous)  # comme la fenêtre du bouton « Base » : l'ancien tunnel passerait pour la nouvelle base
     if existing:
-        return RedirectResponse(f"/clients?enregistre={cfg.slug}", status_code=303)
+        return RedirectResponse(f"{_fiche_url(request, cfg.slug)}?enregistre=1", status_code=303)  # « <client> : configuration enregistrée » (_flash)
     _sync_new_client(cfg.slug, background)  # nouveau client : ses données arrivent sans attendre la routine ni « Rafraîchir »
     return RedirectResponse(_fiche_url(request, cfg.slug), status_code=303)
 
@@ -1315,6 +1414,7 @@ def deadlines(request: Request, tous: bool = False, client: str = ""):
         deployments, selected = [chosen or current], (chosen or current).slug
     items = _deadlines(deployments)
     today = date.today()
+    late = sum(_in_period(i, "retard", today) for i in items)
     if periode in PERIODS:
         items = [i for i in items if _in_period(i, periode, today)]
     vue = "calendrier" if vue == "calendrier" else "liste"
@@ -1325,7 +1425,7 @@ def deadlines(request: Request, tous: bool = False, client: str = ""):
     weeks = calendar.Calendar(firstweekday=0).monthdatescalendar(first.year, first.month)
     prev_month = (first - timedelta(days=1)).replace(day=1)
     next_month = (first + timedelta(days=32)).replace(day=1)
-    return _render(request, "deadlines.html", "/deadlines", items=items, all_clients=selected == "tous", selected=selected,
+    return _render(request, "deadlines.html", "/deadlines", items=items, groups=_deadline_groups(items, today), late=late, all_clients=selected == "tous", selected=selected,
                    clients=sorted(everyone, key=lambda d: d.client.lower()), periode=periode if periode in PERIODS else "",
                    periods=PERIODS, vue=vue, month=first, weeks=weeks, by_day=by_day, prev_month=prev_month, next_month=next_month)
 
@@ -1337,11 +1437,50 @@ def agents(request: Request):
         claude.refresh_context(run)  # agents en cours : où en est leur contexte
     runs = [r for _, r in sorted(enumerate(claude.runs), key=lambda p: (not p[1].pinned, p[1].rank is None, p[1].rank or 0, p[0]))]  # épinglés, ordre choisi, récents
     archived = claude.archived()
-    # Agents qui attendent une réponse : (agent, ses questions, la suite qui traite déjà la réponse ou None s'il reste à répondre)
-    asking = [(r, agent_questions(r.summary)[1], None if claude.can_reply(r, reply) else reply)
-              for r in runs if r.status == WAITING for reply in [claude.follow_up(r.id)]]
-    return _render(request, "agents.html", "/agents", runs=runs, archived_count=len(archived), asking=asking,
-                   cards=board(dag_watch, dag_chains.chains, airflow.runs), usage=usage(claude.runs + archived))
+    views = sorted(map(_agent_view, runs), key=lambda v: not v.need)  # ceux qui t'attendent d'abord ; le schéma et le tableau montrent les mêmes
+    return _render(request, "agents.html", "/agents", views=views, mark=_agents_mark(), archived_count=len(archived),
+                   cards=board(dag_watch, dag_chains.chains, airflow.runs, [w for slug in {w.slug for w in dag_watch.watches} for w in dag_page.recent_failures(dag_watch.watches, slug)]),
+                   usage=usage(claude.runs + archived))
+
+
+def _agent_view(run) -> SimpleNamespace:
+    """Un agent sur la page Agents : ce qu'il attend de toi, sa colonne (une seule, quoi qu'il ait), et ce qu'il fait."""
+    need = _agent_need(run)
+    asks = claude.pending(run) if need == "autorisation" else []
+    questions = agent_questions(run.summary)[1] if need == "question" else []
+    lane = "in_progress" if need or run.running else "pr" if run.pr_url else "ko" if run.group == KO else "done"
+    state = {"autorisation": "demande une autorisation", "question": "pose une question"}.get(need, run.status)
+    return SimpleNamespace(run=run, need=need, asks=asks, questions=questions, lane=lane, state=state, line=_agent_line(run, asks, questions))
+
+
+def _agent_line(run, asks: list, questions: list) -> str:
+    """Ce que fait un agent, en une ligne, lu dans son journal ou son compte rendu : jamais une phrase inventée."""
+    if asks:
+        return f"Veut {asks[0].title}" + (f" : {asks[0].target}" if asks[0].target else "")
+    if questions:
+        return questions[0].text
+    if run.running:
+        return _progress(run)[1] or ("Démarre" if run.chat or run.status == "en cours" else "Prépare son worktree")
+    if run.status == WAITING and (reply := claude.follow_up(run.id)):
+        return f"Réponse reprise par l'agent #{reply.id}"
+    lines = (re.sub(r"[*`#]+|^[-–>] ", "", line).strip() for line in run.report.splitlines() if not line.startswith(("|", "```")))
+    return next(filter(None, lines), run.status.capitalize())
+
+
+def _agents_mark() -> str:
+    """Empreinte de l'état des agents : la page Agents se recharge quand elle n'est plus celle qu'elle montre."""
+    state = [(r.id, r.status, r.pr_url, need, [a.id for a in claude.pending(r)] if need else []) for r in claude.runs for need in [_agent_need(r)]]
+    return format(zlib.crc32(repr(state).encode()), "x")
+
+
+@app.get("/agents/activite", response_class=HTMLResponse)
+def agents_activity(request: Request, vu: str = ""):
+    """Relue toutes les 5 s par la page Agents tant qu'un agent travaille : la ligne d'activité de chacun, à sa place ; dès
+    qu'un agent change d'état ou attend quelque chose (vu : l'empreinte affichée), la page se recharge."""
+    response = templates.TemplateResponse(request, "_agent_activity.html", {"views": [_agent_view(r) for r in claude.runs if r.running]})
+    if vu != _agents_mark():
+        response.headers["HX-Refresh"] = "true"
+    return response
 
 
 @app.get("/agents/archives", response_class=HTMLResponse)
@@ -1373,20 +1512,23 @@ def _agent_context(run) -> dict:
     claude.refresh_context(run)
     follow_up = None if run.running else claude.follow_up(run.id)
     relaunch = claude.relaunched(run.id) if run.group == KO else None  # seul un agent en erreur peut avoir été relancé
-    waiting = claude.can_reply(run, follow_up)
-    intro, questions = agent_questions(run.summary) if waiting else ("", [])  # contexte écrit par l'agent, puis ses questions
+    waiting, need = claude.can_reply(run, follow_up), _agent_need(run)
+    intro, questions = agent_questions(run.summary) if need == "question" else ("", [])  # contexte écrit par l'agent, puis ses questions
     review = None if run.running or run.simulated or run.chat else agent_review.build(run, path)  # discussion : pas de branche à relire
     if review and run.slug == FREE_KEY and not (review.files or review.tests or review.refused):
         review = None  # demande libre restée une question ou une analyse : pas de correctif à relire, donc pas d'alerte « pas de PR »
     return {"relaunch": relaunch, "relaunchable": run.group == KO and (relaunch is None or relaunch.group == KO),  # relance en échec : on peut réessayer
             "run": run, "log": read_log(path), "review": review,
             "follow_up": follow_up, "waiting": waiting, "intro": intro, "questions": questions, "archivable": claude.archivable(run),
-            "sayable": claude.can_say(run)}
+            "sayable": claude.can_say(run), "need": need, "asks": claude.pending(run)}
 
 
 @app.get("/agents/{run_id}", response_class=HTMLResponse)
 def agent_detail(request: Request, run_id: int):
+    """Fiche d'un agent. Ouverte dans la fenêtre de drawer.js (« Répondre » de la page Agents) : seulement ce qu'il attend."""
     run = _run_or_404(run_id)
+    if request.headers.get("HX-Request"):
+        return templates.TemplateResponse(request, "_agent_window.html", _agent_context(run), headers={"Cache-Control": "no-store"})
     return _render(request, "agent.html", "/agents", **_agent_context(run))
 
 
@@ -1394,28 +1536,31 @@ def agent_detail(request: Request, run_id: int):
 def agent_journal(request: Request, run_id: int):
     """Rafraîchi toutes les 5 s par la page de l'agent tant qu'il travaille."""
     run = _run_or_404(run_id)
-    return templates.TemplateResponse(request, "_agent_log.html", _agent_context(run))
+    return templates.TemplateResponse(request, "_agent_log.html", {**_agent_context(run), "reread": True})
 
 
 def _open_agent(request: Request, result: ActionResult) -> HTMLResponse:
-    """Refus affiché sous le bouton ; sinon la page de l'agent qui repart s'ouvre (la même fiche, ou une nouvelle pour un ancien agent)."""
+    """Refus affiché sous le bouton ; sinon la page de l'agent qui repart s'ouvre (la même fiche, ou une nouvelle pour un ancien agent).
+    Répondu depuis la page Agents : on y reste, elle se recharge."""
     if not result.ok:
         return _result(request, result)
+    if urlsplit(request.headers.get("HX-Current-URL", "")).path == "/agents":
+        return HTMLResponse("", headers={"HX-Refresh": "true"})
     return HTMLResponse("", headers={"HX-Redirect": f"/agents/{result.run_id}"})
 
 
+def _answers(run, sent: list) -> tuple[list, list[str]]:
+    """Les questions d'un agent, et ta réponse à chacune : l'option cochée (choix_1…) et le texte libre (reponse_1…)."""
+    given, questions = dict(sent), agent_questions(run.summary)[1]
+    return questions, [chosen_answer(q, given.get(f"choix_{i}", ""), given.get(f"reponse_{i}", "")) for i, q in enumerate(questions, 1)]
+
+
 @app.post("/agents/{run_id}/repondre")
-async def agent_reply(request: Request, run_id: int):
-    """« Répondre et relancer » : par question, l'option cochée (choix_1…) et une réponse libre (reponse_1…), plus une précision
-    libre (reponse), assemblées
-    question par question ; l'agent repart avec elles, sur la même fiche et la même branche."""
-    run = _run_or_404(run_id)
-    form = await request.form()
-    _, questions = agent_questions(run.summary)
-    answers = [chosen_answer(q, str(form.get(f"choix_{i}", "")), str(form.get(f"reponse_{i}", ""))) for i, q in enumerate(questions, 1)]
-    answer = answer_text(questions, answers, str(form.get("reponse", "")))
-    result = await asyncio.to_thread(claude.reply, run_id, answer)  # git (vérifs, worktree) : hors de la boucle
-    return _open_agent(request, result)
+def agent_reply(request: Request, sent: Sent, run_id: int, carte: bool = False):
+    """« Répondre et relancer » : tes réponses question par question, plus une précision libre (reponse) ; l'agent repart avec
+    elles, sur la même fiche et la même branche. carte : répondu depuis sa carte, où l'on reste."""
+    result = claude.reply(run_id, answer_text(*_answers(_run_or_404(run_id), sent), dict(sent).get("reponse", "")))
+    return _result(request, result) if carte else _open_agent(request, result)
 
 
 @app.post("/agents/{run_id}/continuer")
@@ -1515,11 +1660,21 @@ def claude_status() -> SimpleNamespace | None:
                                ("running", "Claude travaille", lambda r: r.running),
                                ("unread", "Claude a répondu", lambda r: r.unread)):
         if (run := next((r for r in sessions if wanted(r)), None)):
-            return SimpleNamespace(kind=kind, text=text, run=run)
+            return SimpleNamespace(kind=kind, text=text, run=run, short="Claude t'attend" if kind == "waiting" else text)  # short : au menu, étroit
     return None
 
 
 templates.env.globals["claude_status"] = claude_status
+
+
+@app.get("/claude/etat")
+def claude_state():
+    """Ce que dit le bouton Claude, relu par claude.js : il suit une session qui finit ou qui demande quelque chose sans recharger la page."""
+    busy = claude_status()
+    return {"unread": sum(r.unread for r in _sessions()),
+            **({"kind": busy.kind, "text": busy.text, "short": busy.short, "name": busy.run.name, "url": f"/claude/panneau/{busy.run.id}"} if busy else {"kind": ""})}
+
+
 templates.env.globals["claude_unread"] = lambda: sum(r.unread for r in _sessions())  # pastille du bouton Claude
 
 
@@ -1665,11 +1820,19 @@ def _watch_context(watch_id: int) -> dict:
 
 
 def _follow_context(w) -> dict:
-    """Ce que montre le suivi d'un run (_run_follow.html) : son déroulé, son résultat et son journal."""
+    """Ce que montre la fiche d'un run (_run_follow.html) : son déroulé, son résultat, son journal, et ce qu'on peut faire. chain :
+    l'enchaînement dont ce run était une étape ; stopped_here : il s'est arrêté sur lui, la fiche propose la suite ; repair : la
+    dernière réparation de ce DAG sur cet environnement."""
     log, d = dag_watch.log(w), fiches.get_deployment(w.slug)
     resources = dag_page.in_order(sorted(_dag_resources(d, w.dag_id)), dag_page.all_needs(dag_catalogue.dependencies())) if d else []
-    chain = next((c.id for c in dag_chains.chains if c.running and any(s.watch_id == w.id and not s.adopted for s in c.steps)), None)
-    return {"w": w, "log": log, "chain_stopped": chain, "f": run_follow.build(w, dag_watch.watches, airflow.run_tasks(w.dag_id, w.run_id, w.run_over), resources, w.run_over, log,
+    # plusieurs enchaînements peuvent attendre ce run : d'abord celui qui l'a lancé, puis un qui attend une suite
+    found = [(c, s) for c in dag_chains.chains for s in c.steps if s.watch_id == w.id]
+    chain, step = min(found, key=lambda x: (x[1].adopted, not x[0].resumable), default=(None, None))
+    return {"w": w, "log": log, "chain": chain, "stopped_here": bool(chain and chain.resumable and chain.stopped_step is step),
+            "chain_stopped": next((c.id for c, s in found if c.running and not s.adopted), None),
+            "can_relaunch": bool(d) and not w.running and w.padoa_env in _test_stacks() and dag_catalogue.known_dag(d.orchestrator, w.dag_id),
+            "repair": next((r for r in repair_log.items if (r.slug, r.dag_id, r.padoa_env) == (w.slug, w.dag_id, w.padoa_env)), None) if d and not w.running and w.group == KO else None,
+            "f": run_follow.build(w, dag_watch.watches, airflow.run_tasks(w.dag_id, w.run_id, w.run_over), resources, w.run_over, log,
                                                       dag_watch.report(w), airflow.base_url if airflow.live else "")}
 
 
@@ -1725,47 +1888,38 @@ def deployment_root(request: Request, slug: str, etape: str = "", qui: str = "",
     """Fiche d'un client : dans le cockpit, son écran par étape ; sinon l'onglet sur lequel s'ouvrent les fiches.
     qui=moi : « Actions à faire » réduite à ce qui est à moi, avec toutes les sous-tâches de mes cartes ; le
     choix est gardé comme les autres choix de vue (_views, pastille « cockpit.qui »). jalon=<référence> : la colonne
-    « Injections » réduite aux injections à faire de ce jalon inté (pastille « cockpit.jalon », gardée d'un client à l'autre :
+    « Injections » réduite aux ressources de ce jalon inté (pastille « cockpit.jalon », gardée d'un client à l'autre :
     les jalons portent les mêmes numéros partout)."""
     if not _in_cockpit(request):  # hors cockpit, une autorisation demandée (lien de sa notification) se donne sur la page Claude
         return RedirectResponse(f"/claude/{autorisation}" if autorisation else _fiche_url(request, slug))
     d = _get(slug)
     request.state.current = d  # la fiche ouverte devient le client en cours
     scope = _cockpit_scope(request, d, etape)
-    shown, real, who, by_ticket, tickets, picked = scope.shown, scope.real, scope.who, scope.by_ticket, scope.tickets, scope.picked
+    shown, real, picked = scope.shown, scope.real, scope.picked
     page = _render(
         request, "cockpit.html", f"/deploiements/{slug}", d=d, stages=cockpit.STAGES, shown=shown, real=real,
-        marks=report.milestones(d, date.today()), setup=cockpit.setup_steps(d), open_first=cockpit.open_first,
-        page_env=scope.stack, page_envs=_test_stacks(), stage_env=cockpit.airflow_env(cockpit.STAGES[real]),
-        # Partie « Groupes » de la colonne « Injections » : les groupes de ressources de l'orchestrator, une ligne chacun.
-        resource_groups=lambda pairs: cockpit.resource_groups(pairs, dag_catalogue.groups_for(d.orchestrator)),
-        group_risks=lambda group: cockpit.group_risks(d, group.resources, group.has_etl, dag_catalogue.dependencies()),
-        **_running(d), **_next_steps(request, d, etape, scope),
-        mappings=cockpit.missing_mappings([w for w in dag_watch.watches if w.slug == d.slug], dag_watch.report)
-        if "mappings" in cockpit.STAGES[shown].columns else [],  # les rapports ne sont lus que pour l'écran qui les montre
-        me=_me(), nobody=who is not None and (not who or _me_unknown()), mine_only=who is not None, is_mine=cockpit.is_mine, keep=lambda items: cockpit.mine(items, who),
-        tickets=tickets, exchanges_of=scope.nested, exchange_count=sum(len(by_ticket.get(a.ref, ())) for a in tickets),
-        lines=cockpit.injection_lines(d, scope.all_exchanges),
-        milestones=scope.milestones, milestone=picked,  # le jalon montré ; None : tous
+        setup=cockpit.setup_steps(d),
+        page_envs=_test_stacks(), stage_env=cockpit.airflow_env(cockpit.STAGES[real]),
+        **_running(d) | _next_steps(request, d, etape, scope),
+        nobody=scope.who is not None and (not scope.who or _me_unknown()), mine_only=scope.who is not None,
+        milestones=scope.milestones,
         jalon=scope.jalon, all_milestones=ALL_MILESTONES,  # leurs valeurs dans une adresse
         launchable=next_steps.launchable_milestone(scope.milestones, picked) if d.orchestrator else None,
-        asked_elsewhere=cockpit.asked_elsewhere(cockpit.STAGES[shown], tickets, by_ticket),
         missing_dags=_missing_dags(d) if "injections" in cockpit.STAGES[shown].columns else [],
         **_client_asks(d),
     )
     return page if d.archived else _remember(page, slug)  # une fiche archivée se consulte sans devenir le client en cours
 
 
-DEFAULT_COCKPIT_VIEW = "a-faire"  # l'autre : « colonnes »
 ALL_MILESTONES = "toutes"  # « Tous les jalons », choisi dans le menu ; pas « tous », que les navigateurs ont gardé du temps où c'était le défaut
 
 
 def _cockpit_scope(request: Request, d: Deployment, etape: str) -> SimpleNamespace:
     """Ce que montre l'écran d'un client : son étape (shown ; real : celle du projet), et ce que gardent le filtre « Moi »
     (who : mon nom ; None : tout le monde ; il ne réduit que les actions : by_ticket, nested et tickets, jamais les
-    injections, qui prennent all_exchanges) et le jalon montré (picked ; None : tous ; jalon : sa valeur dans une adresse).
-    listed : colonnes triées (next_steps), pas « Affichage d'avant ». Là, sans choix, ou quand le jalon gardé par le
-    navigateur est fini, c'est le jalon en cours, le premier où il reste une injection à faire."""
+    injections) et le jalon montré (picked ; None : tous ; jalon : sa valeur dans une adresse).
+    Sans choix, ou quand le jalon gardé par le navigateur est fini, c'est le jalon en cours, le premier où il reste une
+    injection à faire."""
     shown, real = cockpit.pick_stage(d, etape)
     views = _views(request, "cockpit", "qui", "jalon")
     who = _me() if views["qui"] == "moi" else None
@@ -1774,36 +1928,35 @@ def _cockpit_scope(request: Request, d: Deployment, etape: str) -> SimpleNamespa
     nested = cockpit.subtasks_by_ticket(d, by_ticket, who)
     milestones = cockpit.injection_milestones(d, all_exchanges)
     picked = next((g for g in milestones if g.ref == views["jalon"]), None)
-    listed = cockpit.STAGES[shown].listed and (_views(request, "cockpit", "vue")["vue"] or DEFAULT_COCKPIT_VIEW) != "colonnes"
     outdated = picked and picked.done and "jalon" not in request.query_params  # gardé par le navigateur, fini depuis
-    if listed and views["jalon"] != ALL_MILESTONES and (not picked or outdated):
+    if views["jalon"] != ALL_MILESTONES and (not picked or outdated):
         picked = next_steps.current_milestone(milestones)
-    groups = listed and bool(d.orchestrator) and _by_groups(request)  # colonne « Injections » : vue « Groupes »
-    return SimpleNamespace(shown=shown, real=real, listed=listed, groups=groups, jalon=picked.ref if picked else ALL_MILESTONES, views=views, who=who, by_ticket=by_ticket, nested=nested, all_exchanges=all_exchanges, tickets=cockpit.tickets(d, nested, who),
+    groups = bool(d.orchestrator) and _by_groups(request)  # colonne « Injections » : vue « Groupes »
+    return SimpleNamespace(shown=shown, real=real, groups=groups, jalon=picked.ref if picked else ALL_MILESTONES, views=views, who=who, by_ticket=by_ticket, nested=nested, tickets=cockpit.tickets(d, nested, who),
                            milestones=milestones, picked=picked, stack=_page_stack(request, d))
 
 
 def _watch_live(w, where: str = "") -> next_steps.Live:
-    done = f" · {w.progress['finies']}/{w.progress['total']} tâches" if w.running and w.progress.get("total") else ""
-    return next_steps.Live(f"{'en cours' if w.running else w.status} sur {w.padoa_env}{done}{where}", cockpit.card_url(w.slug, "suivi", w.id), w.group, 0, stopped_on="" if w.running else w.padoa_env, running=w.running)
+    said = f"{w.progress['finies']}/{w.progress['total']} tâches" if w.running and w.progress.get("total") else "en cours" if w.running else cockpit.run_word(w.status)
+    return next_steps.Live(f"{said} sur {w.padoa_env}{where}", cockpit.card_url(w.slug, "suivi", w.id), w.group, 0, stopped_on="" if w.running else w.padoa_env, running=w.running)
 
 
-def _step_live(chain, n: int, step, latest) -> next_steps.Live | None:
+def _step_live(chain, step, latest) -> next_steps.Live | None:
     """Où en est le DAG d'une étape ; None s'il est vert. latest : son dernier run suivi sur cet environnement, qui l'emporte
     s'il est parti après l'arrêt de l'enchaînement (DAG relancé seul)."""
     if latest and not chain.running and chain.ended_at and latest.started_at > chain.ended_at:
         return None if latest.group == DONE else _watch_live(latest)
     if step.group == DONE:
         return None
-    where, watch = f" · étape {n}/{len(chain.steps)} de l'enchaînement #{chain.id}", dag_watch.get(step.watch_id) if step.watch_id else None
+    where, watch = f" · enchaînement #{chain.id}", dag_watch.get(step.watch_id) if step.watch_id else None
     if step.status == dag_chain.RUNNING and watch:
         return _watch_live(watch, where)
     if step.status in (dag_chain.WAITING, dag_chain.SKIPPED):
-        return next_steps.Live(("en attente" if chain.running else "pas lancé, l'enchaînement est arrêté") + where, "", TODO, 2, stopped_on="" if chain.running else chain.padoa_env)
+        return next_steps.Live(("en attente" if chain.running else "pas lancé") + where, "", TODO, 2, stopped_on="" if chain.running else chain.padoa_env)
     card = cockpit.card_url(chain.slug, "agent", step.repair_run) if step.repair_run else cockpit.card_url(chain.slug, "suivi", watch.id) if watch else ""
     if step.status == REPAIRING:
-        return next_steps.Live(f"en réparation, tentative {step.repairs} sur {dag_repair.MAX_REPAIRS}{where}", card, IN_PROGRESS, 1)
-    return next_steps.Live(f"{step.status} sur {chain.padoa_env}{where}", card, step.group, 0, stopped_on="" if chain.running else chain.padoa_env, running=step.status == dag_chain.RUNNING)
+        return next_steps.Live(f"en réparation, {step.repairs} sur {dag_repair.MAX_REPAIRS}{where}", card, IN_PROGRESS, 1)
+    return next_steps.Live(f"{cockpit.run_word(step.status)} sur {chain.padoa_env}{where}", card, step.group, 0, stopped_on="" if chain.running else chain.padoa_env, running=step.status == dag_chain.RUNNING)
 
 
 def _live_dags(d: Deployment, chains: dict[str, list]) -> dict[str, next_steps.Live]:
@@ -1813,56 +1966,69 @@ def _live_dags(d: Deployment, chains: dict[str, list]) -> dict[str, next_steps.L
         latest[w.dag_id, w.padoa_env] = w
     found = {}
     for chain in [*chains["paused"], *chains["to_validate"], *chains["chains"]]:  # ceux qui tournent l'emportent
-        for n, step in enumerate(chain.steps, 1):
-            found[step.dag_id] = _step_live(chain, n, step, latest.get((step.dag_id, chain.padoa_env)))
+        for step in chain.steps:
+            found[step.dag_id] = _step_live(chain, step, latest.get((step.dag_id, chain.padoa_env)))
     alone = {w.dag_id: _watch_live(w) for w in latest.values() if w.running and not found.get(w.dag_id)}
     return {dag_id: x for dag_id, x in (found | alone).items() if x}
 
 
 def _next_steps(request: Request, d: Deployment, etape: str, scope: SimpleNamespace, column: str = "", opened: list[str] | None = None) -> dict:
-    """Colonnes « Actions à faire » et « Injections » d'un client (_cockpit_next.html, next_steps.py). column : la seule à
-    préparer ; celle des actions ne lit ni Airflow ni les rapports. steps vaut None quand l'écran garde ses colonnes d'avant : étape non triée (Stage.listed), ou vue « colonnes » choisie (pastille « cockpit.vue »).
-    opened : les groupes dépliés de la vue « Groupes »."""
-    stage = cockpit.STAGES[scope.shown]
-    if not scope.listed:
-        return {"steps": None, "next_groups": None}
-    with_dags, chains = column != next_steps.ACTIONS, _client_chains(d)
-    source = dag_source.status(dag_catalogue.CATALOGUE)
-    can_create = bool(d.orchestrator and source.get("local") and source.get("label"))
-    states = next_steps.dag_states(d, dag_watch.watches, airflow.last_runs, scope.stack) if with_dags else {}
-    live = _live_dags(d, chains) if with_dags else {}
-    steps = next_steps.sections(
-        d, tickets=scope.tickets, exchanges_of=scope.nested, loose=cockpit.loose_exchanges(d, scope.who),
-        milestones=[scope.picked] if scope.picked else scope.milestones,
-        retours=cockpit.mine(cockpit.open_first(d.open_retours), scope.who) if "retours" in stage.columns else [],
-        states=states,
-        report_lines=dag_report.lines(d, dag_watch.watches, dag_watch.report, scope.stack) if with_dags and not scope.groups else [],  # la vue « Groupes » ne montre pas ces lignes
-        busy={s.dag_id for some in chains.values() for c in some for s in c.steps}, live=live, stack=scope.stack,
-        can_create=can_create, ticket_url=ticket_url,
-        narrowed=bool(scope.picked))
-    counts = d.injection_groups
-    by_column = {column: [s for s in steps if s.column == column] for column in (next_steps.ACTIONS, next_steps.INJECTIONS)}
-    todo, replies = next_steps.tally(by_column[next_steps.ACTIONS])
-    groups = group_view.build(d, dag_catalogue.all_groups(d.orchestrator), states, live, dag_catalogue.dependencies(), scope.stack, airflow.run_tasks,
-                              scope.picked, opened or (), can_create) if with_dags and scope.groups else None
-    return {"steps": by_column, "next_env": scope.stack, "next_groups": groups, "next_milestone": scope.picked,
-            "next_notes": {next_steps.ACTIONS: f"{todo} à faire" + (f", dont {replies} retour{'s' if replies > 1 else ''}" if replies else ""),
-                           next_steps.INJECTIONS: f"{counts[DONE]} terminée{'s' if counts[DONE] > 1 else ''} sur {sum(counts.values())}"},
-            "next_query": urlencode({"vue": "a-faire", "etape": etape,  # la vue affichée, quoi que dise le cookie : sinon la page se rechargerait sans fin
-                                     "qui": scope.views["qui"], "jalon": scope.jalon, "injections": "groupes" if scope.groups else "ressources",  # le jalon affiché, même fini entre-temps
-                                     "stack": scope.stack})}  # l'environnement affiché : une carte ou un autre onglet a pu changer celui du cookie, et « Lancer » partirait ailleurs
+    """Les deux listes de l'écran d'un client (_cockpit_next.html, next_steps.py) : « À toi de jouer » et « Injections ». column :
+    la seule à préparer ; la première ne lit Airflow et les rapports que si rien n'attend, pour dire la suite. opened : les groupes dépliés de la vue « Groupes »."""
+    columns, found = cockpit.STAGES[scope.shown].columns, {"next_groups": None}
+    if column != next_steps.INJECTIONS:
+        found |= _client_waiting(d)
+        found["agenda"] = _agenda(d, scope, columns, next_steps.pulls_to_read(found["agent_prs"], found["branch_pr"]))
+    calm = column != next_steps.INJECTIONS and not (found["agenda"] or found["agent_asks"] or found["paused"] or found["to_validate"])  # alors la liste montre la suite : il faut les injections
+    if (column != next_steps.ACTIONS or calm) and "injections" in columns:
+        chains, source = _client_chains(d), dag_source.status(dag_catalogue.CATALOGUE)
+        can_create = bool(d.orchestrator and source.get("local") and source.get("label"))
+        states, live = next_steps.dag_states(d, dag_watch.watches, airflow.last_runs, scope.stack), _live_dags(d, chains)
+        found["injections"] = next_steps.injections(
+            d, milestones=[scope.picked] if scope.picked else scope.milestones, states=states,
+            report_lines=dag_report.lines(d, dag_watch.watches, dag_watch.report, scope.stack) if not scope.groups else [],  # la vue « Groupes » ne montre pas ces lignes
+            busy={s.dag_id for some in chains.values() for c in some for s in c.steps}, live=live, stack=scope.stack,
+            can_create=can_create, ticket_url=ticket_url, narrowed=bool(scope.picked))
+        if scope.groups and column != next_steps.ACTIONS:
+            found["next_groups"] = group_view.build(d, dag_catalogue.all_groups(d.orchestrator), states, live, dag_catalogue.dependencies(), scope.stack, airflow.run_tasks,
+                                                    scope.picked, opened or (), can_create)
+    if calm:
+        found["ahead"] = next_steps.ahead(d, found.get("injections", []))
+    done, total = d.injection_groups[DONE], sum(d.injection_groups.values())
+    return found | {"next_env": scope.stack, "next_milestone": scope.picked, "injections_note": f"{done} sur {total} terminée{'s' if done > 1 else ''}" if total else "",
+                    "next_query": urlencode({"etape": etape, "qui": scope.views["qui"], "jalon": scope.jalon, "injections": "groupes" if scope.groups else "ressources",  # le jalon affiché, même fini entre-temps
+                                             "stack": scope.stack})}  # l'environnement affiché : une carte ou un autre onglet a pu changer celui du cookie, et « Lancer » partirait ailleurs
+
+
+def _agenda(d: Deployment, scope: SimpleNamespace, columns: tuple[str, ...], pulls: list) -> list[next_steps.Section]:
+    """« À toi de jouer », avec ce que l'étape y met (Stage.columns) : avant la mise en production, ce qui la bloque ; après, ce
+    qui reste ouvert, toutes équipes, et les remontées ; sinon les cartes de l'inté, et en recette les retours du client."""
+    cards, nested, first, last = scope.tickets, scope.nested, [], []
+    if "bloquants" in columns:  # ses autres cartes n'y sont que si elles portent un retour inté ↔ delivery
+        vigilance = cockpit.mine(d.vigilance, scope.who)
+        first, watched = [next_steps.blocking(d, vigilance, nested, ticket_url)], {a.ref for a in vigilance}
+        nested = {ref: found for ref, found in nested.items() if ref in scope.by_ticket and ref not in watched}
+        cards = []
+    elif "reste_ouvert" in columns:
+        under = {id(x) for found in nested.values() for x in found}  # déjà sous leur carte
+        cards = cockpit.mine([a for a in d.actions if not (a.injection or a.is_exchange or a.group == DONE or id(a) in under)], scope.who)
+        last = [next_steps.from_production(d)]
+    retours = cockpit.mine(d.open_retours, scope.who) if {"retours", "reste_ouvert"} & set(columns) else []
+    found = next_steps.agenda(d, cards=cards, exchanges_of=nested, loose=cockpit.loose_exchanges(d, scope.who), retours=retours, ticket_url=ticket_url, pulls=pulls)
+    return [s for s in (*first, *found, *last) if s.steps]
 
 
 @app.get("/deploiements/{slug}/a-faire/{column}", response_class=HTMLResponse)
 def client_next_steps(request: Request, slug: str, column: str, etape: str = "", ouvert: Annotated[list[str] | None, Query()] = None):
-    """Lignes de « Actions à faire » ou d'« Injections » (next_steps), relues par la page toutes les 10 secondes. ouvert : les
+    """Lignes de « À toi de jouer » ou d'« Injections » (next_steps), relues par la page toutes les 10 secondes. ouvert : les
     groupes dépliés de la vue « Groupes » (group_view)."""
     d = _get(slug)
     if column not in (next_steps.ACTIONS, next_steps.INJECTIONS):
         raise HTTPException(404, f"Colonne inconnue : {column}")
-    found = _next_steps(request, d, etape, _cockpit_scope(request, d, etape), column, ouvert)
-    if found["steps"] is None:  # le projet a changé d'étape depuis l'affichage : la page se remet à jour
+    scope = _cockpit_scope(request, d, etape)
+    if column == next_steps.INJECTIONS and "injections" not in cockpit.STAGES[scope.shown].columns:  # le projet a changé d'étape depuis l'affichage : la page se remet à jour
         return HTMLResponse("", headers={"HX-Refresh": "true"})
+    found = _next_steps(request, d, etape, scope, column, ouvert) | (_client_asks(d) if column == next_steps.ACTIONS else {})
     return templates.TemplateResponse(request, "_cockpit_next.html", {"d": d, **found, "next_column": column, "next_oob": True})
 
 
@@ -1871,7 +2037,7 @@ def _client_chains(d: Deployment) -> dict[str, list]:
     mine = [c for c in dag_chains.chains if c.slug == d.slug]
     waiting = [c for c in mine if c.ended_at and datetime.now() - c.ended_at < PAUSED_SHOWN]
     return {"chains": [c for c in mine if c.running],
-            # Arrêtés depuis peu sur un DAG vert dont une tâche a échoué : la colonne propose de les continuer.
+            # Arrêtés depuis peu sur un DAG vert dont une tâche a échoué : « On t'attend » propose de les continuer.
             "paused": [c for c in waiting if c.paused],
             # Arrêtés depuis peu sur une réparation automatique que Jarvis n'a pas pu conclure seul : à valider, puis relancer.
             "to_validate": [c for c in waiting if c.to_validate]}
@@ -1888,36 +2054,48 @@ def _branch_pr(branch: str, slug: str = "") -> dict:
     return {**found, "branch": branch, "at": at, "url": url} if url or found["problem"] else {}
 
 
-def _running(d: Deployment) -> dict:
-    """Ce qui tourne pour un client (colonne « En cours », _cockpit_running.html) : ses agents qui travaillent ou attendent
-    une réponse, les PR qu'ils ont ouvertes, ses DAGs suivis, ses enchaînements en cours, et ses DAGs en cours d'après
-    Airflow, lancés d'ici ou non. running_resources : les ressources de ces DAGs, dont la ligne d'injection dit « En cours »
-    à la place de « Lancer » ; l'écran les relit avec la liste, pour qu'un DAG fini rende son bouton sans recharger."""
+def _agents_at_work(d: Deployment) -> tuple[list, list, dict]:
+    """Les agents d'un client : tous, ceux qui travaillent ou attendent quelque chose de toi, et ce qu'attendent ces derniers."""
     mine = [r for r in claude.runs if d.slug in (r.slug, r.about)]  # ses agents, et les discussions ouvertes à son sujet (rapport des DAGs)
-    # Les agents qui travaillent et ceux qui attendent quelque chose de toi (pas ceux dont la suite traite déjà la réponse) ;
-    # ces derniers en tête : la colonne les met en avant.
-    needs = {r.id: need for r in mine if (need := _agent_need(r))}
+    needs = {r.id: need for r in mine if (need := _agent_need(r))}  # pas ceux dont la suite traite déjà la réponse
     # Une création de DAG n'y est que si elle attend quelque chose : son avancement est la barre de son bouton (_dag_build).
-    busy = sorted((r for r in mine if (r.running and r.category != dag_creation.CATEGORY) or r.id in needs), key=lambda r: r.id not in needs)
-    return {"agents": busy, "agent_needs": needs, "agent_prs": [r for r in mine if r.pr_url and r not in busy and not pulls.ended(r.pr_url, r.ended_at)][:3],
+    return mine, [r for r in mine if (r.running and r.category != dag_creation.CATEGORY) or r.id in needs], needs
+
+
+def _client_waiting(d: Deployment) -> dict:
+    """Ce qui attend une décision de toi (« On t'attend », _cockpit_next.html) : les questions de ses agents, ses enchaînements
+    arrêtés, les PR à relire. Sans lire Airflow. Les autorisations ont leur bloc (_client_asks)."""
+    mine, busy, needs = _agents_at_work(d)
+    return {"agent_needs": needs, "agent_prs": [r for r in mine if r.pr_url and r not in busy and not pulls.ended(r.pr_url, r.ended_at)][:3],
+            # (agent, sa première question, on y répond dans sa carte) ; sinon sur sa page
+            "agent_asks": [(r, next((q.text for q in agent_questions(r.summary)[1]), ""), r.category in CLIENT_CATEGORIES) for r in busy if needs.get(r.id) == "question"],
             "branch_pr": _branch_pr(dag_source.status(dag_catalogue.CATALOGUE).get("label", ""), d.slug),
-            "watches": [w for w in dag_watch.watches if w.slug == d.slug and w.running],
-            **_client_chains(d),
-            "max_repairs": dag_repair.MAX_REPAIRS,
             "outside_code": {r.agent for r in repair_log.items if r.kind == dag_repair.OUTSIDE},  # agents qui ont conclu « hors code »
-            "repair_summary": repairs.summary(_repair_rows(d.slug, days=7)),
-            "dags_running": (dags_running := [e for e in dag_page.entries(d, dag_watch.watches, airflow.last_runs) if e.state == "run"]),
-            "running_resources": {r for e in dags_running for r in e.resources},
-            "history": _run_history(d)}
+            **_client_chains(d)}
 
 
-HISTORY_ROWS = 6  # derniers runs et enchaînements finis montrés sous « En cours »
-PAUSED_SHOWN = timedelta(hours=24)  # un enchaînement arrêté sur un DAG vert incomplet reste proposé à la reprise ce temps-là dans « En cours »
-HISTORY_STATES = {"ok": ("done", "vert"), "warn": ("todo", "vert, incomplet"), "ko": ("ko", "en échec"), "lost": ("other", "suivi interrompu")}  # état → (pastille, mot)
+def _running(d: Deployment) -> dict:
+    """Ce qui tourne pour un client (_cockpit_running.html) : ses agents au travail et ceux qui viennent de finir, ses DAGs
+    suivis, ses enchaînements, ses DAGs en cours d'après Airflow, lancés d'ici ou non, et ses derniers runs."""
+    _, busy, needs = _agents_at_work(d)
+    return {
+        "agents": busy, "agent_needs": needs, "chains": _client_chains(d)["chains"],
+        "agents_done": [r for r in claude.runs if r.about == d.slug and r.chat and r.category != dag_creation.CATEGORY and not r.running and r.id not in needs
+                        and r.ended_at and (datetime.now() - r.ended_at).total_seconds() < ASKS_DONE_SHOWN],
+        "agent_progress": {r.id: _progress(r) for r in busy if r.chat and r.running},
+        "watches": [w for w in dag_watch.watches if w.slug == d.slug and w.running],
+        "max_repairs": dag_repair.MAX_REPAIRS,
+        "repair_summary": repairs.summary(_repair_rows(d.slug, days=7)),
+        "dags_running": [e for e in dag_page.entries(d, dag_watch.watches, airflow.last_runs) if e.state == "run"],
+        "history": _run_history(d)}
+
+
+HISTORY_ROWS = 12  # derniers runs et enchaînements finis de l'écran d'un client, les premiers montrés et les autres repliés
+PAUSED_SHOWN = timedelta(hours=24)  # un enchaînement arrêté sur un DAG vert incomplet reste proposé à la reprise ce temps-là dans « On t'attend »
 
 
 def _run_history(d: Deployment) -> list[dict]:
-    """Historique sous « En cours » : les derniers DAGs suivis et enchaînements finis de ce client, le plus récent d'abord.
+    """« Derniers runs » : les derniers DAGs suivis et enchaînements finis de ce client, le plus récent d'abord.
     Un run lancé par un enchaînement n'est pas répété : il se lit dans la ligne de son enchaînement."""
     # un enchaînement arrêté depuis peu sur un DAG vert incomplet est déjà au-dessus, avec « Continuer » (_running, paused)
     chains = [c for c in dag_chains.chains if c.slug == d.slug and not c.running
@@ -1926,23 +2104,23 @@ def _run_history(d: Deployment) -> list[dict]:
     rows = []
     for w in dag_watch.watches:
         if w.slug == d.slug and not w.running and w.id not in chained:
-            group, word = HISTORY_STATES[dag_page.watch_state(w)] if w.status != RUN_STOPPED else ("other", "arrêté par toi")
-            rows.append({"at": w.ended_at or w.started_at, "group": group, "title": f"DAG {w.dag_id}", "sub": f"{w.padoa_env} · {word}",
+            group, word = cockpit.run_issue(dag_page.watch_state(w), w)
+            rows.append({"at": w.ended_at or w.started_at, "group": group, "title": cockpit.dag_name(w.dag_id), "sub": f"{word} · {w.padoa_env}",
                          "href": cockpit.card_url(d.slug, "suivi", w.id), "ticket": True})
     for c in chains:
         done = sum(s.group == DONE for s in c.steps)
-        last = next((s for s in reversed(c.steps) if s.watch_id), None)
-        rows.append({"at": c.ended_at or c.started_at, "group": c.group, "title": f"Enchaînement #{c.id} · {done}/{len(c.steps)} vert{'s' if done > 1 else ''}",
-                     "sub": f"{c.padoa_env} · {c.status}" + (", suite non lancée" if c.abandoned else ""), "href": cockpit.card_url(d.slug, "suivi", last.watch_id) if last else "/agents", "ticket": bool(last)})
+        last, ending = next((s for s in reversed(c.steps) if s.watch_id), None), cockpit.run_word(c.status)
+        green = f"{len(c.steps)} DAG" if c.group == DONE else f"{done} sur {len(c.steps)} réussi{'s' if done > 1 else ''}"
+        rows.append({"at": c.ended_at or c.started_at, "group": c.group, "title": f"Enchaînement #{c.id}",
+                     "sub": f"{ending[:1].upper()}{ending[1:]}{', suite non lancée' if c.abandoned else ''} · {green} · {c.padoa_env}", "href": cockpit.card_url(d.slug, "suivi", last.watch_id) if last else "/agents", "ticket": bool(last)})
     return sorted(rows, key=lambda r: r["at"], reverse=True)[:HISTORY_ROWS]
 
 
 @app.get("/deploiements/{slug}/en-cours", response_class=HTMLResponse)
-def client_running(request: Request, slug: str, retours: int = 0):
-    """Liste « En cours » de l'écran d'un client, relue par la page toutes les 5 secondes. retours : le nombre de tickets
-    avec retour affichés au-dessus d'elle (ils comptent dans son en-tête)."""
+def client_running(request: Request, slug: str):
+    """« Ce qui tourne » et « Derniers runs » de l'écran d'un client, relus par la page toutes les 5 secondes."""
     d = _get(slug)
-    return templates.TemplateResponse(request, "_cockpit_running.html", {"d": d, **_running(d), "running_extra": max(retours, 0), "running_oob": True})
+    return templates.TemplateResponse(request, "_cockpit_running.html", {"d": d, **_running(d)})
 
 
 @app.get("/ma-todo", response_class=HTMLResponse)
@@ -1952,14 +2130,17 @@ def my_todo(request: Request, client: str = ""):
     deployments, current = _deployments(request), _current(request)
     only = next((d for d in deployments if d.slug == client), None)
     everything = _todo(deployments)
+    perso = [only] if only else [d for d in deployments if d is current or personal.todos(d.slug)]  # tous : aucun client dont une tâche serait oubliée
     return templates.TemplateResponse(request, "_todo_panel.html", {
-        "todo": everything.only(only) if only else everything, "only": only, "current": current, "me": _me(), "me_unknown": _me_unknown(),
+        "todo": everything.only(only) if only else everything, "only": only, "current": current, "perso_clients": perso, "me": _me(), "me_unknown": _me_unknown(),
         "is_mine": cockpit.is_mine, "today": date.today(), "all_count": everything.count,
         "current_count": everything.only(current).count if current else 0})
 
 
 templates.env.globals["card_url"] = cockpit.card_url
 templates.env.globals["card_key"] = cockpit.card_key
+templates.env.filters["dag_name"] = cockpit.dag_name
+templates.env.filters["run_word"] = cockpit.run_word
 
 
 def _stage_card(d: Deployment, ref: str) -> dict | None:
@@ -1992,7 +2173,8 @@ def _resource_card(d: Deployment, ref: str) -> dict | None:
     groups = [] if has_dag else [(c, dag_page.in_order(sorted(_dag_resources(d, c.dag_id)), dag_page.all_needs(dag_catalogue.dependencies()))) for c in treated_by if c.groupe]
     return {"block": block, "resource": resource, "treated_by": treated_by, "choices": [c for c in treated_by if not c.groupe], "own_dag_id": _own_dag_id(d, ref), "group_dags": groups,
             **_creation_context(d, ref, ref, dag_creation.problem(d, ref, dag_report.resources(d), source, has_dag), source),
-            "retours": [r for r in d.open_retours if r.resource == ref],
+            "retours": [r for r in d.open_retours if r.resource == ref], "cause_of": _cause,
+            "failures": [w for w in dag_page.recent_failures(dag_watch.watches, d.slug) if w.dag_id in {c.dag_id for c in treated_by}],
             "padoa_envs": _test_stacks(), "stack": cockpit.airflow_env(cockpit.STAGES[cockpit.stage_index(d)]),
             "card_groups": cockpit.by_milestone(block["cards"]) if block else []}
 
@@ -2134,7 +2316,8 @@ def _agent_card(d: Deployment, ref: str) -> dict | None:
     if not run or d.slug not in (run.slug, run.about):
         return None
     own = bool(run.chat) and run.category in CLIENT_CATEGORIES  # lancé depuis cet écran : tout se fait dans sa carte
-    return {"item": run, "can_reply": claude.can_reply(run, claude.follow_up(run.id)), "own": own, "need": _agent_need(run),
+    need, (intro, questions) = _agent_need(run), agent_questions(run.summary)
+    return {"item": run, "can_reply": claude.can_reply(run, claude.follow_up(run.id)), "own": own, "need": need, "intro": intro, "questions": questions,
             "progress": _progress(run) if own and run.running else None, "kept": _kept(run.category) if own else [], "kept_for": run.category}
 
 
@@ -2182,6 +2365,15 @@ def _test_stacks() -> list[str]:
     return [e for e in PADOA_ENVS if e != "prod"]
 
 
+def _dag_when(e) -> str:
+    """Où et quand a tourné le dernier run d'un DAG, au plus court : « snap · 14:02 », « snap · hier », « snap · 12/11 »."""
+    days = (date.today() - e.at.date()).days if e.at else None
+    return " · ".join(filter(None, (e.env, "" if days is None else f"{e.at:%H:%M}" if days == 0 else "hier" if days == 1 else f"{e.at:%d/%m}")))
+
+
+templates.env.globals["dag_when"] = _dag_when
+
+
 def _page_stack(request: Request, d: Deployment) -> str:
     """Environnement du cockpit pour ce client : le dernier choisi (bouton « Environnement » de l'écran du client, liste
     d'une carte, pastilles de « Tous les DAGs » : même choix gardé, dags.stack), sinon celui de l'étape du projet."""
@@ -2200,8 +2392,8 @@ def all_dags(request: Request, slug: str):
     d = _get(slug)
     request.state.current = d
     found = dag_page.entries(d, dag_watch.watches, airflow.last_runs)
-    page = _render(request, "dags.html", f"/deploiements/{slug}", d=d, entries=found, facets=dag_page.facets(found), stacks=_test_stacks(),
-                   ranks=dag_page.advised_ranks(found, dag_catalogue.dependencies()),
+    page = _render(request, "dags.html", f"/deploiements/{slug}", d=d, entries=found, failures=dag_page.recent_failures(dag_watch.watches, d.slug, found), cause_of=_cause, facets=dag_page.facets(found), stacks=_test_stacks(),
+                   ranks=dag_page.advised_ranks(found, dag_catalogue.dependencies()), covers=dag_page.covers(found),
                    protected_branches=dag_creation.PROTECTED,
                    stack=_page_stack(request, d), source=dag_source.status(dag_catalogue.CATALOGUE),
                    max_steps=MAX_STEPS, airflow_read=any(e.airflow is not None for e in found))
@@ -2220,10 +2412,10 @@ def airflow_trouble(request: Request, slug: str):
 
 
 @app.get("/deploiements/{slug}/dags/etats")
-def dag_states(slug: str):
+def dag_states(slug: str, stack: str = ""):
     """État du dernier run de chaque DAG du client, relu par la page « Tous les DAGs » toutes les dix secondes :
-    {dag_id: [état, d'où il vient]}."""
-    return {e.dag_id: [e.state, e.state_note] for e in dag_page.entries(_get(slug), dag_watch.watches, airflow.last_runs)}
+    {dag_id: [état, d'où il vient, en mots, où et quand, tourne-t-il sur cette stack]}."""
+    return {e.dag_id: [e.state, e.state_note, e.state_label, _dag_when(e), e.runs_on(stack)] for e in dag_page.entries(_get(slug), dag_watch.watches, airflow.last_runs)}
 
 
 @app.get("/deploiements/{slug}/dags/detail", response_class=HTMLResponse)
@@ -2258,19 +2450,45 @@ def _progress(run) -> tuple[int, str]:
     return len(steps), (steps[-1][1] if steps else "")
 
 
-def _client_asks(d: Deployment, inline: bool = False) -> dict:
+CARD_ASKS = {"reparations": dag_repair.CATEGORY, "rapport-dags": dag_report.CATEGORY, "creer-dags": dag_creation.CATEGORY}  # cartes d'une sorte de discussions
+
+
+def _concerns_card(d: Deployment, run, card: str) -> bool:
+    """Cette discussion concerne-t-elle cette carte (« sorte/référence ») ? Une ressource ou un groupe : la création de son DAG,
+    et les réparations ou recherches qui nomment un DAG qui la traite."""
+    kind, _, ref = card.partition("/")
+    if kind == "agent":
+        return str(run.id) == ref
+    if kind in CARD_ASKS:
+        return run.category == CARD_ASKS[kind]
+    group = _find_group(d, ref) if kind == "groupe" else None
+    if run.category == dag_creation.CATEGORY:
+        # _dag_builds connaît aussi les ressources d'une création groupée, dont le titre n'en nomme aucune ; vidé par une relance
+        return _dag_builds.get((d.slug, dag_creation.GROUP + ref if group else ref)) == run.id or _creates(d, run, f"groupe {group['groupe']}" if group else ref)
+    dags = {c.dag_id for c in dag_catalogue.dags_for(d.orchestrator, [ref])} | {_own_dag_id(d, ref)} if kind == "ressource" else set()
+    return bool(dags & set(re.findall(r"[\w.-]+", run.title or "")))
+
+
+def _creates(d: Deployment, run, name: str) -> bool:
+    """Cette discussion crée-t-elle le DAG de cette ressource, ou de ce groupe (« groupe <nom> ») ?"""
+    return run.about == d.slug and run.category == dag_creation.CATEGORY and run.title == clean_title(dag_creation.title(d, name))
+
+
+def _client_asks(d: Deployment, inline: bool = False, card: str = "") -> dict:
     """Ce que montre le bandeau des autorisations d'un client (_cockpit_asks.html) : les demandes en attente dans les
     discussions que Jarvis a ouvertes à son sujet (rapport des DAGs, création d'un DAG), et celles qui travaillent encore.
     Une création de DAG n'y montre que ses demandes : son avancement est la barre de son bouton (_dag_build).
-    inline : dans une carte plutôt qu'en haut de l'écran."""
-    about = [r for r in claude.runs if r.about == d.slug and r.chat]
+    inline : dans une carte plutôt qu'en haut de l'écran ; card : cette carte, qui ne montre que ce qui la concerne."""
+    now = datetime.now()
+    fresh = lambda r: r.running or (r.ended_at and (now - r.ended_at).total_seconds() < ASKS_DONE_SHOWN)
+    about = [r for r in claude.runs if r.about == d.slug and r.chat and fresh(r) and (not card or _concerns_card(d, r, card))]
     chats = [r for r in about if r.running]
     waiting = [(r, asks) for r in chats if (asks := claude.pending(r))]
     asked = {r.id for r, _ in waiting}
     # Celles qui viennent de finir restent annoncées un instant (ASKS_DONE_SHOWN), puis le bandeau s'efface de lui-même.
-    just_done = [r for r in about if not r.running and r.category != dag_creation.CATEGORY and r.ended_at and (datetime.now() - r.ended_at).total_seconds() < ASKS_DONE_SHOWN]
-    return {"asks_waiting": waiting, "asks_working": [(r, _progress(r)) for r in chats if r.id not in asked and r.category != dag_creation.CATEGORY],
-            "asks_done": just_done, "asks_inline": inline, "asks_live": bool(chats or just_done)}
+    just_done = [r for r in about if not r.running and r.category != dag_creation.CATEGORY]
+    return {"asks_waiting": waiting, "asks_working": [(r, _progress(r)) for r in chats if r.id not in asked and r.category != dag_creation.CATEGORY] if inline else [],  # montré dans une carte seulement
+            "asks_done": just_done, "asks_inline": inline, "asks_for": card, "asks_live": bool(chats or just_done)}
 
 
 def _discussion_opened(response: HTMLResponse, result: ActionResult) -> HTMLResponse:
@@ -2281,21 +2499,21 @@ def _discussion_opened(response: HTMLResponse, result: ActionResult) -> HTMLResp
 
 
 @app.get("/deploiements/{slug}/autorisations", response_class=HTMLResponse)
-def client_asks(request: Request, slug: str, carte: bool = False):
+def client_asks(request: Request, slug: str, carte: bool = False, pour: str = ""):
     """Bandeau des autorisations que Claude attend au sujet de ce client, relu seul par la page tant qu'une discussion travaille."""
     d = _get(slug)
-    return templates.TemplateResponse(request, "_cockpit_asks.html", {"d": d, **_client_asks(d, carte)})
+    return templates.TemplateResponse(request, "_cockpit_asks.html", {"d": d, **_client_asks(d, carte, pour)})
 
 
 @app.post("/deploiements/{slug}/autorisations/{run_id}/{ask_id}", response_class=HTMLResponse)
-def client_ask_answer(request: Request, slug: str, run_id: int, ask_id: str, choix: str = Form("non"), carte: bool = False):
+def client_ask_answer(request: Request, slug: str, run_id: int, ask_id: str, choix: str = Form("non"), carte: bool = False, pour: str = ""):
     """Ta réponse à une autorisation, donnée sur la page du client : « oui » (retenu pour la suite, ces discussions ne
     redemandent pas la même chose) ou « non ». Le bandeau revient à jour ; une demande déjà partie ne change rien."""
     d, run = _get(slug), claude.get(run_id)
     if not run or run.about != d.slug:
         raise HTTPException(404, f"Aucune discussion #{run_id} au sujet de {d.client}.")
     claude.answer(run_id, ask_id, choix)
-    return templates.TemplateResponse(request, "_cockpit_asks.html", {"d": d, **_client_asks(d, carte)})
+    return templates.TemplateResponse(request, "_cockpit_asks.html", {"d": d, **_client_asks(d, carte, card=pour)})
 
 
 def _own_dag_id(d: Deployment, resource: str) -> str:
@@ -2385,7 +2603,7 @@ def _launchable(d: Deployment, name: str) -> list[str]:
 @app.get("/deploiements/{slug}/creation-dag", response_class=HTMLResponse)
 def dag_build_button(request: Request, slug: str, nom: list[str] = Query(), lieu: str = "liste", etat: str = "", jalon: str = ""):
     """Le bouton d'un DAG en création, relu toutes les deux secondes : il se remplit (sans changement : 204, la barre continue
-    seule), puis devient « Lancer ». lieu : « liste » (colonne triée), « colonnes » (affichage d'avant) ou « carte », où c'est
+    seule), puis devient « Lancer ». lieu : « liste » (colonne « Injections ») ou « carte », où c'est
     la carte entière qui revient, prête à lancer. etat : celui affiché. jalon : celui de la carte « Créer des DAGs »."""
     d = _get(slug)
     build, created = _dag_build(d, nom), all(_dag_created(d, n) for n in nom)
@@ -2620,28 +2838,27 @@ def _start_dag_report(d: Deployment, padoa_env: str, problems: list) -> ActionRe
 
 
 @app.post("/deploiements/{slug}/agents/{run_id}/message", response_class=HTMLResponse)
-def client_agent_message(request: Request, slug: str, run_id: int, message: str = Form("")):
+def client_agent_message(request: Request, sent: Sent, slug: str, run_id: int, message: str = Form("")):
     """Ce que tu écris à un agent lancé depuis l'écran de ce client (carte de l'agent) : la réponse à sa question, ou une
     précision. Il repart avec, dans la même session ; la page Claude n'y est pour rien."""
     d = _get(slug)
     run = claude.find(run_id)
     if not run or run.about != d.slug or not run.chat or run.category not in CLIENT_CATEGORIES:
         raise HTTPException(404, f"Agent inconnu pour {d.client} : {run_id}")
-    result = claude.say(run_id, message)
+    questions, answers = _answers(run, sent)
+    result = claude.say(run_id, answer_text(questions, answers, message) if any(answers) else message)
     return _discussion_opened(_result(request, result), result)
 
 
 def _watch_card(d: Deployment, ref: str) -> dict | None:
-    """Carte d'un suivi de DAG. chain : l'enchaînement dont ce run était une étape ; stopped_here : il s'est arrêté sur lui,
-    et la carte propose de le continuer."""
+    """Carte d'un suivi de DAG : sa fiche."""
     watch = dag_watch.get(int(ref)) if ref.isdecimal() else None
-    if not watch or watch.slug != d.slug:
-        return None
-    # plusieurs enchaînements peuvent attendre ce run : d'abord celui qui l'a lancé, puis un qui attend une suite
-    found = [(c, s) for c in dag_chains.chains for s in c.steps if s.watch_id == watch.id]
-    chain, step = min(found, key=lambda x: (x[1].adopted, not x[0].resumable), default=(None, None))
-    return {**_follow_context(watch), "item": watch, "can_relaunch": not watch.running and watch.padoa_env in _test_stacks() and dag_catalogue.known_dag(d.orchestrator, watch.dag_id),
-            "chain": chain, "stopped_here": bool(chain and chain.resumable and chain.stopped_step is step)}
+    return {**_follow_context(watch), "item": watch} if watch and watch.slug == d.slug else None
+
+
+def _cause(watch) -> str:
+    """Pourquoi un run a échoué, en une ligne, d'après son journal."""
+    return run_follow.cause(watch, dag_watch.log(watch))
 
 
 def _repair_tickets(d: Deployment, dag_id: str) -> list:
@@ -2811,7 +3028,7 @@ def _card(request: Request, d: Deployment, kind: str, ref: str, born: bool = Fal
     context = CARDS[kind](d, ref) if kind in CARDS else None
     if not context:
         raise HTTPException(404, f"Carte inconnue : {kind} {ref}")
-    context |= {"born": born, "d": d, "kind": kind, "ref": ref, "stages": cockpit.STAGES, **_client_asks(d, inline=True)}
+    context |= {"born": born, "d": d, "kind": kind, "ref": ref, "stages": cockpit.STAGES, **_client_asks(d, inline=True, card=f"{kind}/{ref}")}
     # La stack choisie la dernière fois (liste déroulante d'une carte, pastilles de « Tous les DAGs ») est reproposée, si
     # cette carte la propose ; sinon celle de l'étape du projet.
     kept_stack = _views(request, "dags", "stack")["stack"]
@@ -3271,7 +3488,7 @@ def deployment_report(request: Request, slug: str, kind: str):
     built = report.build(d, [w for w in dag_watch.watches if w.slug == d.slug], kind,
                          points=history.load(history.path(settings.deployments_dir, d.slug)))
     return templates.TemplateResponse(request, "rapport.html", {"r": built, "kinds": report.KINDS, "blocking": d.blocking_points,
-                                                                "soon": report.SOON, "top": report.TOP, "lanes": report.LANES})
+                                                                "soon": report.SOON, "top": report.TOP})
 
 
 @app.get("/deploiements/{slug}/{tab}", response_class=HTMLResponse)
@@ -3508,7 +3725,7 @@ def chain_start(request: Request, sent: Sent, slug: str, padoa_env: str = Form(.
     if sur_le_bouton and not chain.simulated:
         return HTMLResponse("")
     repair = (f" · réparation automatique : un DAG en échec est confié à un agent ({dag_repair.MAX_REPAIRS} tentatives au plus), puis relancé" if reparer else "")
-    return _result(request, ActionResult(True, f"Enchaînement #{chain.id} lancé sur {padoa_env} : chaque DAG part quand le précédent finit vert"
+    return _result(request, ActionResult(True, f"Enchaînement #{chain.id} lancé sur {padoa_env} : chaque DAG part quand le précédent a réussi"
                                                f" · {' → '.join(f'fin de {s.dag_id}' if s.adopted else s.dag_id for s in steps)}{repair} · à suivre dans « En cours » et dans Agents → DAG", simulated=False))
 
 
@@ -3929,17 +4146,34 @@ def _ticket_label(kind: str, item) -> str:
     return item.label if kind == "retour" else item.title
 
 
+def _agents_on(slug: str) -> dict[str, dict]:
+    """Par retour de recette (son id) : l'agent qui m'attend, sinon celui qui travaille. Une ligne de la liste et la fenêtre du
+    ticket en font leur bouton : « Répondre à #8 », « Suivre #10 »."""
+    found: dict[str, dict] = {}
+    for run in claude.runs:
+        if run.slug != slug or not run.subject.startswith("retour "):
+            continue
+        ref, waiting = run.subject.removeprefix("retour "), bool(_agent_need(run))
+        if (waiting or run.running) and (ref not in found or waiting and not found[ref]["waiting"]):
+            found[ref] = {"id": run.id, "waiting": waiting}
+    return found
+
+
+templates.env.globals["agents_on"] = _agents_on
+
+
 @app.get("/deploiements/{slug}/ticket/{kind}/{ref}", response_class=HTMLResponse)
 def ticket(request: Request, slug: str, kind: str, ref: str, agent: bool = False):
     """Tout ce qu'on sait d'un retour ou d'une carte d'action : fiche, contenu, agents, historique.
-    Panneau latéral quand la page l'appelle (htmx), page entière sinon (lien ouvert dans un nouvel onglet).
+    Fenêtre centrée quand la page l'appelle (htmx), page entière sinon (lien ouvert dans un nouvel onglet).
     agent=1 (commande « >agent » de la palette) : le bloc « Lancer un agent » arrive déplié, brief chargé, et prend le focus."""
     if slug == bau.KEY:  # une demande BAU a sa propre page
         return RedirectResponse(ticket_url(slug, kind, ref))
     d, item = _ticket_item(slug, kind, ref)
     history = [c for c in changes_since(d, settings.deployments_dir, datetime.min) if c.notion_url == notion_link(item.notion_url)]
     runs = [r for r in claude.runs if r.slug == slug and r.subject == f"retour {ref.upper()}"] if kind == "retour" else []
-    context = {"d": d, "kind": kind, "item": item, "history": history, "runs": runs, "today": date.today(), "open_agent": agent}
+    context = {"d": d, "kind": kind, "item": item, "history": history, "runs": runs, "today": date.today(), "open_agent": agent,
+               "elsewhere": getattr(_current(request), "slug", "") != slug}  # ouvert d'une page de tous les clients : la fenêtre nomme le sien
     if request.headers.get("HX-Request"):
         return templates.TemplateResponse(request, "_ticket.html", context)
     return _render(request, "ticket.html", f"/deploiements/{slug}", **context)
@@ -4379,7 +4613,7 @@ def _deadline_notes() -> None:
 
 def _notes_context() -> dict:
     _deadline_notes()
-    items = notifications.all()
+    items = notifications.all()  # la plus récente d'abord
     unread = [n for n in items if not n.read]
     return {"notes": items, "unread": unread, "urgent": [n for n in unread if n.level == "urgent"]}
 
@@ -4455,4 +4689,5 @@ def notifications_read(request: Request, id: int | None = Form(None)):
 
 @app.get("/notifications", response_class=HTMLResponse)
 def notifications_page(request: Request):
-    return _render(request, "notifications.html", "/notifications", **_notes_context())
+    ctx = _notes_context()
+    return _render(request, "notifications.html", "/notifications", **ctx, days=[(day, list(some)) for day, some in groupby(ctx["notes"], lambda n: day_label(n.when))])

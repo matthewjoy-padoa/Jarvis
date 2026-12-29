@@ -460,7 +460,7 @@ class ChainRunner:
         self._skip_waiting(chain)
         left = sum(1 for s in chain.steps if s.status == SKIPPED)
         self._finish(chain, f"arrêtée à l'étape {n}", "urgent",
-                     f"{step.dag_id} : {status}. {left} DAG suivant(s) non lancé(s)." + (f" {message}" if message else ""))
+                     f"{step.dag_id} : {status}. {left} DAG{'s' if left > 1 else ''} suivant{'s' if left > 1 else ''} non lancé{'s' if left > 1 else ''}." + (f" {message}" if message else ""))
 
     def _finish(self, chain: DagChain, status: str, level: str, detail: str) -> None:
         chain.status, chain.ended_at = status, datetime.now()

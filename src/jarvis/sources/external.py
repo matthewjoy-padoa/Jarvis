@@ -12,10 +12,10 @@ class ExternalStatus:
 
 def external_statuses(notion_token: bool = False) -> list[ExternalStatus]:
     if notion_token:
-        hint = "Jeton présent : bouton « Rafraîchir » actif"
+        hint = "Jeton enregistré : « Rafraîchir » lit Notion directement"
     else:
-        hint = "Intégration interne à créer, jeton NOTION_TOKEN à renseigner dans Réglages"
+        hint = "Pas de jeton : crée une intégration dans Notion, puis renseigne NOTION_TOKEN dans Réglages"
     return [
         ExternalStatus("Notion", notion_token, hint),
-        ExternalStatus("Slack", False, "App bot à créer, canaux du déploiement à choisir"),
+        ExternalStatus("Slack", False, "Pas encore relié à Jarvis"),
     ]

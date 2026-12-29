@@ -1,4 +1,24 @@
 <div id="pr-list">
+{% set scope_note %}Scope du titre{% if d.orchestrator %} ({{ d.orchestrator | join(", ") }}){% endif %}, PR d'un agent lancé ici, ou scope = son logiciel{% endset %}
+{% if cockpit %}
+  <h2 class="ck-group-title" title="{{ scope_note }}">Ouvertes <span>{{ prs | length if not error }}{% if read_at %} · lu à {{ read_at.strftime("%H:%M") }}{% endif %}</span>
+    <button type="button" class="quiet pr-refresh" hx-get="/deploiements/{{ d.slug }}/pr/liste?frais=true" hx-target="#pr-list" hx-swap="outerHTML" hx-disabled-elt="this">Actualiser</button></h2>
+  {% if error %}<p class="result ko">{{ error | reglages }}</p>{% endif %}
+  <ul class="ck-strips">
+  {% for pr in prs %}
+    {% set review, group = pr.review %}{% set idle = pr.idle(today) %}
+    <li class="ck-strip li-strip is-pr" data-ticket-card title="Ouvrir la PR #{{ pr.number }} dans GitHub">
+      <span class="ck-tag{{ ' is-ko' if pr.ci_group == 'ko' or group == 'ko' else ' is-ok' if group == 'done' and pr.ci_group == 'done' }}"><strong>#{{ pr.number }}</strong></span>
+      <div class="ck-strip-text"><a href="{{ pr.url }}" target="_blank" rel="noopener" data-row-link title="{{ pr.title }}">{{ pr.title }}</a>
+        <small>{{ pr.author }} · {{ pr.branch }}{% if pr.why != "client" %} · <span title="{{ 'PR ouverte par un agent lancé pour ce client' if pr.why == 'agent' else 'Le scope du titre est le logiciel du client' }}">{{ pr.why }}</span>{% endif %}</small></div>
+      <div class="li-state"><span class="badge g-{{ pr.ci_group }}">{{ pr.ci }}</span></div>
+      <div class="li-state" title="{{ review }}"><span>{{ review }}</span>{% if pr.reviewers %}<small>{{ pr.reviewers | join(", ") }}</small>{% endif %}</div>
+      <span class="ck-when{{ ' is-today' if idle >= 3 }}">ouverte {{ "il y a %d j" % pr.age(today) if pr.age(today) else "aujourd'hui" }}<small>{{ "sans mouvement depuis %d j" % idle if idle else "bougé aujourd'hui" }}</small></span>
+    </li>
+  {% endfor %}
+  </ul>
+  {% if not prs %}<p class="muted">{{ "Liste indisponible." if error else "Aucune PR ouverte pour ce client." }}</p>{% endif %}
+{% else %}
   <p class="muted">PR ouvertes de l'orchestrator qui concernent {{ d.client }} : scope du titre{% if d.orchestrator %} ({% for c in d.orchestrator %}<code>{{ c }}</code>{{ ", " if not loop.last }}{% endfor %}){% endif %}, PR d'un agent lancé ici, ou scope = son logiciel.
     {% if read_at %}Lu chez GitHub à {{ read_at.strftime("%H:%M") }}.{% endif %}
     <button type="button" class="secondary pr-refresh" hx-get="/deploiements/{{ d.slug }}/pr/liste?frais=true" hx-target="#pr-list" hx-swap="outerHTML" hx-disabled-elt="this">Actualiser</button></p>
@@ -20,4 +40,5 @@
     {% else %}<tr><td colspan="7" class="muted">{{ "Liste indisponible." if error else "Aucune PR ouverte pour ce client." }}</td></tr>{% endfor %}
     </tbody>
   </table>
+{% endif %}
 </div>

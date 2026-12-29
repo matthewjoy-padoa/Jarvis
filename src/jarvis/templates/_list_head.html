@@ -1,0 +1,23 @@
+{# Tête des pages d'un client dans le cockpit (deployment.html, list.html) : le nom de la page, son compte, la dernière synchro et
+   ce qui agit sur toute la page. Le client, J-x et les autres pages sont dans le menu de gauche.
+   Attend : name, note (le compte), tools (bascules de la page), d et notices (une fiche) ou show_client (tous les clients). #}
+{% import "_icons.html" as ic %}
+<div class="ck-head">
+  <h1>{{ name }}</h1>{% if note %}<span class="muted">{{ note }}</span>{% endif %}
+  <div class="ck-head-end">
+    {% if show_client %}<div class="segmented" aria-label="Vues tous clients">{% for path, label in cross_pages %}<a href="{{ path }}"{% if path == active %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</div>
+    {% else %}
+    {# Même bouton que _refresh.html (les scripts de base.html le font vivre), la date de la dernière synchro pour libellé. #}
+    <div class="refresh">
+      {% set last = "Synchro " ~ (d.last_sync | quand) if d.last_sync else "Jamais synchronisé" %}
+      {% if d.archived %}<span class="muted">{{ last }}</span>{% else %}
+      <button type="button" class="quiet sync-btn" hx-post="/actions/rafraichir/{{ d.slug }}" hx-target="next .refresh-out" hx-indicator="closest .refresh" hx-disabled-elt="this" title="{{ 'Rafraîchir depuis Notion' if notion_ready else 'Ni jeton Notion ni Claude Code en ligne de commande : voir docs/routine-synchro.md' }}"{% if not notion_ready %} disabled{% endif %}><span class="btn-face"><span class="btn-idle">{{ ic.icon("sync") }} {{ last }}</span><span class="btn-busy" aria-hidden="true">Synchro…</span></span></button>
+      <div class="refresh-out">{% if sync_running %}<div hx-get="/actions/rafraichir/etat" hx-trigger="load" hx-swap="outerHTML"></div>{% endif %}</div>
+      {% endif %}
+    </div>
+    {% if d.configured and not d.archived %}<details class="li-more" data-ck-menu><summary class="quiet" aria-label="Synchro automatique" title="Synchro automatique">⋯</summary><div class="ck-menu">{% include "_auto_sync.html" %}</div></details>{% endif %}
+    {% endif %}
+    {{ tools }}
+  </div>
+</div>
+{{ notices }}

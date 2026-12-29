@@ -6,7 +6,7 @@
 {% import "_cockpit_bits.html" as bits %}
 {% set day = "%d/%m" %}
 <div class="segmented ck-todo-scope" role="group" aria-label="Périmètre">
-  {% if current %}<a href="/ma-todo?client={{ current.slug }}" hx-get="/ma-todo?client={{ current.slug }}" hx-target="#todo-body" class="{{ 'active' if only }}">{{ current.client }} {{ current_count }}</a>{% endif %}
+  {% if current %}<a href="/ma-todo?client={{ current.slug }}" hx-get="/ma-todo?client={{ current.slug }}" hx-target="#todo-body" class="{{ 'active' if only }}"><span>{{ current.client }}</span> {{ current_count }}</a>{% endif %}
   <a href="/ma-todo" hx-get="/ma-todo" hx-target="#todo-body" class="{{ 'active' if not only }}">Tous les clients {{ all_count }}</a>
 </div>
 {% if not me %}
@@ -37,8 +37,8 @@
   {% else %}<li class="ck-empty muted">{{ "Aucune demande BAU ouverte à ton nom." if me else "Renseigne ton nom pour voir tes demandes BAU." }}</li>{% endfor %}
 </ul>
 
-<h3>Perso <span class="muted">dans Jarvis seulement</span></h3>
+<h3>Perso <span class="muted">gardé dans Jarvis</span></h3>
 <div class="ck-todo-perso" data-save-scope>
-  {% if current %}<p class="ck-todo-label muted">{{ current.client }}</p>{% with todo_slug = current.slug %}{% include "_todo.html" %}{% endwith %}{% endif %}
+  {% for d in perso_clients %}<p class="ck-todo-label muted">{{ d.client }}</p>{% with todo_slug = d.slug %}{% include "_todo.html" %}{% endwith %}{% endfor %}
   <p class="ck-todo-label muted">Général</p>{% with todo_slug = "" %}{% include "_todo.html" %}{% endwith %}
 </div>

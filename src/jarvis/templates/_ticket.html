@@ -3,14 +3,105 @@
 {# Type d'un retour inté ↔ delivery (« Demande inté », « Retour CDP ») : une pastille de style.css, cette fenêtre servant
    aux deux interfaces (cockpit.css n'est chargée que dans le cockpit). #}
 {% macro exchange_kind(retour_type) %}<span class="badge g-{{ 'ko' if retour_type == 'Demande inté' else 'done' }}">{{ retour_type }}</span>{% endmacro %}
+{% import "_charts.html" as charts with context %}
 {% set is_retour = kind == "retour" %}
 {% set ref = item.id if is_retour else item.ref %}
 {% set due_late = item.due and item.due < today and item.group != "done" %}
+{% set exchanges = d.exchanges_on(item.ref) if not is_retour else [] %}
+{% macro exchange_lines(exchanges) %}
+    {% for x in exchanges %}
+    <p class="ticket-run"{% if x.ref %} data-ticket-card{% endif %}>{{ exchange_kind(x.retour_type) }} <span class="badge g-{{ x.group }}">{{ x.status }}</span>
+      {% if x.ref %}<a data-ticket href="{{ ticket_url(d.slug, 'action', x.ref) }}">{{ x.title }}</a>{% else %}{{ x.title }}{% endif %}
+      <span class="muted">· {{ x.owners | join(", ") or "à prendre" }}</span></p>
+    {% endfor %}
+{% endmacro %}
+{% macro run_lines() %}
+    {% for run in runs %}
+    <p class="ticket-run" data-ticket-card title="Ouvrir l'agent #{{ run.id }}"><a href="/agents/{{ run.id }}" data-row-link>Agent #{{ run.id }}</a> <span class="badge g-{{ run.group }}">{{ run.status }}</span>
+      <span class="muted">{{ run.started_at.strftime("%d/%m %H:%M") }} · <code>{{ run.branch }}</code></span>
+      {% if run.pr_url %}<a href="{{ run.pr_url }}" target="_blank" rel="noopener">PR ↗</a>{% endif %}</p>
+    {% endfor %}
+{% endmacro %}
+{% macro agent_block() %}
+    <details class="agent" hx-get="/deploiements/{{ d.slug }}/recette/{{ item.id }}/brief" hx-target="find .agent-body"
+             {%- if open_agent %} open hx-trigger="load"{% else %} hx-trigger="toggle once"{% endif %}>
+      <summary{% if open_agent %} autofocus{% endif %}>{{ ic.icon("bot") }} Lancer un agent</summary>
+      <div class="agent-body"><p class="muted">Jarvis prépare le brief…</p></div>
+    </details>
+{% endmacro %}
+{% macro tools() %}
+        {% include "_pin_button.html" %}
+        {% include "_ticket_remind.html" %}
+        {% if item.notion_url %}<a class="tool-btn" href="{{ item.notion_url }}" target="_blank" rel="noopener" aria-label="Ouvrir dans Notion (nouvel onglet)" data-tip="Ouvrir dans Notion">{{ ic.icon("notion") }}</a>{% endif %}
+        <a class="tool-btn ticket-expand" href="{{ ticket_url(d.slug, kind, ref) }}" target="_blank" rel="noopener" aria-label="Ouvrir ce ticket en grand, dans un nouvel onglet" data-tip="Ouvrir en grand">{{ ic.icon("expand") }}</a>
+{% endmacro %}
+{% macro past() %}
+    <ol class="ticket-history">
+      {% for c in history %}
+      <li><span class="muted ticket-when">{{ c.when.strftime("%d/%m %H:%M") }}</span>
+        <span>{% if c.type != "modifie" %}<strong>{{ c.verb | capitalize }}</strong>
+        {% elif c.is_status %}{{ c.field_label | capitalize }} : <span class="badge {{ 'g-' ~ c.group_of(c.before) if c.before }}">{{ c.before or "vide" }}</span> → <span class="badge {{ 'g-' ~ c.group_of(c.after) if c.after }}">{{ c.after or "vide" }}</span>
+        {% elif c.is_text %}{{ c.verb | capitalize }}{% for op, t in c.diff if op == "+" and t.strip() %}<span class="wn-add"><span class="wn-plus">+</span>{{ t.strip() }}</span>{% endfor %}
+        {% else %}{{ c.field_label | capitalize }} : {{ c.before if c.before is not none else "vide" }} → <strong>{{ c.after if c.after is not none else "vide" }}</strong>{% endif %}</span></li>
+      {% endfor %}
+    </ol>
+{% endmacro %}
+{% if cockpit %}
+{# Le titre, l'état et l'action ; puis le contenu ; puis ce qui est renseigné, rien d'autre. #}
+{% set busy = agents_on(d.slug).get(item.id) if is_retour and item.is_open else None %}
+{% set subject = item.subject if is_retour else item.title %}
+{% set tone, gap = due_gap(item.due, today) if item.group != "done" else ("", "") %}
+{% set who = item.owners if is_retour else item.responsibles %}
+<article class="tk" data-group="{{ item.group }}">
+  <header class="tk-head">
+    <span class="ck-tag{{ ' is-ko' if tone == 'late' and not is_retour else charts.TONES.get(item.group, '') }}"><small>{{ "Retour" if is_retour else "Échange" if item.retour_type else "Injection" if item.injection else "Action" }}</small><strong>{{ item.id if is_retour else item.teams[0] if item.teams else ref }}</strong></span>
+    <div>
+      <h2>{{ subject }}</h2>
+      <p><span class="badge g-{{ item.group }}">{{ item.status }}</span>
+        <span>{{ who | join(", ") or "Sans responsable" }}</span>
+        {% if item.due %}<span class="ck-when{{ {'late': ' is-late', 'soon': ' is-today'}.get(tone, '') }}">pour le {{ item.due.strftime("%d/%m") }}{% if gap %}, {{ gap }}{% endif %}</span>{% endif %}
+        {% if elsewhere %}<a href="/deploiements/{{ d.slug }}/{{ 'recette' if is_retour else 'actions' }}">{{ d.client }}</a>{% endif %}</p>
+    </div>
+  </header>
+  <div class="tk-do{{ ' has-reply' if busy }}">
+    {% if busy %}<a class="{{ 'btn-primary' if busy.waiting else 'btn-link' }}" href="/agents/{{ busy.id }}{{ '#repondre' if busy.waiting }}">{{ "Répondre à" if busy.waiting else "Suivre" }} #{{ busy.id }}</a>{% endif %}
+    {% if is_retour and item.is_open %}{{ agent_block() }}{% endif %}
+    <span class="ticket-tools">{{ tools() }}</span>
+  </div>
+  {% if is_retour %}
+  {% if item.content %}<dl class="tk-facts tk-content">{% for label, text in item.content if text != subject %}<dt>{{ label }}</dt><dd>{{ text }}</dd>{% endfor %}</dl>
+  {% else %}<p class="muted">Aucun contenu dans Notion pour ce retour.</p>{% endif %}
+  {% elif item.comment %}<p class="ticket-text">{{ item.comment }}</p>{% endif %}
+
+  {% set parent = d.ticket(item.parent_ref) if not is_retour else None %}
+  <dl class="tk-facts">
+    {% if is_retour %}
+    {% if item.ligne and item.data_type %}<dt>Type de données</dt><dd>{{ item.data_type }}</dd>{% endif %}
+    {% if item.type_retour %}<dt>Type de retour</dt><dd>{{ item.type_retour }}</dd>{% endif %}
+    {% if item.resource %}<dt>Ressource</dt><dd><a data-ticket href="{{ card_url(d.slug, 'ressource', item.resource) }}">{{ item.resource }}</a></dd>{% endif %}
+    {% if item.software and item.software != d.software %}<dt>Logiciel</dt><dd>{{ item.software }}</dd>{% endif %}
+    {% if item.created %}<dt>Créé le</dt><dd>{{ item.created.strftime("%d/%m/%Y") }}</dd>{% endif %}
+    {% else %}
+    {% set marks = ["point de vigilance" if item.vigilance, "date clé" if item.event] | select | list %}
+    {% if marks %}<dt>Repère</dt><dd>{{ marks | join(", ") | capitalize }}</dd>{% endif %}
+    {% if item.retour_type %}<dt>Type d'échange</dt><dd>{{ item.retour_type }}</dd>{% endif %}
+    {% if item.teams | length > 1 %}<dt>Équipes</dt><dd>{{ item.teams | join(", ") }}</dd>{% endif %}
+    {% if item.injection_status %}<dt>Injection</dt><dd><span class="badge g-{{ status_group(item.injection_status) }}">{{ item.injection_status }}</span></dd>{% endif %}
+    {% if item.resources %}<dt>Ressource{{ "s" if item.resources | length > 1 }}</dt><dd>{% for res in item.resources %}<a data-ticket href="{{ card_url(d.slug, 'ressource', res) }}">{{ res }}</a>{{ ", " if not loop.last }}{% endfor %}</dd>{% endif %}
+    {% if parent %}<dt>Sur le ticket</dt><dd><a data-ticket href="{{ ticket_url(d.slug, 'action', parent.ref) }}">{{ parent.title }}</a></dd>{% endif %}
+    {% endif %}
+  </dl>
+  {% if exchanges %}{# créés depuis ce ticket (boutons « Créer un retour inté / delivery » de Notion) : Jarvis les lit #}
+  <section><h3>Échanges inté ↔ delivery <span class="muted">{{ exchanges | rejectattr("group", "equalto", "done") | list | length }} sur {{ exchanges | length }} à traiter</span></h3>{{ exchange_lines(exchanges) }}</section>{% endif %}
+  {% if runs %}<section><h3>Agents</h3>{{ run_lines() }}</section>{% endif %}
+  {% if history %}<section><h3>Historique <span class="muted">60 derniers jours</span></h3>{{ past() }}</section>{% endif %}
+</article>
+{% else %}
 <article class="ticket" data-group="{{ item.group }}">
   <header class="ticket-head">
     <p class="ticket-kicker muted"><span>{{ "Retour de recette" if is_retour else ("Retour inté ↔ delivery" if item.retour_type else "Carte d'injection" if item.injection else "Action") }}</span>
       · <code>{{ ref }}</code> · <a href="/deploiements/{{ d.slug }}/{{ 'recette' if is_retour else 'actions' }}">{{ d.client }}</a></p>
-    <h2 class="ticket-title">{% if not is_retour and item.vigilance %}{{ ic.icon("alert", "Point de vigilance", "ic-alert") }} {% endif %}{{ (item.ligne or item.data_type or "Type de données non précisé") if is_retour else item.title }}</h2>
+    <h2 class="ticket-title">{% if not is_retour and item.vigilance %}{{ ic.icon("alert", "Point de vigilance", "ic-alert") }} {% endif %}{{ item.subject if is_retour else item.title }}</h2>
     <div class="ticket-badges">
       <span class="badge g-{{ item.group }}">{{ item.status }}</span>
       {% if not is_retour and item.retour_type %}{{ exchange_kind(item.retour_type) }}{% endif %}
@@ -20,10 +111,7 @@
     <div class="ticket-actions">
       {% if is_retour and item.is_open %}<button type="button" class="ticket-agent-btn" onclick="const a = this.closest('.ticket').querySelector('details.agent'); a.open = true; a.scrollIntoView({behavior: window.jarvisCalm ? 'auto' : 'smooth', block: 'start'})">{{ ic.icon("bot") }} Lancer un agent</button>{% endif %}
       <span class="ticket-tools">
-        {% include "_pin_button.html" %}
-        {% include "_ticket_remind.html" %}
-        {% if item.notion_url %}<a class="tool-btn" href="{{ item.notion_url }}" target="_blank" rel="noopener" aria-label="Ouvrir dans Notion (nouvel onglet)" data-tip="Ouvrir dans Notion">{{ ic.icon("notion") }}</a>{% endif %}
-        <a class="tool-btn ticket-expand" href="{{ ticket_url(d.slug, kind, ref) }}" target="_blank" rel="noopener" aria-label="Ouvrir ce ticket en grand, dans un nouvel onglet" data-tip="Ouvrir en grand">{{ ic.icon("expand") }}</a>
+        {{ tools() }}
       </span>
     </div>
   </header>
@@ -36,10 +124,10 @@
       <dt>Type de retour</dt><dd>{{ item.type_retour or "—" }}</dd>
       <dt>Logiciel</dt><dd>{{ item.software or d.software }}</dd>
       <dt>Ressource</dt><dd>{% if item.resource %}<code>{{ item.resource }}</code>{% else %}<span class="muted">non identifiée</span>{% endif %}</dd>
-      <dt>Responsable(s)</dt><dd>{% if item.owners %}{{ ic.icon("user") }} {{ item.owners | join(", ") }}{% else %}<span class="muted">personne</span>{% endif %}</dd>
+      <dt>Responsable{{ 's' if item.owners | length > 1 }}</dt><dd>{% if item.owners %}{{ ic.icon("user") }} {{ item.owners | join(", ") }}{% else %}<span class="muted">personne</span>{% endif %}</dd>
       <dt>Créé le</dt><dd>{{ item.created.strftime("%d/%m/%Y") if item.created else "—" }}</dd>
       {% else %}
-      <dt>Équipe(s)</dt><dd>{{ item.teams | join(", ") or "—" }}</dd>
+      <dt>Équipe{{ 's' if item.teams | length > 1 }}</dt><dd>{{ item.teams | join(", ") or "—" }}</dd>
       <dt>Ressources</dt><dd>{% for res in item.resources %}<code>{{ res }}</code> {% else %}<span class="muted">aucune</span>{% endfor %}
         {% if item.resources %}<a class="muted" href="/deploiements/{{ d.slug }}/injections">· voir les injections</a>{% endif %}</dd>
       {% if item.responsibles %}<dt>Responsable</dt><dd>{{ item.responsibles | join(", ") }}</dd>{% endif %}
@@ -48,21 +136,16 @@
       <dt>Point de vigilance</dt><dd>{{ "oui" if item.vigilance else "non" }}</dd>
       <dt>Date clé</dt><dd>{{ "oui" if item.event else "non" }}</dd>
       {% endif %}
-      <dt>Deadline</dt><dd>{% if item.due %}<span class="{{ 'late' if due_late }}">{{ item.due.strftime("%d/%m/%Y") }}</span>
+      <dt>Échéance</dt><dd>{% if item.due %}<span class="{{ 'late' if due_late }}">{{ item.due.strftime("%d/%m/%Y") }}</span>
         <span class="muted">· {% set days = (item.due - today).days %}{{ "aujourd'hui" if days == 0 else ("dans %d j" % days if days > 0 else "il y a %d j" % -days) }}</span>{% else %}—{% endif %}</dd>
       {% if d.go_live %}<dt>Déploiement</dt><dd>{{ d.go_live.strftime("%d/%m/%Y") }} <span class="muted">· J{{ '%+d' % (-d.days_left) }}</span></dd>{% endif %}
     </dl>
   </section>
-  {% set exchanges = d.exchanges_on(item.ref) if not is_retour else [] %}
   {% if exchanges %}
   {# Retours inté ↔ delivery créés depuis ce ticket (boutons « Créer un retour inté / delivery » de Notion) : Jarvis les lit. #}
   <section class="ticket-section">
-    <h3>Retours inté ↔ delivery sur ce ticket <span class="muted">· {{ exchanges | rejectattr("group", "equalto", "done") | list | length }} ouvert(s) sur {{ exchanges | length }}</span></h3>
-    {% for x in exchanges %}
-    <p class="ticket-run"{% if x.ref %} data-ticket-card{% endif %}>{{ exchange_kind(x.retour_type) }} <span class="badge g-{{ x.group }}">{{ x.status }}</span>
-      {% if x.ref %}<a data-ticket href="{{ ticket_url(d.slug, 'action', x.ref) }}">{{ x.title }}</a>{% else %}{{ x.title }}{% endif %}
-      <span class="muted">· {{ x.owners | join(", ") or "à prendre" }}</span></p>
-    {% endfor %}
+    <h3>Retours inté ↔ delivery sur ce ticket <span class="muted">· {{ exchanges | rejectattr("group", "equalto", "done") | list | length | compte("ouvert") }} sur {{ exchanges | length }}</span></h3>
+    {{ exchange_lines(exchanges) }}
   </section>
   {% endif %}
 
@@ -75,17 +158,9 @@
   </section>
   <section class="ticket-section">
     <h3>Agents</h3>
-    {% for run in runs %}
-    <p class="ticket-run" data-ticket-card title="Ouvrir l'agent #{{ run.id }}"><a href="/agents/{{ run.id }}" data-row-link>Agent #{{ run.id }}</a> <span class="badge g-{{ run.group }}">{{ run.status }}</span>
-      <span class="muted">{{ run.started_at.strftime("%d/%m %H:%M") }} · <code>{{ run.branch }}</code></span>
-      {% if run.pr_url %}<a href="{{ run.pr_url }}" target="_blank" rel="noopener">PR ↗</a>{% endif %}</p>
-    {% else %}<p class="muted">Aucun agent lancé sur ce retour.</p>{% endfor %}
+    {{ run_lines() }}{% if not runs %}<p class="muted">Aucun agent lancé sur ce retour.</p>{% endif %}
     {% if item.is_open %}
-    <details class="agent" hx-get="/deploiements/{{ d.slug }}/recette/{{ item.id }}/brief" hx-target="find .agent-body"
-             {%- if open_agent %} open hx-trigger="load"{% else %} hx-trigger="toggle once"{% endif %}>
-      <summary{% if open_agent %} autofocus{% endif %}>{{ ic.icon("bot") }} Lancer un agent</summary>
-      <div class="agent-body"><p class="muted">Jarvis prépare le brief…</p></div>
-    </details>
+    {{ agent_block() }}
     {% endif %}
   </section>
   {% elif item.comment %}
@@ -95,15 +170,8 @@
   <section class="ticket-section">
     <h3>Historique <span class="muted">· 60 derniers jours</span></h3>
     {% if history %}
-    <ol class="ticket-history">
-      {% for c in history %}
-      <li><span class="muted ticket-when">{{ c.when.strftime("%d/%m %H:%M") }}</span>
-        <span>{% if c.type != "modifie" %}<strong>{{ c.verb | capitalize }}</strong>
-        {% elif c.is_status %}{{ c.field_label | capitalize }} : <span class="badge {{ 'g-' ~ c.group_of(c.before) if c.before }}">{{ c.before or "vide" }}</span> → <span class="badge {{ 'g-' ~ c.group_of(c.after) if c.after }}">{{ c.after or "vide" }}</span>
-        {% elif c.is_text %}{{ c.verb | capitalize }}{% for op, t in c.diff if op == "+" and t.strip() %}<span class="wn-add"><span class="wn-plus">+</span>{{ t.strip() }}</span>{% endfor %}
-        {% else %}{{ c.field_label | capitalize }} : {{ c.before if c.before is not none else "vide" }} → <strong>{{ c.after if c.after is not none else "vide" }}</strong>{% endif %}</span></li>
-      {% endfor %}
-    </ol>
+    {{ past() }}
     {% else %}<p class="muted">Aucun changement noté par la synchro sur la période.</p>{% endif %}
   </section>
 </article>
+{% endif %}

@@ -1,0 +1,117 @@
+/* Interface « cockpit » : les pages de l'équipe (accueil, clients, échéances, notifications, réglages), la recherche, les notes et la to-do. Chargée après cadre.css, dont elle reprend les formes. */
+
+/* ── Blocs posés sur la page : plus de cartes, un titre et un filet (pages du gabarit « .pg », accueil) ── */
+[data-interface="cockpit"] :is(.pg, .ck-split) > :is(.panel, section.panel), html[data-interface="cockpit"] :is(.pg, .ck-sheet, .ck-side) section.panel, [data-interface="cockpit"] :is(.pg, .ck-sheet, .ck-side) .panel { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; animation: none; }
+[data-interface="cockpit"] .pg { max-width: 1180px; } [data-interface="cockpit"] .pg > .ck-head { justify-content: flex-start; margin: 0; }
+html[data-interface="cockpit"] .pg :is(.panel, form, script) + .panel.panel { margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--border); }
+[data-interface="cockpit"] :is(.pg, .ck-sheet) .panel-head :is(h2) { margin: 0; }
+.pg-section { display: flex; align-items: center; gap: 12px; min-height: 40px; margin-top: 22px; }
+.pg-section h2 { margin: 0; }
+.pg-section .quiet { margin-left: auto; }
+.pg-calm { margin: 20px 0; font-size: 14px; }
+[data-interface="cockpit"] .empty-state { padding: 60px 20px; }
+/* Bande sans bouton : l'échéance va jusqu'au bord */
+@media (min-width: 861px) { :is(.pg, .ck-sheet) .ck-strip:not(.li-strip, :has(> .ck-do)) { grid-template-columns: 74px minmax(0, 1fr) auto; } }
+[data-interface="cockpit"] .pg-home > .ck-side .chart { margin: 4px 0 0; padding: 0; border: 0; background: none; box-shadow: none; animation: none; }
+/* « Voir plus » d'une liste longue : un bouton nu, aligné sur le texte des bandes */
+[data-interface="cockpit"] :is(.pg, .ck-split) .more-bar { margin: 2px 0 0 80px; }
+[data-interface="cockpit"] .pg-home > .ck-side .more-bar { margin-left: 0; }
+[data-interface="cockpit"] :is(.pg, .ck-split) .more-bar button { min-height: 28px; padding: 0 8px; border-color: transparent; background: none; color: var(--muted); font-size: 12.5px; font-weight: 500; }
+[data-interface="cockpit"] :is(.pg, .ck-split) .more-bar button:hover { background: var(--hold); color: var(--text); }
+/* Confirmation affichée une fois, par-dessus la page où l'on revient */
+[data-interface="cockpit"] .pg-flash { position: fixed; right: 20px; bottom: 20px; z-index: 40; margin: 0; padding: 10px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: var(--shade); font-size: 13.5px; font-weight: 600; }
+
+/* ── Clients en lignes : nom, déploiement, avancement, ce qui bloque ── */
+[data-interface="cockpit"] .pg-clients { display: table; width: 100%; border: 0; border-radius: 0; background: none; box-shadow: none; animation: none; }
+[data-interface="cockpit"] .pg-clients th { padding: 0 14px 6px 0; background: none; font-size: 12px; font-weight: 500; }
+[data-interface="cockpit"] .pg-clients td { padding: 11px 14px 11px 0; border-top: 1px solid var(--border); border-bottom: 0; background: none; vertical-align: top; }
+[data-interface="cockpit"] .pg-clients :is(th, td):last-child { padding-right: 0; }
+.pg-clients small { display: block; color: var(--muted); font-size: 12px; }
+.pg-clients strong { font-size: 14px; font-weight: 600; }
+.pg-clients .is-late, .pg-clients strong.is-soon { color: var(--ko); }
+.pg-client { min-width: 150px; } .pg-client > a { color: var(--text); text-decoration: none; } .pg-client > a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.pg-golive { width: 104px; white-space: nowrap; }
+.pg-progress { width: 168px; } .pg-progress strong { margin-right: 8px; } .pg-clients .pg-progress small { display: inline; }
+.pg-bar { position: relative; display: block; height: 3px; margin-top: 7px; border-radius: 2px; background: color-mix(in srgb, var(--text) 14%, var(--surface)); }
+.pg-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 2px; background: var(--text); }
+.pg-bar u { position: absolute; top: -3px; width: 2px; height: 9px; background: var(--ko); }
+.pg-block a, .pg-unknown { display: inline-block; margin-right: 14px; font-size: 13px; }
+.pg-block a { color: var(--text); text-decoration: none; } .pg-block a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.pg-block a.is-late { font-weight: 600; }
+.pg-unknown { padding: 0 7px; border-radius: 5px; background: var(--hold); color: var(--muted); }
+.pg-client-links { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; font-size: 12px; } .pg-client-links a { color: var(--muted); text-decoration: none; } .pg-client-links a:hover { color: var(--text); }
+.pg-acts { width: 1%; white-space: nowrap; text-align: right; }
+.pg-acts form { display: inline-block; margin: 0; } [data-interface="cockpit"] .pg-acts .link-button { min-height: 30px; padding: 0 8px; font-size: 13px; font-weight: 500; text-decoration: none; }
+[data-interface="cockpit"] .pg-clients.is-short td { vertical-align: middle; } .pg-clients.is-short .pg-client { width: 30%; }
+[data-interface="cockpit"] .archived-clients { margin-top: 26px; }
+@media (max-width: 860px) {
+  [data-interface="cockpit"] .pg-clients, .pg-clients tbody { display: block; } .pg-clients thead { display: none; }
+  .pg-clients tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 14px; padding: 12px 0; border-top: 1px solid var(--border); }
+  [data-interface="cockpit"] .pg-clients td { width: auto; padding: 0; border: 0; }
+  .pg-golive { text-align: right; } .pg-progress, .pg-block, .pg-acts, .pg-clients.is-short td { grid-column: 1 / -1; } .pg-acts { text-align: left; } .pg-acts .quiet:first-child { margin-left: -8px; }
+}
+
+/* ── Accueil : le côté, et « Quoi de neuf » ── */
+.pg-milestone { grid-template-columns: 42px minmax(0, 1fr) auto; } .pg-milestone > strong { font-size: 13px; }
+[data-interface="cockpit"] .pg-home > .ck-side > section, html[data-interface="cockpit"] .pg-home > .ck-side > section.panel.panel { padding-top: 16px; } .pg-home > .ck-side > section > .pg-section:first-child { margin-top: 0; }
+[data-interface="cockpit"] .pg-home > .ck-side h2 .ic { display: none; }
+[data-interface="cockpit"] .pg-home > .ck-side ul.todo li { padding: 8px 0; }
+[data-interface="cockpit"] .ck-sheet .whats-new-panel { margin-top: 30px; }
+[data-interface="cockpit"] .panel.whats-new-panel #whats-new-body { max-height: none; overflow: visible; }
+[data-interface="cockpit"] .wn-list { gap: 0; }
+[data-interface="cockpit"] .wn-item { padding: 9px 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: none; box-shadow: none; transform: none; animation: none; }
+[data-interface="cockpit"] .wn-kind { min-width: 52px; padding: 0; background: none; color: var(--muted); font-size: 12px; font-weight: 500; }
+[data-interface="cockpit"] .wn-changes { padding-left: 60px; margin-top: 3px; }
+[data-interface="cockpit"] :is(.wn-day) { margin: 14px 0 6px; font-size: 12.5px; font-weight: 600; }
+@media (max-width: 860px) { [data-interface="cockpit"] .wn-changes { padding-left: 0; } }
+
+/* ── Échéances : un groupe dont tout est filtré s'efface avec son titre ; pareil pour un jour de notifications ── */
+:is(.pg-due, .notif-days) > :is(section, details):not(:has(li:not([hidden]))) { display: none; }
+[data-interface="cockpit"] .deadline-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; }
+.pg-past { margin-top: 24px; } .pg-due:has(li[hidden]) .ck-group-title span, .pg-due:has(li[hidden]) summary span { display: none; }  /* liste filtrée : ces totaux ne diraient plus vrai */
+
+[data-interface="cockpit"] .pg .toolbar { margin: 0; } [data-interface="cockpit"] .pg .toolbar :is(input[type=search], .filter) { margin: 0; } [data-interface="cockpit"] .pg .toolbar :is(input[type=search], .filter > summary) { box-sizing: border-box; height: 30px; border: 1px solid var(--edge); border-radius: 7px; } [data-interface="cockpit"] .pg .toolbar .filter > summary { display: flex; align-items: center; margin: 0; }
+[data-interface="cockpit"] .deadline-client-pick { margin: 0; padding: 0; border: 0; background: none; } [data-interface="cockpit"] .deadline-client-pick select { height: 30px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 7px; font-weight: 500; }
+
+/* ── Notifications : une ligne chacune, un point pour ce qui n'est pas lu ── */
+[data-interface="cockpit"] .notif-list { margin: 0; }
+[data-interface="cockpit"] .notif { position: relative; align-items: flex-start; gap: 11px; padding: 9px 0 9px 14px; border-bottom: 1px solid var(--border); border-radius: 0; background: none; }
+[data-interface="cockpit"] .notif.unread { background: none; }
+[data-interface="cockpit"] .notif.unread::before { content: ""; position: absolute; top: 16px; left: 0; width: 6px; height: 6px; border-radius: 50%; background: var(--text); }
+[data-interface="cockpit"] .notif.unread.level-urgent::before { background: var(--ko); }
+[data-interface="cockpit"] .notif-icon { width: 20px; height: 20px; border-radius: 0; background: none; } [data-interface="cockpit"] .notif-icon .ic { color: var(--muted); }
+[data-interface="cockpit"] .notif-body { flex: 1; } [data-interface="cockpit"] .notif-body a { text-decoration: none; } [data-interface="cockpit"] .notif-body a:hover { text-decoration: underline; text-underline-offset: 3px; }
+[data-interface="cockpit"] .notif-when { flex: none; } [data-interface="cockpit"] .urgent-tag { color: var(--ko); } [data-interface="cockpit"] .urgent-tag::before { display: none; }
+/* Un filtre actif se voit : fond plein, et « Effacer les filtres » à côté */
+[data-interface="cockpit"] .pg .filter.multi.is-on > summary { border-color: var(--text); background: var(--text); color: var(--surface); }
+
+/* ── Réglages : le sommaire à gauche, une ligne par choix d'affichage ── */
+[data-interface="cockpit"] .settings-nav { margin: 0; }
+[data-interface="cockpit"] .settings-part .panel-head { margin-bottom: 8px; }
+.settings-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 12px 0; border-top: 1px solid var(--border); }
+.settings-choice > div:first-child { flex: 1 1 240px; } .settings-choice h3 { margin: 0; font-size: 14px; font-weight: 600; } .settings-choice p { margin: 0; } .settings-choice form { margin: 0; }
+[data-interface="cockpit"] .settings-chapter { margin: 30px 0 6px; } [data-interface="cockpit"] main .settings-chapter h2 { color: var(--muted); font-size: 12.5px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+[data-interface="cockpit"] .settings-part { scroll-margin-top: 16px; padding-bottom: 8px; }
+[data-interface="cockpit"] .settings-part .panel-head h2 { font-size: 15px; } [data-interface="cockpit"] .settings-part .panel-head h2 .ic { display: none; }
+[data-interface="cockpit"] .pg .settings-save { bottom: 0; margin-top: 24px; padding: 12px 0; border-top: 1px solid var(--border); background: var(--page); }
+@media (min-width: 1000px) {
+  [data-interface="cockpit"] .pg-settings { display: grid; grid-template-columns: 190px minmax(0, 1fr); column-gap: 36px; }
+  .pg-settings > * { grid-column: 2; } .pg-settings > .ck-head { grid-column: 1 / -1; }
+  [data-interface="cockpit"] .settings-nav { position: sticky; top: 16px; grid-column: 1; grid-row: 2 / span 20; align-self: start; display: grid; gap: 1px; padding: 0; border: 0; background: none; box-shadow: none; overflow: visible; }
+  [data-interface="cockpit"] .settings-nav a { padding: 5px 9px; border: 0; border-radius: 7px; background: none; } [data-interface="cockpit"] .settings-nav a:hover { background: var(--hold); }
+  [data-interface="cockpit"] .settings-nav-sep { width: auto; height: 1px; margin: 8px 9px; }
+}
+
+/* ── Formulaires (client, liens, brief) ── */
+[data-interface="cockpit"] .pg-form { max-width: 820px; }
+
+/* ── Ma todo : la croix d'une tâche est un bouton nu ── */
+[data-interface="cockpit"] button.remind-drop { color: var(--muted); } [data-interface="cockpit"] button.remind-drop:hover:not(:disabled) { background: var(--hold); color: var(--text); }
+@media (max-width: 860px) { [data-interface="cockpit"] .pg > .ck-head { padding: 12px 0; } .pg-block a, .pg-client-links a { padding: 4px 0; } }
+[data-interface="cockpit"] .ck-todo-bar button.ck-icon { border-color: transparent; background: none; color: var(--muted); } [data-interface="cockpit"] .ck-todo-bar button.ck-icon:hover { background: var(--hold); color: var(--text); }
+[data-interface="cockpit"] .pg-home > .ck-side .remind-form { flex-wrap: nowrap; } [data-interface="cockpit"] .pg-home > .ck-side .remind-form input[type=text] { flex: 1 1 0; } [data-interface="cockpit"] .pg-home > .ck-side .remind-form select { width: 104px; }
+[data-interface="cockpit"] .deadline-client-pick select { max-width: 260px; }
+/* Calendrier : la nature d'une échéance se dit en encre, la couleur reste au retard */
+[data-interface="cockpit"] .cal-item.kind-action:not(.late) { border-left-color: var(--text); } [data-interface="cockpit"] .cal-item.kind-retour:not(.late) { border-left-color: var(--muted); } [data-interface="cockpit"] .cal-item.kind-jalon { border-left-color: var(--faint); }
+[data-interface="cockpit"] .cal-key.kind-action { background: var(--text); } [data-interface="cockpit"] .cal-key.kind-retour { background: var(--muted); } [data-interface="cockpit"] .cal-key.kind-jalon { background: var(--faint); }
+[data-interface="cockpit"] .segmented.ck-todo-scope { margin: 0 20px 4px; }

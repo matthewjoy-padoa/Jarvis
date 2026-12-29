@@ -4,11 +4,12 @@
 {% block title %}Liens de {{ cfg.client }} · Jarvis{% endblock %}
 {% block content %}
 {# Seulement les liens du client : Google Drive, dashboards Notion, stacks. Le reste de la configuration n'est pas touché. #}
-<div class="page-head">
+<div class="pg pg-form">
+<div class="page-head ck-head">
   <h1>Liens de {{ cfg.client }}</h1>
-  <a href="{{ vers }}" class="btn-link">← Retour</a>
+  {% if not cockpit %}<a href="{{ vers }}" class="btn-link">← Retour</a>{% endif %}
 </div>
-<p class="muted">Les raccourcis à droite de chaque page et en haut de la fiche. Jarvis ne fait que les ouvrir dans ton navigateur : il ne lit jamais leur contenu.</p>
+<p class="muted">Jarvis les ouvre dans ton navigateur, sans jamais lire leur contenu.</p>
 {% if error %}<p class="result ko">{{ error | reglages }}</p>{% endif %}
 <form class="links-form" method="post" action="/clients/{{ cfg.slug }}/liens">
   <input type="hidden" name="vers" value="{{ vers }}">
@@ -41,4 +42,5 @@
   {% endif %}
   {{ links_actions(vers, "/clients/" ~ cfg.slug ~ "/configuration") }}
 </form>
+</div>
 {% endblock %}

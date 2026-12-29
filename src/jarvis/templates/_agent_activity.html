@@ -1,0 +1,3 @@
+{# Lignes d'activité des agents qui travaillent, chacune à sa place (main.agents_activity). #}
+{% import "_agent_bits.html" as bits %}
+{% for v in views %}{{ bits.line(v, oob=true) }}{% endfor %}

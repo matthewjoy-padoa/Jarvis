@@ -12,8 +12,8 @@
 
 {% if items %}
 <div class="wn-bar">
-  <p class="wn-summary"><strong>{{ items | length }}</strong> élément(s) modifié(s) depuis le {{ since.strftime("%d/%m à %H:%M") }}
-    <span class="muted">· {{ n_retours }} retour(s) de recette, {{ items | length - n_retours }} carte(s)</span></p>
+  <p class="wn-summary"><strong>{{ items | length | compte("élément modifié") }}</strong> depuis le {{ since.strftime("%d/%m à %H:%M") }}
+    <span class="muted">· {{ n_retours | compte("retour de recette", "retours de recette") }}, {{ (items | length - n_retours) | compte("carte") }}</span></p>
   <div class="segmented" role="group" aria-label="Filtrer « Quoi de neuf »">
     <a href="#" data-wn-filter="" class="active">Tout</a><a href="#" data-wn-filter="status">Statuts changés · {{ n_status }}</a><a href="#" data-wn-filter="retour">Recette</a><a href="#" data-wn-filter="carte">Cartes</a>
   </div>
@@ -59,5 +59,5 @@
 </ul>
 {% endfor %}
 {% else %}
-<p class="muted wn-empty">Rien à signaler depuis le {{ since.strftime("%d/%m à %H:%M") }}. (Le journal de Jarvis démarre à la première synchro qui suit sa mise en place.)</p>
+<p class="muted wn-empty">Rien à signaler depuis le {{ since.strftime("%d/%m à %H:%M") }}.</p>
 {% endif %}

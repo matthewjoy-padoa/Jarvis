@@ -1,39 +1,115 @@
-{# Les lignes triées d'une colonne de l'écran d'un client, « Actions à faire » ou « Injections » (next_steps.sections), relues
-   toutes les 10 secondes (GET /deploiements/<client>/a-faire/<colonne>). Une ligne, un bouton. Chaque sorte montre ses
-   premières lignes ; le reste se déplie, et reste ouvert malgré la relecture (data-keep-open).
+{# Les deux listes de l'écran d'un client, relues toutes les 10 secondes (GET /deploiements/<client>/a-faire/<liste>). Une ligne,
+   un sujet, un bouton ; ce qui se déplie reste ouvert malgré la relecture (data-keep-open).
+   - next_column « actions » : « À toi de jouer » (next_steps.agenda). En tête « On t'attend » : les autorisations (_cockpit_asks.html,
+     qui se relit seul : hx-preserve le garde d'une relecture à l'autre), les questions des agents, les enchaînements arrêtés.
+   - next_column « injections » : une ligne par ressource (next_steps.injections), ou les groupes (_cockpit_groups.html).
    Un DAG se lance de sa ligne (Step.run) : un clic le lance, sans confirmation, et le bouton dit « En cours » (cockpit.js).
-   Un refus va dans #ck-relaunch-out, gardé d'une relecture à l'autre (hx-preserve) ; la liste se relit aussitôt, sauf tant qu'un DAG y attend l'ouverture de la base.
-   Contexte : d, next_env (l'environnement de l'écran), steps ({colonne: [next_steps.Section]}), next_column, next_notes, next_query (« Moi », jalon et vue choisis), next_oob,
-   next_groups (la vue « Groupes » prend la place des lignes d'injection ; None : vue « Ressources »). #}
-{% import "_icons.html" as ic %}
+   Un refus s'écrit dans #ck-relaunch-out ou #ck-wait-out, gardés d'une relecture à l'autre (hx-preserve) ; la liste se relit
+   aussitôt, sauf tant qu'un DAG y attend l'ouverture de la base.
+   Contexte : d, next_env, next_column, next_query (« Moi », jalon et vue choisis), next_oob ; actions : agenda, agent_asks, paused,
+   to_validate, outside_code, asks_* (main._client_asks), ahead (next_steps.ahead, quand rien n'attend) ; injections : injections, injections_note, next_groups (vue « Groupes » ;
+   None : « Ressources »), next_milestone. #}
 {% import "_cockpit_bits.html" as bits %}
-{# Une ligne ; sous une carte, ses retours inté ↔ delivery ouverts (nested : en retrait). #}
-{% macro step_row(s, key, nested=false) %}
-<li class="ck-row{{ ' ck-sub' if nested }}"{% if s.ticket %} data-ticket-card{% endif %}>
-  {% if nested %}<span class="ck-sub-mark" aria-hidden="true">↳</span>{% else %}<span class="ck-dot key g-{{ s.group }}" aria-hidden="true"></span>{% endif %}
-  <span class="ck-row-text"><a {% if s.ticket %}data-ticket {% endif %}href="{{ s.href }}">{{ s.title }}</a><small>{% if s.kind %}{{ bits.kind(s.kind) }} {% endif %}{% if s.due %}<b class="ck-due{{ ' is-late' if s.late }}">{{ s.due.strftime("%d/%m") }}</b> · {% endif %}{% if s.run and s.button %}<a {% if s.ticket %}data-ticket {% endif %}href="{{ s.href }}">{{ s.button }}</a> · {% endif %}{{ s.sub }}{% if s.at %} · {{ s.at | quand }}{% endif %}</small></span>
-  {% if s.run %}{{ bits.launch(d.slug, next_env, [s.run], s.title, born=dag_born(d, s.title)) }}
-  {% elif key == "creer" and s.button == "Créer le DAG" %}{{ bits.create_dag(d.slug, s.title, s.title, s.href, "liste", dag_build(d, [s.title])) }}
-  {% else %}<a {% if s.ticket %}data-ticket {% endif %}class="ck-go{{ ' ck-run' if key == 'lancer' }}{{ ' ck-create' if key == 'creer' }}{{ ' ck-running' if s.running }}" href="{{ s.href }}" aria-label="{{ s.button }} : {{ s.title }}">{% if key == "lancer" %}{{ ic.icon("play") }}{% endif %}{{ s.button }}</a>{% endif %}
+{% if next_column == "actions" %}
+{# Une carte et ses retours ouverts dessous, en contour (is-kid). #}
+{% macro strip(s, kid=false) %}
+<li class="ck-strip{{ ' is-kid' if kid }}"{% if s.ticket %} data-ticket-card{% endif %}>
+  <span class="ck-tag{{ ' is-ko' if s.group == 'ko' }}"><small>{{ s.tag[0] }}</small>{% if s.tag[1] %}<strong title="{{ s.tag[1] }}">{{ s.tag[1] }}</strong>{% endif %}</span>
+  <span class="ck-strip-text">{% if s.href %}<a {% if s.ticket %}data-ticket {% endif %}href="{{ s.href }}"{% if s.new_tab %} target="_blank" rel="noopener"{% endif %} title="{{ s.title }}">{{ s.title }}</a>{% else %}<strong>{{ s.title }}</strong>{% endif %}<small>{{ s.sub }}</small></span>
+  <span class="ck-when{{ ' is-late' if s.late else ' is-today' if s.when == "aujourd'hui" }}"{% if s.due %} title="{{ s.due.strftime('%d/%m/%Y') }}"{% endif %}>{{ s.when }}</span>
+  <span class="ck-do">{% if s.run %}{{ bits.launch(d.slug, next_env, [s.run], s.title) }}{% elif s.button %}<a {% if s.ticket %}data-ticket {% endif %}class="btn-link" href="{{ s.href }}"{% if s.new_tab %} target="_blank" rel="noopener"{% endif %} aria-label="{{ s.button }} : {{ s.title }}">{{ s.button }}{{ " ↗" if s.new_tab }}</a>{% endif %}</span>
 </li>
-{% for r in s.replies %}{{ step_row(r, key, nested=true) }}{% endfor %}
+{% for r in s.replies %}{{ strip(r, kid=true) }}{% endfor %}
 {% endmacro %}
-{% set groups_here = next_groups if next_column == "injections" else none %}
-<div id="ck-next-{{ next_column }}" class="ck-next" hx-get="/deploiements/{{ d.slug }}/a-faire/{{ next_column }}?{{ next_query }}" hx-trigger="every 10s [!this.querySelector('form.htmx-request')]{{ ", htmx:afterSwap[!document.querySelector('#ck-relaunch-out > .is-opening')] from:#ck-relaunch-out, htmx:afterRequest[!document.querySelector('#ck-relaunch-out > .is-opening')] from:#ck-relaunch-out" if next_column == 'injections' }}{{ ", click[!!target.closest('.ck-grp > details:not([open]) > summary')] delay:60ms" if groups_here }}"{% if groups_here %} hx-include="#ck-next-injections .ck-grp > details[open] > .ck-grp-open"{% endif %} hx-swap="outerHTML">
-  {% if next_column == "injections" %}<div class="dag-out" id="ck-relaunch-out" role="status" data-results hx-preserve></div>{% endif %}
-  {% if groups_here %}
-  {# une carte sans ressource liée n'est dans aucun groupe : elle reste à faire, au-dessus d'eux #}
-  {% for section in steps[next_column] if section.key == "sans-ressource" %}<p class="ck-subhead">Sans ressource liée <span class="muted">· {{ section.steps | length }}</span></p>
-  <ul>{% for s in section.steps %}{{ step_row(s, section.key) }}{% endfor %}</ul>{% endfor %}
-  {% include "_cockpit_groups.html" %}{% else %}
-  {% for section in steps[next_column] %}
-  {% if section.first %}<ul>{% for s in section.first %}{{ step_row(s, section.key) }}{% endfor %}</ul>{% endif %}
-  {% if section.rest %}
-  <details class="ck-next-more" data-keep-open="a-faire-{{ section.key }}"><summary>+ {{ section.rest | length }} {{ section.more }}</summary>
-    <ul>{% for s in section.rest %}{{ step_row(s, section.key) }}{% endfor %}</ul></details>
-  {% endif %}
+{# Un bouton d'un enchaînement arrêté : la réponse s'écrit au-dessus de la liste, qui se relit. #}
+{% macro chain_button(c, action, label, title, confirm="", main=false) %}
+<form hx-post="/agents/chaines/{{ c.id }}/{{ action }}" hx-target="#ck-wait-out" hx-swap="beforeend" hx-disabled-elt="find button"{% if confirm %} hx-confirm="{{ confirm }}"{% endif %}>
+  <button type="submit" class="{{ '' if main else 'quiet' }}" title="{{ title }}">{{ label }}</button></form>
+{% endmacro %}
+{# Enchaînement arrêté sur un DAG : pourquoi, ce qu'il reste à lancer, et quoi faire. #}
+{% macro chain_strip(c, title, why, href) %}
+{% set stopped = c.stopped_step %}
+<li class="ck-strip"{% if href %} data-ticket-card{% endif %}>
+  <span class="ck-tag is-wait"><small>Enchaînement</small><strong>#{{ c.id }}</strong></span>
+  <span class="ck-strip-text">{% if href %}<a data-ticket href="{{ href }}" title="{{ title }}">{{ title }}</a>{% else %}<strong title="{{ title }}">{{ title }}</strong>{% endif %}
+    <small title="{{ stopped.dag_id }}{% if c.left %} · reste : {{ c.left | join(', ') }}{% endif %}">{{ [(stopped.dag_id | dag_name) ~ " sur " ~ c.padoa_env, "depuis " ~ (c.ended_at.isoformat() | depuis) if c.ended_at, why, "reste " ~ (c.left | map("dag_name") | join(", ")) if c.left] | select | join(" · ") }}</small></span>
+  <span class="ck-when"></span>
+  <span class="ck-do">{{ caller() }}</span>
+</li>
+{% endmacro %}
+{% set waiting = agent_asks | length + paused | length + to_validate | length + asks_waiting | map(attribute=1) | sum(start=[]) | length %}
+<div id="ck-next-actions" class="ck-next" hx-get="/deploiements/{{ d.slug }}/a-faire/actions?{{ next_query }}" hx-trigger="every 10s [!this.querySelector('form.htmx-request')], htmx:afterSwap[!document.querySelector('#ck-wait-out > .is-opening')] from:#ck-wait-out, htmx:afterRequest[!document.querySelector('#ck-wait-out > .is-opening')] from:#ck-wait-out" hx-swap="outerHTML">
+  <div class="dag-out" id="ck-wait-out" role="status" data-results hx-preserve></div>
+  <section class="ck-wait" aria-labelledby="ck-wait-title">
+    <h2 class="ck-group-title" id="ck-wait-title">On t'attend <span data-ck-waiting>{{ waiting }}</span></h2>
+    {% with asks_nested = true, asks_inline = false %}{% include "_cockpit_asks.html" %}{% endwith %}
+    <ul class="ck-strips">
+      {% for r, question, here in agent_asks %}{% set card = card_url(d.slug, "agent", r.id) %}
+      <li class="ck-strip" data-ticket-card>
+        <span class="ck-tag is-wait"><small>Agent</small><strong>#{{ r.id }}</strong></span>
+        <span class="ck-strip-text"><a data-ticket href="{{ card }}" title="{{ question }}">{{ question or "Te pose une question" }}</a><small>{{ "Te pose une question · " if question }}{{ r.name }}{% if r.ended_at %} · depuis {{ r.ended_at.isoformat() | depuis }}{% endif %}</small></span>
+        <span class="ck-when"></span>
+        <span class="ck-do"><a class="btn-primary"{% if here %} data-ticket href="{{ card }}"{% else %} href="/agents/{{ r.id }}#repondre"{% endif %} aria-label="Répondre à l'agent #{{ r.id }}">Répondre</a></span>
+      </li>
+      {% endfor %}
+      {# Arrêté sur une réparation que Jarvis n'a pas pu conclure seul, ou sur un DAG qui n'est pas parti : « Relancer et continuer »
+         (…/relancer : ce DAG repart, la suite après lui), ou passer outre. #}
+      {% for c in to_validate %}{% set stopped = c.stopped_step %}
+      {% set why = "pas un problème de code" if stopped.repair_run in outside_code and not c.base_closed else stopped.status | run_word %}
+      {% call chain_strip(c, stopped.message or why, why if stopped.message, card_url(d.slug, "agent", stopped.repair_run) if stopped.repair_run else "") %}
+        {% if c.left and not c.base_closed %}{{ chain_button(c, "continuer", "Passer outre", "Lancer la suite sans relancer " ~ stopped.dag_id,
+          "Continuer l'enchaînement #" ~ c.id ~ " sur " ~ c.padoa_env ~ " sans relancer " ~ stopped.dag_id ~ " ? Les DAGs restants partent dans l'ordre : " ~ c.left | join(", ") ~ ".") }}{% endif %}
+        {{ chain_button(c, "relancer", "Relancer et continuer", "Relancer " ~ stopped.dag_id ~ ", puis la suite",
+          "Relancer " ~ stopped.dag_id ~ " sur " ~ c.padoa_env ~ ", puis continuer l'enchaînement #" ~ c.id ~ " ? Le clone de l'orchestrator est exécuté tel qu'il est.", main=true) }}
+      {% endcall %}
+      {% endfor %}
+      {# Arrêté sur un DAG qu'Airflow dit vert mais dont des tâches ont échoué : « Continuer » lance le reste, sans relancer celui-là ;
+         « Ne pas continuer » (…/abandonner) y renonce, l'enchaînement passe dans les derniers runs. #}
+      {% for c in paused %}{% set stopped = c.stopped_step %}
+      {% call chain_strip(c, "Des tâches ont échoué, la suite attend", "", card_url(d.slug, "suivi", stopped.watch_id) if stopped.watch_id else "") %}
+        {{ chain_button(c, "abandonner", "Ne pas continuer", "Ne pas lancer " ~ c.left | join(", ") ~ " : l'enchaînement s'arrête là") }}
+        {{ chain_button(c, "continuer", "Continuer", "Lancer la suite, sans relancer " ~ stopped.dag_id,
+          "Continuer l'enchaînement #" ~ c.id ~ " sur " ~ c.padoa_env ~ " malgré les tâches en échec de " ~ stopped.dag_id ~ " ? Les DAGs restants partent dans l'ordre : " ~ c.left | join(", ") ~ ".", main=true) }}
+      {% endcall %}
+      {% endfor %}
+    </ul>
+  </section>
+  {% for section in agenda %}
+  <h2 class="ck-group-title">{{ section.title }} <span>{{ section.steps | length }}</span></h2>
+  <ul class="ck-strips">{% for s in section.first %}{{ strip(s) }}{% endfor %}</ul>
+  {% if section.rest %}<details class="ck-rest" data-keep-open="a-faire-{{ section.key }}"><summary>{{ section.rest | length | compte("autre") }}</summary>
+    <ul class="ck-strips">{% for s in section.rest %}{{ strip(s) }}{% endfor %}</ul></details>{% endif %}
   {% endfor %}
-  {% if not steps[next_column] | selectattr("first") | list %}<p class="ck-empty muted">Rien ne t'attend ici.</p>{% endif %}
-  {% endif %}
-  {% if next_oob %}<span id="ck-{{ next_column }}-note" class="muted" hx-swap-oob="true">{{ next_notes[next_column] }}</span>{% endif %}
+  {% if not (agenda or waiting) %}<p class="ck-nothing is-calm">Rien ne t'attend.</p>
+  {% if ahead %}<h2 class="ck-group-title">La suite</h2>
+  <ul class="ck-strips">{% for s in ahead %}{{ strip(s) }}{% endfor %}</ul>{% endif %}{% endif %}
 </div>
+{% else %}
+{# La ligne d'une ressource : où elle en est, et un bouton. #}
+{% macro line(s) %}
+<li class="ck-line"{% if s.ticket %} data-ticket-card{% endif %}>
+  <span class="ck-dot key g-{{ s.group }}" aria-hidden="true"></span>
+  <span class="ck-line-text"><a {% if s.ticket %}data-ticket {% endif %}href="{{ s.href }}">{{ s.title }}</a>{% set said = s.sub ~ (" · " ~ s.at | quand if s.at else "") %}<small title="{{ said }}">{% if s.due %}<b class="ck-when{{ ' is-late' if s.late }}">{{ s.when }}</b> · {% endif %}{{ said }}</small></span>
+  {% if s.run %}{{ bits.launch(d.slug, next_env, [s.run], s.title, born=dag_born(d, s.title)) }}
+  {% elif s.button == "Créer le DAG" %}{{ bits.create_dag(d.slug, s.title, s.title, s.href, dag_build(d, [s.title])) }}
+  {% else %}<a {% if s.ticket %}data-ticket {% endif %}class="{{ 'ck-going' if s.running else 'btn-link' }}" href="{{ s.href }}" aria-label="{{ s.button }} : {{ s.title }}">{{ s.button }}</a>{% endif %}
+</li>
+{% endmacro %}
+<div id="ck-next-injections" class="ck-next" hx-get="/deploiements/{{ d.slug }}/a-faire/injections?{{ next_query }}" hx-trigger="every 10s [!this.querySelector('form.htmx-request')], htmx:afterSwap[!document.querySelector('#ck-relaunch-out > .is-opening')] from:#ck-relaunch-out, htmx:afterRequest[!document.querySelector('#ck-relaunch-out > .is-opening')] from:#ck-relaunch-out{{ ", click[!!target.closest('.ck-grp > details:not([open]) > summary')] delay:60ms" if next_groups }}"{% if next_groups %} hx-include="#ck-next-injections .ck-grp > details[open] > .ck-grp-open"{% endif %} hx-swap="outerHTML">
+  <div class="dag-out" id="ck-relaunch-out" role="status" data-results hx-preserve></div>
+  {% if next_groups %}
+  {# une carte sans ressource liée n'est dans aucun groupe : elle reste à faire, au-dessus d'eux #}
+  {% for section in injections if section.key == "sans-ressource" %}<h3 class="ck-group-title">Sans ressource liée <span>{{ section.steps | length }}</span></h3>
+  <ul class="ck-lines">{% for s in section.steps %}{{ line(s) }}{% endfor %}</ul>{% endfor %}
+  {% include "_cockpit_groups.html" %}
+  {% else %}
+  <ul class="ck-lines">{% for section in injections %}{% for s in section.first %}{{ line(s) }}{% endfor %}{% endfor %}</ul>
+  {% for section in injections if section.rest %}
+  <details class="ck-rest" data-keep-open="a-faire-{{ section.key }}"><summary>{{ section.rest | length }} {{ section.more }}</summary>
+    <ul class="ck-lines">{% for s in section.rest %}{{ line(s) }}{% endfor %}</ul></details>
+  {% endfor %}
+  {% if not injections %}<p class="ck-nothing">{{ "Aucune ressource à injecter." if d.injection_cards or d.resources else "Aucune carte d'injection lue dans Notion." }}</p>{% endif %}
+  {% endif %}
+  {% if next_oob %}<span id="ck-injections-note" class="muted" hx-swap-oob="true">{{ injections_note }}</span>{% endif %}
+</div>
+{% endif %}

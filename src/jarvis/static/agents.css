@@ -1,0 +1,225 @@
+/* La page Agents, la fiche d'un agent et Claude. Chargée après cadre.css, dont elle reprend les formes ; l'ancienne interface la
+   charge aussi pour ses pages d'agents (agents.html, agent.html, agents_archives.html), avec les couleurs du cadre redites ici. */
+:root:not([data-interface="cockpit"]) {
+  --ck-gutter: 0px; --page: var(--surface); --side: transparent;
+  --hold: color-mix(in srgb, var(--text) 7%, var(--surface)); --edge: color-mix(in srgb, var(--text) 22%, var(--surface)); --faint: color-mix(in srgb, var(--text) 38%, var(--surface));
+  --wait: var(--todo-text); --wait-soft: var(--pa-todo); --wait-dot: var(--st-todo); --run: var(--st-progress); --run-soft: var(--pa-progress);
+  --ko: var(--st-ko); --ko-soft: var(--pa-ko); --ok: var(--st-done); --shade: 0 16px 48px -12px rgba(0, 18, 53, .32);
+}
+:root:not([data-interface="cockpit"]) :is(.ck-head, .ck-head-end) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+:root:not([data-interface="cockpit"]) .ck-head { margin-bottom: 12px; }
+:root:not([data-interface="cockpit"]) .ck-head :is(h1, .segmented, form) { margin: 0; }
+:root:not([data-interface="cockpit"]) .ck-head-end { margin-left: auto; }
+:root:not([data-interface="cockpit"]) button.quiet { border-color: var(--edge); background: none; color: var(--text); }
+:root:not([data-interface="cockpit"]) .agent-reply textarea { padding: 6px 9px; border: 1px solid var(--edge); border-radius: 8px; background: var(--surface); color: var(--text); }
+:root:not([data-interface="cockpit"]) .agent-waiting .agent-context { padding: 8px 12px; border: 0; }
+:root:not([data-interface="cockpit"]) .ag-page .ck-side { margin-top: 24px; }
+
+/* ── Quatre colonnes : une armure, son numéro, son sujet, ce qu'elle fait ── */
+.ag-lanes { display: grid; grid-template-columns: 1.45fr 1fr 1fr 1fr; margin: 0 calc(-1 * var(--ck-gutter)); padding: 0 var(--ck-gutter); border-block: 1px solid var(--border); background: var(--side); }
+.ag-lane { display: flex; flex-direction: column; min-width: 0; padding: 14px 20px 16px; border-left: 1px solid var(--border); }
+.ag-lane:first-child { padding-left: 0; border-left: 0; } .ag-lane:last-child { padding-right: 0; }
+.ag-lane header { display: flex; align-items: baseline; gap: 8px; min-height: 30px; }
+.ag-lane header strong { font-size: 24px; font-weight: 700; line-height: 1; letter-spacing: -.04em; }
+.ag-lane header h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.ag-wait-note { margin-left: auto; color: var(--wait); font-size: 12.5px; font-weight: 600; text-align: right; }
+.ag-agent { position: relative; display: grid; grid-template-columns: 52px minmax(0, 1fr); column-gap: 12px; align-items: center; min-height: 74px; border-bottom: 1px solid var(--border); }
+.ag-agent[hidden], .ag-lane:not(.is-open) > .ag-nodes > .is-more { display: none; }
+.is-filtered .ag-lane > .ag-nodes > .is-more:not([hidden]) { display: grid; }
+.ag-lane.is-open .ag-more, .is-filtered .ag-more { display: none; }
+.ag-more { align-self: flex-start; margin: 6px 0 0 56px; }
+.ag-text { min-width: 0; padding: 9px 0; }
+.ag-text > a { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--text); font-size: 14px; font-weight: 600; line-height: 1.3; letter-spacing: -.006em; text-decoration: none; overflow-wrap: anywhere; }
+.ag-text > a::after { content: ""; position: absolute; inset: 0; }  /* tout l'agent ouvre sa fiche ; ses boutons passent au-dessus */
+.ag-text > a > span { color: var(--muted); font-weight: 500; }
+.ag-agent:is(:hover, .is-hot) .ag-text > a { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+.ag-line { display: block; font-size: 12.5px; line-height: 1.4; }
+.ag-line > span { display: block; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.ag-line.is-wait > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; color: var(--wait); font-weight: 600; white-space: normal; }
+.ag-line.is-ko > span { color: var(--ko); }
+.ag-line small { color: var(--muted); font-size: 12px; }
+.ag-need { position: relative; z-index: 1; grid-column: 2; min-width: 0; padding-bottom: 12px; }
+.ag-need form { margin: 0; }
+.ag-ask pre { max-height: 76px; margin: 0 0 8px; padding: 6px 9px; overflow: auto; border: 0; border-radius: 6px; background: var(--hold); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ag-ask p { margin: 0 0 8px; overflow-wrap: anywhere; }
+.ag-do { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ag-do a.btn-primary, .ag-do a.btn-primary:hover { color: var(--on-accent); text-decoration: none; }  /* passe a[data-ticket] */
+.ag-do button { max-width: 100%; }
+.ag-do button > span { overflow: hidden; text-overflow: ellipsis; }
+.ag-do button small { color: var(--muted); font-size: 11.5px; font-weight: 500; }
+.ag-out:not(:empty) { margin-top: 6px; }
+
+/* Vue classique ou animations coupées : ceux qui attendent, sans armure, une ligne chacun. */
+.ag-asking { margin: 0 0 18px; } .ag-asking h2 { margin: 0; }
+.ag-asking .ag-agent { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); column-gap: 28px; min-height: 0; }
+.ag-asking .ag-need { padding: 10px 0; }
+
+/* L'armure, debout sur sa ligne. Une par état ; ses couleurs lui sont propres (pas au thème), lisibles de jour comme de nuit. */
+.ag-lane { --suit-a: #a9b3c0; --suit-b: #7b8696; --suit-glow: #414b5a; }
+.ag-lane.is-fly { --suit-a: #b3222b; --suit-b: #f0b530; --suit-glow: #e4faff; }
+.ag-lane.is-pr { --suit-a: #e8b431; --suit-b: #b9861c; --suit-glow: #e4faff; }
+.ag-lane.is-ko { --suit-a: #7d838c; --suit-b: #565c66; --suit-glow: #ff8a5c; }
+.ag-agent.is-wait { --suit-a: #3b6fd4; --suit-b: #aab6c6; --suit-glow: #e4faff; }
+.ag-bot { position: relative; justify-self: center; align-self: end; line-height: 0; }
+.ag-bot .bot-pin { top: -10px; right: -9px; }
+.ag-bot .bot { user-select: none; -webkit-user-drag: none; }
+.ag-lanes .ag-agent { cursor: grab; touch-action: pan-y; }
+.ag-agent.is-dragging .bot { opacity: .18; }  /* sa place, vide, pendant qu'il vole */
+.is-fly .ag-agent:not(.is-wait) .ag-bot { padding-bottom: 9px; }
+.is-fly .ag-agent:not(.is-wait) .bot { animation: bot-bob 1.3s ease-in-out calc(var(--i) * -.4s) infinite alternate; }
+.ag-agent .im-jets { animation: bot-flame .16s ease-in-out infinite alternate; }
+.is-fly .ag-agent:not(.is-wait) .im-arm-l { transform: rotate(14deg); } .is-fly .ag-agent:not(.is-wait) .im-arm-r { transform: rotate(-14deg); }
+.is-done .bot { animation: bot-snore 3.2s ease-in-out calc(var(--i) * -.9s) infinite; }
+.is-pr .im-arm-r { transform: rotate(-150deg); }
+.is-pr .im-blast { animation: bot-blast 1.8s ease-out calc(var(--i) * -.45s) infinite; }
+.ag-lane.is-ko .bot { transform: rotate(-90deg); transform-origin: 50% 50%; margin-bottom: -9px; }
+.ag-lane.is-ko .im-face { filter: grayscale(1) contrast(.9); }
+/* Il t'attend : posé au sol, à côté de sa question, main levée, « ? » au-dessus de la tête. */
+.ag-lanes .ag-agent.is-wait .ag-bot { align-self: start; padding-top: 26px; }
+.ag-agent.is-wait .im-arm-r { transform: rotate(-165deg); animation: bot-ask 1.1s ease-in-out calc(var(--i) * -.4s) infinite alternate; }
+.ag-lanes .ag-agent.is-wait .ag-bot::after { content: "?"; position: absolute; top: 4px; left: 50%; min-width: 18px; box-sizing: border-box; padding: 0 5px; border-radius: 5px; background: var(--wait-soft); color: var(--wait); font-size: 13px; font-weight: 700; line-height: 18px; text-align: center; translate: -50% 0; }
+@media (prefers-reduced-motion: reduce) { .ag-agent .bot, .ag-agent .bot * { animation: none !important; } }
+
+/* Archiver : n'apparaît que lorsqu'on attrape un agent, par-dessus le bas de la page ; un refus y reste lisible quelques secondes. */
+.flow-archive { display: none; }
+.is-dragging-agent .flow-archive, .flow-archive.has-message { position: fixed; right: 0; bottom: 24px; left: 0; z-index: 55; display: flex; justify-content: center; width: fit-content; min-width: 320px; max-width: calc(100vw - 32px); margin: 0 auto; padding: 18px 28px; box-sizing: border-box; border-radius: 12px; background: var(--surface); box-shadow: var(--shade); color: var(--text); font-weight: 600; }
+.flow-archive.is-over { background: var(--hold); }
+.flow-archive small { flex-basis: 100%; color: var(--ko); font-weight: 500; text-align: center; } .flow-archive small:empty { display: none; }
+
+/* ── Le tableau des mêmes agents ── */
+#tous { margin-top: 6px; }
+#tous > .toolbar { align-items: center; position: sticky; top: var(--topbar-h, 0px); z-index: 6; margin: 0; padding: 8px 0; background: var(--page); }
+:root:not([data-interface="cockpit"]) #tous > .toolbar { position: static; background: none; }
+[data-interface="cockpit"] :is(#tous, main) > .toolbar :is(input[type=search], .multi > summary) { border: 1px solid var(--edge); border-radius: 7px; }
+#tous > .toolbar .multi > summary, main > .toolbar .multi > summary { margin: 0; }
+[data-interface="cockpit"] :is(#tous, main) > .toolbar .multi > summary { border-color: transparent; background-color: transparent; font-weight: 600; }
+[data-interface="cockpit"] :is(#tous, main) > .toolbar .multi > summary:hover, [data-interface="cockpit"] :is(#tous, main) > .toolbar .multi.is-on > summary { background-color: var(--hold); color: var(--text); }
+.ag-table { overflow: visible; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.ag-table :is(th, td) { height: 44px; box-sizing: border-box; padding: 2px 14px 2px 0; border-bottom: 1px solid var(--border); background: none; font-size: 13px; vertical-align: middle; }
+.ag-table th { height: 30px; border: 0; color: var(--muted); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.ag-table tr:last-child td { border-bottom: 0; }
+.ag-table tr[data-ticket-card]:is(:hover, .is-hot) .ag-what a { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+.ag-table a { color: inherit; text-decoration: none; } .ag-table td > a:hover { text-decoration: underline; }
+.ag-table form { margin: 0; }
+.ag-n { width: 66px; }
+td.ag-n a { display: grid; place-items: center; width: 52px; height: 36px; border-radius: 6px; background: var(--hold); color: var(--text); font-size: 13.5px; font-weight: 700; }
+td.ag-n.is-wait a { background: var(--wait-soft); color: color-mix(in srgb, var(--wait) 88%, var(--text)); }
+td.ag-n.is-run a { background: var(--run-soft); color: color-mix(in srgb, var(--run) 88%, var(--text)); }
+td.ag-n.is-ko a { background: var(--ko-soft); color: color-mix(in srgb, var(--ko) 88%, var(--text)); }
+.ag-table .ag-what { min-width: 200px; max-width: 420px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; } .ag-what .muted { display: block; font-weight: 400; }
+.ag-what a { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.ag-table :is(.ag-client, .ag-kind) { max-width: 170px; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.ag-table td:last-child { white-space: nowrap; }
+.ag-table .ag-is::first-letter { text-transform: uppercase; } .ag-table .ag-is { min-width: 110px; }
+.ag-branch code { display: block; max-width: 190px; overflow: hidden; padding: 0; background: none; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.ag-table :is(.ag-when, .ag-num) { white-space: nowrap; }
+.ag-num { min-width: 84px; }
+.ag-bar { display: block; height: 3px; margin-top: 3px; overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--text) 12%, var(--surface)); }
+.ag-bar > i { display: block; height: 100%; border-radius: 2px; background: color-mix(in srgb, var(--text) 55%, var(--surface)); }
+.ag-bar.is-full > i { background: var(--wait-dot); }
+tr[data-filter-set]:hover .ag-bar > i, tr[data-filter-set].is-selected .ag-bar > i, tr[data-ticket-card]:hover .ag-bar > i { background: var(--text); }
+
+/* Le bilan : natures de tokens, puis un type de ticket par ligne (un clic filtre la page sur ce type). */
+.ag-usage { margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--border); }
+.ag-usage h2 { margin: 0; } .ag-usage > p { margin: 2px 0 14px; }
+.ag-usage-grid { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 20px 48px; align-items: start; }
+.ag-total { margin: 0 0 8px; } .ag-total strong { font-size: 20px; letter-spacing: -.02em; }
+.ag-bars { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.ag-bars li { display: grid; grid-template-columns: 108px minmax(0, 1fr) 48px; align-items: center; gap: 10px; color: var(--muted); }
+.ag-bars .ag-bar { margin: 0; } .ag-bars b { color: var(--text); font-weight: 600; text-align: right; }
+.ag-usage .chart { min-width: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; overflow-x: auto; }
+.ag-kinds td { height: 36px; } .ag-kinds tr[data-filter-set] { cursor: pointer; } .ag-kinds tr.is-selected { background: var(--hold); }
+button.ag-link, button.ag-link:hover:not(:disabled) { min-height: 0; padding: 0; border: 0; background: none; color: var(--text); font-size: 13px; font-weight: 600; text-align: left; box-shadow: none; transform: none; }
+.ag-n-live { margin-left: 4px; color: var(--run); font-weight: 700; }
+
+/* ── Fiche d'un agent ── */
+.ag-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 14px; } .ag-state form { margin: 0; }
+.ag-state > .muted + :is(a, form) { margin-left: auto; }
+.ag-rename { position: relative; } .ag-rename > summary { margin: 0; list-style: none; } .ag-rename > summary::-webkit-details-marker { display: none; }
+[data-interface="cockpit"] .ag-rename > summary { display: inline-flex; align-items: center; min-height: 30px; padding: 0 8px; border-radius: 7px; color: var(--muted); font-size: 13px; font-weight: 500; }
+[data-interface="cockpit"] .ag-rename > summary:hover { background: var(--hold); color: var(--text); }
+.ag-rename > form { position: absolute; top: calc(100% + 6px); right: 0; z-index: 20; display: flex; gap: 6px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: var(--shade); }
+.ag-rename input { width: 280px; height: 30px; box-sizing: border-box; padding: 0 9px; }
+.agent-waiting { margin: 0 0 18px; padding: 14px 18px 16px; }
+[data-interface="cockpit"] .agent-waiting { border: 0; border-radius: 10px; background: color-mix(in srgb, var(--wait-soft) 42%, var(--page)); }
+.agent-waiting > h2 { margin: 0 0 4px; } .agent-waiting > p { margin: 0 0 8px; }
+.agent-waiting .ag-ask + h2 { margin-top: 16px; }
+.agent-waiting .ag-ask pre { max-height: 320px; background: var(--page); }
+[data-interface="cockpit"] .agent-waiting .muted { color: color-mix(in srgb, var(--text) 74%, var(--page)); }
+[data-interface="cockpit"] .agent-waiting button.quiet { color: var(--text); }
+[data-interface="cockpit"] .agent-waiting .agent-question { padding: 0; border: 0; }
+[data-interface="cockpit"] .agent-waiting .agent-question + .agent-question { margin-top: 8px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--wait) 24%, transparent); }
+[data-interface="cockpit"] .agent-option { padding: 7px 10px; border-color: transparent; background: color-mix(in srgb, var(--page) 60%, transparent); }
+[data-interface="cockpit"] .agent-option:has(input:checked) { border-color: var(--text); background: var(--page); }
+[data-interface="cockpit"] .agent-option input { accent-color: var(--text); }
+[data-interface="cockpit"] .agent-reply textarea { box-sizing: border-box; border: 1px solid var(--edge); border-radius: 7px; background: var(--page); color: var(--text); padding: 6px 9px; font-size: 13px; }
+[data-interface="cockpit"] .agent-waiting .agent-context { margin: 0 0 8px; padding: 0; border: 0; background: none; }
+.ag-fold { margin: 0; padding: 10px 0; border-top: 1px solid var(--border); }
+.ag-fold > summary { margin: 0; color: var(--text); font-size: 13px; font-weight: 600; }
+.ag-fold > summary > h2 { display: inline; margin: 0; }
+.ag-fold > :not(summary) { margin-top: 8px; }
+.ag-page .ag-fold .agent-say textarea { box-sizing: border-box; width: 100%; }
+[data-interface="cockpit"] .review h3 { margin: 14px 0 4px; font-size: 13px; }
+[data-interface="cockpit"] :is(ul.review-checks, ul.review-tests, table.review-files) { font-size: 13px; }
+[data-interface="cockpit"] li.review-warn::before { color: var(--wait); }
+.review code { overflow-wrap: anywhere; }
+.ag-journal { padding-top: 12px; border-top: 1px solid var(--border); } .ag-journal h2 { margin: 0 0 8px; }
+.ag-journal .agent-log { max-height: 60vh; overflow: auto; overscroll-behavior: contain; }
+[data-interface="cockpit"] .agent-log { gap: 0; }
+[data-interface="cockpit"] .agent-log li { padding: 5px 0; }
+[data-interface="cockpit"] .agent-log pre { padding: 0; border: 0; background: none; font-size: 12.5px; }
+[data-interface="cockpit"] .log-kind { padding-top: 1px; font-size: 12px; letter-spacing: 0; text-transform: none; }
+.ag-page .ck-side section { padding-top: 18px; } .ag-page .ck-side section + section { margin-top: 0; }
+.ag-facts { grid-template-columns: 74px minmax(0, 1fr); margin: 0; font-size: 13px; } .ag-facts dd { overflow-wrap: anywhere; } .ag-facts code { font-size: 12px; }
+.ag-page #tokens h2 { margin: 0 0 10px; }
+.ag-window > header h2 { margin: 0 36px 12px 0; font-size: 17px; }
+
+/* ── Claude : ses couleurs, les mesures du cadre ── */
+[data-interface="cockpit"] main:has(> .cl) { padding: 0; }
+[data-interface="cockpit"] body:has(main > .cl) .footer { display: none; }  /* la page est une fenêtre : rien dessous */
+[data-interface="cockpit"] .cl { height: 100vh; border: 0; border-radius: 0; }
+[data-interface="cockpit"] .cl .cl-hero h1 { font-size: 26px; }
+[data-interface="cockpit"] :is(.cl, .claude-panel) .cl-session { min-height: 30px; box-sizing: border-box; padding-block: 4px; font-size: 13.5px; }
+[data-interface="cockpit"] :is(.cl, .claude-panel) :is(.cl-row, .cl-search, .cl-steps summary, .claude-bar-btn) { border-radius: 7px; }
+[data-interface="cockpit"] :is(.cl, .claude-panel) .cl-composer { padding: 11px 10px 9px 14px; border-radius: 12px; }
+[data-interface="cockpit"] :is(.cl, .claude-panel) .cl-composer textarea { padding: 0; border: 0; border-radius: 0; background: none; font-size: 15px; }
+[data-interface="cockpit"] :is(.cl, .claude-panel) .cl-composer textarea:focus-visible { outline: 0; }  /* le cadre du champ entier le dit déjà */
+[data-interface="cockpit"] :is(.cl, .claude-panel) .cl-composer:has(textarea:focus-visible) { outline: 2px solid var(--c-send); outline-offset: -1px; }
+[data-interface="cockpit"] :is(.cl, .claude-panel) .cl-chip select { min-height: 0; height: 20px; padding-block: 0; border: 0; background-color: transparent; color: inherit; }
+[data-interface="cockpit"] :is(.cl, .claude-panel) .cl-composer-bar input { min-height: 28px; border: 0; background: none; }
+[data-interface="cockpit"] :is(.cl, .claude-panel) .cl-chip { min-height: 24px; box-sizing: border-box; border-radius: 6px; }
+[data-interface="cockpit"] :is(.cl, .claude-panel) button.cl-send { width: 30px; height: 30px; border-radius: 7px; }
+[data-interface="cockpit"] :is(.cl, .claude-panel) .cl-bubble { padding: 8px 14px; border-radius: 10px; font-size: 14px; }
+[data-interface="cockpit"] :is(.cl, .claude-panel) .cl-ask { padding: 12px 14px; border-radius: 10px; }
+[data-interface="cockpit"] :is(.cl, .claude-panel) pre.cl-ask-detail { border-radius: 7px; font-size: 12.5px; }
+[data-interface="cockpit"] :is(.cl, .claude-panel) .cl-ask-actions button { min-height: 30px; padding: 0 12px; border-radius: 7px; font-size: 13px; }
+[data-interface="cockpit"] .claude-panel { border-radius: 12px; }
+[data-interface="cockpit"] .clp .cl-hero { margin-top: 28px; }
+[data-interface="cockpit"] .clp .cl-hero h2 { font-size: 22px; }
+[data-interface="cockpit"] .clp .cl-side-list { max-height: none; flex: 1 1 auto; }
+
+/* ── Plus étroit ── */
+@media (max-width: 1320px) { .ag-table .ag-branch { display: none; } }
+@media (max-width: 1180px) {
+  .ag-table .ag-kind { display: none; } .ag-num { min-width: 64px; }
+  .ag-lanes { grid-template-columns: 1fr 1fr; }
+  .ag-lane:nth-child(odd) { padding-left: 0; border-left: 0; } .ag-lane:nth-child(even) { padding-right: 0; }
+  .ag-lane:nth-child(n+3) { border-top: 1px solid var(--border); }
+  .ag-usage-grid { grid-template-columns: minmax(0, 1fr); }
+}
+:root:not([data-interface="cockpit"]) .ag-table .ag-branch { display: none; }  /* page plus étroite : la branche est sur la fiche */
+@media (max-width: 860px) {
+  .ag-lanes { grid-template-columns: minmax(0, 1fr); }
+  .ag-asking .ag-agent { grid-template-columns: minmax(0, 1fr); } .ag-asking .ag-need { grid-column: 1; padding-top: 0; }
+  .ag-lane { padding: 12px 0; border-left: 0; } .ag-lane + .ag-lane { border-top: 1px solid var(--border); }
+  .ag-need :is(button, a), .ag-state :is(button, .btn-primary) { min-height: 40px; }
+  .ag-table:not(.ag-kinds) thead { display: none; }
+  .ag-table:not(.ag-kinds) tr { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; border-bottom: 1px solid var(--border); }
+  .ag-table:not(.ag-kinds) tr[hidden] { display: none; }
+  .ag-table:not(.ag-kinds) td { height: auto; border: 0; }
+  .ag-table:not(.ag-kinds) td.ag-n { grid-row: 1 / 3; padding: 6px 0; } .ag-table td.ag-is { grid-row: 2; grid-column: 2; padding-bottom: 6px; color: var(--muted); }
+  .ag-table:not(.ag-kinds) td:is(.ag-client, .ag-kind, .ag-when, .ag-num) { display: none; }
+  .ag-rename > form { right: auto; left: 0; } .ag-rename input { width: 180px; }
+  [data-interface="cockpit"] .cl { height: auto; }
+  [data-interface="cockpit"] .cl .cl-composer { width: calc(100% - 24px); margin-inline: 12px; } [data-interface="cockpit"] .cl .cl-hero { padding-inline: 12px; }
+}

@@ -117,7 +117,7 @@ def test_a_watch_that_stopped_before_the_run_is_not_a_failure(monkeypatch, statu
                                                           padoa_env="snap", started_at=datetime.now(), ended_at=datetime.now(), run_id="r")])
     monkeypatch.setattr(main.dag_watch, "watches", w)
     monkeypatch.setattr(main.dag_chains, "chains", [])
-    assert dag_page.watch_state(w[0]) == "lost" and main._run_history(d)[0]["sub"] == "snap · suivi interrompu"
+    assert dag_page.watch_state(w[0]) == "lost" and main._run_history(d)[0]["sub"] == "Suivi interrompu · snap"
 
 
 def test_the_tunnel_message_goes_once_airflow_answers_again(tmp_path):

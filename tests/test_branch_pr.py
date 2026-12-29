@@ -164,10 +164,10 @@ def test_the_branch_menu_lists_what_is_not_sent_and_sends_the_checked_files(clon
     sent = c.post("/dags/branche/pr", data={"fichier": DAGS, "message": "Ma modification", "retour": FICHE}).text
     assert "PR à jour." in sent and f'href="{LINK}"' in sent and "export.csv" in sent and f'value="{DAGS}"' not in sent
     assert git(clone.origin, "log", "-1", "--format=%s", "travail").strip() == "Ma modification"
-    live = c.get(f"{FICHE}/en-cours").text
-    assert "PR de la branche travail" in live and LINK in live
+    listed = f"{FICHE}/a-faire/actions"
+    assert "Branche travail" in c.get(listed).text and LINK in c.get(listed).text
     monkeypatch.setattr(main.pulls, "ended", lambda url, since: url == LINK)  # fusionnée : son lien disparaît des deux endroits
-    assert LINK not in c.get(f"{FICHE}/en-cours").text and LINK not in c.get("/dags/branche").text
+    assert LINK not in c.get(listed).text and LINK not in c.get("/dags/branche").text
     nowhere = clone.repo.parent / "absent"  # git muet ou clone parti : des listes vides, pas de page en erreur
     assert branch_pr.dirty(nowhere) == ([], []) and branch_pr.listed(nowhere, "src") == [] and branch_pr.unpushed(nowhere, "travail") == 0
 

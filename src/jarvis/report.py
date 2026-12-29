@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 
 from jarvis import history
 from jarvis.models import DONE, GROUP_LABELS, IN_PROGRESS, KO, MILESTONE_LABELS, OTHER, TODO, Deployment, group_counts
+from jarvis.rendu import compte
 from jarvis.sources.claude_runner import duration_text
 
 KINDS = {"etat-des-lieux": "État des lieux", "bilan": "Bilan final"}  # pages, dans l'ordre des onglets
@@ -16,7 +17,6 @@ STATE, FINAL = KINDS
 TOP = 5  # lignes des classements (runs les plus longs, points qui coincent)
 SOON = 30  # jours : horizon des « actions à venir » de l'état des lieux
 UNASSIGNED = "Sans responsable"
-LANES = 12  # lignes de la frise des runs dans l'état des lieux (les dernières à avoir tourné) ; toutes dans le bilan
 WEEK = 7  # jours : recul de « ce qui a bougé » dans l'état des lieux
 
 
@@ -148,11 +148,6 @@ class Runs:
     @property
     def success(self) -> int:
         return _share(self.green, self.green + self.failed)
-
-    def latest_lanes(self, count: int) -> list[Lane]:
-        """Les `count` lignes qui ont tourné le plus récemment, laissées dans l'ordre de la frise."""
-        keep = {id(lane) for lane in sorted(self.lanes, key=lambda lane: lane.last)[-count:]}
-        return [lane for lane in self.lanes if id(lane) in keep]
 
 
 @dataclass
@@ -354,7 +349,7 @@ def _chart(points: list[history.Point], peak: history.Point) -> Chart:
     y_open, y_ko = y(last.open), y(last.ko)
     ko_line = line(lambda p: p.ko) if any(p.ko for p in points) else ""
     apart = max(0, 14 - (y_ko - y_open)) / 2 if ko_line else 0  # deux valeurs de fin à moins de 14 px : on les écarte d'autant
-    zones = [(x(p.day), round(x(nxt.day) - x(p.day), 1), f"{p.day:%d/%m/%Y} : {p.open} ouvert(s), dont {p.ko} KO")
+    zones = [(x(p.day), round(x(nxt.day) - x(p.day), 1), f"{p.day:%d/%m/%Y} : {compte(p.open, 'ouvert')}, dont {p.ko} KO")
              for p, nxt in zip(points, points[1:])]
     return Chart(
         open_line=opened, open_area=f"{opened}V{c.BOTTOM}H{c.LEFT}Z",
@@ -389,7 +384,7 @@ def _lede(d: Deployment, kind: str, ended: date | None, start: date | None, left
         when = "Date de mise en service non renseignée." if left is None \
             else f"Mise en service prévue le {d.go_live:%d/%m/%Y}, dans {days_text(left)}." if left > 0 \
             else "Mise en service aujourd'hui." if left == 0 else ""
-        return f"{d.progress} % des injections terminées, {len(d.open_retours)} retour(s) de recette ouvert(s). {when}".strip()
+        return f"{d.progress} % des injections terminées, {compte(len(d.open_retours), 'retour de recette ouvert', 'retours de recette ouverts')}. {when}".strip()
     if not ended:
         return "Le déploiement n'est pas terminé : ce bilan est provisoire, ses chiffres bougeront encore."
     how = "Client archivé" if d.archived and not (d.go_live and d.go_live <= ended) else "Mis en service"
@@ -407,9 +402,9 @@ def _figures(d: Deployment, kind: str, today: date, ended: date | None, start: d
             Figure(days_text((end - start).days) if start and end > start else "—", "de projet", f"depuis le {start:%d/%m/%Y}" if start else "kick-off non renseigné"),
             Figure(f"{d.progress} %", "intégré", d.health_label, d.health_level),
             cards,
-            Figure(f"{retours.done}/{retours.total}", "retours de recette traités", f"{retours.open} encore ouvert(s)" if retours.open else "tous traités",
+            Figure(f"{retours.done}/{retours.total}", "retours de recette traités", f"{retours.open} encore {_agree(retours.open, 'ouvert', 'ouverts')}" if retours.open else "tous traités",
                    "warn" if retours.open else "ok"),
-            Figure(str(runs.total), _agree(runs.total, "run de DAG suivi", "runs de DAG suivis"), f"{runs.success} % verts · {runs.clears} relance(s) auto" if runs.total else "aucun suivi dans Jarvis"),
+            Figure(str(runs.total), _agree(runs.total, "run de DAG suivi", "runs de DAG suivis"), f"{runs.success} % verts · {compte(runs.clears, 'relance')} auto" if runs.total else "aucun suivi dans Jarvis"),
             Figure(duration_text(runs.spent) if runs.total else "—", "de runs cumulés", f"le plus long : {duration_text(runs.longest[0][1])}" if runs.longest else ""),
         ]
     freeze_day = d.milestones.get("freeze")

@@ -115,7 +115,7 @@ def from_tasks(tasks: list[dict], over: bool) -> tuple[str, str]:
     if states[BLOCKED]:
         return "blocked", "arrêtée : une tâche avant elle a échoué"
     if done == len(tasks):
-        return ("ok", "vert") if states["success"] else ("none", "sautée")
+        return ("ok", "réussie") if states["success"] else ("none", "sautée")
     if over:
         return "none", f"pas finie · {count}"
     if active := [step(t["task"]) for t in tasks if t["state"] in RUNNING]:
@@ -161,11 +161,11 @@ def _group(d: Deployment, found: dict, states: dict, active: dict, needs: dict, 
             if by_resource.get(name):
                 line.state, line.text = from_tasks(by_resource[name], run.state != "run")
             elif run.state == "ok":
-                line.state, line.text = "ok", "vert"
+                line.state, line.text = "ok", "réussie"
             else:
                 line.state, line.text = "unread", "état inconnu" if is_open else "lecture…"
         elif own:
-            line.state, line.text, line.at = own.state, {"ok": "vert", "warn": "vert, incomplet", "ko": "en échec", "lost": "suivi interrompu"}[own.state], own.at
+            line.state, line.text, line.at = own.state, {"ok": "réussie", "warn": "incomplète", "ko": "en échec", "lost": "suivi interrompu"}[own.state], own.at
         elif not of and not own_dags:
             line.state, line.text = "nodag", "pas de DAG"
         resources.append(line)
@@ -174,7 +174,7 @@ def _group(d: Deployment, found: dict, states: dict, active: dict, needs: dict, 
     alive = next((active[e.dag_id] for e in own_dags if e.dag_id in active), None)
     busy = bool(alive or count["run"] or count["wait"] or (run and run.state == "run"))
     broken = count["ko"] + count["blocked"] + count["warn"]
-    green = f"{count['ok']}/{len(resources)} verte{'s' if count['ok'] > 1 else ''} sur {stack}"
+    green = f"{count['ok']}/{len(resources)} réussie{'s' if count['ok'] > 1 else ''} sur {stack}"
     if alive:
         text = alive.text
     elif run and run.state == "run":
@@ -182,7 +182,7 @@ def _group(d: Deployment, found: dict, states: dict, active: dict, needs: dict, 
     elif busy:
         text = f"en cours : {short([r.name for r in resources if r.state == 'run'] or [r.name for r in resources if r.state == 'wait'])} · {green}"
     elif run and from_group == len(resources):
-        text = f"{dag_page.STATES[run.state].lower() if run.state != 'ok' else 'vert'} sur {stack}"
+        text = f"{cockpit.RUN_STATES[run.state][1].lower()} sur {stack}"
     elif count["ok"] or broken:
         text = green + (f" · {broken} en échec" if broken else "")
     else:

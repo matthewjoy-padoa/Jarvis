@@ -1,72 +1,101 @@
-{# Le suivi d'un run (run_follow.py). full : la page du suivi, avec tout (déroulé dépliable jusqu'aux tâches, rapport de fin,
-   journal), qui relit ce bloc seul. Sinon la carte « suivi » du cockpit, qui se relit elle-même (_cockpit_card.html) : le résumé
-   (où il en est, l'échec et sa cause, ses étapes). Attend : w (DagWatch), f (run_follow.Follow), log, full. Un bloc déplié le
-   reste (data-keep-open, base.html). #}
+{# La fiche d'un run (run_follow.py), la même en page (dag_watch.html) et dans la fenêtre (_cockpit_card.html) : son état, son erreur et
+   ce qu'on peut faire ; ses étapes en barres ; ce qu'il a injecté et les mappings à compléter ; le reste replié. full : la page, qui
+   relit ce bloc seul ; la fenêtre, elle, relit sa carte. Attend ce que rend main._follow_context, et full. Un bloc déplié le reste
+   (data-keep-open, base.html). #}
 {% import "_cockpit_bits.html" as run_bits %}
-{% macro facts(p) %}{{ p.text }}{% if p.since %} · depuis {{ p.since | depuis }}{% elif p.took is not none and p.state != "none" %} · {{ p.took | duree }}{% endif %}{% endmacro %}
-{% macro line(p) %}{% set tag = "strong" if p.parts else "code" %}<span class="key g-{{ p.color }}" aria-hidden="true"></span><{{ tag }}>{{ p.name }}</{{ tag }}> <span class="rf-facts">{{ facts(p) }}</span>{% endmacro %}
+{% macro facts(p) %}{{ p.text | etat }}{% if p.since %} · {{ p.since | depuis }}{% elif p.took is not none and p.state != "none" %} · {{ p.took | duree }}{% endif %}{% endmacro %}
+{% macro line(p) %}{% set tag = "strong" if p.parts else "code" %}<{{ tag }}>{{ p.name }}</{{ tag }}><span class="rf-bar" aria-hidden="true">{% for left, width, color in f.bars(p) %}<i class="g-{{ color }}" style="left: {{ left }}%; width: {{ width }}%"></i>{% endfor %}</span>
+  <span class="rf-facts is-{{ p.color }}">{{ facts(p) }}</span>{% endmacro %}
 {% macro part(p, key) %}
 <li class="rf-part">
-  {% if p.parts and full %}
-  <details data-keep-open="run-{{ w.id }}-{{ key }}"{{ " open" if p.state == "ko" and not w.running }}>
+  {% if p.parts %}<details data-keep-open="run-{{ w.id }}-{{ key }}">
     <summary class="unfold">{{ line(p) }}</summary>
     <ol>{% for x in p.parts %}{{ part(x, key ~ "-" ~ x.name) }}{% endfor %}</ol>
   </details>
-  {% else %}
-  <p class="rf-task">{{ line(p) }}</p>
-  {% endif %}
+  {% else %}<p class="rf-task">{{ line(p) }}</p>{% endif %}
 </li>
 {% endmacro %}
+{% macro copy(label, text, cls="secondary") %}<button type="button" class="{{ cls }}" data-copy="{{ text }}" onclick="navigator.clipboard.writeText(this.dataset.copy).then(() => { this.textContent = 'Copié'; })">{{ label }}</button>{% endmacro %}
+{# L'enchaînement arrêté sur ce run : le relancer puis finir, ou passer outre. Les deux demandent confirmation, comme dans « En cours ». #}
+{% macro chain_go(route, label, cls, confirm) %}
+<form class="dag-form" hx-post="/agents/chaines/{{ chain.id }}/{{ route }}" hx-target="#rf-out-{{ w.id }}" hx-disabled-elt="find button[type=submit]" hx-confirm="{{ confirm }}"><button type="submit" class="{{ cls }}">{{ label }}</button></form>
+{% endmacro %}
+{% set can_rerun = stopped_here and chain.rerunnable %}
 <div class="rf" id="watch-log"{% if full and w.running %} hx-get="/agents/suivis/{{ w.id }}/journal" hx-trigger="every 5s [!document.hidden && !this.closest('.drawer[hidden]')]" hx-swap="outerHTML"{% endif %}>
-  <section class="ticket-section">
-    <p class="rf-status"><span class="badge g-{{ w.group }}">{{ "en cours" if w.running else w.status }}</span> <span class="badge{{ " g-ko" if w.padoa_env == "prod" }}">{{ w.padoa_env }}</span>
-      <strong>{% if w.running %}depuis {{ w.started_at.isoformat() | depuis }}{% elif w.ended_at %}en {{ (w.ended_at - w.started_at) | duree }}{% endif %}</strong>
-      {% if f.before is not none %}<span class="muted">le dernier run vert avait pris {{ f.before | duree }}</span>{% endif %}</p>
+  <section class="ticket-section rf-top">
+    <p class="rf-status"><span class="badge g-{{ w | etat_couleur }}">{{ w.status | etat(w.summary) }}</span> <span class="badge{{ " g-ko" if w.padoa_env == "prod" }}">{{ w.padoa_env }}</span>
+      <span>{% if w.running %}depuis {{ w.started_at.isoformat() | depuis }}{% else %}{{ w.started_at | quand }}{% if w.ended_at %} · {{ (w.ended_at - w.started_at) | duree }}{% endif %}{% endif %}</span>
+      {% if f.before is not none %}<span class="muted">dernier run réussi : {{ f.before | duree }}</span>{% endif %}</p>
     {% if f.total and w.running %}
     <div class="gauge-track" role="progressbar" aria-label="Tâches finies" aria-valuemin="0" aria-valuemax="{{ f.total }}" aria-valuenow="{{ f.done }}"><div class="gauge-fill" style="width: {{ (100 * f.done / f.total) | round | int }}%"></div></div>
-    <p class="rf-now"><strong>{{ f.done }}/{{ f.total }} tâches</strong>{% if f.now %} · maintenant : {{ f.now }}{% endif %}</p>
+    <p class="rf-now"><strong>{{ f.done }}/{{ f.total }} tâches</strong>{% if f.now %} · {{ f.now }}{% endif %}</p>
     {% endif %}
     {% for where, task in f.broken[:5] %}
-    <div class="rf-broken"><strong>{{ where }}</strong> : <code>{{ task.name }}</code> {{ task.text }}
-      {% if task.why %}<p>{{ task.why }}</p>{% endif %}
-      {% if task.url %}<a href="{{ task.url }}" target="_blank" rel="noopener">Voir la tâche dans Airflow ↗</a>{% endif %}</div>
+    <div class="rf-broken"><p><strong>{{ where }}</strong> · <code>{{ task.name }}</code> · {{ task.text }}{% if task.url %} · <a href="{{ task.url }}" target="_blank" rel="noopener">Voir la tâche ↗</a>{% endif %}</p>
+      {% if task.why %}<code class="rf-why">{{ task.why }}</code>{% endif %}</div>
     {% endfor %}
-    {% if f.broken | length > 5 %}<p class="muted">et {{ f.broken | length - 5 }} autre(s) tâche(s) en échec, dans le déroulé.</p>{% endif %}
-    {% if w.summary %}<p class="rf-now">{{ w.summary }}</p>{% endif %}
-    {% if not full and w.running and f.events | length > 1 %}<p class="rf-now">Dernière nouvelle : {{ f.events[-1] }}</p>{% endif %}
-    {% if f.remarks %}<p class="rf-remarks"><strong>À regarder :</strong> {{ f.remarks | join(" · ") }}</p>{% endif %}
-    <dl class="rf-infos">
-      <div><dt>Lancé</dt><dd>{{ w.started_at | quand }}</dd></div>
-      {% if w.ended_at %}<div><dt>Terminé</dt><dd>{{ w.ended_at | quand }}</dd></div>{% endif %}
-      {% if w.card %}<div><dt>Carte</dt><dd><a href="/deploiements/{{ w.slug }}/injections">{{ w.card }}</a></dd></div>{% endif %}
-      <div><dt>Relances automatiques</dt><dd>{{ w.clears }}</dd></div>
-      {% if full %}<div><dt>Run</dt><dd><code>{{ w.run_id }}</code></dd></div>{% endif %}
-    </dl>
-    {% if w.running and w.padoa_env != "prod" %}{{ run_bits.stop_dag("/agents/suivis/" ~ w.id ~ "/arreter-dag", w.dag_id, w.padoa_env, "#rf-out-" ~ w.id, chain=chain_stopped, label="Arrêter le DAG") }}{% endif %}
+    {% if f.broken | length > 5 %}{% set more = f.broken | length - 5 %}<p class="muted">et {{ more }} autre{{ "s" if more > 1 }} tâche{{ "s" if more > 1 }} en échec</p>{% endif %}
+    {% for task, why in f.causes.items() %}
+    <div class="rf-broken"><p><code>{{ task }}</code></p><code class="rf-why">{{ why }}</code></div>
+    {% endfor %}
+    {# Le résumé du suivi : la dernière nouvelle tant que ça tourne, puis la fin, si rien d'autre ici ne la dit. #}
+    {% if w.running and f.events | length > 1 %}<p class="rf-now">{{ f.events[-1] }}</p>
+    {% elif w.summary and not (f.broken or f.causes or (f.volumes and w.group == "done")) %}<p class="rf-now">{{ w.summary }}</p>{% endif %}
+    {% if f.remarks %}<ul class="rf-remarks">{% for r in f.remarks %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
+    {% if stopped_here %}<p class="rf-now">Enchaînement #{{ chain.id }} arrêté ici. Reste : {% for dag in chain.left %}<code>{{ dag }}</code>{{ ", " if not loop.last }}{% endfor %}</p>{% endif %}
+    <div class="rf-do">
+      {% if can_rerun %}{{ chain_go("relancer", "Relancer et continuer", "ck-run", "Relancer " ~ w.dag_id ~ " sur " ~ chain.padoa_env ~ ", puis continuer l'enchaînement #" ~ chain.id ~ " ? Le clone de l'orchestrator est exécuté tel qu'il est.") }}{% endif %}
+      {% if stopped_here %}{{ chain_go("continuer", "Passer outre", "secondary" if can_rerun else "ck-run", "Continuer l'enchaînement #" ~ chain.id ~ " sur " ~ chain.padoa_env ~ " sans relancer " ~ w.dag_id ~ " ? Les DAGs restants partent dans l'ordre.") }}{% endif %}
+      {% if can_relaunch %}<form class="dag-form" hx-post="/actions/injection/{{ w.slug }}" hx-target="#rf-out-{{ w.id }}" hx-disabled-elt="find button[type=submit]" data-dag-form>
+        <input type="hidden" name="dag_id" value="{{ w.dag_id }}"><input type="hidden" name="padoa_env" value="{{ w.padoa_env }}"><input type="hidden" name="card" value="{{ w.card }}">
+        <button type="submit"{% if stopped_here %} class="secondary"{% endif %}>{{ "Lancer seul" if stopped_here else "Lancer" }} sur {{ w.padoa_env }}</button></form>{% endif %}
+      {% if w.running and w.padoa_env != "prod" %}{{ run_bits.stop_dag("/agents/suivis/" ~ w.id ~ "/arreter-dag", w.dag_id, w.padoa_env, "#rf-out-" ~ w.id, chain=chain_stopped, cls="secondary danger ck-stop") }}{% endif %}
+      {% if repair %}<a class="btn-link" data-ticket href="{{ card_url(w.slug, 'reparations', 'toutes') }}">Voir la réparation</a>{% endif %}
+      {% if f.url %}<a class="btn-link quiet" href="{{ f.url }}" target="_blank" rel="noopener">Airflow ↗</a>{% endif %}
+      {% if not full %}<a class="btn-link quiet" href="/agents/suivis/{{ w.id }}">Ouvrir en grand</a>{% endif %}
+    </div>
     <div class="dag-out" id="rf-out-{{ w.id }}" role="status" hx-preserve></div>
   </section>
   <section class="ticket-section">
-    <h3>{{ "Déroulé" if full else "Étapes" }}</h3>
+    <h3>Déroulé</h3>
     {% if f.parts %}<ol>{% for p in f.parts %}{{ part(p, p.name) }}{% endfor %}</ol>
     {% else %}<p class="muted">{{ "Airflow n'a pas encore donné les tâches de ce run." if w.running else "Airflow ne donne pas les tâches de ce run : injoignable, ou run effacé." }}</p>{% endif %}
   </section>
-  {% if full %}
-  {% if f.report %}
+  {% if f.volumes %}
   <section class="ticket-section">
-    <h3>Rapport de fin</h3>
-    {% for title, text in f.report %}<details class="fold rf-report" open><summary>{{ title }}</summary><div class="md">{{ text | md }}</div></details>{% endfor %}
+    <h3>Volumes</h3>
+    <div class="md rf-table"><table><thead><tr>{% for h in f.volumes[0] %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+      <tbody>{% for row in f.volumes[1] %}<tr>{% for cell in row %}<td{% if f.volumes[0][loop.index0] == RUN_ALERT and cell not in ("0", "–") %} class="rf-alert"{% endif %}>{{ cell }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
   </section>
   {% endif %}
+  {% if f.mappings %}
   <section class="ticket-section">
-    <h3>Journal du suivi{% if f.events | length > 1 %} · le plus récent en tête{% endif %}</h3>
-    {% if f.events %}<ol class="rf-events">{% for e in f.events | reverse %}<li>{{ e }}</li>{% endfor %}</ol>
-    {% else %}<p class="muted">{{ "Rien pour l'instant : le suivi démarre." if w.running else "Pas de journal." }}</p>{% endif %}
-    {% if log %}<details class="fold" data-keep-open="run-{{ w.id }}-journal"><summary>Texte brut</summary><pre class="agent-summary watch-scroll" data-keep-scroll="journal">{{ log }}</pre></details>{% endif %}
+    <h3>Mappings à compléter</h3>
+    <ul class="rf-maps">{% for m in f.mappings %}<li>
+      <p><strong>{{ m.name }}</strong> <span class="muted">{{ m.values }} valeur{{ "s" if m.values > 1 }}{% if m.volume %} · volumétrie {{ m.volume }}{% endif %}</span>
+        <span class="rf-copies">{% for who, text in m.copies %}{{ copy("Copier pour " ~ who, text) }}{% endfor %}</span></p>
+      {% if m.copies %}<details class="fold" data-keep-open="run-{{ w.id }}-mapping-{{ m.name }}"><summary>Voir les valeurs</summary><pre class="agent-summary">{{ m.copies[0][1] }}</pre></details>{% endif %}
+    </li>{% endfor %}</ul>
   </section>
-  <div class="rf-foot">
-    {% if f.url %}<a href="{{ f.url }}" target="_blank" rel="noopener">Ouvrir le run dans Airflow ↗</a>{% endif %}
-    {% if w.running %}<form method="post" action="/agents/suivis/{{ w.id }}/arreter" onsubmit="return confirm('Arrêter le suivi #{{ w.id }} ? Le run continue dans Airflow, sans relances automatiques.')">
-      <button type="submit" class="btn-link">Arrêter seulement le suivi</button></form>{% endif %}
-  </div>
   {% endif %}
+  <section class="ticket-section rf-more">
+    {% if chain and not stopped_here %}<details class="fold" data-keep-open="run-{{ w.id }}-chaine"><summary>Enchaînement #{{ chain.id }} <span class="muted">{{ chain.status | etat }}</span></summary>
+      <ol class="rf-steps">{% for s in chain.steps %}<li><code>{{ s.dag_id }}</code> <span class="badge g-{{ s.group }}">{{ s.status | etat(s.message) }}</span></li>{% endfor %}</ol></details>{% endif %}
+    {% if f.report %}<details class="fold" data-keep-open="run-{{ w.id }}-rapport"><summary>Le reste du rapport</summary>
+      {% for title, text in f.report %}<h4>{{ title }}</h4><div class="md rf-table">{{ text | md }}</div>{% endfor %}</details>{% endif %}
+    {% if f.events or log %}<details class="fold" data-keep-open="run-{{ w.id }}-journal"><summary>Journal du suivi</summary>
+      <ol class="rf-events">{% for e in f.events | reverse %}<li>{{ e }}</li>{% endfor %}</ol>
+      {% if log %}<details class="fold" data-keep-open="run-{{ w.id }}-brut"><summary>Texte brut</summary><pre class="agent-summary watch-scroll" data-keep-scroll="journal">{{ log }}</pre></details>{% endif %}</details>{% endif %}
+    <details class="fold" data-keep-open="run-{{ w.id }}-infos"><summary>Détails du run</summary>
+      <dl class="meta-list">
+        <dt>Suivi</dt><dd>#{{ w.id }}</dd>
+        <dt>Run</dt><dd><code>{{ w.run_id }}</code></dd>
+        {% if w.running or w.ended_at %}<dt>{{ "Lancé" if w.running else "Terminé" }}</dt><dd>{{ (w.started_at if w.running else w.ended_at) | quand }}</dd>{% endif %}
+        <dt>Relances automatiques</dt><dd>{{ w.clears }}</dd>
+        {% if w.card %}<dt>Carte</dt><dd><a href="/deploiements/{{ w.slug }}/injections">{{ w.card }}</a></dd>{% endif %}
+      </dl>
+      {% if w.running %}<form method="post" action="/agents/suivis/{{ w.id }}/arreter" onsubmit="return confirm('Arrêter le suivi #{{ w.id }} ? Le run continue dans Airflow, sans relances automatiques.')">
+        <button type="submit" class="secondary" title="Le run continue dans Airflow, sans relances automatiques">Arrêter le suivi</button></form>{% endif %}
+    </details>
+  </section>
 </div>

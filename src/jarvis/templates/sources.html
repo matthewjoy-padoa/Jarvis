@@ -1,13 +1,13 @@
 {% extends "base.html" %}
 {% block title %}Sources · Jarvis{% endblock %}
 {% block content %}
-<h1>État des systèmes</h1>
-<p class="muted">Ce que Jarvis lit et pilote. Identifiants et jeton : <a href="/reglages">Réglages</a>.</p>
+<div class="pg">
+<div class="page-head ck-head"><h1>État des systèmes</h1><div class="ck-head-end"><a class="btn-link" href="/reglages">Réglages</a></div></div>
 <table>
   <thead><tr><th>Source</th><th>État</th><th>Détail</th></tr></thead>
   <tbody>
     <tr><td><strong>Fiches de déploiement</strong></td><td><span class="dot ok"></span>lues</td><td class="muted"><code>{{ settings.deployments_dir }}</code></td></tr>
-    <tr><td><strong>Airflow</strong></td><td><span class="dot {{ 'ok' if airflow.live else 'off' }}"></span>{{ 'connecté' if airflow.live else 'non configuré' }}</td><td class="muted">{% if airflow.live %}<code>{{ airflow.base_url }}</code>{% else %}{{ airflow_message | reglages }}{% endif %} · lancement, état et suivi des runs (air.py, comme /air) : tout passe par l'API REST, rien d'autre à régler</td></tr>
+    <tr><td><strong>Airflow</strong></td><td><span class="dot {{ 'ok' if airflow.live else 'off' }}"></span>{{ 'connecté' if airflow.live else 'non configuré' }}</td><td class="muted">{% if airflow.live %}<code>{{ airflow.base_url }}</code>{% else %}{{ airflow_message | reglages }}{% endif %} · lancement et suivi des DAGs</td></tr>
     <tr><td><strong>Claude</strong></td><td><span class="dot {{ 'off' if claude_problem else 'ok' }}"></span>{{ 'prêt' if not claude_problem else 'à configurer' }}</td><td class="muted">{% if claude_problem %}{{ claude_problem | reglages }}{% else %}<code>{{ settings.orchestrator_dir }}</code>{% endif %}</td></tr>
     <tr><td><strong>Claude Code (connexion)</strong></td><td><span class="dot {{ 'ok' if claude_login.ok and not claude_login.alert else 'off' }}"></span>{{ claude_login.word }}</td><td class="muted">{{ claude_login.message | reglages }} · agents, synchro Notion sans jeton, annuaire des clients</td></tr>
     {% if jarvis_commit %}{% set update = update_for() if update_for is defined else {} %}
@@ -18,4 +18,5 @@
     {% endfor %}
   </tbody>
 </table>
+</div>
 {% endblock %}

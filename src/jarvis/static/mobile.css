@@ -1,0 +1,88 @@
+/* Interface « cockpit » : clavier, téléphone, doigt et grands écrans. Chargée en dernier : des règles générales, qui valent pour tous
+   les écrans quoi que dise leur feuille. Les « !important » sont des planchers (taille d'une cible, d'un champ), rien d'autre. */
+
+/* ── Clavier ── */
+/* Zones qui défilent ou qui coupent ce qui dépasse : l'anneau se dessine dedans, sinon il est rogné. */
+[data-interface="cockpit"] :is(.tabs, .settings-nav, .ck-filters, .ck-rail-body, .client-menu, .ck-menu, .ck-tabbar, .dg-rows, .segmented, .pal-item, .notif-panel) :focus-visible { outline-offset: -2px; }
+:root[data-interface="cockpit"]:not([data-style="sobre"]) .tabs a.active:focus-visible { outline-color: var(--on-accent); outline-offset: -4px; }  /* sur le fond plein de l'onglet */
+[data-interface="cockpit"] .segbar:focus-within { overflow: visible; }
+/* Le champ d'une fenêtre faite pour lui (recherche, console), ou déjà cerclé avec ses boutons (écrire à Claude) : pas un second cadre dedans. */
+[data-interface="cockpit"] :is(#palette-input, #term-input, .cl-composer textarea):focus-visible { outline: 0; }
+[data-interface="cockpit"] .cl-composer :is(textarea, input, select) { border: 0; }
+[data-interface="cockpit"] .cl-composer:has(textarea:focus-visible) { outline: 2px solid var(--run); outline-offset: -2px; }
+[data-interface="cockpit"] #term :focus-visible:not(input) { outline-color: var(--t-accent); }  /* fond toujours sombre */
+/* Ce qui prend le focus n'arrive jamais sous une barre collée. */
+html[data-interface="cockpit"] { scroll-padding: calc(var(--topbar-h, 0px) + 12px) 0 24px; }
+
+/* Un filtre est à la même hauteur que la recherche à côté de lui. */
+[data-interface="cockpit"] .toolbar .multi > summary { margin: 0; }
+
+/* La base du client arrive juste après la page : sa place l'attend, le menu ne descend pas. */
+.ck-reach > [hx-trigger="load"] { flex: 1 1 100%; min-height: 28px; }
+
+/* ── Console ── à côté du menu, pas dessus */
+@media (min-width: 861px) { [data-interface="cockpit"] .term { left: calc(var(--rail-w) + 12px); right: 12px; } }
+
+/* ── Doigt ── (tablette comprise) et petit écran : 44 px au moins pour ce qui se touche, 16 px dans un champ (sinon iOS agrandit la page) */
+@media (pointer: coarse), (max-width: 860px) {
+  :root[data-interface="cockpit"] { --ctl-sm: 44px; --ctl-md: 44px; }
+  /* « a[class] » : un lien habillé en bouton, quel que soit son nom ; un lien dans une phrase est « inline », la hauteur ne lui fait rien. */
+  [data-interface="cockpit"] :is(button, .btn-primary, .btn-link, .ck-going, .ck-chip, summary, select, nav a, .segmented a, .tabs a, .ck-menu a, .client-menu a, .ck-route-head, .notif-foot a, .bau-links a, .glance-title a, :is(main, .drawer, .claude-panel) a[class]):not(.seg, .tl-mark, .badge, .term-dot, .link-button) { min-height: 44px !important; align-content: center; }
+  [data-interface="cockpit"] :is(.settings-nav, .segmented, .tabs, .notif-foot, .glance-title, .bau-links, .drawer nav) a,
+  [data-interface="cockpit"] :is(.cl-back, .cl-all, .todo-all) { display: inline-flex; align-items: center; gap: 6px; }
+  [data-interface="cockpit"] :is(.ck-tool, .ck-icon, .ck-client-more, .claude-bar-btn, .notes-close, .drawer-close, .cl-send, .remind-drop, .client-db-edit, .tool-btn, .cl-menu > summary, .ck-envs > summary, [data-keys-close]) { min-width: 44px !important; }
+  [data-interface="cockpit"] :is(input:not([type=checkbox], [type=radio], [type=range], [type=hidden]), select, textarea) { min-height: 44px; font-size: 16px !important; }
+  [data-interface="cockpit"] .cl-composer :is(textarea, input) { min-height: 0; }
+  [data-interface="cockpit"] :is(input[type=checkbox], input[type=radio]) { width: 20px; height: 20px; }
+  [data-interface="cockpit"] label:has(> :is(input[type=checkbox], input[type=radio])) { min-width: 44px; min-height: 44px; align-content: center; align-items: center; }
+  [data-interface="cockpit"] .link-button { padding-block: 12px; }
+  [data-interface="cockpit"] :is(ul.todo, .ck-todo-perso) li { align-items: center; }
+  /* Les pastilles de la console : le point reste petit, la zone qu'on touche non ; leur symbole se voit sans survol. */
+  .ck-reach > [hx-trigger="load"] { min-height: 44px; }
+  .term-dots { gap: 24px; padding: 8px 10px; }
+  button.term-dot::after { content: ""; position: absolute; inset: -16px -14px; }
+  button.term-dot svg { opacity: 1; }
+  [data-interface="cockpit"] :is(.footer-keys, .ck-find kbd) { display: none; }  /* pas de clavier : pas de raccourcis */
+}
+@media (pointer: coarse) and (min-width: 861px) { .ck-rail { overflow-y: auto; } .ck-rail-body { flex: none; overflow: visible; min-height: calc(100% - 60px); } }
+
+/* ── Téléphone ── */
+@media (max-width: 860px) {
+  /* Rien ne sort d'une fenêtre : un bouton au long libellé et une ligne à cocher passent à la ligne. */
+  [data-interface="cockpit"] :is(main, .drawer, .claude-panel) :is(a, button) { max-width: 100%; }
+  [data-interface="cockpit"] .drawer :is(.btn-primary, .btn-link, button) { white-space: normal; }
+  [data-interface="cockpit"] .drawer li > label { flex-wrap: wrap; }
+  html[data-interface="cockpit"] { scroll-padding-bottom: 76px; }
+  .ck-rail .ck-home, .ck-rail button.ck-tool.ck-phone { height: 44px; box-sizing: border-box; }
+  .ck-rail button.ck-tool.ck-phone { width: 44px; }
+  /* Menu ouvert : la page dessous ne défile plus, il va jusqu'en bas (par-dessus la barre des pages) et ses jalons se touchent. */
+  .ck-rail-body { overscroll-behavior: contain; }
+  .ck-route li a { height: 44px; font-size: 14px; } .ck-route li::before { top: 22px; height: 44px; }
+  .ck-tools > * { flex: 1; } button.ck-tool, summary.ck-tool { width: 100%; }
+  .ck-tool :is(.ck-count-badge, .bell-count) { right: calc(50% - 20px); }
+  .ck-tool #bell-count { inset: 0; }
+  :is(.ck-menu, .client-menu) :is(a, button) { font-size: 15px !important; }
+  /* Ce qui se colle en bas d'une page se pose au-dessus de la barre des pages. */
+  [data-interface="cockpit"] main :is(.links-actions, .cl-composer) { bottom: 60px; }
+  [data-interface="cockpit"] .ck-todo :is(.ck-todo-scope) { margin-inline: 20px; }
+  .term { z-index: 58; } html.term-open .ck-tabbar { visibility: hidden; }  /* la console va jusqu'au bord : un clavier s'y ouvre */
+  [data-interface="cockpit"] :is(.drawer-panel, .palette-panel) { max-height: 100dvh; }
+  /* Tableau : une ligne devient un paragraphe, chaque valeur précédée du nom de sa colonne (posé par rail.js). Un tableau de deux ou trois
+     colonnes tient tel quel. */
+  [data-interface="cockpit"] table.is-stacked { display: block; overflow: visible; }
+  table.is-stacked thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  table.is-stacked tbody { display: block; }
+  table.is-stacked tr:not([hidden]) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+  table.is-stacked td { padding: 0; border: 0; max-width: 100%; overflow-wrap: anywhere; }
+  table.is-stacked td[data-th]::before { content: attr(data-th) " "; color: var(--muted); font-size: 12px; }
+  table.is-stacked td.is-blank { display: none; }
+  table.is-stacked td.is-title { flex: 1 1 100%; order: -1; }
+}
+
+/* ── Grands écrans ── le texte s'arrête où l'œil retrouve la ligne suivante ; au-delà de 2200 px, le côté prend la place en plus et une
+   ligne garde son bouton à portée de son sujet. */
+@media (min-width: 1600px) { [data-interface="cockpit"] main :is(p, .md, dd, blockquote):not(.retour *, .kb-card *, .ck-strip *, .ck-line *, .ck-row *, td *) { max-width: 80ch; } }
+@media (min-width: 2200px) {
+  :root[data-interface="cockpit"] { --side-w: 640px; }
+  [data-interface="cockpit"] main:not(:has(> .ck-split, > .cl)) > * { max-width: 1760px; }
+}

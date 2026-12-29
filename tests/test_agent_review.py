@@ -64,8 +64,8 @@ def test_review_reads_the_diff_the_tests_and_what_was_refused(tmp_path):
     assert r.refused == [("Bash gh pr merge 12", "Permission refusée")] and r.uncommitted == 1
     ok = [text for level, text in r.checks if level == review.OK]
     warn = " ".join(text for level, text in r.checks if level == review.WARN)
-    assert ok == ["PR ouverte.", "2 fichier(s) modifié(s).", "Dernier lancement de tests passé (3 passed in 0.4s).", "Un test a été ajouté ou modifié."]
-    assert "niveau logiciel (1 fichier(s))" in warn and "1 fichier(s) non commité(s)" in warn and "1 appel(s) d'outil refusé(s)" in warn
+    assert ok == ["PR ouverte.", "2 fichiers modifiés.", "Dernier lancement de tests passé (3 passed in 0.4s).", "Un test a été ajouté ou modifié."]
+    assert "niveau logiciel (1 fichier)" in warn and "1 fichier sans commit" in warn and "1 action refusée" in warn and "(s)" not in warn
 
 
 def test_review_without_worktree_falls_back_on_the_log_and_flags_what_is_missing(tmp_path):

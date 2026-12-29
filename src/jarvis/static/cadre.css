@@ -1,0 +1,260 @@
+/* Interface « cockpit » : le cadre de toutes les pages (base.html : data-interface="cockpit"), chargé après style.css.
+   Trois plans : le menu (--rail), la feuille (--page) et le côté (--side). Deux règles :
+   - la couleur dit un état (ambre : on t'attend ; bleu : ça tourne ; rouge : KO ; vert : passé), l'encre dit une action ;
+   - trois boutons, pas un de plus : plein, contour (« secondary »), nu (« quiet »).
+   Tout part des variables de style.css : chaque thème (clair, nuit, Noël) et la vue classique s'appliquent sans rien redire. */
+:root[data-interface="cockpit"] {
+  --rail-w: 232px; --ck-gutter: 28px; --side-w: 420px;
+  --page: var(--surface);
+  --rail: light-dark(color-mix(in srgb, var(--bg) 97%, var(--text)), color-mix(in srgb, var(--bg) 88%, #000));
+  --side: color-mix(in srgb, var(--bg) 55%, var(--surface));
+  --hold: color-mix(in srgb, var(--text) 7%, var(--surface));     /* fond d'une étiquette, d'une piste, d'un bouton nu survolé */
+  --hover: color-mix(in srgb, var(--text) 4%, transparent);
+  --edge: color-mix(in srgb, var(--text) 22%, var(--surface));    /* bord d'un bouton, d'un champ */
+  --faint: color-mix(in srgb, var(--text) 38%, var(--surface));
+  --wait: color-mix(in srgb, var(--todo-text) 88%, var(--text)); --wait-soft: var(--pa-todo); --wait-dot: var(--st-todo);
+  --run: var(--st-progress); --run-soft: var(--pa-progress); --ko: var(--st-ko); --ko-soft: var(--pa-ko); --ok: var(--st-done);
+  --radius: 10px; --line: 1px; --shadow: none; --shadow-card: none; --shadow-lift: none;
+  --shade: 0 16px 48px -12px light-dark(rgba(0, 18, 53, .32), rgba(0, 0, 0, .65));  /* ce qui passe par-dessus la page, seul à avoir une ombre */
+  --ring: 0 0 0 2px var(--page), 0 0 0 4px var(--run); --ring-line: 2px solid var(--run);
+}
+/* L'encre à la place du bleu pour tout ce qui se clique : le bleu ne dit plus que « ça tourne ». Noël et la vue classique gardent leur accent. */
+:root[data-interface="cockpit"]:not([data-style="sobre"], [data-theme^="noel"]) { --accent: var(--text); --accent-soft: var(--hold); --on-accent: var(--surface); }
+[data-interface="cockpit"] body { padding-left: var(--rail-w); background: var(--page); font-size: 13.5px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+[data-interface="cockpit"] main { max-width: none; margin: 0; padding: 0 var(--ck-gutter) 40px; }
+[data-interface="cockpit"] main > :first-child:not(.ck-split, .ck-head, .cl) { margin-top: 16px; }  /* page sans tête commune */
+[data-interface="cockpit"] .ic { stroke-width: 1.7; }
+
+/* ── Textes : 21 titre de page, 15 rubrique, 14 sujet d'une ligne, 13 texte, 12 détail ── */
+[data-interface="cockpit"] main h1 { margin: 0; font-size: 21px; font-weight: 700; line-height: 1.25; letter-spacing: -.022em; }
+[data-interface="cockpit"] main h2 { font-size: 15px; font-weight: 650; letter-spacing: -.008em; }
+[data-interface="cockpit"] .muted { font-size: 12.5px; }
+[data-interface="cockpit"] main :is(p, li, dd) > a:not([class], [data-ticket]) { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+
+/* ── Boutons ── (:where : une seule classe suffit ensuite à ajuster) */
+:where([data-interface="cockpit"]) :is(button, .btn-primary, .btn-link) { min-height: 30px; padding: 0 12px; border-radius: 7px; border-width: 1px; font-size: 13px; font-weight: 600; box-shadow: none;
+  transition: background-color .12s, border-color .12s, color .12s; }
+:where([data-interface="cockpit"]) :is(button, .btn-primary, .btn-link):hover:not(:disabled) { transform: none; box-shadow: none; }
+:where([data-interface="cockpit"]) :is(button.secondary, .btn-link) { border-color: var(--edge); background: var(--page); color: var(--text); }
+:where([data-interface="cockpit"]) :is(button.secondary, .btn-link):hover:not(:disabled) { border-color: var(--muted); background: var(--page); }
+:where([data-interface="cockpit"]) :is(button, a).quiet { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 0 8px; border: 1px solid transparent; border-radius: 7px; background: none; color: var(--muted); font-size: 13px; font-weight: 500; }
+:where([data-interface="cockpit"]) :is(button, a).quiet:hover:not(:disabled) { border-color: transparent; background: var(--hold); color: var(--text); }
+:where([data-interface="cockpit"]) :is(button, a).danger:is(.secondary, .quiet, .btn-link) { color: var(--ko); }
+[data-interface="cockpit"] :is(button, a, summary, input, select, textarea, [tabindex="0"]):focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
+/* « En cours » à la place d'un bouton : dit un état, ne se presse pas */
+.ck-going { display: inline-flex; align-items: center; justify-content: center; min-height: 30px; padding: 0 12px; border: 1px solid transparent; border-radius: 7px; background: var(--run-soft); color: color-mix(in srgb, var(--run) 88%, var(--text)); font-size: 13px; font-weight: 600; white-space: nowrap; }
+
+/* ── Bascule (change la vue sur place), champs, pastilles ── */
+[data-interface="cockpit"] .segmented { gap: 0; margin: 0; padding: 2px; border-radius: 8px; background: var(--hold); }
+[data-interface="cockpit"] .segmented :is(a, button) { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 11px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 13px; font-weight: 500; }
+[data-interface="cockpit"] .segmented :is(a, button):hover { color: var(--text); }
+[data-interface="cockpit"] .segmented :is(a, button):is(.active, [aria-current], [aria-pressed="true"]) { background: var(--page); color: var(--text); font-weight: 600; box-shadow: 0 0 0 1px var(--border); }
+:where([data-interface="cockpit"] main) :is(input:not([type=checkbox], [type=radio], [type=file], [type=range]), select, textarea) { border: 1px solid var(--edge); border-radius: 7px; background: var(--page); color: var(--text); font-family: inherit; }
+[data-interface="cockpit"] .badge { padding: 1px 8px; border: 0; border-radius: 6px; font-size: 12px; font-weight: 600; line-height: 18px; }
+[data-interface="cockpit"] .badge.g-todo { background: var(--hold); }  /* « à faire » : rien à signaler, donc pas de couleur */
+[data-interface="cockpit"] kbd { border: 0; background: none; color: var(--muted); font-family: inherit; font-size: 11.5px; font-weight: 500; line-height: 1; box-shadow: none; }
+/* Point d'état : creux à faire, bleu en cours, rouge KO, vert passé */
+.ck-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
+[data-interface="cockpit"] :is(.ck-dot, .key).g-todo { background: none; box-shadow: inset 0 0 0 1.5px var(--faint); }
+[data-interface="cockpit"] .seg.g-todo { background: color-mix(in srgb, var(--text) 16%, var(--surface)); color: var(--text); }
+.ck-dot.is-wait { background: var(--wait-dot); box-shadow: none; }
+.ck-pulse { flex: none; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--run); animation: ck-pulse 2.4s ease-in-out infinite; }
+@keyframes ck-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .ck-pulse, .ck-nav-n.is-live::before { animation: none; } }
+
+/* ── Menu de gauche ── */
+.ck-rail { position: fixed; inset: 0 auto 0 0; z-index: 30; display: flex; flex-direction: column; box-sizing: border-box; width: var(--rail-w); padding: 12px 12px 10px; background: var(--rail); font-size: 13px; }
+.ck-rail a { color: inherit; text-decoration: none; }
+.ck-rail-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; scrollbar-width: none; }
+.ck-rail-body::-webkit-scrollbar { display: none; }
+.ck-rail-top { display: flex; align-items: center; gap: 4px; }
+.ck-rail-top .brand { display: flex; align-items: center; gap: 10px; flex: 1; padding: 4px 6px; font-size: 15px; }
+.ck-client { flex: 1; min-width: 0; display: flex; align-items: stretch; }
+.ck-home { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 4px 6px; border-radius: 8px; }
+.ck-home-name { min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.ck-home .client-name { overflow: hidden; font-size: 15px; font-weight: 700; letter-spacing: -.01em; text-overflow: ellipsis; white-space: nowrap; }
+.ck-home small { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.ck-home small .client-emoji { margin-right: 4px; }
+.ck-client .client-switch { position: static; flex: none; display: flex; }
+.ck-client-more { display: grid; place-items: center; width: 28px; margin: 0; border-radius: 8px; color: var(--muted); }
+.ck-client-more .switch-caret { margin: 0; }
+.ck-home:hover, .ck-client-more:hover, .client-switch[open] > .ck-client-more, .ck-nav a:hover, .ck-tool:hover, .ck-more[open] > .ck-tool { background: color-mix(in srgb, var(--page) 55%, transparent); }
+/* Ce qui s'ouvre depuis le menu passe par-dessus la page : fixe, pour ne pas être coupé par son défilement. */
+.ck-client .client-menu { position: fixed; top: 60px; left: 12px; right: auto; width: 290px; max-height: calc(100vh - 80px); overflow: auto; border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shade); }
+.ck-client .client-menu a { min-height: 30px; padding: 0 10px; border-radius: 7px; font-size: 13px; }
+.ck-client .client-menu .client-menu-fiche { min-height: 24px; border-radius: 6px; }
+.ck-client .client-menu-label { font-size: 12px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.ck-more > .ck-menu { position: fixed; top: auto; right: auto; bottom: 54px; left: 12px; width: 250px; }
+.ck-envs > .ck-menu { position: fixed; top: 92px; right: auto; left: 110px; min-width: 200px; }
+.ck-tools .notif-panel { position: fixed; top: auto; right: auto; bottom: 12px; left: calc(var(--rail-w) + 8px); width: 420px; max-height: calc(100vh - 24px); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shade); }
+
+.ck-reach { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.ck-chip, .ck-reach .client-db > :is(button, .btn-link) { display: inline-flex; align-items: center; justify-content: center; gap: 5px; box-sizing: border-box; min-height: 28px; height: 28px; margin: 0; padding: 0 9px; border: 0; border-radius: 7px; background: color-mix(in srgb, var(--page) 62%, transparent); color: var(--text); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+.ck-chip:hover, .ck-reach .client-db > :is(button, .btn-link):hover:not(:disabled), .ck-find:hover { background: var(--page); }
+.ck-chip.is-stage { flex: 1; }
+.ck-chip .ic { width: 14px; height: 14px; margin: 0; }
+summary.ck-chip { list-style: none; } summary.ck-chip::-webkit-details-marker { display: none; }
+.ck-reach .client-db { flex: 1 1 100%; display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 4px; }
+.ck-reach .client-db > :is(button, .btn-link):first-child { flex: 1; }
+.ck-reach .client-db-state { flex: 1 1 100%; padding: 0 2px; font-size: 12px; overflow-wrap: anywhere; }
+.ck-reach .client-db-dialog { color: var(--text); font-size: 14px; }
+button.ck-find, a.ck-find { display: flex; align-items: center; justify-content: flex-start; gap: 9px; flex: none; box-sizing: border-box; width: 100%; height: 32px; min-height: 0; margin-top: 6px; padding: 0 9px; border: 0; border-radius: 7px; background: color-mix(in srgb, var(--page) 62%, transparent); color: var(--muted); font-size: 13px; font-weight: 500; text-align: left; }
+button.ck-find:hover:not(:disabled) { background: var(--page); color: var(--text); }
+.ck-find :is(.ic, .claude-mark) { flex: none; width: 16px; height: 16px; margin: 0; }
+.ck-find > span:not(.ck-nav-n) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.ck-claude.is-waiting { background: var(--wait-soft); color: var(--wait); font-weight: 600; }
+button.ck-claude.is-waiting .ck-nav-n { padding: 0; background: none; }
+button.ck-claude:is(.is-running, .is-unread), a.ck-claude[aria-current] { color: var(--text); }
+a.ck-claude[aria-current] { background: var(--page); font-weight: 650; }
+
+.ck-nav { display: grid; gap: 1px; flex: none; margin-top: 10px; }
+.ck-nav + .ck-nav { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.ck-nav a { display: flex; align-items: center; gap: 10px; height: 28px; padding: 0 9px; border-radius: 7px; color: color-mix(in srgb, var(--text) 82%, var(--muted)); font-weight: 500; }
+.ck-nav a .ic { width: 16px; height: 16px; margin: 0; color: var(--muted); }
+.ck-nav a[aria-current] { background: var(--page); color: var(--text); font-weight: 650; }
+.ck-nav a[aria-current] .ic { color: var(--text); }
+.ck-nav-n { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 500; }
+.ck-nav-n.is-waiting { padding: 0 7px; border-radius: 5px; background: var(--wait-soft); color: var(--wait); font-weight: 700; line-height: 19px; }
+.ck-nav-n.is-live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--run); animation: ck-pulse 2.4s ease-in-out infinite; }
+
+/* La route du projet : où il en est, puis ses jalons de haut en bas */
+.ck-route { flex: none; margin-top: auto; padding: 14px 9px 0; }
+.ck-route-head { display: flex; align-items: flex-end; justify-content: space-between; }
+.ck-route-head strong { font-size: 30px; font-weight: 700; line-height: 1; letter-spacing: -.045em; }
+.ck-route-head > span { margin-left: auto; color: var(--muted); font-size: 12px; line-height: 1.3; text-align: right; }
+.ck-route-head b { color: var(--text); font-weight: 650; }
+.ck-route-head .is-late { color: color-mix(in srgb, var(--ko) 88%, var(--text)); }
+.ck-route-bar { position: relative; height: 3px; margin: 9px 0 11px; border-radius: 2px; background: color-mix(in srgb, var(--text) 16%, transparent); }
+.ck-route-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 2px; background: var(--text); }
+.ck-route-bar u { position: absolute; top: -4px; width: 2px; height: 11px; background: var(--ko); }
+.ck-route ol { margin: 0; padding: 0; list-style: none; }
+.ck-route li { position: relative; }
+.ck-route li a { position: relative; display: flex; align-items: center; height: 21px; padding-left: 20px; color: var(--muted); font-size: 12px; }
+.ck-route li a:hover { color: var(--text); }
+.ck-route li a > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ck-route time { flex: none; margin-left: auto; padding-left: 8px; }
+.ck-route li::before { content: ""; position: absolute; top: 10px; left: 4px; width: 2px; height: 21px; background: color-mix(in srgb, var(--text) 16%, transparent); }
+.ck-route li:last-child::before { display: none; }
+.ck-route li.is-past::before { background: var(--text); }
+.ck-route li a::before { content: ""; position: absolute; left: 1px; z-index: 1; box-sizing: border-box; width: 8px; height: 8px; border: 2px solid var(--faint); border-radius: 50%; background: var(--rail); }
+.ck-route li.is-past a::before { border-color: var(--text); background: var(--text); }
+.ck-route li.is-next a { color: var(--text); font-weight: 650; }
+.ck-route li.is-next a::before { left: -1px; width: 12px; height: 12px; border: 3px solid var(--text); }
+.ck-route-more { display: none; padding: 2px 0 0 20px; font-size: 12px; }
+@media (max-height: 899px) and (min-width: 861px) { .ck-route:not(.is-open) li:not(.is-next), .ck-route:not(.is-open) li::before { display: none; } .ck-route:not(.is-open) .ck-route-more { display: block; } }  /* écran bas : le prochain jalon, les autres à la demande */
+@media (max-height: 779px) and (min-width: 861px) { .ck-nav a { height: 25px; } .ck-nav { margin-top: 6px; } .ck-nav + .ck-nav { margin-top: 5px; padding-top: 5px; } .ck-route { padding-top: 8px; } }
+
+.ck-tools { position: sticky; bottom: 0; z-index: 2; flex: none; display: flex; justify-content: space-between; margin-top: 10px; padding-top: 8px; background: var(--rail); border-top: 1px solid var(--border); }
+.ck-route ~ .ck-tools { margin-top: 10px; } .ck-nav + .ck-tools { margin-top: auto; }
+button.ck-tool, summary.ck-tool { position: relative; display: grid; place-items: center; box-sizing: border-box; width: 34px; height: 32px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted); list-style: none; cursor: pointer; }
+button.ck-tool:hover:not(:disabled), button.ck-tool[aria-expanded="true"] { background: color-mix(in srgb, var(--page) 70%, transparent); color: var(--text); }
+summary.ck-tool::-webkit-details-marker { display: none; }
+.ck-tool .ic { width: 18px; height: 18px; margin: 0; vertical-align: 0; }
+.ck-tool :is(.ck-count-badge, .bell-count) { position: absolute; top: 0; right: 0; min-width: 15px; height: 15px; padding: 0 3px; box-sizing: border-box; border-radius: 4px; background: var(--text); color: var(--rail); font-size: 10.5px; font-weight: 700; line-height: 15px; text-align: center; }
+.ck-tool .bell-count.urgent { background: var(--ko); color: var(--on-status); }
+.ck-tool #bell-count { position: absolute; inset: 0; pointer-events: none; }
+
+/* ── Panneaux et menus ouverts par-dessus la page ── */
+[data-interface="cockpit"] :is(.ck-menu, .drawer.modal .drawer-panel, dialog) { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: var(--shade); }
+[data-interface="cockpit"] .claude-panel { left: calc(var(--rail-w) + 12px); right: auto; bottom: 12px; margin: 0; width: min(560px, calc(100vw - var(--rail-w) - 24px)); height: min(760px, calc(100vh - 24px)); }
+[data-interface="cockpit"] .notes { right: auto; bottom: 12px; left: calc(var(--rail-w) + 12px); max-height: calc(100vh - 24px); }
+[data-interface="cockpit"] .ck-todo { top: 0; right: auto; left: var(--rail-w); border-right: 1px solid var(--border); border-left: 0; box-shadow: var(--shade); }
+[data-interface="cockpit"] .footer { max-width: none; margin: 0; padding: 16px var(--ck-gutter) 20px; font-size: 12px; }
+
+/* ── Formes communes aux pages ── */
+/* Tête de page : le titre, une note, puis ce qui agit sur toute la page. */
+.ck-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 60px; }
+.ck-head-end { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+/* Deux plans : la feuille, et à droite ce qui l'accompagne (.ck-side). À mettre seul dans « main ». */
+[data-interface="cockpit"] main:has(> .ck-split) { padding: 0; }
+[data-interface="cockpit"] main:has(> :is(.ck-split, .cl)) > .restart-note { margin: 16px var(--ck-gutter); }  /* bandeau : pas collé au menu */
+.ck-split { display: grid; grid-template-columns: minmax(0, 1fr) var(--side-w); min-height: 100vh; }
+.ck-sheet { min-width: 0; padding: 0 var(--ck-gutter) 40px; }
+.ck-side { min-width: 0; padding: 0 22px 32px; border-left: 1px solid var(--border); background: var(--side); }
+.ck-side > section + section { margin-top: 22px; }
+.ck-side h2 { margin: 0; }
+@media (min-width: 1600px) { :root[data-interface="cockpit"] { --side-w: 500px; --ck-gutter: 40px; } }
+@media (max-width: 1180px) { .ck-split { grid-template-columns: minmax(0, 1fr); min-height: 0; } .ck-side { border-top: 1px solid var(--border); border-left: 0; padding-inline: var(--ck-gutter); } }
+/* Titre d'un groupe de lignes : « On t'attend 4 » */
+.ck-group-title { display: flex; align-items: baseline; gap: 8px; margin: 16px 0 0; padding: 0 0 5px; font-size: 12.5px; font-weight: 600; }
+[data-interface="cockpit"] main h2.ck-group-title { font-size: 12.5px; font-weight: 600; letter-spacing: 0; }
+.ck-group-title span { color: var(--muted); font-weight: 400; }
+/* La bande : une étiquette (qui, numéro), le sujet, l'échéance, l'action. Toute la bande ouvre sa fenêtre (data-ticket-card). */
+.ck-strips { margin: 0; padding: 0; list-style: none; }
+.ck-strip { position: relative; display: grid; grid-template-columns: 74px minmax(0, 1fr) auto auto; align-items: center; column-gap: 14px; padding: 3px 0; }
+.ck-strip::after { content: ""; position: absolute; right: 0; bottom: 0; left: 88px; height: 1px; background: var(--border); }
+.ck-strip:last-child::after { display: none; }
+.ck-strip[data-ticket-card] { cursor: pointer; }
+.ck-tag { align-self: stretch; display: flex; flex-direction: column; justify-content: center; box-sizing: border-box; min-height: 46px; padding: 0 10px; border-radius: 6px; background: var(--hold); line-height: 1.25; overflow: hidden; }
+.ck-tag small { color: var(--muted); font-size: 11.5px; }
+.ck-tag strong { font-size: 14px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; }
+.ck-tag.is-wait { background: var(--wait-soft); } .ck-tag.is-wait * { color: var(--wait); }
+.ck-tag.is-ko { background: var(--ko-soft); } .ck-tag.is-ko * { color: color-mix(in srgb, var(--ko) 78%, var(--text)); }
+.ck-tag.is-run { background: var(--run-soft); } .ck-tag.is-run * { color: color-mix(in srgb, var(--run) 88%, var(--text)); }
+.ck-strip.is-kid .ck-tag { background: none; box-shadow: inset 0 0 0 1px var(--edge); }
+.ck-strip-text { min-width: 0; }
+.ck-strip-text > :is(a, strong) { display: block; overflow: hidden; color: var(--text); font-size: 14px; font-weight: 600; letter-spacing: -.006em; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
+.ck-strip[data-ticket-card]:hover .ck-strip-text > a { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+.ck-strip-text > :is(p, small) { display: block; margin: 0; overflow: hidden; color: var(--muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.ck-when { color: var(--muted); font-size: 13px; text-align: right; white-space: nowrap; }
+.ck-when.is-today { color: var(--wait); font-weight: 600; } .ck-when.is-late { color: var(--ko); font-weight: 600; }
+.ck-do { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 184px; }
+.ck-do > :is(form, a, button, .ck-going):last-child, .ck-do > form:last-child > button { min-width: 92px; }
+.ck-do form { margin: 0; }
+.ck-strip-more { grid-column: 2 / -1; margin: 2px 0 7px; }
+.ck-strip:has(> .ck-strip-more) .ck-tag { grid-row: 1 / 3; }
+.ck-cmd { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 10px; border-radius: 6px; background: var(--hold); }
+.ck-cmd code { flex: 1; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+/* Ligne simple, dans le côté : un point d'état, un nom et son détail, un bouton. */
+.ck-lines { margin: 0; padding: 0; list-style: none; }
+.ck-line { display: grid; grid-template-columns: 7px minmax(0, 1fr) auto; align-items: center; column-gap: 11px; min-height: 45px; border-top: 1px solid var(--border); }
+.ck-line[data-ticket-card] { cursor: pointer; }
+.ck-line-text { min-width: 0; }
+.ck-line-text > :is(a, strong) { display: block; overflow: hidden; color: var(--text); font-size: 13.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.ck-line-text > small { display: block; overflow: hidden; color: var(--muted); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.ck-line form { margin: 0; }
+.ck-line > :is(form, a, button, .ck-going):last-child { min-width: 92px; }
+.ck-line.is-tight { min-height: 30px; } .ck-line.is-tight a { font-size: 13px; font-weight: 500; }
+/* Barre fine : une part par état (chaque part est un lien vers sa liste), et sa légende ; avancement d'un run. */
+.ck-meter { display: flex; gap: 2px; height: 4px; margin: 0 0 12px; }
+.ck-meter > * { min-width: 4px; border-radius: 2px; background: color-mix(in srgb, var(--text) 16%, var(--surface)); }
+.ck-meter .g-done { background: var(--ok); } .ck-meter .g-in_progress { background: var(--run); } .ck-meter .g-ko { background: var(--ko); }
+.ck-track { height: 3px; margin: 6px 0 5px; overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--text) 14%, var(--surface)); }
+.ck-track > i { display: block; height: 100%; background: var(--run); }
+/* Barre de filtres : recherche et menus, collée en haut quand on défile. */
+.ck-filters { position: sticky; top: var(--topbar-h, 0px); z-index: 6; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 0; background: var(--page); }
+
+/* ── Téléphone : le haut du menu devient une barre, le reste s'ouvre par « Menu », cinq pages en bas ── */
+.ck-rail .ck-phone, .ck-tabbar { display: none; }
+@media (max-width: 860px) {
+  :root[data-interface="cockpit"] { --ck-gutter: 14px; }
+  [data-interface="cockpit"] body { padding: 0 0 60px; }
+  .ck-rail .ck-phone { display: inline-flex; }
+  .ck-rail button.ck-tool.ck-phone { display: grid; width: 40px; height: 40px; }
+  .ck-rail { position: sticky; inset: 0 0 auto; width: auto; height: auto; padding: 0; }
+  .ck-rail-top { box-sizing: border-box; height: 54px; padding: 6px 8px 6px 10px; }
+  .ck-home-days { flex: none; margin-left: auto; font-weight: 700; }
+  .ck-rail-body { display: none; position: fixed; inset: 54px 0 0; z-index: 40; padding: 6px 14px 20px; background: var(--rail); font-size: 15px; }
+  html.rail-open .ck-rail-body { display: flex; } html.rail-open { overflow: hidden; }
+  .ck-nav a { height: 42px; } .ck-nav a .ic { width: 20px; height: 20px; } button.ck-find, a.ck-find { height: 42px; }
+  .ck-chip, .ck-reach .client-db > :is(button, .btn-link) { height: 40px; min-height: 40px; }
+  .ck-route { padding-top: 20px; } .ck-route li a { height: 30px; } .ck-route li::before { top: 15px; height: 30px; }
+  button.ck-tool, summary.ck-tool { width: 48px; height: 44px; }
+  .ck-client .client-menu, .ck-more > .ck-menu, .ck-envs > .ck-menu, .ck-tools .notif-panel { top: 58px; right: 8px; bottom: auto; left: 8px; width: auto; max-height: calc(100vh - 130px); overflow: auto; }
+  .ck-more > .ck-menu { top: auto; bottom: 72px; }
+  .ck-tabbar { position: fixed; inset: auto 0 0; z-index: 29; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; height: 60px; border-top: 1px solid var(--border); background: var(--rail); }
+  .ck-tabbar :is(a, button) { position: relative; display: grid; justify-items: center; align-content: center; gap: 2px; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; color: var(--muted); font-size: 11.5px; font-weight: 500; }
+  .ck-tabbar [aria-current] { color: var(--text); font-weight: 650; }
+  .ck-tabbar :is(.ic, .claude-mark) { width: 20px; height: 20px; margin: 0; }
+  .ck-tabbar em { position: absolute; top: 5px; left: calc(50% + 7px); padding: 0 5px; border-radius: 5px; background: var(--wait-soft); color: var(--wait); font-size: 11px; font-style: normal; font-weight: 700; line-height: 17px; }
+  .ck-tabbar em:empty { display: none; }
+  [data-interface="cockpit"] :is(.claude-panel, .notes) { inset: 8px 8px 68px; width: auto; height: auto; max-height: none; }
+  [data-interface="cockpit"] .ck-todo { inset: 0 0 60px; width: auto; }
+  .ck-strip { grid-template-columns: 66px minmax(0, 1fr) auto; column-gap: 12px; padding: 6px 0; } .ck-strip::after { left: 78px; }
+  .ck-strip-text > :is(a, strong, p, small) { white-space: normal; }
+  .ck-when { align-self: start; padding-top: 2px; }
+  .ck-do { grid-column: 2 / -1; min-width: 0; justify-content: flex-start; margin: 6px 0 3px; } .ck-strip > .ck-tag, .ck-strip:has(> .ck-strip-more) > .ck-tag { grid-row: 1 / 9; }
+  .ck-do > *, .ck-do > form > button { flex: 1; min-height: 40px; }
+  .ck-filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .ck-filters > * { flex: none; }
+}
+@media print { .ck-rail, .ck-tabbar { display: none; } [data-interface="cockpit"] body { padding: 0; } }

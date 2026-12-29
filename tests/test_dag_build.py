@@ -45,8 +45,9 @@ def test_the_button_fills_then_becomes_launch(page):
     ready = page.get(etat="run").text
     assert 'value="demo-etl-amt_task"' in ready and "is-born" in ready and "--from: 0.4" in ready and ">Lancer</button>" in ready
     assert "creation-dag" not in ready  # il ne se relit plus
-    before = page.get(lieu="colonnes").text  # l'affichage d'avant ouvre la carte, et suit les DAGs en cours
-    assert before.count('data-ck-line="amt_task"') == 2 and f'href="{FICHE}/carte/ressource/amt_task"' in before
+    page.dags.append(DagChoice("autre-etl-amt_task", "autre", "etl", "", ("amt_task",)))
+    several = page.get(etat="run").text  # plusieurs DAGs la traitent : « Lancer » ouvre la carte, où se choisit le DAG
+    assert f'href="{FICHE}/carte/ressource/amt_task"' in several and ">Lancer</a>" in several and "<form" not in several
 
 
 def test_the_list_read_before_the_button_shows_the_same_transition_once(page):

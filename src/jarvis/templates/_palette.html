@@ -5,7 +5,7 @@
 {% macro hl(parts) %}{% for text, found in parts %}{% if found %}<mark>{{ text }}</mark>{% else %}{{ text }}{% endif %}{% endfor %}{% endmacro %}
 
 {% if r.chips %}
-<p class="pal-chips"><span class="pal-chips-label">Jarvis a compris</span>{% for chip in r.chips %}<span class="pal-chip">{{ chip }}</span>{% endfor %}</p>
+<p class="pal-chips"><span class="pal-chips-label">Compris</span>{% for chip in r.chips %}<span class="pal-chip">{{ chip }}</span>{% endfor %}</p>
 {% endif %}
 {% if r.corrected %}
 <p class="pal-note">Rien pour « {{ r.query }} ». Résultats pour <strong>{{ r.corrected }}</strong> :</p>
@@ -19,9 +19,9 @@
   <div class="progress" aria-hidden="true"><div style="width: {{ d.progress }}%"></div></div>
   <span class="pal-stats">
     <span><strong>{{ d.progress }} %</strong> intégré</span>
-    <span><strong>{{ d.open_retours | length }}</strong> retour(s) ouvert(s)</span>
-    <span class="{{ 'bad' if d.injection_groups.get('ko') }}"><strong>{{ d.injection_groups.get("ko", 0) }}</strong> injection(s) KO</span>
-    <span class="{{ 'bad' if r.card_late }}"><strong>{{ r.card_late }}</strong> en retard</span>
+    <span>{{ d.open_retours | length | compte("retour ouvert") }}</span>
+    <span class="{{ 'bad' if d.injection_groups.get('ko') }}">{{ d.injection_groups.get("ko", 0) | compte("injection KO") }}</span>
+    <span class="{{ 'bad' if r.card_late }}">{{ r.card_late }} en retard</span>
   </span>
 </a>
 {% endif %}
@@ -33,12 +33,12 @@
   {% set i = h.item %}
   <a class="pal-item" data-pal-item data-pal-kind="{{ i.kind }}" data-pal-title="{{ i.title }}" role="option" href="{{ i.url }}"
      {%- if i.ticket %} data-ticket{% endif %}{% if i.external %} target="_blank" rel="noopener"{% endif %}{% if i.fill %} data-pal-fill-input="{{ i.fill }}"{% endif %}
-     {%- if i.action == "theme" %} data-pal-action="theme"
-     {%- elif i.action == "run" %} hx-get="{{ i.url }}" hx-target="#palette-results"
-     {%- elif i.action == "post" %} hx-post="{{ i.url }}" hx-target="#palette-out" hx-confirm="Jarvis : {{ i.title }} ?" data-pal-log="{{ i.title }}"{% endif %}>
+     {%- if i.action == "run" %} hx-get="{{ i.url }}" hx-target="#palette-results"
+     {%- elif i.action == "post" %} hx-post="{{ i.url }}" hx-target="#palette-out" hx-confirm="Jarvis : {{ i.title }} ?" data-pal-log="{{ i.title }}"
+     {%- elif i.action %} data-pal-action="{{ i.action }}"{% if i.slug %} data-pal-client="{{ i.slug }}"{% endif %}{% endif %}>
     <span class="pal-icon k-{{ i.kind }}">{{ ic.icon(ICONS[i.kind]) }}</span>
     <span class="pal-main">
-      <span class="pal-title">{{ hl(h.title) }}{% if i.syntax %} <span class="pal-syntax">{{ i.syntax }}</span>{% endif %}{% if i.external %} <span class="muted">Notion ↗</span>{% endif %}</span>
+      <span class="pal-title">{{ hl(h.title) }}{% if i.syntax %} <span class="pal-syntax">{{ i.syntax }}</span>{% endif %}{% if i.external %} <span class="muted">{{ "↗" if i.kind == "page" else "Notion ↗" }}</span>{% endif %}</span>
       {% if i.sub %}<span class="pal-sub">{{ hl(h.sub) }}</span>{% endif %}
       {% if h.snippet %}<span class="pal-snippet"><span class="pal-snippet-label">{{ h.snippet[0] }}</span> {{ hl(h.snippet[1]) }}</span>{% endif %}
     </span>
@@ -50,7 +50,7 @@
     </span>
   </a>
   {% endfor %}
-  {% if total > hits | length %}<p class="pal-more">+ {{ total - hits | length }} autre(s) : {{ "ajoute un mot pour préciser" if r.query else "tape « retard » ou « aujourd'hui » pour tout voir" }}</p>{% endif %}
+  {% if total > hits | length %}<p class="pal-more">+ {{ (total - hits | length) | compte("autre") }} : {{ "ajoute un mot pour préciser" if r.query else "tape « retard » ou « aujourd'hui » pour tout voir" }}</p>{% endif %}
 </section>
 {% endfor %}
 

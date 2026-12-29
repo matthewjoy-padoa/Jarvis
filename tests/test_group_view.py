@@ -15,7 +15,7 @@ from jarvis.sources.airflow import AirflowSource
 from jarvis.sources.dag_watch import DagWatch
 from jarvis.sources.dags import DagChoice
 
-VIEW = f"{PAGE}/a-faire/injections?vue=a-faire&jalon=1&injections=groupes"
+VIEW = f"{PAGE}/a-faire/injections?jalon=1&injections=groupes"
 ADMIN = ("location", "zone", "center")
 STEPS = ("transform", "clean", "compare_and_identify", "end_resource")
 
@@ -62,7 +62,7 @@ def seen(dag_state: str, run_id: str, hours: float, env: str = "snap") -> dict:
 
 
 def group(html: str, name: str) -> str:
-    return next(part for part in html.split('<li class="ck-row ck-chain ck-grp">')[1:] if f'<span class="ck-chain-title">{name}</span>' in part)
+    return next(part for part in html.split('<li class="ck-line ck-chain ck-grp">')[1:] if re.search(rf'<span class="ck-chain-title"[^>]*>{name}</span>', part))
 
 
 def lines(part: str) -> list[tuple[str, str, str]]:
@@ -74,7 +74,7 @@ def test_the_column_switches_between_resources_and_groups(grouped):
     page = grouped.get(PAGE).text
     assert re.search(r'class="active" data-view="cockpit.injections:ressources"', page) and "ck-grp" not in page
     page = grouped.get(f"{PAGE}?injections=groupes").text
-    assert re.search(r'class="active" data-view="cockpit.injections:groupes"', page) and 'class="ck-row ck-chain ck-grp"' in page
+    assert re.search(r'class="active" data-view="cockpit.injections:groupes"', page) and 'class="ck-line ck-chain ck-grp"' in page
     assert "injections=groupes" in re.search(r'id="ck-next-injections"[^>]*hx-get="([^"]+)"', page)[1]  # la relecture garde la vue
     grouped.cookies.set(main.VIEWS_COOKIE, "dags.stack:snap|cockpit.injections:groupes")
     assert "ck-grp" in grouped.get(PAGE).text  # choix gardé
@@ -97,7 +97,7 @@ def test_an_open_group_tells_where_each_resource_is_in_its_run(grouped):
     assert not grouped.read and "en échec sur snap" in closed and [x[2] for x in lines(closed)] == ["1. lecture… · Notion : Terminé", "2. lecture…", "3. lecture… · Notion : À faire"]
     shown = group(grouped.get(f"{VIEW}&ouvert=acme.administratif").text, "administratif")
     assert grouped.read == [("etl-group-administratif", "manual__1", True)]  # seulement le groupe déplié, et ses tâches seulement
-    assert lines(shown) == [("done", "zone", "1. vert · Notion : Terminé"), ("ko", "center", "2. en échec : clean"),  # dans l'ordre des dépendances
+    assert lines(shown) == [("done", "zone", "1. réussie · Notion : Terminé"), ("ko", "center", "2. en échec : clean"),  # dans l'ordre des dépendances
                             ("ko", "location", "3. arrêtée : une tâche avant elle a échoué · Notion : À faire")]
     assert '/carte/ressource/zone"' in shown and '/carte/ressource/center"' not in shown  # inconnue de Notion : pas de carte à ouvrir
     assert "déjà terminée, le groupe la réinjecte" in shown  # à savoir avant de le lancer
@@ -126,7 +126,7 @@ def test_the_latest_run_wins_between_the_group_and_the_dag_of_a_resource(grouped
     grouped.runs = {"etl-group-base": seen("success", "g", 5), "etl-employee": seen("failed", "e", 1), "etl-contract": seen("failed", "c", 9)}
     shown = group(grouped.get(VIEW).text, "base")
     states = {r: (c, text.split(" · ")[0]) for c, r, text in lines(shown)}
-    assert states["employee"] == ("ko", "1. en échec") and states["contract"] == ("done", "2. vert")
+    assert states["employee"] == ("ko", "1. en échec") and states["contract"] == ("done", "2. réussie")
     assert "1 en échec" in shown
 
 
@@ -150,7 +150,7 @@ def test_a_group_without_a_dag_launches_those_of_its_resources_one_after_the_oth
     answer = grouped.post("/actions/chaine/acme", data=form)
     assert answer.status_code == 200 and answer.text == "" and gone == ["etl-employee"]  # le bouton dit déjà « En cours »
     busy = group(grouped.get(VIEW).text, "base")
-    assert ">En cours</a>" in busy and "<form" not in busy and "étape 2/2 de l'enchaînement #1" in busy.replace("&#39;", "'")
+    assert ">En cours</a>" in busy and "<form" not in busy and "enchaînement #1" in busy
     alone = {k: v for k, v in form.items() if k != "sur_le_bouton"}
     assert "déjà dans l&#39;enchaînement #1" in grouped.post("/actions/chaine/acme", data=alone).text and gone == ["etl-employee"]  # jamais deux fois les mêmes DAGs
     main.dag_chains.stop(1)
@@ -255,8 +255,8 @@ def test_creating_the_dag_of_a_group_asks_claude_for_that_group_only(clone):
 def rows(html: str) -> dict[str, tuple[str, list[str]]]:
     """Vue « Ressources » : {titre d'une ligne: (son texte, les DAGs que lance son bouton)}."""
     found = {}
-    for li in re.findall(r'<li class="ck-row.*?</li>', html, re.S):
-        found[re.search(r'<span class="ck-row-text"><a [^>]*>([^<]+)</a>', li)[1]] = (" ".join(re.sub(r"<[^>]+>", " ", li).split()), re.findall(r'name="dag_id" value="([^"]+)"', li))
+    for li in re.findall(r'<li class="ck-line".*?</li>', html, re.S):
+        found[re.search(r'<span class="ck-line-text"><a [^>]*>([^<]+)</a>', li)[1]] = (" ".join(re.sub(r"<[^>]+>", " ", li).split()), re.findall(r'name="dag_id" value="([^"]+)"', li))
     return found
 
 
@@ -268,14 +268,14 @@ def test_the_resources_view_has_no_group_dag_but_keeps_what_the_group_did_to_a_r
     assert "groupe administratif" in shown["location"][0] and shown["location"][0].endswith("En cours") and not shown["location"][1]
     grouped.runs = {"etl-group-administratif": seen("failed", "g", 1)}
     shown = rows(grouped.get(view).text)
-    assert list(shown) == ["location"] and "groupe administratif : en échec · snap" in shown["location"][0]  # zone est terminée dans Notion
+    assert list(shown) == ["location", "zone"] and "groupe administratif : en échec" in shown["location"][0] and "Terminé" in shown["zone"][0]  # zone : terminée dans Notion, montrée avec son jalon
     grouped.runs = {"etl-group-administratif": seen("success", "g", 1)}
     shown = rows(grouped.get(view).text)
-    assert list(shown) == ["location"] and "vert sur snap" in shown["location"][0]
+    assert list(shown) == ["location", "zone"] and "Réussi, à terminer dans Notion" in shown["location"][0]
     assert not shown["location"][1]  # elle n'a pas de DAG à elle : sa ligne ne relance pas le groupe
     grouped.runs = {}
     text, launched = rows(grouped.get(view).text)["location"]
-    assert "pas de DAG à elle, seulement celui du groupe administratif" in text and not launched
+    assert "Seulement le DAG du groupe administratif" in text and not launched
 
 
 def test_a_resource_never_launches_its_group_in_its_place(grouped):
@@ -283,7 +283,7 @@ def test_a_resource_never_launches_its_group_in_its_place(grouped):
     que d'un bouton qui le nomme, après avoir dit tout ce qu'il injecte."""
     card = grouped.get("/deploiements/acme/carte/ressource/location").text
     launch = card[card.index('class="ck-group-launch"'):]
-    assert "n'a pas de DAG à elle" in card and "etl-group-administratif" not in card[:card.index('class="ck-group-launch"')]
+    assert "Pas de DAG à elle" in card and "etl-group-administratif" not in card[:card.index('class="ck-group-launch"')]
     assert "<code>etl-group-administratif</code>" in launch and "Aucun DAG du catalogue" not in card  # nommé dans la liste de ses DAGs
     assert "Lancer tout le groupe</button>" in launch and re.search(r'hx-confirm="Lancer tout le groupe administratif \? Il injecte \d+ ressources : [^"]*location', launch)
     own = grouped.get("/deploiements/acme/carte/ressource/contract").text  # elle a son DAG : rien ne parle de groupe
@@ -297,4 +297,4 @@ def test_a_resource_of_a_failed_group_launches_its_own_dag(grouped, monkeypatch)
     grouped.runs = {"etl-group-base": seen("failed", "g", 5), "etl-employee": seen("success", "e", 1)}
     shown = rows(grouped.get(view).text)
     assert "groupe base : en échec" in shown["contract"][0] and shown["contract"][1] == ["etl-contract"] and "lance tout" not in shown["contract"][0]
-    assert "vert sur snap" in shown["employee"][0] and shown["employee"][1] == ["etl-employee"]  # réussie depuis, par son propre DAG
+    assert "Réussi, à terminer dans Notion" in shown["employee"][0] and shown["employee"][1] == ["etl-employee"]  # réussie depuis, par son propre DAG

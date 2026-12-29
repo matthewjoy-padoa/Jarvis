@@ -36,18 +36,18 @@ Tu n'as plus de transfert de port à faire dans VS Code.
 
 | | |
 |---|---|
-| **Cockpit** | La page d'ouverture : l'écran du client en cours, rangé par étape du projet (à traiter, injections, ce qui tourne). |
+| **Cockpit** | La page d'ouverture : l'écran du client en cours : ce qui t'attend, dans l'ordre, ses injections et ce qui tourne. |
 | **Accueil** | Retards, échéances, injections KO, prochains jalons, ce qui a changé depuis ta dernière visite. |
 | **Fiche client** | Synthèse, jalons, injections par ressource, actions par équipe, retours de recette, règles de reprise, CED, PR. |
 | **BAU** | Les demandes de l'équipe, en liste ou en kanban, par squad. |
 | **DAGs** | Lancer un DAG depuis la fiche, puis le suivre : relances automatiques et rapport. |
-| **Agents Claude** | Sur un retour de recette ou une demande BAU, un agent prépare le correctif et ouvre la PR. Le champ « Demande à Claude… », en bas de chaque page, lui parle librement, comme dans une messagerie. |
+| **Agents Claude** | Sur un retour de recette ou une demande BAU, un agent prépare le correctif et ouvre la PR. « Écrire à Claude », dans le menu, lui parle librement, comme dans une messagerie. |
 | **Pour toi** | Brief du matin, épingles, notes, rappels, notifications sur le Mac. |
 
 ## Premiers pas
 
 1. **Ajoute un client** : **Clients → Ajouter un client**, puis choisis-le dans la liste. Tout se remplit (identifiant, clés orchestrator, liens Notion), tu relis et tu valides.
-2. **Laisse-le se charger** : sa fiche s'ouvre et sa première synchro Notion part toute seule. Ensuite, **Rafraîchir depuis Notion** la relance quand tu veux.
+2. **Laisse-le se charger** : sa fiche s'ouvre et sa première synchro Notion part toute seule. Ensuite, l'icône à côté de « Synchro … », en haut de son écran, la relance quand tu veux.
 3. **Branche le reste si tu en as besoin**, dans la page **Réglages** :
    - Airflow, pour lancer des DAGs ;
    - le clone de l'orchestrator (`ORCHESTRATOR_DIR`), pour les agents Claude et les PR ;

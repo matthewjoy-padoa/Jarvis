@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% import "_strips.html" as strips %}
+{% import "_client_rows.html" as lines %}
+{% block title %}Accueil · Jarvis{% endblock %}
+{# Accueil du cockpit (main._home) : ce qui t'attend, tous clients confondus, puis les clients en lignes. Celui de l'interface d'avant : today.html. #}
+{% block content %}
+{% import "_charts.html" as charts with context %}
+{% set unsure = unknowns.values() | select | list | length %}
+<div class="ck-split pg-home">
+<div class="ck-sheet">
+  <header class="ck-head">
+    <h1>Accueil</h1><span class="muted">{{ today | jour | capitalize }}</span>
+    <div class="ck-head-end"><a class="btn-link" href="/brief">Brief du matin</a></div>
+  </header>
+
+  {% if not deployments and bau_board.synced %}{# équipe BAU seule : rien à réclamer #}
+  <p class="pg-calm">Aucun client suivi. L'équipe a <a href="/bau">{{ bau_board.open | length | compte("demande BAU ouverte", "demandes BAU ouvertes") }}</a>.</p>
+  {% elif not deployments %}
+  <section class="empty-state">
+    <h2>Ajoute ton premier client</h2>
+    <p>Il suffit de son nom et du lien de sa fiche dans la base Notion « Clients en déploiement ».</p>
+    <a class="btn-primary" href="/clients/nouveau">Ajouter un client</a> <a class="btn-link" href="/clients">Voir les clients</a>
+  </section>
+  {% else %}
+  {% if waiting %}
+  <h2 class="ck-group-title">On t'attend <span>{{ waiting | length }}</span></h2>
+  <ul class="ck-strips" data-limit="5">
+    {% for w in waiting %}
+    <li class="ck-strip"{% if w.ticket %} data-ticket-card{% endif %}>
+      <span class="ck-tag is-wait"><small>{{ w.who }}</small><strong>{{ w.ref }}</strong></span>
+      <div class="ck-strip-text"><a href="{{ w.url }}"{% if w.ticket %} data-ticket{% endif %}>{{ w.title }}</a><p>{{ [w.client, w.sub] | select | join(" · ") }}</p></div>
+      <span></span>
+      <div class="ck-do"><a class="{{ "btn-link" if w.do == "Voir" else "btn-primary" }}" href="{{ w.url }}"{% if w.ticket %} data-ticket{% endif %}>{{ w.do }}</a></div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% for key, title, items in groups %}
+  <h2 class="ck-group-title"><a href="/deadlines?client=tous&periode={{ key }}" title="Les voir dans Échéances">{{ title }}</a> <span>{{ items | length }}</span></h2>
+  <ul class="ck-strips" data-limit="5">{% for i in items %}{{ strips.deadline(i, today) }}{% endfor %}</ul>
+  {% endfor %}
+  {% if ko %}
+  <h2 class="ck-group-title">Injections KO <span>{{ ko | length }}</span></h2>
+  <ul class="ck-strips" data-limit="5">
+    {% for d, a in ko %}
+    <li class="ck-strip"{% if a.ref %} data-ticket-card{% endif %}>
+      <span class="ck-tag is-ko"><small>Injection</small><strong>KO</strong></span>
+      <div class="ck-strip-text">{% if a.ref %}<a data-ticket href="{{ ticket_url(d.slug, 'action', a.ref) }}">{{ a.title }}</a>{% else %}<strong>{{ a.title }}</strong>{% endif %}<p>{{ [d.client, a.status, a.resources | join(", ")] | select | join(" · ") }}</p></div>
+      <span></span>
+      <div class="ck-do"><a class="btn-link" href="/deploiements/{{ d.slug }}/injections?vue=ressources#{{ d.slug }}-{{ a.resources | join('-') or 'sans-ressource' }}">Relancer</a></div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if not waiting and not groups and not ko %}
+  <p class="pg-calm">{% if unsure %}Rien à traiter dans ce que Jarvis a lu. Il manque des informations sur {{ unsure | compte("client") }}.{% else %}Rien à traiter cette semaine.{% endif %}</p>
+  {% endif %}
+
+  <div class="pg-section"><h2>Clients</h2><a class="quiet" href="/clients">Gérer</a></div>
+  {{ lines.rows(deployments, late_of, unknowns) }}
+  {% endif %}
+
+  {% include "_news.html" %}
+</div>
+
+<aside class="ck-side" aria-label="À garder sous la main">
+  {% include "_pins.html" %}
+  {% include "_reminders.html" %}
+  <section>
+    <div class="pg-section"><h2>Prochains jalons</h2><a class="quiet" href="/deadlines?client=tous">Échéances</a></div>
+    <ul class="ck-lines" data-limit="6">
+      {% for i in milestones %}<li class="ck-line pg-milestone"><strong>{{ i.date.strftime("%d/%m") }}</strong><span class="ck-line-text"><a href="{{ i.url }}">{{ i.label }}</a><small>{{ i.d.client }}</small></span><span class="ck-when">{{ "J-" ~ (i.date - today).days if i.date > today else "Aujourd'hui" }}</span></li>
+      {% else %}<li class="muted">Aucun dans les trois semaines.</li>{% endfor %}
+    </ul>
+  </section>
+  {% if bau_board.synced and bau_board.demandes %}
+  {% set bau_late = bau_board.open | selectattr("due") | selectattr("due", "lt", today) | list %}
+  <section>
+    <div class="pg-section"><h2>BAU</h2><a class="quiet" href="/bau">{{ bau_board.open | length | compte("demande ouverte") }}{% if bau_late %}, {{ bau_late | length }} en retard{% endif %}</a></div>
+    {{ charts.segbar("", bau_board.groups, "demandes", slim=true, filter_key="groupe", href="/bau", hrefs={"done": "/bau?tous=true"}) }}
+  </section>
+  {% endif %}
+</aside>
+</div>
+{% endblock %}

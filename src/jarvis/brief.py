@@ -2,16 +2,17 @@
 
 from datetime import date, timedelta
 
+from jarvis.rendu import compte
 from jarvis.sources.journal import DAYS, MONTHS
 
-MAX_LINES = 8  # lignes par rubrique ; au-delà : « … et N autre(s) »
+MAX_LINES = 8  # lignes par rubrique ; au-delà : « … et 3 autres »
 
 
 def _section(title: str, lines: list[str]) -> list[str]:
     if not lines:
         return []
     more = len(lines) - MAX_LINES
-    return [f"{title} ({len(lines)})"] + [f"• {line}" for line in lines[:MAX_LINES]] + ([f"• … et {more} autre(s)"] if more > 0 else [])
+    return [f"{title} ({len(lines)})"] + [f"• {line}" for line in lines[:MAX_LINES]] + ([f"• … et {compte(more, 'autre')}"] if more > 0 else [])
 
 
 def build(deployments: list, items: list[dict], reminders: list, today: date, in_period) -> str:

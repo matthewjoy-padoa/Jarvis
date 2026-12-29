@@ -111,6 +111,19 @@ def actions_by_urgency(deployments) -> list[tuple]:
     return sorted(cards, key=lambda c: (c[1].group == DONE, c[1].due is None, c[1].due or date.max))
 
 
+def retours_by_urgency(deployments, today: date | None = None) -> list[tuple]:
+    """(fiche, retour) dans l'ordre où les traiter : les KO, les retards, les échéances sous 7 jours (la plus ancienne d'abord),
+    puis les autres et les terminés, dans l'ordre de Notion."""
+    today = today or date.today()
+
+    def rank(card: tuple) -> tuple:
+        r = card[1]
+        tone = due_gap(r.due, today)[0] if r.is_open else ""
+        place = 4 if not r.is_open else 0 if r.group == KO else {"late": 1, "soon": 2}.get(tone, 3)
+        return place, (r.due or date.max) if place < 3 else date.max
+    return sorted(((d, r) for d in deployments for r in d.retours), key=rank)
+
+
 def due_gap(due: date | None, today: date) -> tuple[str, str]:
     """Écart d'une échéance au jour : (ton, texte). « late » en retard, « soon » sous 7 jours, sinon rien à dire."""
     if due is None:
@@ -279,6 +292,11 @@ class RetourRecette:
     @property
     def is_open(self) -> bool:
         return self.group != DONE
+
+    @property
+    def subject(self) -> str:
+        """Ce dont parle le retour, partout où il est montré."""
+        return self.ligne or self.data_type or "Type de données non précisé"
 
     @property
     def label(self) -> str:

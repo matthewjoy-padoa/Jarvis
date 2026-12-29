@@ -96,13 +96,13 @@ def test_today_page(app):
 def test_whats_new_fragment(app):
     since = (datetime.now() - timedelta(days=1)).isoformat()
     html = app.get(f"/quoi-de-neuf?depuis={since}").text
-    assert "<strong>1</strong> élément(s) modifié(s)" in html  # le retour : statut et commentaire sur une seule ligne
+    assert "<strong>1 élément modifié</strong>" in html  # le retour : statut et commentaire sur une seule ligne
     assert html.count('class="wn-item"') == 1 and "Non vérifié" in html
     assert 'class="badge g-todo">À faire' in html and "Commentaire client" in html
     # seulement ce qui a été ajouté, précédé d'un « + » vert ; ni le texte retiré ni le contexte
     assert '<span class="wn-plus" aria-label="ajouté">+</span>Nouveau</p>' in html and "Ancien" not in html
     week = app.get(f"/quoi-de-neuf?depuis={(datetime.now() - timedelta(days=7)).isoformat()}").text
-    assert "<strong>2</strong> élément(s) modifié(s)" in week and week.count('class="wn-day"') == 2
+    assert "<strong>2 éléments modifiés</strong>" in week and week.count('class="wn-day"') == 2
 
 
 def test_injections_grouped_by_resource(acme):
@@ -114,7 +114,7 @@ def test_injections_grouped_by_resource(acme):
 
 def test_grouped_view_is_the_default(app):
     html = app.get("/deploiements/acme/injections").text
-    assert '<li class="inj-row" id="acme-firm" data-group="in_progress">' in html  # une ligne par ressource, la plus avancée en haut
+    assert '<li class="inj-row" id="acme-firm" data-group="in_progress" data-inj-row>' in html  # une ligne par ressource, la plus avancée en haut
     assert html.index('id="acme-firm"') < html.index('id="acme-visit_histo"')
     assert "En cours · 2 cartes" in html and "Vérification KO recette" not in html  # le « Statut », pas le statut d'injection
     assert "Répartition des injections" not in html and "data-inj-stack" in html  # ni graphique ni bloc : la liste, et la stack en haut
@@ -177,7 +177,7 @@ def test_ticket_of_an_action_and_unknown_tickets(app, acme):
     d, _ = acme
     a = next(a for a in d.actions if a.ref)
     html = app.get(f"/deploiements/acme/ticket/action/{a.ref}", headers={"HX-Request": "true"}).text
-    assert a.title in html and "Équipe(s)" in html and "Ouvrir dans Notion" in html
+    assert a.title in html and "<dt>Équipe" in html and "Ouvrir dans Notion" in html
     assert app.get("/deploiements/acme/ticket/retour/ZZZZZZ").status_code == 404
     assert app.get("/deploiements/acme/ticket/autre/0001AB").status_code == 404
 
@@ -204,7 +204,7 @@ def test_home_counters_lead_to_the_counted_tickets(app, acme):
 
 def test_deadlines_filtered_by_period_link_each_ticket(app):
     late = app.get("/deadlines?periode=retard").text
-    assert "Préparer le COPIL" in late and "Retour 0001AB" not in late and "· En retard" in late
+    assert "Préparer le COPIL" in late and "Retour 0001AB" not in late and 'class="active" data-view="deadlines.periode:retard"' in late
     today = app.get("/deadlines?periode=aujourdhui").text
     assert 'data-ticket>Retour 0001AB' in today and "Préparer le COPIL" not in today
     assert "Déploiement" not in app.get("/deadlines?periode=semaine").text.split("<tbody>")[1]  # jalons exclus, comme à l'accueil

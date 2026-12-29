@@ -1,0 +1,14 @@
+{# Bandes communes à l'accueil et aux échéances. #}
+{# Une échéance (main._deadlines) : sa date en étiquette, ce que c'est, combien de jours. Un jalon passé est fait, pas en retard. #}
+{% macro deadline(i, today, client=true) %}
+{% set days = (i.date - today).days %}{% set late = days < 0 and i.kind != "Jalon" %}
+{% set src = i.action or i.retour %}{% set ticket = i.url and "/ticket/" in i.url %}
+<li class="ck-strip"{% if ticket %} data-ticket-card{% endif %} data-type="{{ i.kind }}">
+  <span class="ck-tag{{ ' is-ko' if late else ' is-wait' if days == 0 }}"><small>{{ i.kind }}</small><strong>{{ i.date.strftime("%d/%m") }}</strong></span>
+  <div class="ck-strip-text">
+    {% if i.url %}<a href="{{ i.url }}"{% if ticket %} data-ticket{% elif i.url.startswith("http") %} target="_blank" rel="noopener"{% endif %}>{{ i.label }}</a>{% else %}<strong>{{ i.label }}</strong>{% endif %}
+    <p>{{ [i.d.client if client, src.status if src, "point de vigilance" if i.action and i.action.vigilance] | select | join(" · ") }}</p>
+  </div>
+  <span class="ck-when{{ ' is-late' if late else ' is-today' if days == 0 }}">{% if days == 0 %}Aujourd'hui{% elif days > 0 %}J-{{ days }}{% elif late %}{{ -days | compte("jour") }} de retard{% else %}Passé{% endif %}</span>
+</li>
+{% endmacro %}

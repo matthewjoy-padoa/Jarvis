@@ -172,7 +172,7 @@ def test_a_chain_stops_when_the_base_closes_and_starts_again_once_open(client, m
     chain = chains.start("acme", "Acme", "snap", ["etl-firm", "etl-employee"])
     assert launched == ["etl-firm"] and chain.steps[1].status == BASE_CLOSED and chain.to_validate
     page = client.get("/deploiements/acme").text
-    assert "etl-employee : base fermée" in page and "Passer outre" not in page
+    assert "base fermée" in page and "employee sur snap" in page and "Passer outre" not in page
     assert "est fermée." in client.post("/agents/chaines/1/relancer").text and launched == ["etl-firm"]
     bases.now = OPEN
     client.post("/agents/chaines/1/relancer")

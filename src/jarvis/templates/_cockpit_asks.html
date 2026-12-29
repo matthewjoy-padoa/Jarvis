@@ -1,36 +1,42 @@
 {# Autorisations que Claude attend dans les discussions ouvertes par Jarvis au sujet de ce client (rapport des DAGs, création
-   d'un DAG), là où on les a lancées : l'écran du client et la carte, sans passer par la page Claude. Se relit seul tant
-   qu'une de ces discussions travaille (data-live), et dès qu'une vient d'être ouverte (évènement ck-discussion).
+   d'un DAG, réparation), là où on les a lancées : en tête de « On t'attend » sur l'écran du client, et dans la carte
+   (asks_inline), sans passer par la page Claude. Se relit seul tant qu'une de ces discussions travaille (data-live), et dès
+   qu'une vient d'être ouverte (évènement ck-discussion) ; sur l'écran, toutes les 10 s le reste du temps, pour celles ouvertes ailleurs. Une demande qui arrive pendant qu'on lit se pose par-dessus la page,
+   sans rien déplacer (cockpit.js, is-arriving). L'avancement et la fin d'une discussion ne sont dits que dans la carte : l'écran
+   les montre dans « Ce qui tourne ».
    Une création de DAG n'y montre que ses demandes : son avancement est la barre de son bouton (_dag_build.html).
    Contexte : d, asks_waiting [(discussion, [demandes])], asks_working [(discussion, (actions faites, la dernière))],
-   asks_done [discussions finies à l'instant], asks_inline (dans une carte). #}
-{% import "_icons.html" as ic %}
-<div class="ck-asks{{ ' is-inline' if asks_inline }}" data-live="{{ '1' if asks_live }}"
-     hx-get="/deploiements/{{ d.slug }}/autorisations{{ '?carte=1' if asks_inline }}" hx-trigger="every 3s [this.dataset.live=='1'], ck-discussion from:body" hx-swap="outerHTML">
+   asks_done [discussions finies à l'instant], asks_inline (dans une carte), asks_for (cette carte,
+   « sorte/référence » : ses seules discussions), asks_nested (rendu dans la liste qui le garde : hx-preserve). #}
+<ul class="ck-asks ck-strips{{ ' is-inline' if asks_inline }}"{% if not asks_inline %} id="ck-asks"{% endif %}{{ " hx-preserve" if asks_nested }} data-live="{{ '1' if asks_live }}"
+     hx-get="/deploiements/{{ d.slug }}/autorisations?{{ 'carte=1&' if asks_inline }}{% if asks_for %}pour={{ asks_for | urlencode }}&{% endif %}" hx-trigger="every 3s [this.dataset.live=='1'], {{ "every 10s [this.dataset.live!='1'], " if not asks_inline }}ck-discussion from:body" hx-swap="outerHTML">
   {%- for run, asks in asks_waiting %}{% for ask in asks %}
-  <section class="ck-ask" role="group" aria-label="Autorisation demandée par Claude">
-    <div class="ck-ask-what">
-      <p><strong>Claude veut {{ ask.title }}</strong>{% if ask.target %} <span class="ck-ask-target">{{ ask.target }}</span>{% endif %}</p>
-      <small class="muted">{{ run.name }}</small>
-      {% if ask.lasting %}<p class="muted"><small>« Autoriser » vaut aussi pour la suite, sans redemander : <code>{{ ask.lasting }}</code></small></p>{% endif %}
-      {% if ask.detail %}<details data-keep-open="autorisation-{{ 'carte-' if asks_inline }}{{ run.id }}-{{ ask.id }}"><summary>Voir ce qui sera fait</summary><pre>{{ ask.detail }}</pre></details>{% endif %}
-    </div>
-    <form class="ck-ask-actions" hx-post="/deploiements/{{ d.slug }}/autorisations/{{ run.id }}/{{ ask.id }}{{ '?carte=1' if asks_inline }}" hx-target="closest .ck-asks" hx-swap="outerHTML">
-      <button type="submit" name="choix" value="oui" class="ck-run"{% if ask.lasting %} title="Retenu pour la suite : {{ ask.lasting }} ne sera plus redemandé"{% endif %}>Autoriser</button>
-      <button type="submit" name="choix" value="non" class="secondary">Refuser</button>
+  {% set what = ask.title[:1] | upper ~ ask.title[1:] ~ (" : " ~ ask.target if ask.target) %}
+  <li class="ck-strip ck-ask" data-ask="{{ run.id }}-{{ ask.id }}" role="group" aria-label="Autorisation demandée par Claude">
+    <span class="ck-tag is-wait"><small>Agent</small><strong>#{{ run.id }}</strong></span>
+    <span class="ck-strip-text"><strong title="{{ what }}">{{ what }}</strong><small>{{ run.name }}</small></span>
+    <span class="ck-when"></span>
+    <form class="ck-do" hx-post="/deploiements/{{ d.slug }}/autorisations/{{ run.id }}/{{ ask.id }}{{ '?carte=1' if asks_inline }}{% if asks_for %}&pour={{ asks_for | urlencode }}{% endif %}" hx-target="closest .ck-asks" hx-swap="outerHTML">
+      <button type="submit" name="choix" value="non" class="quiet">Refuser</button>
+      <button type="submit" name="choix" value="oui"{% if ask.lasting %} title="Retenu pour la suite : {{ ask.lasting }} ne sera plus redemandé"{% endif %}>Autoriser</button>
     </form>
-  </section>
+    {% if ask.detail or ask.lasting %}<div class="ck-strip-more">
+      {% if ask.detail %}<details data-keep-open="autorisation-{{ 'carte-' if asks_inline }}{{ run.id }}-{{ ask.id }}"><summary class="ck-cmd"><code>{{ ask.detail.splitlines()[0] }}</code><span>Tout voir</span></summary><pre>{{ ask.detail }}</pre></details>{% endif %}
+      {% if ask.lasting %}<small class="muted">« Autoriser » vaut aussi pour la suite : <code>{{ ask.lasting }}</code></small>{% endif %}
+    </div>{% endif %}
+  </li>
   {% endfor %}{% endfor %}
+  {%- if asks_inline %}
   {%- for run, (count, last) in asks_working %}
   {# L'avancement, relu toutes les 3 s : depuis quand, combien d'actions, et la dernière. #}
-  <p class="ck-ask-working" role="status"><span class="ck-ask-spark is-busy" aria-hidden="true">{{ ic.claude_mark() }}</span>
-    <span class="ck-ask-line"><span><strong>Claude travaille</strong> · {{ run.name }} <span class="muted">· depuis {{ run.duration | duree }}{% if count %} · {{ count }} action{{ "s" if count > 1 }}{% endif %}</span></span>
-    {% if last %}<span class="ck-ask-step muted">{{ last }}</span>{% endif %}</span></p>
+  <li class="ck-ask-working" role="status"><span class="ck-pulse" aria-hidden="true"></span>
+    <span class="ck-line-text"><strong>Claude travaille · {{ run.name }}</strong><small>Depuis {{ run.duration | duree }}{% if count %} · {{ count }} action{{ "s" if count > 1 }}{% endif %}{% if last %} · {{ last }}{% endif %}</small></span></li>
   {%- endfor %}
   {%- for run in asks_done %}
-  {# Finie : annoncée un instant, puis le bandeau s'efface de lui-même. #}
-  <p class="ck-ask-working is-done" role="status"><span class="ck-ask-spark" aria-hidden="true">{{ ic.claude_mark() }}</span>
-    <span class="ck-ask-line"><span><strong>Claude a fini</strong> · {{ run.name }} <span class="muted">· {{ run.status }}</span></span></span>
-    <a data-ticket href="/deploiements/{{ d.slug }}/carte/agent/{{ run.id }}">Compte rendu</a></p>
+  {# Finie : annoncée un instant, puis la ligne s'efface d'elle-même. #}
+  <li class="ck-ask-working" role="status"><span class="ck-dot key g-{{ run.group }}" aria-hidden="true"></span>
+    <span class="ck-line-text"><strong>Claude a fini · {{ run.name }}</strong><small>{{ run.status }}</small></span>
+    <a class="btn-link" data-ticket href="/deploiements/{{ d.slug }}/carte/agent/{{ run.id }}">Compte rendu</a></li>
   {%- endfor %}
-</div>
+  {%- endif %}
+</ul>

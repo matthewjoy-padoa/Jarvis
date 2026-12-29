@@ -1,5 +1,5 @@
 /* État des lieux et bilan final d'un déploiement (rapport.html) : une page à part, faite pour être lue d'un trait et
-   imprimée. Fond clair bleuté, cartes blanches, gros chiffres, barres de répartition. Le thème suit celui de Jarvis
+   imprimée. Une feuille, sans cartes : des titres, des filets, des barres fines. Le thème suit celui de Jarvis
    (data-theme posé par la page) ; l'impression est toujours claire. */
 :root {
   --bg: #f4f6fa; --surface: #ffffff; --fg: #17203a; --muted: #5b6684; --line: #dde3ee;
@@ -17,8 +17,8 @@
   color-scheme: dark;
 } }
 * { box-sizing: border-box }
-body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.55 var(--f-body); padding: 28px max(16px, env(safe-area-inset-left, 0px)) 48px }
-.wrap { max-width: 1120px; margin: 0 auto; display: grid; gap: 26px }
+body { margin: 0; background: var(--surface); color: var(--fg); font: 15px/1.55 var(--f-body); padding: 28px max(16px, env(safe-area-inset-left, 0px)) 48px }
+.wrap { max-width: 1040px; margin: 0 auto; display: grid; gap: 28px }
 .wrap > * { min-width: 0 }
 a { color: var(--accent) }
 a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
@@ -50,43 +50,38 @@ h3.gap { margin-top: 16px }
 .tab { font: 500 15px var(--f-body); border-bottom: 3px solid transparent; padding: 8px 16px; color: var(--muted); text-decoration: none; margin-bottom: -1px }
 .tab[aria-current="page"] { color: var(--fg); font-weight: 600; border-bottom-color: var(--accent) }
 
-/* Chiffres clés : une rangée de tuiles, valeur en grand. */
-.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none }
-.figures li { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; gap: 1px; align-content: start }
-.figures.inner { margin-bottom: 16px } .figures.inner li { background: var(--bg) }
+/* Chiffres clés : une rangée, valeur en grand. */
+.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 14px 24px; margin: 0; padding: 0; list-style: none }
+.figures li { display: grid; gap: 1px; align-content: start }
+.figures.inner { margin-bottom: 16px }
 .figures b { font: 700 28px/1.15 var(--f-body); font-variant-numeric: tabular-nums }
 .figures span { font-size: 13.5px; font-weight: 600 }
 .figures small { font-size: 12.5px; color: var(--muted) }
 .t-ok > b, .t-done > b { color: var(--s-done) } .t-warn > b { color: var(--s-other) } .t-ko > b { color: var(--s-ko) }
 
-.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0 }
-.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; align-items: start }
+.panel { border-top: 1px solid var(--line); padding-top: 14px; min-width: 0 }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 28px 36px; align-items: start }
+.stack { display: grid; gap: 28px; min-width: 0 }
 .none { font-size: 13.5px; color: var(--muted); font-style: italic; margin: 0 }
 .hint { font-size: 12.5px; color: var(--muted); margin: 10px 0 0 }
 ul.pts { margin: 0; padding-left: 18px; display: grid; gap: 6px }
 ul.pts small { color: var(--muted) }
 
-/* Jalons : la date dans un pavé, le prochain mis en avant. */
-.jalons { list-style: none; margin: 0; padding: 0; display: grid }
-.jl { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 14px; padding: 9px 4px; border-top: 1px solid var(--line); align-items: center }
+/* Jalons : une ligne chacun, le prochain mis en avant. */
+.jalons { list-style: none; margin: 0; padding: 0 }
+.jl { display: grid; grid-template-columns: 84px auto minmax(0, 1fr); gap: 12px; align-items: baseline; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13.5px }
 .jl:first-child { border-top: 0 }
-.jd { display: grid; justify-items: center; line-height: 1.1; padding: 5px 0; border-radius: 8px; background: var(--mark-soft); color: var(--mark) }
-.jd b { font-size: 20px; font-variant-numeric: tabular-nums } .jd span { font-size: 12px; font-weight: 600 }
-.jt { font-weight: 600; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline }
-.js { font: 500 11.5px var(--f-body); padding: 1px 8px; border-radius: 999px; background: var(--s-out) }
-.js, .jl.past .jd { color: color-mix(in srgb, var(--muted) 88%, var(--fg)) }
-.jx { font-size: 13px; color: var(--muted) }
-.jl.past .jd { background: var(--s-out) }
-.jl.next { background: var(--mark-soft); border-radius: 10px; border-top-color: transparent }
-.jl.next .jd, .jl.next .js { background: var(--mark); color: var(--surface) }
-.jl.future .js { background: var(--mark-soft); color: var(--mark) }
+.jl b { font-weight: 600 } .jl > :last-child { text-align: right }
+.jl :is(time, span) { color: var(--muted); font-variant-numeric: tabular-nums }
+.jl.past b { color: var(--muted); font-weight: 500 }
+.jl.next :is(time, span) { color: var(--mark); font-weight: 600 } .jl.next b { font-weight: 700 }
 
 /* Répartition : libellé et ratio, barre segmentée, légende. */
 .metric { display: grid; gap: 6px; margin-bottom: 14px }
 .metric .lab { display: flex; justify-content: space-between; gap: 8px; font-size: 14px }
 .metric .lab b { font-variant-numeric: tabular-nums }
-.bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--s-out) }
-.bar.sm { height: 8px; min-width: 90px }
+.bar { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: var(--s-out) }
+.bar.sm { height: 5px; min-width: 90px }
 .bar span { display: block; height: 100% }
 .g-done { background: var(--s-done) } .g-in_progress { background: var(--s-in_progress) } .g-ko { background: var(--s-ko) }
 .g-other { background: var(--s-other) } .g-todo { background: var(--s-todo) }
@@ -134,14 +129,14 @@ td.wide { width: 34% }
 td code { overflow-wrap: anywhere }  /* un nom de DAG long passe à la ligne plutôt que de faire défiler le tableau */
 
 /* Le point mis en avant en tête d'un bloc (prochaine étape, verdict du bilan). */
-.ns { display: grid; gap: 2px; padding: 12px 14px; border-radius: 10px; background: var(--mark-soft) }
+.ns { display: grid; gap: 2px }
 .ns-when { font: 600 12px var(--f-body); text-transform: uppercase; letter-spacing: .06em; color: var(--mark) }
-.ns-what { font-size: 18px; font-weight: 700 }
+.ns-what { font-size: 16px; font-weight: 600 }
 
 footer { font-size: 12.5px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 12px }
 footer p { margin: 0 0 4px; max-width: 90ch }
 
-@media (max-width: 560px) { .jl { grid-template-columns: 56px minmax(0, 1fr); gap: 10px } td.wide { width: auto } }
+@media (max-width: 560px) { td.wide { width: auto } }
 
 /* Impression : toujours claire, sans les boutons ni les onglets, un bloc jamais coupé entre deux pages. */
 @page { size: A4; margin: 14mm 12mm }
@@ -150,11 +145,14 @@ footer p { margin: 0 0 4px; max-width: 90ch }
   body { padding: 0; font-size: 12.5px; -webkit-print-color-adjust: exact; print-color-adjust: exact }
   .wrap { max-width: none; gap: 16px }
   .no-print { display: none !important }
-  .panel, .figures li, .jl, tr, .metric, .ns, .chart { break-inside: avoid }
+  .figures li, .jl, tr, .metric, .ns, .chart { break-inside: avoid }  /* un bloc long se coupe entre deux lignes, plutôt que de laisser une page à moitié vide */
   .frise td.track { min-width: 0 }
   h2, h3 { break-after: avoid }
-  .cols { gap: 12px }
-  .figures { grid-template-columns: repeat(3, 1fr) }
+  .cols { gap: 14px 24px } .cols > * { min-width: 0 }
+  .cols table { font-size: 11.5px } .cols :is(th, td) { padding: 4px 5px } .cols .wide { display: none }  /* la barre redit les chiffres, et ne tient pas dans une demi-page */
+  .cols:has(code) { grid-template-columns: 1fr }
+  .stack { gap: 14px } .hint { break-inside: avoid } .jl { padding: 3px 0; font-size: 12px } footer { font-size: 10.5px } footer p { max-width: none }
+  .figures { grid-template-columns: repeat(6, 1fr); gap: 10px 14px } .figures b { font-size: 21px } .figures span { font-size: 11.5px } .figures small { font-size: 11px }
   a { color: inherit; text-decoration: none }
   .tbl { overflow: visible }
 }

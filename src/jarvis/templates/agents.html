@@ -1,14 +1,16 @@
 {% extends "base.html" %}
 {% import "_icons.html" as ic %}
 {% import "_charts.html" as charts %}
+{% import "_agent_bits.html" as bits %}
 {% block title %}Agents · Jarvis{% endblock %}
+{# Page Agents : quatre colonnes (une armure, un sujet, ce que fait l'agent), le tableau des mêmes agents, leur bilan ; second
+   onglet, les runs de DAG. Attend (main.agents) : views (main._agent_view), mark, archived_count, usage, cards. #}
 {% block content %}
-{# Petite armure d'un agent, une par état (colonne du schéma) : en cours = rouge et or, elle vole d'un bord à l'autre, réacteurs
-   allumés ; terminé = argent, à l'arrêt, elle dort ; PR ouverte = tout or, elle saute, répulseur levé ; échec = ferraille grise,
-   sur le dos. Un agent arrêté sur des questions reste parmi les « en cours », posé au sol, en bleu et argent,
-   main levée, un « ? » au-dessus de la tête. La tête est une photo détourée (fond transparent), une de `heads`, tirée au hasard
-   par agent (toujours la même pour un même numéro) ; le casque en suit le contour, élargi, dans la couleur de l'armure.
-   La macro choisit les pièces de l'armure, le CSS ses couleurs et ses gestes. Décoratif : le numéro et la bulle de détail portent l'information. #}
+{# Petite armure d'un agent, une par état : en cours = rouge et or, réacteurs allumés ; terminé = argent, elle dort ; PR ouverte =
+   tout or, elle saute, répulseur levé ; échec = ferraille grise, sur le dos ; il attend quelque chose de toi = bleu et argent,
+   posé au sol, main levée, « ? » au-dessus de la tête. La tête est une photo détourée (fond transparent), une de `heads`, tirée
+   au hasard par agent (toujours la même pour un même numéro) ; le casque en suit le contour, élargi, dans la couleur de l'armure.
+   La macro choisit les pièces de l'armure, agents.css ses couleurs et ses gestes. Décoratif : le texte à côté porte l'information. #}
 {# Têtes des armures : photo (96 px de haut, affichée sur 32 unités, menton à y=24, centrée sur x=24) et tracé de son casque.
    Ajouter une tête = une photo détourée dans static/, sa place (x, largeur) et le contour de sa silhouette élargi de 2 unités. #}
 {% set heads = [
@@ -32,87 +34,86 @@
   {% if suit == "pr" %}<circle class="im-blast" cx="40.5" cy="16.4" r="3"/>{% endif %}
 </svg>
 {% endmacro %}
-<h1>Agents lancés</h1>
-<nav class="tabs" aria-label="Onglets" data-page-tabs>
-  <a href="#agents" class="active" data-pane="pane-agents">Agents <span class="count" title="Agents en cours">{{ runs | selectattr("running") | list | length }}</span></a>
-  <a href="#dags" data-pane="pane-dags">DAG <span class="count" title="Runs de DAG en cours">{{ cards | selectattr("running") | list | length }}</span></a>
-</nav>
+{% if not cockpit %}<link rel="stylesheet" href="/static/agents.css?v=1">{% endif %}
+{% set dags_running = cards | selectattr("running") | list | length %}
+<header class="ck-head"><h1>Agents</h1>
+  <nav class="segmented" aria-label="Onglets" data-page-tabs>
+    <a href="#agents" class="active" data-pane="pane-agents">Agents</a>
+    <a href="#dags" data-pane="pane-dags">DAGs{% if dags_running %} <span class="ag-n-live" title="Runs de DAG en cours">{{ dags_running }}</span>{% endif %}</a>
+  </nav>
+  <div class="ck-head-end">{% if not cockpit %}<a class="quiet" href="/claude">Écrire à Claude</a>{% endif %}
+    <a class="quiet" href="/agents/archives">Archivés <b>{{ archived_count }}</b></a></div>
+</header>
 <div id="pane-agents" data-tab-pane>
 {# Compteurs et tableau, sans armures : dans la vue classique (`plain`), et dans toute vue dès que les animations sont coupées (`still`). #}
 {% set counters = plain or still %}
-<p class="muted">Chaque agent travaille dans son propre worktree de l'orchestrator, créé depuis origin/main.
-  {% if not counters %}Attrape un agent : il s'envole. Pose-le ailleurs dans sa colonne pour changer sa place, ou sur « Archiver » pour le ranger. {% endif %}<a href="/agents/archives">Archivés ({{ archived_count }})</a> · <a href="/claude">Écrire à Claude sans retour ni demande →</a></p>
-{% if runs %}
+{% set needs = views | selectattr("need") | list %}
+{% if views | selectattr("run.running") | list %}<div id="ag-live" hx-get="/agents/activite?vu={{ mark }}" hx-trigger="every 5s [!document.body.classList.contains('is-dragging-agent')], agent-repondu from:body" hx-swap="none"></div>{% endif %}
+{% if views %}
 {% set lanes = [
-  ("in_progress", "En cours", "L'agent travaille dans son worktree · ? : attend ta réponse", runs | selectattr("group", "in", ["in_progress", "todo"]) | list),
-  ("done", "Terminés", "Fini, sans PR", runs | selectattr("group", "equalto", "done") | rejectattr("pr_url") | list),
-  ("pr", "PR ouverte", "À relire sur GitHub", runs | selectattr("pr_url") | list),
-  ("ko", "Arrêtés ou en échec", "Échec, arrêt, délai dépassé", runs | selectattr("group", "equalto", "ko") | rejectattr("pr_url") | list),
+  ("in_progress", "is-fly", "En cours", views | selectattr("lane", "equalto", "in_progress") | list),
+  ("done", "is-done", "Terminés", views | selectattr("lane", "equalto", "done") | list),
+  ("pr", "is-pr", "PR ouverte", views | selectattr("lane", "equalto", "pr") | list),
+  ("ko", "is-ko", "Arrêtés ou en échec", views | selectattr("lane", "equalto", "ko") | list),
 ] %}
 {% if counters %}
-{# Les quatre étapes en compteurs, puis le tableau ; ni armures ni glisser-déposer (un agent s'archive depuis sa page). #}
-{% if asking %}
-{# Ceux qui attendent une réponse d'abord (les armures « ? » de la vue originale) : la question posée, et un lien qui
-   arrive sur le formulaire de réponse de l'agent. Une réponse déjà partie : lien vers l'agent qui la traite. #}
-<section class="panel agent-asking" id="en-attente" aria-labelledby="en-attente-titre">
-  <div class="panel-head"><h2 id="en-attente-titre">En attente de ta réponse</h2><span class="badge g-todo">{{ asking | length }}</span></div>
-  <ul class="plain">
-    {% for r, questions, reply in asking %}
-    <li>
-      <div class="asking-what">
-        <a href="/agents/{{ r.id }}#repondre"><strong>#{{ r.id }}</strong> {{ r.name }}</a>
-        <span class="muted">· {{ r.client }}{% if r.ended_at %} · question posée {{ r.ended_at | quand }}{% endif %}</span>
-        {% if questions %}<p class="asking-q">{{ questions[0].text | md_inline }}{% if questions | length > 1 %} <span class="muted">(+ {{ questions | length - 1 }})</span>{% endif %}</p>{% endif %}
-      </div>
-      {% if reply %}<a class="btn-link" href="/agents/{{ reply.id }}">Réponse en cours · #{{ reply.id }}</a>
-      {% else %}<a class="btn-primary" href="/agents/{{ r.id }}#repondre">Répondre</a>{% endif %}
-    </li>
-    {% endfor %}
-  </ul>
+{# Les quatre étapes en compteurs, ceux qui attendent quelque chose de toi, puis le tableau ; ni armures ni glisser-déposer (un
+   agent s'archive depuis sa fiche). #}
+{% if needs %}
+<section class="ag-asking" id="en-attente" aria-labelledby="en-attente-titre">
+  <h2 id="en-attente-titre" class="ck-group-title">On t'attend <span>{{ needs | length }}</span></h2>
+  {% for v in needs %}
+  <article class="ag-agent is-wait"><div class="ag-text"><a href="/agents/{{ v.run.id }}#repondre"><span>#{{ v.run.id }}</span> {{ v.run.name }}</a>{{ bits.line(v) }}</div>
+    <div class="ag-need">{{ bits.need(v) }}</div></article>
+  {% endfor %}
 </section>
 {% endif %}
-{{ charts.stats([("En cours", lanes[0][3] | length - asking | length, ""),
-                 ("En attente de ta réponse", asking | length, "todo", {"href": "#en-attente"} if asking else None),
+{{ charts.stats([("En cours", lanes[0][3] | length - needs | length, ""),
+                 ("En attente de ta réponse", needs | length, "todo", {"href": "#en-attente"} if needs else None),
                  ("Terminés, sans PR", lanes[1][3] | length, ""), ("PR ouvertes, à relire", lanes[2][3] | length, ""),
                  ("Arrêtés ou en échec", lanes[3][3] | length, "ko")]) }}
 {% else %}
-<section class="panel agent-flow" id="schema" aria-label="Où en sont les agents">
-  {% for key, title, hint, found in lanes %}
-  <div class="flow-lane flow-{{ key }}{{ ' is-empty' if not found }}">
-    <header><strong>{{ found | length }}</strong><span>{{ title }}</span><small class="muted">{{ hint }}</small></header>
-    <div class="flow-nodes">
-      {% for r in found[:24] %}
-      {% set waiting = r.group == "todo" %}
-      <a class="flow-node flow-bot{{ ' is-sim' if r.simulated }}{{ ' is-waiting' if waiting }}" href="/agents/{{ r.id }}" data-agent="{{ r.id }}" data-fly style="--i: {{ loop.index0 }}">
-        <span class="bot-wrap">{{ bot("waiting" if waiting else key, heads | au_hasard(r.id)) }}{% if r.pinned %}<span class="bot-pin" title="Épinglé">{{ ic.icon("pin") }}</span>{% endif %}</span><span class="bot-id">#{{ r.id }}</span>
-        <span class="flow-tip" role="tooltip"><strong>{{ r.name }}</strong>
-          <span>{{ r.client }} · {{ r.status }}{{ " (simulé)" if r.simulated }}</span>
-          <span>Lancé le {{ r.started_at.strftime("%d/%m à %H:%M") }}{% if not r.simulated %} · {{ r.duration | duree }}{% endif %}</span>
-          {% if r.tokens is not none %}<span>{{ r.tokens | tokens }} tokens{% if r.context_pct is not none %} · contexte {{ r.context_pct }} %{% endif %}</span>
-          {% elif r.context_pct is not none %}<span>Contexte {{ r.context_pct }} %</span>{% endif %}
-        </span></a>
+<section class="ag-lanes" id="schema" aria-label="Où en sont les agents">
+  {% for key, look, title, found in lanes %}
+  {% set shown = [6, found | selectattr("need") | list | length] | max %}
+  <div class="ag-lane {{ look }}" data-lane="{{ key }}">
+    <header><strong data-lane-count>{{ found | length }}</strong><h2>{{ title }}</h2>{% if key == "in_progress" and needs %}<span class="ag-wait-note">{{ needs | length }} t'attend{{ "ent" if needs | length > 1 }}<span data-lane-lost></span></span>{% endif %}</header>
+    <div class="ag-nodes">
+      {% for v in found %}{% set r = v.run %}
+      <article class="ag-agent{{ ' is-wait' if v.need }}{{ ' is-more' if loop.index > shown }}" data-agent="{{ r.id }}" data-fly style="--i: {{ loop.index0 }}">
+        <span class="ag-bot" title="Glisse-le pour changer sa place ou l'archiver">{{ bot("waiting" if v.need else key, heads | au_hasard(r.id)) }}{% if r.pinned %}<span class="bot-pin" title="Épinglé">{{ ic.icon("pin") }}</span>{% endif %}</span>
+        <div class="ag-text"><a href="/agents/{{ r.id }}" title="{{ r.name }} · {{ r.client }}"><span>#{{ r.id }}</span> {{ r.name }}</a>{{ bits.line(v) }}</div>
+        {% if v.need %}<div class="ag-need">{{ bits.need(v) }}</div>{% endif %}
+      </article>
       {% endfor %}
-      {% if found | length > 24 %}<span class="flow-more muted">+ {{ found | length - 24 }}</span>{% endif %}
     </div>
+    {% if found | length > shown %}<button type="button" class="quiet ag-more" data-lane-more>Voir {{ "les " ~ (found | length - shown) ~ " autres" if found | length - shown > 1 else "le dernier" }}</button>{% endif %}
   </div>
   {% endfor %}
 </section>
-<div class="flow-archive" data-archive-zone aria-live="polite"><span>{{ ic.icon("archive") }} Archiver : dépose ici un agent fini</span><small class="muted" data-archive-out></small></div>
+<div class="flow-archive" data-archive-zone aria-live="polite"><span>{{ ic.icon("archive") }} Archiver</span><small data-archive-out></small></div>
 <script>
   // Déplacer un agent : il s'envole comme une armure d'Iron Man, dans ses propres couleurs (réacteurs allumés, penché dans le sens du vol, traînée de
   // fumée) et suit la souris ou le doigt. Lâché dans sa colonne, il atterrit à la place choisie (ordre gardé) ; lâché sur
-  // « Archiver », il plonge dedans ; refusé ou lâché ailleurs, il rentre à sa place. Un simple clic ouvre toujours l'agent.
+  // « Archiver » (la zone n'apparaît que pendant le vol), il plonge dedans ; refusé ou lâché ailleurs, il rentre à sa place. Un
+  // simple clic ouvre toujours l'agent. Au clavier : le bouton « Archiver » de sa fiche.
   (() => {
     const zone = document.querySelector("[data-archive-zone]"), out = zone.querySelector("[data-archive-out]");
     const calm = window.jarvisCalm;  // animations coupées (base.html)
     const ease = "cubic-bezier(.2, .8, .2, 1)";
+    const say = (text) => {  // un refus reste lisible quelques secondes après l'atterrissage
+      out.textContent = text;
+      zone.classList.add("has-message");
+      clearTimeout(say.timer);
+      say.timer = setTimeout(() => { zone.classList.remove("has-message"); out.textContent = ""; }, 6000);
+    };
     const post = (url, body) => fetch(url, {method: "POST", headers: {"Content-Type": "application/x-www-form-urlencoded"}, body});
     const JETS = '<g class="im-jets"><path class="im-fire" d="M17 44.5h5.4l-2.7 8zM25.6 44.5h5.4l-2.7 8z"/><path class="im-spark" d="M18.5 44.5h2.4l-1.2 4.4zM27.1 44.5h2.4l-1.2 4.4z"/></g>';
     const HALO = '<circle class="im-halo" cx="24" cy="27.4" r="3.7"/>';
     let drag = null;
 
     const flip = (lane, move) => {  // les voisins glissent de leur ancienne place à la nouvelle
-      const kids = [...lane.querySelectorAll(".flow-bot[data-agent]")];
+      const kids = [...lane.querySelectorAll(".ag-agent")];
       const before = new Map(kids.map((k) => [k, k.getBoundingClientRect()]));
       move();
       kids.forEach((k) => {
@@ -130,7 +131,7 @@
       if (!svg.querySelector(".im-halo")) svg.querySelector(".im-core").insertAdjacentHTML("beforebegin", HALO);
       const own = getComputedStyle(d.el.querySelector(".bot"));  // il garde son armure : couleurs de sa colonne ou de son état
       for (const v of ["--suit-a", "--suit-b", "--suit-glow"]) flyer.style.setProperty(v, own.getPropertyValue(v));
-      flyer.classList.toggle("is-ko", !!d.el.closest(".flow-ko"));  // l'armure en échec garde sa photo grise
+      flyer.classList.toggle("is-ko", !!d.el.closest(".is-ko"));  // l'armure en échec garde sa photo grise
       document.body.append(flyer);
       document.body.classList.add("is-dragging-agent");
       d.el.classList.add("is-dragging");
@@ -202,10 +203,10 @@
       d.tx = e.clientX; d.ty = e.clientY;
       const hit = under(d, e.clientX, e.clientY);
       zone.classList.toggle("is-over", !!hit?.closest("[data-archive-zone]"));
-      const target = hit?.closest(".flow-bot[data-agent]");
+      const target = hit?.closest(".ag-agent");
       if (target && target !== d.el && target.parentElement === d.lane) {  // une colonne suit l'état : on ne change pas de colonne
         const box = target.getBoundingClientRect();
-        const ref = e.clientX > box.left + box.width / 2 ? target.nextSibling : target;
+        const ref = e.clientY > box.top + box.height / 2 ? target.nextSibling : target;
         if (ref !== d.el && ref !== d.el.nextSibling) flip(d.lane, () => d.lane.insertBefore(d.el, ref));
       }
     };
@@ -220,11 +221,11 @@
           try { await landOn(d, zone.querySelector("svg") || zone, {spin: true, vanish: true}); } catch { /* interrompue */ }
           return location.reload();
         }
-        out.textContent = r ? await r.text() : "Jarvis injoignable : l'agent n'a pas été archivé.";
+        say(r ? await r.text() : "Jarvis injoignable : l'agent n'a pas été archivé.");
         if (!calm) zone.animate([{translate: "0"}, {translate: "-8px"}, {translate: "7px"}, {translate: "-5px"}, {translate: "3px"}, {translate: "0"}], {duration: 420});
       } else if (el.parentElement === d.lane) {
-        post("/agents/ordre", "ids=" + [...d.lane.querySelectorAll(".flow-bot[data-agent]")].map((n) => n.dataset.agent).join(",")).catch(() => {
-          out.textContent = "Jarvis injoignable : la nouvelle place n'est pas enregistrée.";
+        post("/agents/ordre", "ids=" + [...d.lane.querySelectorAll(".ag-agent")].map((n) => n.dataset.agent).join(",")).catch(() => {
+          say("Jarvis injoignable : la nouvelle place n'est pas enregistrée.");
         });
       }
       await goHome(d);
@@ -246,10 +247,10 @@
     addEventListener("blur", abort);
     addEventListener("keydown", (e) => { if (e.key === "Escape") abort(); });
 
-    document.querySelectorAll(".flow-bot[data-fly]").forEach((el) => {
+    document.querySelectorAll(".ag-agent[data-fly]").forEach((el) => {
       el.addEventListener("dragstart", (e) => e.preventDefault());  // pas de glisser natif : c'est l'armure qui vole
       el.addEventListener("pointerdown", (e) => {
-        if (e.button !== 0) return;
+        if (e.button !== 0 || e.target.closest("button, form, pre")) return;  // répondre ou autoriser n'attrape pas l'agent
         if (drag) finish(drag);  // un vol encore en train d'atterrir : il se pose tout de suite, le nouveau part
         drag = {el, lane: el.parentElement, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, moved: false};
       });
@@ -257,70 +258,83 @@
     });
   })();
 
-  document.querySelectorAll("[data-agent]").forEach((el) => {
-    const mark = (on) => document.querySelectorAll(`[data-agent="${el.dataset.agent}"]`).forEach((other) => other.classList.toggle("is-hot", on));
-    el.addEventListener("mouseenter", () => mark(true));
-    el.addEventListener("mouseleave", () => mark(false));
-    el.addEventListener("focusin", () => mark(true));
-    el.addEventListener("focusout", () => mark(false));
+  // Le schéma suit le tableau : un agent filtré dessous quitte le schéma, et chaque colonne recompte. S'il t'attendait, c'est dit.
+  document.addEventListener("DOMContentLoaded", () => {  // le tableau est plus bas dans la page
+    const schema = document.getElementById("schema"), rows = document.querySelector("#tous tbody");
+    const sync = () => {
+      const out = new Set([...rows.querySelectorAll("tr[hidden]")].map((r) => r.dataset.agent));
+      schema.classList.toggle("is-filtered", out.size > 0);
+      schema.querySelectorAll(".ag-agent").forEach((el) => { el.hidden = out.has(el.dataset.agent); });
+      schema.querySelectorAll(".ag-lane").forEach((lane) => { lane.querySelector("[data-lane-count]").textContent = lane.querySelectorAll(".ag-agent:not([hidden])").length; });
+      const lost = schema.querySelectorAll(".ag-agent.is-wait[hidden]").length, note = schema.querySelector("[data-lane-lost]");
+      if (note) note.textContent = lost ? ` (${lost} hors du filtre)` : "";
+    };
+    new MutationObserver(sync).observe(rows, {subtree: true, attributes: true, attributeFilter: ["hidden"]});
+    schema.addEventListener("click", (e) => {  // « Voir les 4 autres »
+      const more = e.target.closest("[data-lane-more]");
+      if (more) more.closest(".ag-lane").classList.add("is-open");
+    });
+    sync();
   });
 </script>
 {% endif %}
-{% endif %}
-<table data-filterable>
-  <thead><tr><th>#</th><th>Lancé à</th><th data-filter>Client</th><th>Sujet</th><th>Branche</th><th data-filter>État</th><th>Durée</th><th>Tokens</th><th>PR</th></tr></thead>
+{% set longest = views | map(attribute="run.duration") | max %}
+{% set heaviest = (views | map(attribute="run.tokens") | reject("none") | list + [1]) | max %}
+<div id="tous">
+<table class="ag-table" data-filterable>
+  <thead><tr><th>#</th><th>Sujet</th><th data-filter="pour">Client</th><th class="ag-kind" data-filter>Type</th><th class="ag-branch">Branche</th><th data-filter>État</th><th>Lancé</th><th>Durée</th><th>Tokens</th><th>PR</th></tr></thead>
   <tbody>
-  {% for r in runs %}
+  {% for v in views %}{% set r = v.run %}
     <tr data-agent="{{ r.id }}" data-ticket-card title="Ouvrir l'agent #{{ r.id }}">
-      <td><a href="/agents/{{ r.id }}" data-row-link>#{{ r.id }}</a></td><td class="muted">{{ r.started_at.strftime("%d/%m %H:%M") }}</td>
-      <td><a href="{{ '/bau' if r.slug == '_bau' else run_origin(r) }}">{{ r.client }}</a></td>
-      <td>{% if r.pinned %}{{ ic.icon("pin", "Épinglé", "ic-pin") }} {% endif %}<a href="/agents/{{ r.id }}">{{ r.name }}</a>{% if r.title %} <span class="muted">· {{ r.subject }}</span>{% endif %}</td>
-      <td>{% if r.branch %}<code>{{ r.branch }}</code>{% else %}<span class="muted">discussion</span>{% endif %}</td>
-      <td><span class="badge g-{{ r.group }}">{{ r.status }}</span>{% if r.simulated %} {{ ic.icon("flask", "Simulation", "ic-muted") }}{% endif %}</td>
-      <td data-sort="{{ r.duration.total_seconds() | int }}">{% if not r.simulated %}{{ r.duration | duree }}{% endif %}</td>
-      <td data-sort="{{ r.tokens or 0 }}"{% if r.tokens is not none %} title="{% for label, n in r.token_parts %}{{ label }} {{ n | tokens }}{{ ' · ' if not loop.last }}{% endfor %}"{% endif %}>{{ r.tokens | tokens }}</td>
-      <td>{% if r.pr_url %}<a href="{{ r.pr_url }}" target="_blank" rel="noopener">PR ↗</a>{% endif %}</td>
+      <td class="ag-n{{ ' is-wait' if v.need else ' is-run' if r.running else ' is-ko' if v.lane == 'ko' }}" data-sort="{{ r.id }}"><a href="/agents/{{ r.id }}" data-row-link>#{{ r.id }}</a></td>
+      <td class="ag-what"><a href="/agents/{{ r.id }}" title="{{ r.name }}">{% if r.pinned %}{{ ic.icon("pin", "Épinglé", "ic-pin") }} {% endif %}{{ r.name }}</a>{% if r.title %} <span class="muted">{{ r.subject }}</span>{% endif %}</td>
+      <td class="ag-client"><a href="{{ '/bau' if r.slug == '_bau' else run_origin(r) }}">{{ r.client }}</a></td>
+      <td class="ag-kind">{{ r.category or "non précisé" }}</td>
+      <td class="ag-branch">{% if r.branch %}<code title="{{ r.branch }}">{{ r.branch }}</code>{% else %}<span class="muted">discussion</span>{% endif %}</td>
+      <td class="ag-is">{{ v.state }}{% if r.simulated %} {{ ic.icon("flask", "Simulation", "ic-muted") }}{% endif %}</td>
+      <td class="muted ag-when" data-sort="{{ r.started_at.isoformat() }}">{{ r.started_at.strftime("%d/%m %H:%M") }}</td>
+      <td class="ag-num" data-sort="{{ r.duration.total_seconds() | int }}">{% if not r.simulated %}{{ r.duration | duree }}{{ bits.bar(100 * r.duration / longest if longest else 0) }}{% endif %}</td>
+      <td class="ag-num" data-sort="{{ r.tokens or 0 }}"{% if r.tokens is not none or r.context_pct is not none %} title="{% for label, n in r.token_parts %}{{ label }} {{ n | tokens }} · {% endfor %}{% if r.context_pct is not none %}contexte {{ r.context_pct }} %{% endif %}"{% endif %}>{% if r.tokens is not none %}{{ r.tokens | tokens }}{{ bits.bar(100 * r.tokens / heaviest) }}{% endif %}</td>
+      <td>{% if r.pr_url %}<a href="{{ r.pr_url }}" target="_blank" rel="noopener">#{{ r.pr_url.rsplit("/", 1)[1] }} ↗</a>{% endif %}</td>
     </tr>
-  {% else %}<tr><td colspan="10" class="muted">Aucun agent lancé.</td></tr>{% endfor %}
-  </tbody>
-</table>
-
-{% if usage %}
-{% set t = usage.total %}
-<h2 id="bilan">Tokens et durée</h2>
-<p class="muted">Agents réels terminés (ni simulés ni en cours). Les tokens sont ceux que Claude Code annonce à la fin de l'agent ; un agent arrêté n'en a pas toujours.</p>
-<p class="flow-times"><strong>{{ t.count }}</strong> agent(s) terminé(s) · <strong>{{ t.prs }}</strong> PR · durée médiane <strong>{{ t.median | duree }}</strong> · temps cumulé <strong>{{ t.time | duree }}</strong></p>
-{% if t.tokens is not none %}
-<section class="panel token-panel" id="tokens">
-  <div class="token-ring">
-    {% if t.context_pct is not none %}{{ charts.ring(t.context_pct, 72, "Contexte utilisé en moyenne : " ~ t.context_pct ~ " %") }}
-    <div><strong>{{ t.context_pct }} %</strong> du contexte utilisé<br><span class="muted">en moyenne à la fin d'un agent · au plus {{ t.context_max }} %</span></div>
-    {% else %}<div><strong>{{ t.tokens | tokens }}</strong> tokens<br><span class="muted">contexte non relevé</span></div>{% endif %}
-  </div>
-  <div class="token-kinds">
-    <p><strong>{{ t.tokens | tokens }}</strong> tokens au total <span class="muted">· {{ t.mean_tokens | tokens }} par agent</span></p>
-    <ul class="hbars">
-      {% for label, n in t.token_kinds %}
-      <li title="{{ label }} : {{ '{:,}'.format(n).replace(',', ' ') }} tokens"><span class="hbar-label">{{ label }}</span>
-        <span class="hbar-track"><span class="hbar" style="width: {{ (100 * n / t.tokens) | round(1) if t.tokens else 0 }}%"></span></span>
-        <span class="hbar-value">{{ n | tokens }}</span></li>
-      {% endfor %}
-    </ul>
-  </div>
-</section>
-{% endif %}
-
-<table>
-  <thead><tr><th>Type de ticket</th><th>Agents</th><th>PR</th><th>Durée médiane</th><th>Temps cumulé</th><th>Tokens par agent</th><th>Tokens au total</th></tr></thead>
-  <tbody>
-  {% for row in usage.rows %}
-    <tr><td>{{ row.label }}</td><td>{{ row.count }}</td><td>{{ row.prs }}</td>
-      <td data-sort="{{ row.median.total_seconds() | int }}">{{ row.median | duree }}</td><td data-sort="{{ row.time.total_seconds() | int }}">{{ row.time | duree }}</td>
-      <td data-sort="{{ row.mean_tokens or 0 }}">{{ (row.mean_tokens | tokens) if row.mean_tokens is not none else "—" }}</td>
-      <td data-sort="{{ row.tokens or 0 }}">{{ (row.tokens | tokens) if row.tokens is not none else "—" }}</td></tr>
   {% endfor %}
   </tbody>
 </table>
+</div>
+{% else %}<p class="muted">Aucun agent lancé.</p>{% endif %}
+
+{% if usage %}
+{% set t = usage.total %}
+{% set kinds = views | map(attribute="run.category") | map("default", "", true) | list %}
+<section class="ag-usage" aria-labelledby="bilan">
+  <h2 id="bilan">Tokens et durée</h2>
+  <p class="muted">{{ t.count }} agent{{ "s" if t.count > 1 }} terminé{{ "s" if t.count > 1 }}, archivés compris · {{ t.prs }} PR · durée médiane {{ t.median | duree }} · temps cumulé {{ t.time | duree }}</p>
+  <div class="ag-usage-grid">
+    {% if t.tokens is not none %}
+    <div id="tokens">
+      <p class="ag-total"><strong>{{ t.tokens | tokens }}</strong> tokens <span class="muted">{{ t.mean_tokens | tokens }} par agent</span></p>
+      <ul class="ag-bars">
+        {% for label, n in t.token_kinds %}<li title="{{ label }} : {{ '{:,}'.format(n).replace(',', ' ') }} tokens"><span>{{ label }}</span>{{ bits.bar(100 * n / t.tokens if t.tokens else 0) }}<b>{{ n | tokens }}</b></li>{% endfor %}
+        {% if t.context_pct is not none %}<li title="En moyenne à la fin d'un agent, {{ t.context_max }} % au plus"><span>Contexte moyen</span>{{ bits.bar(t.context_pct, "is-full" if t.context_pct >= 80 else "") }}<b>{{ t.context_pct }} %</b></li>{% endif %}
+      </ul>
+    </div>
+    {% endif %}
+    {% set most_time = usage.rows | map(attribute="time") | max %}{% set most_tokens = (usage.rows | map(attribute="tokens") | reject("none") | list + [1]) | max %}
+    <div class="chart" data-filterable-chart>
+    <table class="ag-table ag-kinds">
+      <thead><tr><th>Type de ticket</th><th>Agents</th><th>PR</th><th>Durée médiane</th><th>Temps cumulé</th><th>Tokens par agent</th><th>Tokens au total</th></tr></thead>
+      <tbody>
+      {% for row in usage.rows %}{% set here = (row.label if row.label != "non précisé" else "") in kinds %}
+        <tr{% if here %} data-filter-set="Type={{ row.label | urlencode }}" title="Voir ces agents"{% endif %}><td>{% if here %}<button type="button" class="ag-link" data-filter-set="Type={{ row.label | urlencode }}">{{ row.label }}</button>{% else %}{{ row.label }}{% endif %}</td><td>{{ row.count }}</td><td>{{ row.prs }}</td>
+          <td>{{ row.median | duree }}</td><td class="ag-num">{{ row.time | duree }}{{ bits.bar(100 * row.time / most_time if most_time else 0) }}</td>
+          <td>{{ (row.mean_tokens | tokens) if row.mean_tokens is not none else "—" }}</td>
+          <td class="ag-num">{% if row.tokens is not none %}{{ row.tokens | tokens }}{{ bits.bar(100 * row.tokens / most_tokens) }}{% else %}—{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </div>
+</section>
 {% endif %}
 </div>
 

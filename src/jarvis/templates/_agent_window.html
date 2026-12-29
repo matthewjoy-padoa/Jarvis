@@ -1,0 +1,7 @@
+{# Fenêtre « Répondre » de la page Agents (drawer.js) : ce que l'agent attend, sans quitter la page. Le reste est sur sa fiche. #}
+<div class="ag-window">
+  <header><h2>{{ run.name }} <span class="muted">#{{ run.id }}</span></h2></header>
+  {% if asks or need == "question" %}{% include "_agent_need.html" %}
+  {% else %}<p>{{ run.status | capitalize }}. Il n'attend plus rien de toi.</p>{% endif %}
+  <p><a href="/agents/{{ run.id }}">Ouvrir sa fiche</a></p>
+</div>

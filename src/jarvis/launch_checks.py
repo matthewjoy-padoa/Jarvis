@@ -20,7 +20,7 @@ from jarvis import cockpit, dag_page, next_steps
 from jarvis.models import DONE, IN_PROGRESS, KO, TODO, Deployment, first_milestone
 from jarvis.sources import ALREADY_RUNNING, MISSING
 
-READY, GREEN, RUNS, HELD, UNSEEN, BLOCKED = "Prêt", "Déjà vert", "En cours", "Pas coché", "Non vérifié", "Bloqué"
+READY, GREEN, RUNS, HELD, UNSEEN, BLOCKED = "Prêt", "Déjà réussi", "En cours", "Pas coché", "Non vérifié", "Bloqué"
 COLORS = {READY: DONE, GREEN: DONE, RUNS: IN_PROGRESS, HELD: TODO, UNSEEN: TODO, BLOCKED: KO}
 STOP, WARN, INFO = "stop", "warn", "info"  # ne peut pas partir ; bon à savoir, sans rien retenir ; se règle seul
 # Ce qui règle un problème (Fix.kind) : ajouter des DAGs avant, créer un DAG, ouvrir un suivi, activer le client dans
@@ -219,7 +219,7 @@ def _last_run_says(line: Line, d: Deployment, stack: str, mappings: list) -> Non
         line.notes.append(Note(f"dernier run en échec sur {stack} : s'il échoue encore, « Réparer seul » le confie à un agent",
                                fix=watch and Fix(SEE, "Voir l'erreur", (str(watch.id),))))
     elif entry.state == "warn":
-        line.notes.append(Note(f"dernier run vert mais incomplet sur {stack} : des tâches ont échoué", fix=watch and Fix(SEE, "Voir le suivi", (str(watch.id),))))
+        line.notes.append(Note(f"dernier run réussi mais incomplet sur {stack} : des tâches ont échoué", fix=watch and Fix(SEE, "Voir le suivi", (str(watch.id),))))
     if (missing := [m for m in mappings if m.watch.dag_id == entry.dag_id]):
         more = f" et {len(missing) - MAPPINGS_NAMED} de plus" if len(missing) > MAPPINGS_NAMED else ""
         line.notes.append(Note(f"mappings à compléter, vus au dernier run : {', '.join(m.name for m in missing[:MAPPINGS_NAMED])}{more}",

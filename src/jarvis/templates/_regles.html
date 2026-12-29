@@ -1,17 +1,25 @@
 {# Attend : deployments. Notion : « Catalogue RDD ». #}
 {% import "_charts.html" as charts with context %}
+{% if cockpit %}
+{% set all = deployments | map(attribute="regles") | sum(start=[]) %}
+{% with name = "Règles", tools = "", note = "%d règle%s" % (all | length, "s" if all | length > 1 else "") if all else "" %}{% include "_list_head.html" %}{% endwith %}
+{% if all %}<div class="ck-filters" data-filter-bar></div>{% endif %}
+{% else %}
 {% for d in deployments if d.regles %}
 {% set ns = namespace(c={}) %}
 {% for r in d.regles %}{% set _ = ns.c.update({(r.type or "Non précisé"): ns.c.get(r.type or "Non précisé", 0) + 1}) %}{% endfor %}
-<details class="fold"><summary>Règles par type <span class="muted">· {{ ns.c | length }} type(s)</span></summary>
+<details class="fold"><summary>Règles par type <span class="muted">· {{ ns.c | length | compte("type") }}</span></summary>
   {{ charts.hbars("Règles par type", ns.c | dictsort(by="value", reverse=true), 6, filter_key="type") }}
 </details>
 {% endfor %}
-<table data-filterable data-fold-filters>
+{% endif %}
+{% if cockpit and not all %}<p class="muted">Aucune règle.</p>{% else %}
+<table data-filterable data-fold-filters{% if cockpit %} class="li-table"{% endif %}>
   <thead><tr><th>Règle</th><th data-filter>Table</th><th data-filter="type">Type</th><th data-filter>Application</th><th data-filter>Statut</th></tr></thead>
   <tbody>
   {% for d in deployments %}{% for r in d.regles %}
-    <tr><td>{{ r.title }}</td><td><code>{{ r.resource_table or "—" }}</code></td><td class="muted">{{ r.type }}</td><td class="muted">{{ r.application }}</td><td><span class="badge">{{ r.status }}</span></td></tr>
+    <tr{% if cockpit %} data-ticket-card{% endif %}><td>{% if cockpit %}<a data-ticket href="{{ card_url(d.slug, 'regle', card_key(r)) }}">{{ r.title }}</a>{% else %}{{ r.title }}{% endif %}</td><td><code>{{ r.resource_table or "—" }}</code></td><td class="muted">{{ r.type }}</td><td class="muted">{{ r.application }}</td><td><span class="badge">{{ r.status }}</span></td></tr>
   {% else %}<tr><td colspan="5" class="muted">Aucune règle.</td></tr>{% endfor %}{% endfor %}
   </tbody>
 </table>
+{% endif %}

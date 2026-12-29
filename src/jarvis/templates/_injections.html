@@ -1,17 +1,67 @@
 {# Attend : deployments, show_client, vue (ressources | ced). Notion : « Statut intégration - Injections » des cartes du client. #}
 {% set base = request.url.path %}
+{% import "_charts.html" as charts with context %}
+{% macro view_switch() %}<div class="segmented" role="group" aria-label="Vue des injections">
+  <a href="{{ base }}" class="{{ 'active' if vue not in ('liste', 'ced') }}" data-view="injections.vue:ressources">Par ressource</a><a href="{{ base }}?vue=liste" class="{{ 'active' if vue == 'liste' }}" data-view="injections.vue:liste">Liste</a><a href="{{ base }}?vue=ced" class="{{ 'active' if vue == 'ced' }}" data-view="injections.vue:ced">CED (fichiers)</a>
+</div>{% endmacro %}
+{% macro brochures() %}{% if not show_client and deployments | length == 1 %}{% import "_icons.html" as plaq_ic %}<a href="/deploiements/{{ deployments[0].slug }}/plaquettes" data-ticket class="btn-link brochures-open" title="Déposer et injecter les plaquettes de prévention de {{ deployments[0].client }}">{{ plaq_ic.icon("upload") }} Plaquettes</a>{% endif %}{% endmacro %}
+{# Stack où lancent tous les « Lancer » de la page : choisie une fois, dans la barre du haut (script ci-dessous). #}
+{% macro stack_pick() %}<label class="inj-stack dag-form" data-dag-form>Lancer sur <select name="padoa_env" data-inj-stack aria-label="Stack cible">{% for e in padoa_envs %}<option value="{{ e }}">{{ e }}</option>{% endfor %}</select></label>{% endmacro %}
+{% if cockpit %}
+{% set cards = deployments | map(attribute="injection_cards") | sum(start=[]) + deployments | map(attribute="resources") | sum(start=[]) %}
+{% set done = cards | selectattr("group", "equalto", "done") | list | length %}
+{% with name = "Injections", tools = brochures() ~ view_switch(), note = "%d terminée%s sur %d" % (done, "s" if done > 1 else "", cards | length) if cards else "" %}{% include "_list_head.html" %}{% endwith %}
+{% with s = dag_source_status() %}{% include "_dag_source.html" %}{% endwith %}
+{% if vue == "ced" %}{% include "_ced.html" %}
+{% elif vue != "liste" %}
+{% if show_client %}{% for d in deployments if d.injection_counts or d.resources %}{{ charts.meter(d.injection_groups, scope={"client": d.client}, href=base ~ "?vue=liste", label=d.client) }}{% endfor %}{% endif %}
+{% include "_injections_blocks.html" %}
+{% else %}
+{% for d in deployments if d.injection_counts or d.resources %}{{ charts.meter(d.injection_groups, scope={"client": d.client} if show_client else {}, label=d.client if show_client else "") }}{% endfor %}
+<div class="ck-filters" data-filter-bar data-no-menu="groupe">{{ stack_pick() }}</div>
+<ul class="ck-strips" data-filterable data-items=".ck-strip" data-filters="Statut:injection{{ ',Client:client' if show_client }}" data-sorts="intitulé:titre,statut:injection">
+{% for d in deployments %}{% for a in d.injection_cards %}
+  {% set choices = own_dags_for(d.orchestrator, a.resources) %}
+  <li class="ck-strip li-strip is-inj" data-group="{{ a.group }}" data-injection="{{ a.status }}" data-client="{{ d.client }}" data-titre="{{ a.title }}"{% if a.ref %} data-ticket-card{% endif %}>
+    <span class="ck-tag{{ charts.TONES.get(a.group, '') }}"><strong>{{ charts.GROUP_LABELS[a.group] }}</strong></span>
+    <div class="ck-strip-text">{% if a.ref %}<a data-ticket href="{{ ticket_url(d.slug, 'action', a.ref) }}" title="{{ a.title }}">{{ a.title }}</a>{% else %}<strong>{{ a.title }}</strong>{% endif %}
+      <small>{{ [d.client if show_client, a.resources | join(", ") or "aucune ressource liée"] | select | join(" · ") }}</small></div>
+    <div class="li-state" title="{{ a.status }}"><span>{{ a.status }}</span><small>{{ a.responsibles | join(", ") or "Sans responsable" }}</small></div>
+    <div class="ck-do">{% if choices %}
+      <form class="dag-form" hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" data-dag-form>
+        <input type="hidden" name="card" value="{{ a.title }}"><input type="hidden" name="padoa_env" value="{{ padoa_envs[0] }}" data-inj-env>
+        {% if choices | length > 1 %}<select name="dag_id" class="dag-pick" aria-label="DAG à lancer">{% for c in choices %}<option value="{{ c.dag_id }}" title="{{ c.dag_id }}">{{ c.short }}</option>{% endfor %}</select>{% else %}<input type="hidden" name="dag_id" value="{{ choices[0].dag_id }}">{% endif %}
+        <button type="submit" class="secondary" title="{{ choices[0].label }}">Lancer</button>
+      </form>
+      {% elif a.resources %}<span class="muted" title="Aucun DAG de {{ d.orchestrator | join(', ') or d.client }} ne traite seulement ces ressources dans dags/config_deployment.py">aucun DAG à elle</span>{% endif %}</div>
+    <div class="dag-out ck-strip-more"></div>
+  </li>
+{% endfor %}{% for r in d.resources %}
+  {% set out = "out-" ~ d.slug ~ "-" ~ r.name %}
+  <li class="ck-strip li-strip is-inj" data-group="{{ r.group }}" data-injection="{{ r.status }}" data-client="{{ d.client }}" data-titre="{{ r.name }}" data-ticket-card>
+    <span class="ck-tag{{ charts.TONES.get(r.group, '') }}"><strong>{{ charts.GROUP_LABELS[r.group] }}</strong></span>
+    <div class="ck-strip-text"><a data-ticket href="{{ card_url(d.slug, 'ressource', r.name) }}">{{ r.name }}</a><small>{{ [d.client if show_client, r.note] | select | join(" · ") }}</small></div>
+    <div class="li-state"><span>{{ r.status }}</span></div>
+    <div class="ck-do"><button class="quiet" hx-post="/actions/claude/{{ d.slug }}/{{ r.name }}" hx-target="#{{ out }}" hx-confirm="Lancer Claude sur {{ r.name }} ?">Claude</button>
+      {% if own_dag_id(d, r.name) %}<form class="dag-form" hx-post="/actions/dag/{{ r.dag_id }}" hx-target="#{{ out }}" data-dag-form>
+        <input type="hidden" name="dag_id" value="{{ r.dag_id }}"><input type="hidden" name="slug" value="{{ d.slug }}"><input type="hidden" name="padoa_env" value="{{ padoa_envs[0] }}" data-inj-env>
+        <button type="submit" class="secondary" title="{{ r.dag_id }}">Lancer</button></form>{% endif %}</div>
+    <div class="dag-out ck-strip-more" id="{{ out }}"></div>
+  </li>
+{% endfor %}{% endfor %}
+</ul>
+{% if not cards %}<p class="muted">Aucune carte d'injection.</p>{% endif %}
+{% endif %}
+{% else %}
 {% with s = dag_source_status() %}{% include "_dag_source.html" %}{% endwith %}
 {# Fiche d'un client : à droite des vues, un petit bouton pour ses plaquettes de prévention, rarement injectées. Il ouvre
    le bloc (dépôt des fichiers et injection, _plaquettes.html) dans la fenêtre des tickets (drawer.js). #}
 <div class="view-bar">
-<div class="segmented" role="group" aria-label="Vue des injections">
-  <a href="{{ base }}" class="{{ 'active' if vue not in ('liste', 'ced') }}" data-view="injections.vue:ressources">Par ressource</a><a href="{{ base }}?vue=liste" class="{{ 'active' if vue == 'liste' }}" data-view="injections.vue:liste">Liste</a><a href="{{ base }}?vue=ced" class="{{ 'active' if vue == 'ced' }}" data-view="injections.vue:ced">CED (fichiers)</a>
-</div>
-{% if not show_client and deployments | length == 1 %}{% import "_icons.html" as plaq_ic %}<a href="/deploiements/{{ deployments[0].slug }}/plaquettes" data-ticket class="btn-link brochures-open" title="Déposer et injecter les plaquettes de prévention de {{ deployments[0].client }}">{{ plaq_ic.icon("upload") }} Plaquettes</a>{% endif %}
+{{ view_switch() }}
+{{ brochures() }}
 </div>
 {% if vue == 'ced' %}{% include "_ced.html" %}{% else %}
 {% set grouped = vue != 'liste' %}
-{% import "_charts.html" as charts with context %}
 {# Répartition et détail par statut : dans la vue Liste, et sur la page de tous les clients (un graphique par client) ;
    sur la fiche d'un client, la vue par ressource ne garde que sa liste. #}
 {% for d in deployments if (show_client or not grouped) and (d.injection_counts or d.resources) %}
@@ -74,3 +124,79 @@
 </table>
 {% endif %}
 {% endif %}
+{% endif %}
+{# Un seul script pour les deux vues et les deux interfaces #}
+<script>
+  // Enchaînement : l'ordre des clics devient l'ordre de passage (numéro devant chaque DAG coché, champ « ordre »).
+  document.querySelectorAll("[data-chain-form]").forEach((form) => {
+    const picked = [];
+    form.addEventListener("change", (e) => {
+      if (e.target.name !== "dag_id") return;
+      const at = picked.indexOf(e.target.value);
+      if (e.target.checked && at < 0) picked.push(e.target.value);
+      if (!e.target.checked && at >= 0) picked.splice(at, 1);
+      form.querySelectorAll("input[name=dag_id]").forEach((box) => {
+        const n = picked.indexOf(box.value);
+        box.parentElement.querySelector(".chain-rank").textContent = n < 0 ? "" : `${n + 1}. `;
+      });
+      form.elements.ordre.value = picked.join(",");
+    });
+  });
+  // Liste des ressources : la stack choisie en haut vaut pour tous les boutons « Lancer » ; recherche ; un lien
+  // #<client>-<ressource> (« Où ça coince ») ouvre la ligne. La stack est gardée dans ce navigateur, sauf la prod :
+  // elle se rechoisit à chaque visite.
+  (function () {
+    const stack = document.querySelector("[data-inj-stack]"), memory = "jarvis.injections.stack";
+    if (!stack) return;
+    function setStack() {  // la liste du haut passe elle-même en alerte sur la prod (dag.js) ; ici, les boutons « Lancer »
+      const prod = stack.value === "prod";
+      document.querySelectorAll("[data-inj-env]").forEach((field) => {
+        field.value = stack.value;
+        field.closest("[data-dag-form]").classList.toggle("is-prod", prod);
+      });
+      try { prod ? localStorage.removeItem(memory) : localStorage.setItem(memory, stack.value); } catch (e) {}
+    }
+    try {
+      const saved = localStorage.getItem(memory);
+      if (saved && [...stack.options].some((o) => o.value === saved)) stack.value = saved;
+    } catch (e) {}
+    stack.addEventListener("change", setStack);
+    setStack();
+    // Liste des DAG : large comme l'option choisie, pas comme la plus longue. Le CSS le fait (field-sizing) ; à défaut, on
+    // mesure le texte choisi.
+    if (!CSS.supports("field-sizing", "content")) {
+      const ruler = document.createElement("canvas").getContext("2d");
+      const fit = (pick) => {
+        const style = getComputedStyle(pick);
+        ruler.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        pick.style.width = `${Math.ceil(ruler.measureText(pick.options[pick.selectedIndex].text).width) + 38}px`;  // + marges et flèche
+      };
+      document.querySelectorAll(".dag-pick").forEach((pick) => { fit(pick); pick.addEventListener("change", () => fit(pick)); });
+    }
+    // « Voir plus » : montre les 3 runs suivants de la ligne ; plus rien à montrer, le bouton disparaît.
+    document.addEventListener("click", (e) => {
+      const more = e.target.closest("[data-inj-more]");
+      if (!more) return;
+      const hidden = [...more.previousElementSibling.querySelectorAll("li[hidden]")];
+      hidden.slice(0, 3).forEach((li) => { li.hidden = false; });
+      if (hidden.length <= 3) more.remove();
+    });
+    const bar = document.querySelector("[data-inj-toolbar]");
+    if (!bar) return;  // vue Liste : recherche et filtres de filters.js
+    const search = bar.querySelector("input"), count = bar.querySelector(".count-label"), rows = [...document.querySelectorAll("[data-inj-row]")];
+    const fold = (text) => text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");  // sans accents ni majuscules
+    function apply() {
+      const q = fold(search.value); let n = 0;
+      for (const row of rows) { const ok = !q || fold(row.textContent).includes(q); row.hidden = !ok; n += ok; }
+      count.textContent = q ? `${n} / ${rows.length} lignes` : `${rows.length} ligne${rows.length > 1 ? "s" : ""}`;
+    }
+    search.addEventListener("input", apply);
+    apply();
+    const target = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (target && target.matches("[data-inj-row]")) {
+      const more = target.querySelector("details");
+      if (more) more.open = true;
+      target.scrollIntoView({ block: "center" });
+    }
+  })();
+</script>

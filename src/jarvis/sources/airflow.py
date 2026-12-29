@@ -207,6 +207,7 @@ class AirflowSource:
         run = LAUNCHED.search(text)
         if not run:
             return ActionResult(False, f"air.py n'a pas donné de run_id : {text.strip()[-300:]}", simulated=False)
+        self._last_runs = Kept()  # lus avant le lancement
         warnings = "".join(f" · {line.strip()}" for line in text.splitlines() if line.startswith("⚠️"))
         return self._log(dag_id, padoa_env, client, card, ActionResult(
             True, f"{dag_id} lancé sur {padoa_env} (run {run.group(1)}){warnings}", simulated=False, run_id=run.group(1)))

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from jarvis import cockpit, main
+from jarvis import cockpit, dag_page, main
 from jarvis.main import INTERFACE_COOKIE, app
 from jarvis.models import Action, Deployment
 from jarvis.sources.claude_runner import WAITING, AgentRun
@@ -21,12 +21,6 @@ TODAY = date(2026, 11, 12)
 COCKPIT_BY_DEFAULT = main.DEFAULT_INTERFACE  # le vrai défaut, lu avant que conftest.py ne le remplace dans chaque test
 
 
-@pytest.fixture(autouse=True)
-def in_columns(monkeypatch):
-    """Ces tests décrivent l'affichage d'avant ; les colonnes triées, montrées par défaut, ont les leurs (test_next_steps.py)."""
-    monkeypatch.setattr(main, "DEFAULT_COCKPIT_VIEW", "colonnes")
-
-
 def in_cockpit() -> TestClient:
     c = TestClient(app)
     r = c.post("/interface", data={"interface": "cockpit", "vers": FICHE}, follow_redirects=False)
@@ -35,12 +29,14 @@ def in_cockpit() -> TestClient:
 
 
 def columns(html: str) -> list[str]:
-    return re.findall(r'<h2 id="ck-([a-z_]+)">', html)
+    """Les blocs de droite de l'écran d'un client."""
+    return re.findall(r'<h2 id="ck-([a-z]+)">', html)
 
 
 def column(html: str, key: str) -> str:
-    """Le contenu d'une colonne de l'écran d'un client."""
-    return html.split(f'id="ck-{key}"', 1)[1].split("</section>", 1)[0]
+    """Un bloc de l'écran d'un client : « a_faire » (« À toi de jouer »), « en_cours » (ce qui tourne, derniers runs), ou un bloc de droite."""
+    start, end = {"a_faire": ("ck-next-actions", '<aside class="ck-side"'), "en_cours": ("ck-running", "</aside>")}.get(key, (f"ck-{key}", "</section>"))
+    return html.split(f'id="{start}"', 1)[1].split(end, 1)[0]
 
 
 def project(**milestones) -> Deployment:
@@ -126,14 +122,11 @@ def test_the_classic_interface_has_a_visible_button_to_the_cockpit_in_its_bar_an
     assert 'class="tool-launch to-cockpit"' in c.get("/clients").text
     home = c.get("/").text  # la page qui s'ouvre au lancement de l'app : l'entrée du cockpit en tête
     assert home.index('class="to-cockpit-home"') < home.index('class="page-head"') and "Ouvrir le cockpit" in home and 'action="/interface"' in home
-    # Dans le cockpit : un seul bouton, vers l'écran du client en cours (pas un par client, pas de bascule d'interface)
+    # Dans le cockpit, le menu mène déjà à l'écran du client : l'accueil ne porte ni ce bouton ni la bascule d'interface
     inside = in_cockpit()
     inside.get(FICHE)  # Client Démo devient le client en cours
-    top = inside.get("/accueil").text
-    top = top[top.index('class="to-cockpit-home"'):top.index('class="page-head"')]
-    assert re.findall(r'<a class="btn-primary" href="([^"]+)">([^<]+)</a>', top) == [(FICHE, "Ouvrir l&#39;écran de Client Démo")] or \
-        re.findall(r'<a class="btn-primary" href="([^"]+)">([^<]+)</a>', top) == [(FICHE, "Ouvrir l'écran de Client Démo")]
-    assert 'action="/interface"' not in top and "client-exemple" not in top
+    top = inside.get("/accueil").text.split("<main>", 1)[1].split("</main>")[0]
+    assert "to-cockpit" not in top and 'action="/interface"' not in top
     went = c.post("/interface", data={"interface": "cockpit", "vers": FICHE}, follow_redirects=False)
     assert went.status_code == 303 and went.headers["location"] == FICHE and INTERFACE_COOKIE in went.headers["set-cookie"]
     assert "to-cockpit" not in in_cockpit().get(FICHE).text  # une fois dans le cockpit, le bouton n'a plus lieu d'être
@@ -161,7 +154,7 @@ def test_the_client_button_leads_back_to_the_cockpit_and_its_arrow_lists_the_oth
     c = in_cockpit()
     c.get(FICHE)
     for path in ("/accueil", "/clients", "/agents", "/reglages", f"{FICHE}/recette", f"{FICHE}/dags"):
-        bar = c.get(path).text.split('<header class="topbar ck-bar">', 1)[1].split("</header>", 1)[0]
+        bar = c.get(path).text.split('<header class="ck-rail"', 1)[1].split("</header>", 1)[0]
         assert f'<a class="ck-home" href="{FICHE}" title="Ouvrir le cockpit de Client Démo' in bar, path
         name, menu = bar.split('<details class="client-switch"', 1)
         assert 'class="client-name">Client Démo<' in name and 'aria-label="Changer de client"' in menu, path
@@ -192,33 +185,55 @@ def test_cockpit_bar_replaces_navigation_dock_and_floating_buttons(demo_today):
     page = in_cockpit().get(FICHE).text
     assert 'data-interface="cockpit"' in page and "/static/cockpit.css" in page
     assert '<nav class="nav"' not in page and "console-fab" not in page and 'class="dock"' not in page
-    bar = page.split('<header class="topbar ck-bar">', 1)[1].split("</header>", 1)[0]
+    bar = page.split('<header class="ck-rail"', 1)[1].split("</header>", 1)[0]
     for hook in ("data-client-switch", "data-palette-open", "data-notes-open", "data-console-open", 'id="notif-panel"', 'id="theme-toggle"'):
         assert hook in bar, hook
-    assert bar.count('name="interface" value="classique"') == 2 and "Revenir à l'ancienne version" in bar  # l'icône et le menu « ⋯ »
-    assert 'name="interface"' not in page.split("</header>", 1)[1]  # plus de bascule en pied de page : elle est dans la barre
-    assert f'href="{FICHE}/accompagnement"' in bar  # les onglets de la fiche, en vues en grand
-    assert 'href="/bau"' in bar and 'href="/agents"' in bar and 'href="/reglages"' in bar  # le menu « ⋯ » mène à tout le reste
+    assert bar.count('name="interface" value="classique"') == 1 and "Revenir à l'ancienne version" in bar
+    assert 'name="interface"' not in page.split("</header>", 1)[1]  # plus de bascule en pied de page : elle est dans le menu
+    for tab, _ in main.DEPLOYMENT_TABS:
+        assert f'href="{FICHE}/{tab}"' in bar, tab  # tous les onglets de la fiche
+    for url in (f"{FICHE}/dags", "/agents", "/deadlines", "/clients", "/bau", "/reglages", "/claude", "/sources", "/accueil", "/agents/archives", "/outils/flow-digger"):
+        assert f'"{url}"' in bar, url  # aucune page ne se perd avec l'ancienne barre
+
+
+def test_the_menu_counts_what_waits_and_marks_the_page(demo_today):
+    c = in_cockpit()
+    bar = c.get(f"{FICHE}/recette").text.split('<header class="ck-rail"', 1)[1].split("</header>", 1)[0]
+    assert re.findall(r'<a href="([^"]+)" aria-current="page">', bar) == [f"{FICHE}/recette"]
+    d = main.fiches.get_deployment("client-demo")
+    assert f'id="rail-recette" title="{len(d.open_retours)} retours ouverts">{len(d.open_retours)}</span>' in bar
+    assert "J-25" in bar and f"<b>{d.progress} %</b>" in bar and bar.count('aria-current="step"') == 1
+    counts = c.get("/menu/compteurs?client=client-demo").text  # relus seuls : chacun remplace le sien
+    assert re.findall('id="(tab-[^"]+)" hx-swap-oob', counts) == re.findall('id="(tab-[^"]+)"', c.get(FICHE).text)  # barre du bas, sur téléphone
+    assert counts.count('id="rail-') == len(main.rail.CLIENT_PAGES) + len(main.rail.TEAM_PAGES) and f">{len(d.open_retours)}</span>" in counts
+    assert 'id="rail-recette"' not in c.get("/menu/compteurs").text  # page sans client : les compteurs de l'équipe seulement
+
+
+def test_the_menu_turns_amber_when_an_agent_waits():
+    calm = main.rail.badges(None, waiting=0, dags_running=0, agents_running=2, agents_waiting=0)["agents"]
+    asked = main.rail.badges(None, waiting=0, dags_running=0, agents_running=2, agents_waiting=1)["agents"]
+    assert (calm.text, calm.live, calm.waiting) == ("2", True, False) and (asked.text, asked.live, asked.waiting) == ("1", False, True)
 
 
 def test_client_screen_shows_the_columns_of_its_stage(demo_today):
     c = in_cockpit()
     page = c.get(FICHE).text  # Client Démo : recette 1 passée, freeze à venir
-    assert "Étape 3 sur 5" in page and columns(page) == ["retours", "injections", "en_cours"]
+    assert "Étape 3 sur 5" in page and columns(page) == ["injections"] and "À toi de jouer" in page
     assert "J-25" in page and 'class="is-next" aria-current="step"' in page and "Recette 2" in page and "dans 5 j" in page
-    assert re.search(r'class="ck-pill is-stage" href="[^"]+"[^>]*>snap-recette ↗', page)  # l'environnement de l'étape ressort
     assert f'data-ticket href="{FICHE}/ticket/retour/' in page  # une ligne ouvre la fenêtre du ticket
     assert f'href="{FICHE}/recette"' in page and f'href="{FICHE}/injections"' in page  # les vues en grand
     other = c.get("/deploiements/client-exemple").text  # Client Exemple : recette 1 à venir, et pas encore configuré dans Jarvis
-    assert "Étape 1 sur 5" in other and columns(other) == ["a_traiter", "mise_en_place", "jalons"]
-    setup = column(other, "mise_en_place")
-    assert "Dates de réception" not in setup and "Facultatif" in setup and "Règles de reprise" not in other
+    assert "Étape 1 sur 5" in other and columns(other) == [] and "is-alone" in other
+    setup = other.split("Mise en place <span>", 1)[1].split("</ul>", 1)[0]  # seule, sur toute la largeur
+    assert "Dates de réception" not in setup and "Facultatif" in setup and "Règles de reprise" not in other and setup.count("btn-primary") == 1
 
 
 @pytest.mark.parametrize("stage", cockpit.STAGES, ids=lambda s: s.key)
 def test_every_stage_screen_renders(demo_today, stage):
     r = in_cockpit().get(f"{FICHE}?etape={stage.key}")
-    assert r.status_code == 200 and columns(r.text) == list(stage.columns)
+    assert r.status_code == 200 and columns(r.text) == [c for c in stage.columns if c in ("injections", "bilan")]  # le reste est dans « À toi de jouer »
+    listed = {"construction": "Préparer la recette 2", "recette": "Traiter", "mise-en-production": "Ce qui bloque la prod <span>", "apres": "Remontées de la prod <span>", "cadrage": "Mise en place <span>"}
+    assert listed[stage.key] in r.text
     assert f"Étape {cockpit.STAGES.index(stage) + 1} sur 5" in r.text
     assert ("Aperçu : le projet est à l'étape 3" in r.text) == (stage.key != "recette")
 
@@ -227,7 +242,7 @@ def test_other_pages_keep_working_under_the_cockpit_bar():
     c = in_cockpit()
     for path in ("/accueil", "/clients", "/agents", "/deadlines", "/reglages", f"{FICHE}/recette"):
         r = c.get(path)
-        assert r.status_code == 200 and '<header class="topbar ck-bar">' in r.text, path
+        assert r.status_code == 200 and '<header class="ck-rail"' in r.text, path
 
 
 def test_trying_the_cockpit_from_a_fiche_tab_opens_the_client_screen():
@@ -257,7 +272,9 @@ def test_switch_back_to_the_old_interface():
 
 # --- Cartes de détail et résumé par étape ---------------------------------------------------------------------------------
 
-CARD_LINKS = re.compile(rf'data-ticket (?:class="[^"]*" )?href="(/deploiements/[a-z-]+/(?:carte|ticket)/[^"]+)"')
+LAUNCHED = re.compile(r'name="card" value="([a-z_]+)"')  # les lignes d'« Injections » qui se lancent
+RESOURCES = re.compile(r'<a data-ticket href="[^"]+/carte/ressource/([a-z_]+)">')
+CARD_LINKS = re.compile(r'data-ticket (?:class="[^"]*" )?href="(/deploiements/[a-z-]+/(?:carte|ticket)/[^"]+)"')
 
 
 def card(c: TestClient, kind: str, ref, slug: str = "client-demo", htmx: bool = True):
@@ -269,7 +286,7 @@ def assert_cards_open(c: TestClient, html: str) -> set[str]:
     links = set(CARD_LINKS.findall(html))
     for url in sorted(links):
         r = c.get(url, headers={"HX-Request": "true"})
-        assert r.status_code == 200 and '<article class="ticket' in r.text and "<html" not in r.text, url
+        assert r.status_code == 200 and re.search('<article class="(ticket|tk)', r.text) and "<html" not in r.text, url
     return links
 
 
@@ -331,15 +348,16 @@ def test_agents_and_dag_watches_have_their_row_their_card_and_their_place_in_the
                                               run(2, "terminé", pr_url="https://github.com/exemple/depot/pull/1"), run(3, WAITING), run(4, "en cours", reply_to=3)])
     monkeypatch.setattr(main.dag_watch, "watches", [watch(7, 0, "suivi en cours", slug="client-demo", clears=2)])
     c = in_cockpit()
-    running = column(c.get(FICHE).text, "en_cours")
-    # l'agent qui attend une réponse en tête et en couleur, puis les DAGs, puis les agents qui travaillent (#3 : sa suite #4 traite déjà sa réponse)
-    assert re.findall(r'/carte/(agent|suivi)/(\d+)"', running) == [("agent", "1"), ("suivi", "7"), ("agent", "4")]
-    assert running.count('class="ck-row ck-needs"') == 1 and "Te pose une question" in running and '<span class="ck-row-side">Répondre</span>' in running
-    assert "PR ouverte · retour R-02" in running and "2 relance(s) automatique(s)" in running
+    page = c.get(FICHE).text
+    running, waiting = column(page, "en_cours"), column(page, "a_faire")
+    # l'agent qui attend une réponse est dans « On t'attend », pas à droite : les DAGs, puis les agents qui travaillent (#3 : sa suite #4 traite déjà sa réponse)
+    assert re.findall(r'/carte/(agent|suivi)/(\d+)"', running) == [("suivi", "7"), ("agent", "4")]
+    assert waiting.count("<small>Agent</small>") == 1 and "Je garde les examens sans date ?" in waiting and "Te pose une question" in waiting and 'aria-label="Répondre à l\'agent #1">Répondre</a>' in waiting
+    assert "https://github.com/exemple/depot/pull/1" in waiting and "Agent #2 · à relire sur GitHub" in waiting and "2 relances" in running
     # La liste se relit seule toutes les 5 secondes : un DAG lancé depuis une carte y apparaît sans recharger. Un enchaînement
     # y tient en une ligne (son étape en cours, la suite), et le suivi de cette étape n'est pas répété dessous.
-    assert f'hx-get="{FICHE}/en-cours?retours=1" hx-trigger="every 5s [!document.querySelector(\'#ck-running .base-first, #ck-running form.htmx-request\')]"' in running  # un ticket avec retour est montré au-dessus, à cette étape
-    assert 'id="ck-en_cours-note">2 agents (1 t&#39;attend), 1 DAG, 1 ticket avec retour<' in running
+    assert f'hx-get="{FICHE}/en-cours" hx-trigger="every 5s [!document.querySelector(\'#ck-running .base-first, #ck-running form.htmx-request\')], htmx:afterSwap from:#ck-relaunch-out,' in running  # et dès qu'un lancement est parti
+    assert "1 DAG, 1 agent<" in running
     from jarvis.sources.dag_chain import DagChain, Step
     chain = DagChain(id=2, slug="client-demo", client="Client Démo", padoa_env="integration", started_at=datetime(2026, 11, 12, 9, 0),
                      steps=[Step("dag_a", "vert", 6), Step("dag_8", "en cours", 8), Step("dag_c"), Step("dag_d")])
@@ -349,27 +367,26 @@ def test_agents_and_dag_watches_have_their_row_their_card_and_their_place_in_the
             replace(watch(3, 3, "vert", slug="autre"), ended_at=at(3, 11))]
     monkeypatch.setattr(main.dag_watch, "watches", [*main.dag_watch.watches, *done])
     whole = c.get(f"{FICHE}/en-cours").text
-    live, _, history = whole.partition('class="ck-subhead"')
-    assert "Enchaînement #2 · 2/4 · dag_8" in live and "ensuite : dag_c, dag_d" in live and "Enchaînement #1" not in live and "Enchaînement #3" not in live
+    live, _, history = whole.partition('class="ck-history"')
+    assert "dag_8, puis 2 autres" in live and "Enchaînement #2 · integration" in live and "ensuite : dag_c, dag_d" in live and "Enchaînement #1" not in live and "Enchaînement #3" not in live
     # L'enchaînement se déplie sur toutes ses étapes (suivis #6 puis #8) ; #8 n'a pas de ligne à lui
-    assert re.findall(r'/carte/(agent|suivi)/(\d+)"', live) == [("agent", "1"), ("suivi", "6"), ("suivi", "8"), ("suivi", "7"), ("agent", "4")]
-    assert '<details class="ck-row-text" data-keep-open="chaine-2">' in live and re.findall(r"<small>(\d\. [^<·]+)", live)[:4] == ["1. vert", "2. en cours", "3. en attente", "4. en attente"]
+    assert re.findall(r'/carte/(agent|suivi)/(\d+)"', live) == [("suivi", "6"), ("suivi", "8"), ("suivi", "7"), ("agent", "4")]
+    assert '<details class="ck-line-text" data-keep-open="chaine-2">' in live and re.findall(r"<small>(\d\. [^<·]+)", live)[:4] == ["1. réussi", "2. en cours", "3. en attente", "4. en attente"]
     # Dessous, l'historique : les derniers DAGs et enchaînements finis de ce client, le plus récent d'abord (relus avec la liste)
-    assert "Historique" in history and "Enchaînement #3" not in history and "dag_3" not in history
-    assert re.findall(r">(DAG dag_\d|Enchaînement #\d)", history) == ["Enchaînement #1", "DAG dag_5", "DAG dag_4"]
-    assert "snap · vert · " in history and "snap · en échec · " in history and "arrêtée à l" in history
-    live = whole
-    assert live.count("DAG dag_8") == 0 and 'id="ck-en_cours-note" class="muted" hx-swap-oob="true">2 agents (1 t&#39;attend), 2 DAG · 1 enchaînement<' in live
-    # Un enchaînement arrêté sur un DAG vert dont une tâche a échoué : « En cours » propose de le continuer, la carte du suivi aussi.
+    assert "Derniers runs" in history and "Enchaînement #3" not in history and "dag_3" not in history
+    assert re.findall(r">(dag_\d|Enchaînement #\d)<", history) == ["Enchaînement #1", "dag_5", "dag_4"]
+    assert "Réussi · snap" in history and "En échec · snap" in history and "Arrêté à l" in history and "1 sur 4 réussi" in history and "vert" not in history.lower()
+    assert live.count('class="ck-line" data-ticket-card') == 2 and "1 enchaînement, 1 DAG, 1 agent<" in live  # dag_8 n'a que la ligne de son enchaînement
+    # Un enchaînement arrêté sur un DAG vert dont une tâche a échoué : « On t'attend » propose de le continuer, la carte du suivi aussi.
     incomplete = "⚠️ dag_9 vert mais incomplet : 1 tâche(s) en échec ou bloquée(s) · voir le rapport"
     stopped = DagChain(id=4, slug="client-demo", client="Client Démo", padoa_env="integration", started_at=datetime.now() - timedelta(minutes=20),
                        status="arrêtée à l'étape 1", ended_at=datetime.now() - timedelta(minutes=5),
                        steps=[Step("dag_9", "en échec ou incomplet", 9, incomplete), Step("dag_e", "non lancé"), Step("dag_f", "non lancé")])
     monkeypatch.setattr(main.dag_chains, "chains", [stopped, replace(stopped, id=5, ended_at=datetime.now() - timedelta(days=2))])
     monkeypatch.setattr(main.dag_watch, "watches", [replace(watch(9, 0, "en échec ou incomplet", slug="client-demo"), summary=incomplete)])
-    paused, _, older = c.get(f"{FICHE}/en-cours").text.partition('class="ck-subhead"')
-    assert "Enchaînement #4 arrêté · dag_9" in paused and "reste : dag_e, dag_f" in paused and 'hx-post="/agents/chaines/4/continuer"' in paused
-    assert ">Continuer<" in paused and "Enchaînement #5" not in paused and "Enchaînement #5" in older and "Enchaînement #4" not in older  # l'ancien : dans l'historique
+    paused, older = c.get(f"{FICHE}/a-faire/actions").text, c.get(f"{FICHE}/en-cours").text
+    assert "<small>Enchaînement</small><strong>#4</strong>" in paused and "dag_9 sur integration" in paused and "reste : dag_e, dag_f" in paused and 'hx-post="/agents/chaines/4/continuer"' in paused
+    assert ">Continuer<" in paused and "<strong>#5</strong>" not in paused and "Enchaînement #5" in older and "Enchaînement #4" not in older  # l'ancien : dans l'historique
     stop_card = card(c, "suivi", 9).text
     assert "Enchaînement #4" in stop_card and "Continuer l'enchaînement" in stop_card.replace("&#39;", "'") and "<code>dag_e</code>" in stop_card
     resumed = []
@@ -378,15 +395,16 @@ def test_agents_and_dag_watches_have_their_row_their_card_and_their_place_in_the
     assert c.post("/agents/chaines/99/continuer").status_code == 404
     assert 'hx-post="/agents/chaines/4/abandonner"' in paused and ">Ne pas continuer<" in paused
     assert "non continué : dag_e, dag_f ne sont pas lancés" in c.post("/agents/chaines/4/abandonner").text  # le vrai abandon
-    left, _, history = c.get(f"{FICHE}/en-cours").text.partition('class="ck-subhead"')
-    assert "Enchaînement #4" not in left and "arrêtée à l'étape 1, suite non lancée" in history.replace("&#39;", "'")
+    left, history = c.get(f"{FICHE}/a-faire/actions").text, c.get(f"{FICHE}/en-cours").text
+    assert "<strong>#4</strong>" not in left and "Arrêté à l'étape 1, suite non lancée" in history.replace("&#39;", "'")
     assert c.post("/agents/chaines/99/abandonner").status_code == 404
     monkeypatch.setattr(main.dag_chains, "chains", [])
     monkeypatch.setattr(main.dag_watch, "watches", [watch(7, 0, "suivi en cours", slug="client-demo", clears=2)])
     waiting, answered, watched = card(c, "agent", 1).text, card(c, "agent", 3).text, card(c, "suivi", 7).text
-    assert 'href="/agents/1#repondre">Répondre' in waiting and "Je garde les examens sans date" in waiting
-    assert 'href="/agents/3">Ouvrir' in answered and "#repondre" not in answered
-    assert "dag_7" in watched and 'href="/agents/suivis/7"' in watched and "Étapes" in watched
+    # sa question a sa réponse dans la carte même ; un agent déjà répondu n'en propose plus
+    assert 'hx-post="/agents/1/repondre?carte=1"' in waiting and 'name="reponse_1"' in waiting and "Je garde les examens sans date" in waiting
+    assert 'href="/agents/3">Ouvrir' in answered and "/repondre" not in answered
+    assert "dag_7" in watched and 'href="/agents/suivis/7"' in watched and "Déroulé" in watched
     history = card(c, "etape", "recette").text
     assert "Agent #1 · retour R-01" in history and "DAG dag_7" in history and "DAG lancés" in history and "Agents lancés" in history
     assert {f"{FICHE}/carte/agent/1", f"{FICHE}/carte/suivi/7", f"{FICHE}/carte/jalon/recette_1"} <= assert_cards_open(c, history)  # l'historique ouvre ses cartes
@@ -429,14 +447,15 @@ def test_history_is_capped_and_says_how_many_are_hidden():
 def test_injection_lines_open_a_card_that_launches_the_dag(demo_today, monkeypatch):
     c = in_cockpit()
     injections = column(c.get(FICHE).text, "injections")
-    assert re.findall(r'class="ck-go ck-run" data-ck-line="[a-z_ ]+" href="[^"]+/carte/ressource/([a-z_]+)"', injections) == ["firm", "employer_user", "visit_histo", "vaccine_injection"]  # amt_task : aucun DAG
+    assert LAUNCHED.findall(injections) == ["employer_user", "visit_histo", "vaccine_injection", "firm"]  # amt_task : aucun DAG ; firm, terminée, se relance
+    assert "/carte/ressource/amt_task" in injections and "Pas encore de DAG" in injections  # sa ligne reste, et ouvre sa carte
     firm = card(c, "ressource", "firm").text
     assert 'hx-post="/actions/dag/demo_client_firm"' in firm and "data-dag-form" in firm and 'name="dag_id" value="demo_client_firm"' in firm
     assert "donné par la fiche" in firm and "Aucun DAG du catalogue" not in firm
     # stacks de test seulement ; à l'étape « recette », la stack proposée est « recette » (snap-recette côté Padoa)
     assert re.findall(r'<option value="([a-z-]+)"( selected)?>', firm) == [("integration", ""), ("snap", ""), ("recette", " selected")]
     assert [cockpit.airflow_env(s) for s in cockpit.STAGES] == ["", "snap", "recette", "", ""]
-    assert "rien à lancer d'ici" in card(c, "ressource", "amt_task").text and "data-dag-form" not in card(c, "ressource", "amt_task").text
+    assert "Aucun DAG ne la traite" in card(c, "ressource", "amt_task").text and "data-dag-form" not in card(c, "ressource", "amt_task").text
     monkeypatch.setattr(cockpit, "stage_index", lambda d, today=None: 1)  # construction : sa stack, « snap », est proposée d'abord
     assert '<option value="snap" selected>' in card(c, "ressource", "firm").text and "celle de l'étape en cours" in card(c, "ressource", "firm").text
     dag = lambda kind: SimpleNamespace(dag_id=f"demo_{kind}_firm", label=f"{kind} firm", short=kind, type=kind, customer="demo", groupe="")
@@ -454,8 +473,7 @@ def test_timeline_stops_where_the_project_is_on_the_way_to_the_next_milestone(de
     assert reached(date(2026, 10, 21))["recette_2"] == 4 and reached(date(2026, 11, 17))["recette_2"] == 100  # le lendemain, le jour même
     assert reached(date(2026, 8, 1)) == {"kickoff": 0, "recette_1": 0, "recette_2": 0, "freeze": 0}  # avant le premier jalon : rien à mesurer
     page = in_cockpit().get(FICHE).text  # la démo, le 12/11 : en chemin vers la recette 2 du 17/11
-    assert re.findall(r'<li class="is-next" aria-current="step" style="--ck-reached: (\d+)%">', page) == ["82"]
-    assert page.count("--ck-reached") == 1  # les jalons passés et à venir gardent leur trait plein ou vide
+    assert page.count('class="is-next" aria-current="step"') == 1 and "ck-timeline" not in page  # une seule route, celle du menu
 
 
 J1, J4, J12 = "Jalon 1 : Adhérents", "Jalon 4 : Dossiers", "Jalon 12 : Prépa recette"
@@ -503,27 +521,29 @@ def test_injections_column_shows_what_is_left_to_do_in_the_chosen_milestone(demo
     monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: replace(demo, actions=demo.actions + INJECTIONS))
     monkeypatch.setenv("JARVIS_NOTION_ME", ME)
     c = in_cockpit()
-    everything = column(c.get(FICHE).text, "injections")  # par défaut : toutes les lignes, par ressource, et le menu « Jalon : Tous »
-    choices = re.findall(r'href="[^"]*jalon=([a-z0-9]+)" class="([a-z]*)" data-view="cockpit[.]jalon:[a-z0-9]+">([^<]+) <small>([^<]+)</small></a>', everything)
-    assert choices == [("toutes", "active", "Tous les jalons", "par ressource"), ("1", "", J1, "terminé"), ("4", "", J4, "4 à faire"), ("12", "", J12, "1 à faire"),
+    first = column(c.get(FICHE).text, "injections")  # par défaut : le jalon en cours, le premier où il reste à faire
+    assert f"<strong>{J4}</strong></summary>" in first
+    everything = column(c.get(f"{FICHE}?jalon=toutes").text, "injections")
+    choices = re.findall(r'href="[^"]*jalon=([a-z0-9]+)" class="([a-z]*)" data-view="cockpit[.]jalon:[a-z0-9]+"><span>([^<]+)</span> <small>([^<]+)</small></a>', everything)
+    assert choices == [("1", "", J1, "terminé"), ("4", "", J4, "4 à faire"), ("12", "", J12, "1 à faire"),
                        ("sans", "", "Sans jalon", "1 à faire")]
-    assert "<span>Jalon</span><strong>Tous</strong>" in everything
+    assert "<strong>Tous les jalons</strong></summary>" in everything and 'class="active" data-view="cockpit.jalon:toutes">Tous les jalons</a>' in everything
     page = c.get(f"{FICHE}?jalon=4")
     chosen = column(page.text, "injections")  # le jalon 4 : ses lignes à faire seulement, ce qui coince d'abord
-    assert f'jalon=4" class="active" data-view="cockpit.jalon:4"' in chosen and "4 lignes à faire · 0/5 cartes terminées" in chosen
+    assert 'jalon=4" class="active" data-view="cockpit.jalon:4"' in chosen
     assert f"<strong>{J4}</strong></summary>" in chosen  # le bouton dit le jalon choisi
-    assert re.findall(r'/carte/ressource/([a-z_]+)">', chosen) == ["vaccine_injection", "visit_histo", "med_tag", "note_academic"]
-    assert f'<li class="ck-more"><a data-ticket href="{FICHE}/carte/jalon-inte/4">Tout le jalon : 5 cartes</a>' in chosen
-    done = column(c.get(f"{FICHE}?jalon=1").text, "injections")  # un jalon terminé : plus rien à faire, et on le dit
-    assert "Plus rien à faire dans ce jalon." in done and "/carte/ressource/" not in done
+    assert RESOURCES.findall(chosen) == ["vaccine_injection", "visit_histo", "med_tag", "note_academic"]
+    assert f'<a data-ticket href="{FICHE}/carte/jalon-inte/4">Cartes du jalon</a>' in chosen
+    done = column(c.get(f"{FICHE}?jalon=1").text, "injections")  # un jalon terminé : ses ressources, terminées, à relancer
+    assert RESOURCES.findall(done) == ["firm"] and "Terminé" in done
     assert "/carte/ressource/manual_reminder" in column(c.get(f"{FICHE}?jalon=sans").text, "injections")
     assert f'href="{FICHE}?qui=moi&amp;jalon=4"' in page.text  # « Moi / Tous » garde le jalon choisi, et inversement
     mine = column(c.get(f"{FICHE}?qui=moi&jalon=4").text, "injections")  # « Moi » ne réduit que les actions
     assert re.findall(r'/carte/ressource/([a-z_]+)">', mine) == re.findall(r'/carte/ressource/([a-z_]+)">', chosen) and "ck-jalon-pick" in mine
     c.cookies.set("jarvis_vues", "cockpit.jalon:12")  # choix gardé par le navigateur, d'un client à l'autre
     kept = column(c.get(FICHE).text, "injections")
-    assert 'class="active" data-view="cockpit.jalon:12"' in kept and re.findall(r'/carte/ressource/([a-z_]+)">', kept) == ["visit_histo"]
-    assert "<strong>Tous</strong>" in column(c.get(f"{FICHE}?jalon=99").text, "injections")  # un jalon inconnu de ce client : tous
+    assert 'class="active" data-view="cockpit.jalon:12"' in kept and RESOURCES.findall(kept) == ["visit_histo"]
+    assert f"<strong>{J4}</strong>" in column(c.get(f"{FICHE}?jalon=99").text, "injections")  # un jalon inconnu de ce client : celui en cours
     assert_cards_open(c, chosen)
     jalon = card(c, "jalon-inte", "4").text
     assert "Jalon inté" in jalon and J4 in jalon and "Ressources" in jalon and jalon.count("/carte/ressource/") == 4 and "Notes" in jalon
@@ -532,7 +552,7 @@ def test_injections_column_shows_what_is_left_to_do_in_the_chosen_milestone(demo
     assert card(c, "jalon-inte", "99").status_code == 404
     monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: replace(demo, actions=[replace(a, milestone="") for a in INJECTIONS]))
     unread = column(c.get(FICHE).text, "injections")  # aucun jalon lu : pas de pastilles, et la raison
-    assert "Aucun jalon lu dans Notion pour ces cartes" in unread and "ck-jalon-pick" not in unread
+    assert "Aucun jalon lu dans Notion" in unread and "ck-jalon-pick" not in unread
 
 
 def test_dag_report_is_built_from_the_runs_jarvis_followed_and_offers_an_agent(demo_today, monkeypatch, tmp_path):
@@ -571,7 +591,7 @@ def test_dag_report_is_built_from_the_runs_jarvis_followed_and_offers_an_agent(d
     assert [l.entry.name for l in dag_report.lines(d, runs, main.dag_watch.report, "snap") if l.watch] == ["site"]
 
     c = in_cockpit()
-    assert f'class="ck-go ck-report-open" href="{FICHE}/carte/rapport-dags/nouveau"' in column(c.get(FICHE).text, "injections")
+    assert f'data-ticket href="{FICHE}/carte/rapport-dags/nouveau"' in column(c.get(FICHE).text, "injections")
     shown = card(c, "rapport-dags", "nouveau").text  # sans choix : l'environnement de l'étape (recette)
     assert 'class="active" data-view="dags.stack:recette">recette</a>' in shown and f'href="{FICHE}/carte/rapport-dags/nouveau?stack=snap"' in shown
     assert "2 à regarder" in shown and "1 sans alerte" in shown and "2 jamais suivis sur recette" in shown
@@ -596,7 +616,7 @@ def test_dag_report_is_built_from_the_runs_jarvis_followed_and_offers_an_agent(d
     assert rest == ["Analyse des DAGs · Client Démo · recette", "client-demo", "rapport DAG", (f"Read(/{tmp_path / 'masque'}/**)",)]  # les fichiers masqués, rien d'autre
     from jarvis import dag_errors
     firm, visits = (dag_errors.masked_report_path(tmp_path, w.dag_id, w.run_id) for w in (runs[0], runs[2]))
-    assert "- demo_etl_firm (firm) · vert, incomplet · 2 tâches en échec" in brief and f"rapport de fin masqué : {firm}" in brief
+    assert "- demo_etl_firm (firm) · réussi, incomplet · 2 tâches en échec" in brief and f"rapport de fin masqué : {firm}" in brief
     assert str(main.dag_watch.report_path(runs[0])) not in brief and str(tmp_path / "air") not in brief  # jamais le rapport brut
     masked = visits.read_text(encoding="utf-8")  # masqué : les comptes restent, les noms et valeurs que le code ne connaît pas non
     assert "MAPPING_VISIT_TYPE" not in masked and "38 valeurs" in masked and "⟨texte#" in masked and masked.startswith("> Masqué par Jarvis")
@@ -613,29 +633,31 @@ def test_dag_report_is_built_from_the_runs_jarvis_followed_and_offers_an_agent(d
     assert f'hx-post="{FICHE}/agents/9/message"' in shown and "Lui écrire" in shown and "Te pose une question" not in shown
     assert main._agent_card(replace(d, slug="autre-client"), "9") is None  # l'agent n'est celui que de son client
 
-    # Un agent qui attend quelque chose est mis en avant dans « En cours » : une question posée dans son compte rendu…
+    # Un agent qui attend quelque chose est mis en avant dans « On t'attend » : une question posée dans son compte rendu…
     asking = replace(report, summary="Deux causes possibles.\n\nQuestions :\n1. Le mapping doit-il couvrir les valeurs vides ?", ended_at=datetime.now() - timedelta(minutes=3))
     monkeypatch.setattr(main.claude, "runs", [asking])
-    running = column(c.get(FICHE).text, "en_cours")
-    assert 'class="ck-row ck-needs"' in running and "Te pose une question" in running and '<span class="ck-row-side">Répondre</span>' in running
-    assert "1 agent (1 t&#39;attend)" in c.get(f"{FICHE}/en-cours").text or "1 agent (1 t'attend)" in c.get(f"{FICHE}/en-cours").text
+    waiting = column(c.get(FICHE).text, "a_faire")
+    assert "Le mapping doit-il couvrir les valeurs vides ?" in waiting and "Te pose une question" in waiting
+    assert f'data-ticket href="{FICHE}/carte/agent/9" aria-label="Répondre à l\'agent #9">Répondre' in waiting  # sa carte a de quoi répondre
     shown = card(c, "agent", 9).text
-    assert "Lui répondre" in shown and 'class="badge g-todo">Te pose une question' in shown and "Ta réponse à sa question" in shown
+    assert "Lui répondre" in shown and 'class="badge g-todo is-wait">Te pose une question' in shown and 'name="reponse_1"' in shown and f'hx-post="{FICHE}/agents/9/message"' in shown
     said = []
     monkeypatch.setattr(main.claude, "say", lambda run_id, message: said.append((run_id, message)) or ActionResult(True, "Agent #9 reparti avec ton message.", False, "9"))
     assert "reparti avec ton message" in c.post(f"{FICHE}/agents/9/message", data={"message": "Oui, les vides aussi."}).text
     assert said == [(9, "Oui, les vides aussi.")] and c.post(f"{FICHE}/agents/99/message", data={"message": "x"}).status_code == 404 and len(said) == 1
+    c.post(f"{FICHE}/agents/9/message", data={"reponse_1": "Oui."})  # répondu à la question elle-même : elle part avec sa réponse
+    assert said[1][1].startswith("Question 1 : ") and said[1][1].endswith("Réponse : Oui.")
     old = replace(asking, ended_at=datetime.now() - timedelta(days=2))  # une question vieille de deux jours : plus signalée
     monkeypatch.setattr(main.claude, "runs", [old])
-    assert "ck-needs" not in column(c.get(FICHE).text, "en_cours")
+    assert "Répondre" not in column(c.get(FICHE).text, "a_faire")
     # … ou une autorisation demandée pendant qu'il travaille
     from jarvis.sources.claude_runner import Ask
     working = replace(report, status="en cours", summary="", ended_at=None)
     monkeypatch.setattr(main.claude, "runs", [working])
     monkeypatch.setattr(main.claude, "pending", lambda run: [Ask("a1", "Read", {"file_path": "/data/airflow/air/x.md"})])
     monkeypatch.setattr(main, "_progress", lambda run: (3, "Lit dags/config_deployment.py"))
-    running = column(c.get(FICHE).text, "en_cours")
-    assert 'class="ck-row ck-needs"' in running and "Demande une autorisation pour continuer" in running and '<span class="ck-row-side">Autoriser</span>' in running
+    page = c.get(FICHE).text
+    assert column(page, "a_faire").count(">Autoriser<") == 1 == page.count('data-ask="9-a1"') and "/carte/agent/9" not in column(page, "en_cours")  # dite une fois, là où on répond
     shown = card(c, "agent", 9).text
     assert "Demande une autorisation" in shown and "Il travaille : 3 actions · Lit dags/config_deployment.py" in shown and "Lui écrire" not in shown
 
@@ -647,18 +669,17 @@ def test_a_resource_without_dag_offers_to_create_it_on_the_branch_of_the_clone(d
     source = {"local": True, "label": "ma-branche", "commit": "abc1234", "running": "", "error": ""}
     monkeypatch.setattr(main.dag_source, "status", lambda versioned: source)
     c = in_cockpit()
-    injections = column(c.get(FICHE).text, "injections")  # amt_task n'a pas de DAG : « Créer le DAG », la branche en info-bulle
-    assert re.findall(r'class="ck-go ck-create" href="[^"]+/carte/ressource/([a-z_]+)" title="([^"]+)"', injections) == [
-        ("amt_task", "Aucun DAG sur la branche ma-branche du clone orchestrator : ouvrir la carte pour le créer")]
-    assert len(re.findall(r'class="ck-go ck-run" data-ck-line="[a-z_ ]+" href', injections)) == 4  # les autres se lancent
+    injections = column(c.get(FICHE).text, "injections")  # amt_task n'a pas de DAG : « Créer le DAG »
+    assert re.findall(r'class="btn-link ck-create" href="[^"]+/carte/ressource/([a-z_]+)" aria-label="Créer le DAG : [a-z_]+"[^>]+>Créer le DAG</a>', injections) == ["amt_task"]
+    assert len(LAUNCHED.findall(injections)) == 4  # les autres se lancent
     amt = card(c, "ressource", "amt_task").text
-    assert "sur la branche <code>ma-branche</code> de ton clone orchestrator (<code>abc1234</code>)" in amt
+    assert "sur <code>ma-branche</code> (<code>abc1234</code>)" in amt
     assert f'hx-post="{FICHE}/creer-dag/amt_task"' in amt and "data-dag-form" not in amt
-    assert 'name="branche" value="ma-branche"' in amt and "Par défaut <code>ma-branche</code>" in amt  # la branche du clone, à remplacer par une autre
+    assert 'name="branche" value="ma-branche"' in amt and "La branche de ton clone." in amt  # la branche du clone, à remplacer par une autre
     assert '<option value="demo_amt_task_dag">' in amt and "par exemple <code>demo_amt_task_dag</code>" in amt  # un nom suggéré pour une nouvelle
     monkeypatch.setattr(main.dag_source, "status", lambda versioned: {**source, "label": "main"})  # clone sur main : un nouveau nom d'office
     on_main = card(c, "ressource", "amt_task").text
-    assert 'name="branche" value="demo_amt_task_dag"' in on_main and "on ne crée pas de DAG directement" in on_main
+    assert 'name="branche" value="demo_amt_task_dag"' in on_main and "on ne crée pas de DAG" in on_main
     monkeypatch.setattr(main.dag_source, "status", lambda versioned: source)
     asked = []
     monkeypatch.setattr(main.claude, "launch_about", lambda *args: asked.append(args) or ActionResult(True, "Agent #4 ouvert en discussion.", False, "4"))
@@ -750,16 +771,16 @@ def test_several_missing_dags_are_created_at_once_in_one_discussion(demo_today, 
     monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [] if set(resources or ()) & {"amt_task", "vaccine_injection"} else [DagChoice("demo_etl_autre", "demo", "etl", "", ("firm",))])
     c = in_cockpit()
     assert main._missing_dags(main._get("client-demo")) == ["amt_task", "vaccine_injection"]
-    link = re.search(r'class="ck-go ck-create-many" href="([^"]+)"[^>]*>([^<]+)<', column(c.get(FICHE).text, "injections"))
+    link = re.search(r'<a data-ticket href="([^"]+/creer-dags/[^"]+)"[^>]*>([^<]+)<', column(c.get(FICHE).text, "injections"))
     assert link and link[1] == f"{FICHE}/carte/creer-dags/tous" and link[2] == "Créer des DAGs"
     many = card(c, "creer-dags", "tous").text
     assert re.findall(r'name="ressource" value="([a-z_]+)"( checked)?>', many) == [("amt_task", ""), ("vaccine_injection", "")]  # rien de coché d'office
-    assert "Coche celles dont tu veux le DAG" in many and "Tout cocher ou décocher" in many
+    assert "2 ressources sans DAG" in many and "Tout cocher ou décocher" in many
     jalon = SimpleNamespace(label="Jalon 1 : Essai", to_inject=["vaccine_injection"])  # un jalon choisi : ses ressources à faire, cochées et d'abord
     monkeypatch.setattr(main.cockpit, "milestone_group", lambda d, ref: jalon if ref == "1" else None)
     picked = card(c, "creer-dags", "1").text
     assert re.findall(r'name="ressource" value="([a-z_]+)"( checked)?>', picked) == [("vaccine_injection", " checked"), ("amt_task", "")]
-    assert "Celles de <strong>Jalon 1 : Essai</strong> qui restent à faire sont cochées (1)" in picked
+    assert "1 cochée pour <strong>Jalon 1 : Essai</strong>" in picked
     assert f'hx-post="{FICHE}/creer-dags"' in many and 'name="branche" value="ma-branche"' in many and '<option value="demo_dags">' in many
     asked, placed = [], []
     monkeypatch.setattr(main.claude, "launch_about", lambda *args: asked.append(args) or ActionResult(True, "ouverte", False, "9"))
@@ -786,30 +807,34 @@ def test_claude_asks_for_permission_on_the_client_screen_and_is_answered_there(d
     monkeypatch.setattr(main, "_progress", lambda run: (2, "Modifie dags/config_deployment.py"))
     c = in_cockpit()
     page = c.get(FICHE).text
-    band = page[page.index('<div class="ck-asks"'):page.index('<div class="ck-cols">')]
-    assert "Claude veut" in band and "dags/config_deployment.py" in band and "Créer le DAG · Client Démo · amt_task" in band
+    assert page.count('data-ask="7-a1"') == 1  # dite une seule fois sur l'écran, en tête de « On t'attend »
+    band = column(page, "a_faire").split('id="ck-asks"', 1)[1].split("</ul>", 1)[0]
+    assert "hx-preserve" in band.split("data-live", 1)[0] and 'id="ck-asks" hx-preserve' in c.get(f"{FICHE}/a-faire/actions").text  # la liste relue la garde telle quelle
+    assert "hx-preserve" not in c.get(f"{FICHE}/autorisations").text  # sa propre relecture la remplace
+    assert "Autorisation demandée par Claude" in band and "dags/config_deployment.py" in band and "Créer le DAG · Client Démo · amt_task" in band
     assert f'hx-post="{FICHE}/autorisations/7/a1"' in band and 'data-live="1"' in band and ">Autoriser<" in band and ">Refuser<" in band
     assert "every 3s [this.dataset.live==&#39;1&#39;]" in band or "every 3s [this.dataset.live=='1']" in band  # htmx ne relit que si la condition vaut vrai, pas « 1 »
-    assert 'class="ck-asks is-inline"' in card(c, "ressource", "amt_task").text  # et dans la carte d'où la création est partie
+    assert 'class="ck-asks ck-strips is-inline"' in card(c, "ressource", "amt_task").text  # et dans la carte d'où la création est partie
     answered = []
     monkeypatch.setattr(main.claude, "answer", lambda run_id, ask_id, choice: answered.append((run_id, ask_id, choice)))
     monkeypatch.setattr(main.claude, "pending", lambda run: [])
     after = c.post(f"{FICHE}/autorisations/7/a1", data={"choix": "oui"}).text
-    assert answered == [(7, "a1", "oui")] and "Claude veut" not in after
+    assert answered == [(7, "a1", "oui")] and "data-ask" not in after
     # une création de DAG ne montre que ses demandes : son avancement est la barre de son bouton ; le bandeau reste relu
     assert "Claude travaille" not in after and 'data-live="1"' in after
-    assert "Agent #7" not in column(c.get(FICHE).text, "en_cours")
+    assert "Agent #7" not in column(c.get(FICHE).text, "en_cours") and "Claude travaille" not in c.get(f"{FICHE}/autorisations?carte=1").text
     monkeypatch.setattr(main.claude, "runs", [replace(chat, status="terminé", ended_at=datetime.now())])
-    assert "Claude a fini" not in c.get(f"{FICHE}/autorisations").text
-    # une analyse des DAGs, elle, dit son avancement, relu toutes les 3 s : depuis quand, combien d'actions, la dernière
+    assert "Claude a fini" not in c.get(f"{FICHE}/autorisations?carte=1").text and "Agent #7" not in c.get(f"{FICHE}/en-cours").text
+    # une analyse des DAGs, elle, dit son avancement : dans « Ce qui tourne » sur l'écran, dans la carte sinon
     report = replace(chat, category="rapport DAG", title="Analyse des DAGs")
     monkeypatch.setattr(main.claude, "runs", [report])
-    working = c.get(f"{FICHE}/autorisations").text
-    assert "<strong>Claude travaille</strong> · Analyse des DAGs" in working and "2 actions" in working and "Modifie dags/config_deployment.py" in working
+    assert "Claude travaille" not in c.get(f"{FICHE}/autorisations").text and "Agent #7 · 2 actions · Modifie dags/config_deployment.py" in c.get(f"{FICHE}/en-cours").text
+    working = c.get(f"{FICHE}/autorisations?carte=1").text
+    assert "<strong>Claude travaille · Analyse des DAGs</strong>" in working and "2 actions" in working and "Modifie dags/config_deployment.py" in working
     done = replace(report, status="terminé", ended_at=datetime.now())  # finie à l'instant : annoncée, la page relit encore
     monkeypatch.setattr(main.claude, "runs", [done])
-    finished = c.get(f"{FICHE}/autorisations").text
-    assert "<strong>Claude a fini</strong>" in finished and f'href="{FICHE}/carte/agent/7"' in finished and 'data-live="1"' in finished
+    finished = c.get(f"{FICHE}/autorisations?carte=1").text
+    assert "<strong>Claude a fini · Analyse des DAGs</strong>" in finished and f'href="{FICHE}/carte/agent/7"' in finished and 'data-live="1"' in finished
     monkeypatch.setattr(main.claude, "runs", [replace(done, ended_at=datetime.now() - timedelta(seconds=main.ASKS_DONE_SHOWN + 1))])
     gone = c.get(f"{FICHE}/autorisations").text  # un instant plus tard : le bandeau s'efface de lui-même et cesse de relire
     assert "Claude a fini" not in gone and 'data-live=""' in gone
@@ -817,7 +842,7 @@ def test_claude_asks_for_permission_on_the_client_screen_and_is_answered_there(d
     assert c.post(f"{FICHE}/autorisations/8/a1", data={"choix": "oui"}).status_code == 404 and len(answered) == 1  # la discussion d'un autre client
     monkeypatch.setattr(main.claude, "runs", [])
     idle = c.get(f"{FICHE}/autorisations").text
-    assert 'data-live=""' in idle and "ck-ask" not in idle.replace("ck-asks", "")  # plus rien : le bandeau ne prend aucune place et ne se relit plus
+    assert 'data-live=""' in idle and "<li" not in idle  # plus rien : le bandeau ne prend aucune place et ne se relit plus
     # une création de DAG ne s'ajoute pas à la page Claude : ni dans sa liste, ni dans le champ « Demande à Claude… », ni en pastille
     # ni une analyse des DAGs : ces agents se suivent sur l'écran du client, colonne « En cours »
     free = replace(chat, id=9, about="", category="", title="Question libre", unread=True)
@@ -862,7 +887,6 @@ def test_the_clone_is_placed_on_the_chosen_branch_without_losing_work_in_progres
 def test_a_chain_is_offered_the_order_that_follows_the_resource_dependencies(demo_today, monkeypatch, tmp_path):
     """Ordre conseillé d'un enchaînement : un DAG passe après ceux qui traitent une ressource dont les siennes ont besoin,
     directement ou non, d'après les dépendances que l'orchestrator déclare (catalogue, « dependances »)."""
-    from jarvis import dag_page
     from jarvis.sources.dags import DagChoice
     needs = {"employee": {"firm", "center"}, "visit_histo": {"employee"}, "vaccine_injection": {"employee", "visit_histo"},
              "firm_contact": {"firm"}, "loop_a": {"loop_b"}, "loop_b": {"loop_a"}}
@@ -890,8 +914,8 @@ def test_a_chain_is_offered_the_order_that_follows_the_resource_dependencies(dem
     page = in_cockpit().get(f"{FICHE}/dags").text
     shown = dict(re.findall(r'data-dag="([a-z_]+)" data-rank="(\d+)"', page))  # la liste reste par nom ; chaque ligne porte son rang conseillé
     assert shown == {"demo_etl_firm": "0", "demo_etl_employee": "1", "demo_etl_visit_histo": "2"}
-    assert "data-dg-advice hidden" in page and "data-dg-advised hidden>Remettre dans l'ordre conseillé</button>" in page and "dags.js?v=5" in page
-    assert "Dès deux DAGs cochés, Jarvis dit l'ordre conseillé." in page
+    assert "data-dg-advice hidden" in page and "data-dg-advised hidden>Remettre dans l'ordre conseillé</button>" in page and "dags.js?v=" in page
+    assert "Coche au moins deux DAGs" in page
 
     # les dépendances viennent du catalogue généré depuis le clone ; un catalogue qui ne les a pas n'en conseille aucun
     import json
@@ -905,7 +929,6 @@ def test_a_chain_is_offered_the_order_that_follows_the_resource_dependencies(dem
 
 
 def test_all_dags_page_lists_every_dag_to_filter_launch_and_chain(demo_today, monkeypatch):
-    from jarvis import dag_page
     from jarvis.sources.dags import DagChoice
     demo = main.fiches.get_deployment("client-demo")
     d = replace(demo, orchestrator=["demo"], actions=demo.actions + [replace(a) for a in INJECTIONS])
@@ -928,28 +951,28 @@ def test_all_dags_page_lists_every_dag_to_filter_launch_and_chain(demo_today, mo
         ("visit_histo", "Transform & load", "ko", J4), ("documents", "CED", "none", ""), ("site", "ETL", "none", "")]
     assert dag_page.facets(found) == {
         "kind": [("etl", "ETL", 3), ("transform_and_load", "Transform & load", 1), ("etl_group", "ETL de groupe", 1), ("ced", "CED", 1)],
-        "state": [("ko", "En échec", 1), ("warn", "Vert, incomplet", 0), ("run", "En cours", 1), ("ok", "OK", 1), ("lost", "Suivi interrompu", 0), ("none", "Jamais lancé", 3)],
+        "state": [("ko", "En échec", 1), ("warn", "Réussi, incomplet", 0), ("run", "En cours", 1), ("ok", "Réussi", 1), ("lost", "Suivi interrompu", 0), ("none", "Jamais lancé", 3)],
         "milestone": [(J1, J1, 1), (J4, J4, 3), ("", "Sans jalon", 2)]}
     c = in_cockpit()
-    assert f'href="{FICHE}/dags">Tous les DAGs : voir, lancer, enchaîner' in column(c.get(FICHE).text, "injections")
+    assert f'href="{FICHE}/dags">Tous les DAGs</a>' in column(c.get(FICHE).text, "injections")
     page = c.get(f"{FICHE}/dags").text  # sans choix : la stack de l'étape (recette), pour tous les lancements de la page
     assert f'href="{FICHE}/dags?stack=recette" class="active" data-view="dags.stack:recette"' in page and "prod" not in re.findall(r'dags\?stack=([a-z]+)"', page)
     rows = re.findall(r'<li class="dg-row" data-dg-row data-dag="([a-z_]+)" data-rank="" data-kind="([a-z_&-]+)" data-state="([a-z]+)" data-milestone="([^"]*)"', page)
     assert "data-dg-advice" not in page  # catalogue sans dépendances entre ressources : aucun ordre conseillé (test suivant)
     assert [r[0] for r in rows] == [e.dag_id for e in found] and rows[3] == ("demo_tl_visit_histo", "transform_and_load", "ko", J4)
     assert page.count('name="dag_id" value="demo_tl_visit_histo" form="dg-chain"') == 1  # sa case : enchaînement, dans l'ordre des coches
-    assert page.count(f'hx-post="/actions/injection/client-demo" hx-target="#dg-out" hx-swap="beforeend" data-dag-form') == 6 and page.count('name="padoa_env" value="recette"') == 7
-    assert f'id="dg-chain" class="dg-chain" hx-post="/actions/chaine/client-demo"' in page and '/static/dags.js' in page
+    assert page.count('hx-post="/actions/injection/client-demo" hx-target="next .dag-out" hx-disabled-elt="find button" data-dag-form') == 6 and page.count('name="padoa_env" value="recette"') == 7
+    assert 'id="dg-chain" class="dg-chain" hx-post="/actions/chaine/client-demo"' in page and '/static/dags.js' in page
     chain = re.search(r'<form id="dg-chain"[^>]*>', page)[0]
     assert "hx-confirm" not in chain and 'hx-disabled-elt="find [data-dg-go]"' in chain  # un clic lance ; un double clic, une seule fois
     assert 'data-dg-facet="state" data-value="ko"' in page and 'data-dg-facet="milestone" data-value=""' in page
-    assert f'data-view="dags.stack:snap"' in page and "branche" not in page.split("dg-source", 1)[1].split("</span>", 1)[0]  # catalogue du dépôt : pas de branche
+    assert 'data-view="dags.stack:snap"' in page and "branche" not in page.split("dg-source", 1)[1].split("</span>", 1)[0]  # catalogue du dépôt : pas de branche
     c.cookies.set("jarvis_vues", "dags.stack:snap")  # la stack choisie est gardée
     assert f'href="{FICHE}/dags?stack=snap" class="active"' in c.get(f"{FICHE}/dags").text
     assert 'class="active" data-view="dags.stack:integration"' in c.get(f"{FICHE}/dags?stack=integration").text
     assert 'class="active" data-view="dags.stack:recette"' in c.get(f"{FICHE}/dags?stack=prod").text  # jamais la prod d'ici
     detail = c.get(f"{FICHE}/dags/detail", params={"dag_id": "demo_tl_visit_histo", "stack": "snap"}).text
-    assert "En échec" in detail and detail.count(f'href="{FICHE}/carte/suivi/') == 2 and detail.count("data-ticket") == 2 and detail.index("suivi/31") < detail.index("suivi/30")
+    assert "En échec" in detail and detail.count(f'href="{FICHE}/carte/suivi/') == 2 and detail.count("data-ticket>") == 2 and detail.index("suivi/31") < detail.index("suivi/30")
     assert "Lancer seul sur snap" in detail and 'name="padoa_env" value="snap"' in detail and J4 in detail
     never = c.get(f"{FICHE}/dags/detail", params={"dag_id": "demo_ced"}).text
     assert "Jamais lancé depuis Jarvis." in never and "Lancer seul sur integration" in never
@@ -963,21 +986,18 @@ def test_all_dags_page_lists_every_dag_to_filter_launch_and_chain(demo_today, mo
     assert (states["demo_etl_site"][0], states["demo_etl_firm"][0], states["demo_ced"][0]) == ("ok", "run", "none")
     assert "success, sur snap" in states["demo_etl_site"][1]
     live = c.get(f"{FICHE}/dags").text
-    assert f'data-states="{FICHE}/dags/etats"' in live and "États d'après Jarvis seulement" not in live and "Vert, incomplet" in live
+    assert f'data-states="{FICHE}/dags/etats?stack=' in live and "États d'après Jarvis seulement" not in live and "Réussi, incomplet" in live
     screen = c.get(f"{FICHE}?etape=construction").text
-    # La ligne de firm : « En cours » à la place de « Lancer ». Les deux boutons sont dans la page, un seul montré ; la
-    # liste relue toutes les 5 s dit quelles ressources tournent, et cockpit.js bascule les boutons sans recharger l'écran.
-    injections = column(screen, "injections")
-    assert 'class="ck-go ck-running" data-ck-line="firm" href' in injections and 'class="ck-go ck-run" data-ck-line="firm" hidden' in injections
-    others = set(re.findall(r'class="ck-go ck-running" data-ck-line="([a-z_ ]+)" hidden', injections))  # les autres lignes : « Lancer »
-    assert others and others == set(re.findall(r'class="ck-go ck-run" data-ck-line="([a-z_ ]+)" href', injections))
-    assert 'id="ck-running" data-running="firm"' in screen and "/static/cockpit.js" in screen
-    assert 'id="ck-running" data-running="firm"' in c.get(f"{FICHE}/en-cours").text
-    seen["demo_etl_firm"]["state"] = "success"  # le DAG finit : la relecture ne nomme plus firm, sa ligne revient à « Lancer »
-    assert 'id="ck-running" data-running=""' in c.get(f"{FICHE}/en-cours").text
-    assert 'class="ck-go ck-running" data-ck-line="firm" hidden' in column(c.get(f"{FICHE}?etape=construction").text, "injections")
+    # La ligne de firm : « En cours », à suivre, à la place de « Lancer » ; les autres se lancent. La liste relue le dit seule.
+    going = lambda html: re.findall(r'class="ck-going" href="[^"]+" aria-label="En cours : ([a-z_ ]+)"', html)
+    reread = f"{FICHE}/a-faire/injections?etape=construction&jalon=toutes"
+    assert "firm" in going(column(c.get(f"{FICHE}?etape=construction&jalon=toutes").text, "injections")) and "firm" in going(c.get(reread).text)
+    launchable = LAUNCHED.findall(c.get(reread).text)
+    assert launchable and "firm" not in launchable and "/static/cockpit.js" in screen
+    seen["demo_etl_firm"]["state"] = "success"  # le DAG finit : la relecture rend « Lancer » à sa ligne
+    assert "firm" not in going(c.get(reread).text) and "firm" in LAUNCHED.findall(c.get(reread).text)
     seen["demo_etl_firm"]["state"] = "running"
-    assert "DAG demo_etl_firm" in column(screen, "en_cours") and "lancé hors de Jarvis" in column(screen, "en_cours")
+    assert 'title="demo_etl_firm"' in column(screen, "en_cours") and "lancé hors de Jarvis" in column(screen, "en_cours")
     old = TestClient(app).get(f"{FICHE}/dags", follow_redirects=False)  # l'interface d'avant garde son onglet Injections
     assert old.status_code == 307 and old.headers["location"] == f"{FICHE}/injections"
     monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [])
@@ -1011,39 +1031,38 @@ def test_sync_keeps_the_exchange_type_its_ticket_and_its_owners():
 def test_exchanges_show_under_their_ticket_and_on_its_window(demo_today, monkeypatch):
     monkeypatch.setenv("JARVIS_NOTION_ME", ME)
     c = in_cockpit()
-    todo = column(c.get(f"{FICHE}?etape=construction&qui=tous").text, "a_traiter")
-    rows = re.findall(r'<li class="(ck-row(?: ck-sub)?)"[^>]*>.*?<a data-ticket href="[^"]+">([^<]+)</a>', todo, re.S)
-    at = rows.index(("ck-row", "Préparer la recette 2"))
-    assert rows[at + 1:at + 3] == [("ck-row ck-sub", "Les visites annulées gardent-elles leur type ?"), ("ck-row ck-sub", "Liste des centres fermés à confirmer")]
+    todo = column(c.get(f"{FICHE}?etape=construction&qui=tous").text, "a_faire")
+    rows = re.findall(r'<li class="(ck-strip(?: is-kid)?)"[^>]*>.*?<a data-ticket href="[^"]+" title="[^"]+">([^<]+)</a>', todo, re.S)
+    at = rows.index(("ck-strip", "Préparer la recette 2"))
+    assert rows[at + 1:at + 3] == [("ck-strip is-kid", "Les visites annulées gardent-elles leur type ?"), ("ck-strip is-kid", "Liste des centres fermés à confirmer")]
     assert "Format des dates" not in todo  # un retour terminé ne s'affiche plus sous son ticket
-    assert todo.count("à prendre") == 1 and todo.count('class="ck-who is-me">moi') == 1
-    assert "1 ticket" not in todo and "2 retours" in todo
-    recette = column(c.get(f"{FICHE}?qui=tous").text, "en_cours")  # pas de colonne « À traiter » en recette
-    assert "1 ticket avec retour" in recette and "Préparer la recette 2" in recette and "Les visites annulées" in recette
+    assert todo.count("à prendre") == 1 and "En cours · Alex Martin" in todo  # qui s'en occupe
+    recette = column(c.get(f"{FICHE}?qui=tous").text, "a_faire")  # la même liste en recette
+    assert "Préparer la recette 2" in recette and "Les visites annulées" in recette
     ticket = c.get(f"{FICHE}/ticket/action/0A0001", headers={"HX-Request": "true"}).text
-    assert "Retours inté ↔ delivery sur ce ticket" in ticket and "2 ouvert(s) sur 3" in ticket and "Format des dates" in ticket
+    assert "Échanges inté ↔ delivery" in ticket and "2 sur 3 à traiter" in ticket and "Format des dates" in ticket
     assert '<span class="badge g-done">Retour CDP</span>' in ticket and "ck-kind" not in ticket  # lisible sans cockpit.css (ancienne interface)
     child = c.get(f"{FICHE}/ticket/action/0B0001", headers={"HX-Request": "true"}).text
-    assert "Retour inté ↔ delivery" in child and "Sur le ticket" in child and f'href="{FICHE}/ticket/action/0A0001">Préparer la recette 2' in child
+    assert "Type d'échange" in child and "Sur le ticket" in child and f'href="{FICHE}/ticket/action/0A0001">Préparer la recette 2' in child
 
 
 def test_me_filter_keeps_only_what_waits_for_me_and_is_remembered(demo_today, monkeypatch):
     monkeypatch.setenv("JARVIS_NOTION_ME", ME)
     c = in_cockpit()
     page = c.get(f"{FICHE}?qui=moi")
-    recette = column(page.text, "retours")
+    recette = column(page.text, "a_faire")
     assert "R-02" in recette and "R-03" not in recette  # R-02 est à Alex, R-03 à Sam
-    assert f'href="{FICHE}?qui=moi" class="active" data-view="cockpit.qui:moi"' in page.text  # filters.js note le choix au clic
-    assert f'href="{FICHE}?qui=moi" class="" data-view' in c.get(FICHE).text  # sans choix gardé : tout le monde
+    assert f'href="{FICHE}?qui=moi&amp;jalon=toutes" class="active" data-view="cockpit.qui:moi"' in page.text  # filters.js note le choix au clic
+    assert f'href="{FICHE}?qui=moi&amp;jalon=toutes" class="" data-view' in c.get(FICHE).text  # sans choix gardé : tout le monde
     c.cookies.set("jarvis_vues", "cockpit.qui:moi")  # le choix gardé par le navigateur vaut pour les fiches suivantes
-    assert f'href="{FICHE}?qui=moi" class="active"' in c.get(FICHE).text and "R-03" not in column(c.get(FICHE).text, "retours")
-    todo = column(c.get(f"{FICHE}?etape=construction").text, "a_traiter")
+    assert f'href="{FICHE}?qui=moi&amp;jalon=toutes" class="active"' in c.get(FICHE).text and "R-03" not in column(c.get(FICHE).text, "a_faire")
+    todo = column(c.get(f"{FICHE}?etape=construction").text, "a_faire")
     assert "Préparer la recette 2" in todo and "Volume de documents CED" not in todo  # mon ticket et ses retours, pas celui d'un collègue
-    everyone = column(c.get(f"{FICHE}?etape=construction&qui=tous").text, "a_traiter")
+    everyone = column(c.get(f"{FICHE}?etape=construction&qui=tous").text, "a_faire")
     assert "Volume de documents CED" in everyone and "Mapping des codes AMT" not in everyone  # les cartes inté seulement, pas celle des OPS
-    left = lambda who: column(c.get(f"{FICHE}?etape=apres&qui={who}").text, "reste_ouvert")
+    left = lambda who: column(c.get(f"{FICHE}?etape=apres&qui={who}").text, "a_faire")
     assert "R-03" in left("tous") and "R-03" not in left("moi") and "R-02" in left("moi")  # « Moi » vaut aussi pour « Reste ouvert »
-    blocked = lambda who: column(c.get(f"{FICHE}?etape=mise-en-production&qui={who}").text, "bloquants")
+    blocked = lambda who: column(c.get(f"{FICHE}?etape=mise-en-production&qui={who}").text, "a_faire")
     assert "Volume de documents CED" in blocked("tous") and "Volume de documents CED" not in blocked("moi")
 
 
@@ -1075,19 +1094,13 @@ def test_tickets_and_injection_lines_follow_the_open_exchanges_and_the_me_filter
     assert sorted(titles(cockpit.tickets(teams, cockpit.exchanges_by_ticket(teams)))) == ["Inté et OPS", "Requête inté", "Ticket OPS avec retour"]
     lines = lambda found: [(b["label"], titles(waiting)) for b, waiting in cockpit.injection_lines(d, found)]
     assert lines(everyone) == [("firm", ["Retour sur l'injection"]), ("visit_histo", [])]
-    stage = {s.key: s for s in cockpit.STAGES}
-    recette, prod, found = stage["recette"], stage["mise-en-production"], cockpit.tickets(d, everyone)
-    assert cockpit.asked_elsewhere(stage["construction"], found, everyone) == []  # la colonne « À traiter » les montre
-    assert titles(cockpit.asked_elsewhere(recette, found, everyone)) == titles(cockpit.asked_elsewhere(prod, found, everyone)) == ["Cadrer", "Clos"]
-    d.actions[0].vigilance = True  # en mise en production, un point de vigilance est déjà dans « Ce qui bloque la prod »
-    assert titles(cockpit.asked_elsewhere(prod, found, everyone)) == ["Clos"] and titles(cockpit.asked_elsewhere(recette, found, everyone)) == ["Cadrer", "Clos"]
 
 
 def test_the_me_button_is_always_a_filter(demo_today, monkeypatch):
     monkeypatch.delenv("JARVIS_NOTION_ME", raising=False)
     c = in_cockpit()
     button = lambda html: re.search(r'<a href="([^"]+)"[^>]*data-view="cockpit.qui:moi"', html)[1]
-    screen = lambda: c.get(f"{FICHE}?etape=construction&vue=a-faire&qui=moi").text
+    screen = lambda: c.get(f"{FICHE}?etape=construction&qui=moi").text
     todo = lambda: screen().split('id="ck-next-actions"')[1].split('id="ck-next-injections"')[0]
     assert button(c.get(FICHE).text).startswith(f"{FICHE}?")
     assert "Renseigner mon nom" in screen() and "Préparer la recette 2" not in todo()  # pas reconnu : rien n'est à moi, et l'écran dit pourquoi
@@ -1135,8 +1148,7 @@ def test_old_interface_has_no_todo_panel():
 
 def test_the_state_of_a_dag_comes_from_airflow_and_a_green_run_with_failed_tasks_is_not_called_a_failure(demo_today, monkeypatch):
     """Page « Tous les DAGs » : Airflow dit l'état du dernier run de chaque DAG, lancé de Jarvis ou non. Un run vert dont le
-    suivi de Jarvis a relevé des tâches en échec est « Vert, incomplet », pas « En échec ». Sans Airflow, les suivis seuls."""
-    from jarvis import dag_page
+    suivi de Jarvis a relevé des tâches en échec est « Réussi, incomplet », pas « En échec ». Sans Airflow, les suivis seuls."""
     incomplete = replace(watch(1, 0, "en échec ou incomplet"), dag_id="d_emp", run_id="r1", summary="⚠️ etl vert mais incomplet : 25 tâche(s) en échec ou bloquée(s)")
     failed = replace(watch(2, 0, "en échec ou incomplet"), dag_id="d_emp", run_id="r0", summary="❌ etl en échec")
     entry = lambda runs, airflow: dag_page.DagEntry("d_emp", "demo", "etl", "employee", ("employee",), runs=runs, airflow=airflow)
@@ -1301,7 +1313,7 @@ def test_jarvis_relaunches_a_repaired_dag_only_for_a_committed_fix_in_client_fil
     monkeypatch.setattr(main.claude, "runs", [replace(agent, status="en cours")])
     c = in_cockpit()
     column_now = column(c.get(FICHE).text, "en_cours")  # la chaîne attend son agent : on le voit, et on ouvre sa carte
-    assert "Enchaînement #1 · 1/2 · demo_etl_firm en réparation" in column_now and "Réparation automatique, tentative 1 sur 2 · un agent cherche la cause" in column_now
+    assert "firm en réparation, puis 1 autre" in column_now and "Réparation 1 sur 2 · un agent cherche la cause" in column_now
     assert f'href="{FICHE}/carte/agent/61"' in column_now and "répare seul" in column_now
     assert "Réparer demo_etl_firm" not in c.get("/claude").text
     committed["abc"] = [client_file]
@@ -1317,8 +1329,8 @@ def test_jarvis_relaunches_a_repaired_dag_only_for_a_committed_fix_in_client_fil
     main._repair_starts[61] = ("demo-jalon-3", {})
     main._agent_ended(agent)
     assert not running.running and running.to_validate
-    stopped = column(c.get(FICHE).text, "en_cours")
-    assert "Enchaînement #1 · demo_etl_firm : réparation à valider" in stopped and "code partagé touché" in stopped and "reste : demo_etl_site" in stopped
+    stopped = column(c.get(FICHE).text, "a_faire")
+    assert "<small>Enchaînement</small><strong>#1</strong>" in stopped and "firm sur snap" in stopped and "réparation à valider" in stopped and "code partagé touché" in stopped and "reste : demo_etl_site" in stopped
     assert 'hx-post="/agents/chaines/1/relancer"' in stopped and "Relancer et continuer" in stopped and 'hx-post="/agents/chaines/1/continuer"' in stopped and "Passer outre" in stopped
     assert "reparti sur snap : demo_etl_firm relancé" in c.post("/agents/chaines/1/relancer").text and launched[-1] == "demo_etl_firm" and running.running
     assert c.post("/agents/chaines/99/relancer").status_code == 404
@@ -1419,7 +1431,7 @@ def test_the_report_of_a_green_dag_is_read_for_non_blocking_errors_the_agent_can
                      about="client-demo", category="réparation DAG", title="Réparer demo_etl_visit_histo · Client Démo")
     monkeypatch.setattr(main.claude, "runs", [agent])
     shown = column(c.get(FICHE).text, "en_cours")
-    assert "Réparation automatique d&#39;une erreur non bloquante (12 lignes non liées par un lien obligatoire), tentative 1 sur 2" in shown
+    assert "Réparation 1 sur 2 d&#39;une erreur non bloquante (12 lignes non liées par un lien obligatoire)" in shown
     changed = {"committed": [], "loose": []}
     monkeypatch.setattr(main.dag_repair, "committed_files", lambda repo, since: changed["committed"])
     monkeypatch.setattr(main.dag_repair, "uncommitted_changes", lambda repo, before: changed["loose"])
@@ -1509,7 +1521,7 @@ def test_the_chain_form_says_on_which_branch_the_fixes_go_and_the_branches_come_
     monkeypatch.setattr(main.dag_source, "status", lambda versioned: {**status, "local": True, "label": "demo-jalon-3"})
     c = in_cockpit()
     page = c.get(f"{FICHE}/dags").text
-    assert "Les correctifs vont sur la PR de <code>demo-jalon-3</code>, la branche du clone" in page
+    assert "Les correctifs vont sur la PR de <code>demo-jalon-3</code>." in page
     assert 'hx-get="/dags/branche?retour=/deploiements/client-demo/dags"' in page  # le bouton « Branche » est aussi sur cette page
     monkeypatch.setattr(main.dag_source, "status", lambda versioned: {**status, "local": True, "label": "main"})
     assert "Le clone est sur main : aucune réparation ne partira." in c.get(f"{FICHE}/dags").text
@@ -1537,53 +1549,11 @@ def test_the_stage_bar_no_longer_links_to_the_injections_tab(demo_today):
     « Tous les DAGs » suffisent."""
     assert all(label != "Injections" for stage in cockpit.STAGES for label, _ in stage.links)
     for key in ("construction", "mise-en-production"):
-        bar = in_cockpit().get(f"{FICHE}?etape={key}").text.split('<section class="ck-stage"', 1)[1].split("</section>", 1)[0]
+        bar = in_cockpit().get(f"{FICHE}?etape={key}").text.split('class="ck-stage-pick ck-stage-menu"', 1)[1].split("</details>", 1)[0]
         assert 'href="/deploiements/client-demo/injections"' not in bar and "Résumé et historique" in bar  # les raccourcis sont dans le menu de l'étape
 
 
 # ------------------------------------------------------------ Groupes de ressources de l'orchestrator
-def test_the_injections_column_has_a_groups_part_with_one_plain_line_and_one_launch_per_group(demo_today, monkeypatch):
-    """Partie « Groupes » sous la liste des injections : une ligne par groupe de ressources de l'orchestrator, comme un DAG,
-    avec son « Lancer » (l'ETL du groupe, sur l'environnement de l'écran). Les lignes des ressources ne changent pas."""
-    demo = main.fiches.get_deployment("client-demo")
-    d = replace(demo, orchestrator=["demo"], actions=demo.actions + [replace(a) for a in INJECTIONS])
-    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
-    choices = [DagChoice("demo_etl_firm", "demo", "etl", "", ("firm",)),
-               DagChoice("demo_tl_group_medical", "demo", "transform_and_load-group", "medical", ("visit_histo", "vaccine_injection", "exposure")),
-               DagChoice("demo_etl_group_medical", "demo", "etl_group", "medical", ("visit_histo", "vaccine_injection", "exposure")),
-               DagChoice("demo_etl_group_tout", "demo", "etl_group", "tout", ("firm", "visit_histo", "vaccine_injection", "exposure", "note_academic", "med_tag")),
-               DagChoice("demo_etl_group_ailleurs", "demo", "etl_group", "ailleurs", ("site", "zone"))]
-    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [c for c in choices if resources is None or set(c.resources) & set(resources)])
-    lines = cockpit.injection_lines(d, {})
-    found = cockpit.resource_groups(lines, main.dag_catalogue.groups_for(["demo"]))
-    assert [g.name for g in found] == ["medical", "tout"]  # ceux qui traitent une ressource de ces lignes ; « ailleurs » n'en traite aucune
-    medical = found[0]
-    assert {b["label"] for b, _ in medical.lines} == {"visit_histo", "vaccine_injection"} and medical.dag.dag_id == "demo_etl_group_medical"  # son ETL, pas son transform & load
-    assert medical.elsewhere == ["exposure"] and medical.group == "in_progress" and medical.counts["in_progress"] == 2
-    assert {b["label"] for b, _ in found[1].lines} >= {"firm", "visit_histo", "med_tag"}  # une ressource peut être dans plusieurs groupes
-
-    c = in_cockpit()
-    shown = column(c.get(FICHE).text, "injections")
-    assert "cockpit.injections" not in shown  # pas de bascule : les lignes des ressources restent, les groupes viennent dessous
-    assert '<p class="ck-subhead">Groupes <span class="muted">· 2 ·' in shown and shown.count('class="ck-row ck-group"') == 2
-    assert shown.index("/carte/ressource/visit_histo") < shown.index('<p class="ck-subhead">Groupes') < shown.index(">medical</span>")
-    form = shown.split(">medical</span>", 1)[1].split('class="dag-out"', 1)[0]
-    assert "3 ressources · 2 en cours" in form and 'hx-post="/actions/injection/client-demo"' in form and 'name="dag_id" value="demo_etl_group_medical"' in form
-    assert 'name="padoa_env" value="recette"' in form and 'name="card" value="groupe medical"' in form and "data-dag-form" in form and "Lancer</button>" in form
-    monkeypatch.setattr(main.dag_watch, "watches", [replace(watch(1, 0, "suivi en cours", slug="client-demo"), dag_id="demo_etl_group_medical")])
-    busy = column(c.get(FICHE).text, "injections").split(">medical</span>", 1)[1].split('class="dag-out"', 1)[0]
-    # son DAG tourne : « En cours » à la place du bouton, pour tout le groupe (cockpit.js le rebascule à la fin, sans recharger)
-    assert re.search(r'class="ck-go ck-running ck-group-busy" data-ck-line="visit_histo vaccine_injection exposure" title', busy)
-    assert re.search(r'class="dag-form ck-group-run" data-ck-line="visit_histo vaccine_injection exposure" hidden', busy)
-    many = choices + [DagChoice(f"demo_etl_group_g{i}", "demo", "etl_group", f"g{i}", ("firm",)) for i in range(8)]  # dix groupes : sept lignes, et le reste est dit
-    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [c for c in many if resources is None or set(c.resources) & set(resources)])
-    crowded = column(c.get(FICHE).text, "injections")
-    assert crowded.count('class="ck-row ck-group"') == 7 and "+ 3 autres groupes, dans « Tous les DAGs »" in crowded
-    d_alone = replace(d, orchestrator=[])  # client inconnu de l'orchestrator : pas de partie « Groupes »
-    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d_alone)
-    assert "ck-subhead\">Groupes" not in column(c.get(FICHE).text, "injections")
-
-
 def test_the_chain_panel_can_tell_a_dag_already_covered_by_a_checked_group(demo_today, monkeypatch):
     d = replace(main.fiches.get_deployment("client-demo"), orchestrator=["demo"])
     monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
@@ -1592,12 +1562,14 @@ def test_the_chain_panel_can_tell_a_dag_already_covered_by_a_checked_group(demo_
     monkeypatch.setattr(main.dag_catalogue, "ced_for", lambda customers, path=None: [])
     monkeypatch.setattr(main.airflow, "last_runs", lambda dag_ids: None)
     page = in_cockpit().get(f"{FICHE}/dags").text
-    # chaque ligne dit ses ressources : dags.js y voit qu'un groupe coché traite déjà celles d'un autre DAG coché
-    assert 'data-dag="demo_etl_firm"' in page and 'data-resources="firm"' in page and 'data-resources="firm firm_status"' in page
-    assert "data-dg-dups hidden" in page and "Retirer les doublons" in page and "dags.js?v=5" in page
-    script = (main.settings.static_dir if hasattr(main.settings, "static_dir") else __import__("pathlib").Path(main.__file__).parent / "static") / "dags.js"
-    code = script.read_text(encoding="utf-8")
-    assert 'kind === "etl_group" ? ["etl", "transform_and_load"]' in code and "data-dg-undup" in code
+    # chaque ligne dit les DAGs dont elle fait déjà le travail : dags.js prévient quand les deux sont cochés
+    assert 'data-dag="demo_etl_firm"' in page and 'data-dag="demo_etl_group_base"' in page
+    assert "data-dg-dups hidden" in page and "Retirer les doublons" in page and "dags.js?v=" in page
+    assert re.findall(r'data-covers="([^"]+)"', page) == ["demo_etl_firm"]  # le groupe fait déjà son travail, pas l'inverse
+    kinds = [dag_page.DagEntry(kind, "c", kind, "x", ("firm",)) for kind in ("transform_and_load", "etl", "transform_and_load-group", "etl_group")]
+    assert dag_page.covers(kinds) == {"transform_and_load": [], "etl": ["transform_and_load"], "transform_and_load-group": ["transform_and_load"],
+                                      "etl_group": ["transform_and_load", "etl", "transform_and_load-group"]}
+    assert dag_page.covers([replace(kinds[0], resources=()), replace(kinds[1], resources=())])["etl"] == []  # sans ressource connue, rien à dire
 
 
 def test_a_group_dag_runs_all_its_resources_so_each_one_is_checked_before_launching(demo_today, monkeypatch):
@@ -1609,8 +1581,7 @@ def test_a_group_dag_runs_all_its_resources_so_each_one_is_checked_before_launch
              injection("Visites", 0xD03, "visit_histo", "En cours", J4), injection("Documents", 0xD04, "visit_document", "À faire", J12),
              injection("Salariés", 0xD05, "employee", "En cours", J1)]
     d = replace(demo, orchestrator=["demo"], actions=cards, not_concerned=["vaccine"])
-    group = cockpit.GroupLines("medical", [DagChoice("demo_etl_group_medical", "demo", "etl_group", "medical", ())],
-                               ("firm", "visit_histo", "visit_document", "vaccine", "exposure"))
+    group = SimpleNamespace(resources=("firm", "visit_histo", "visit_document", "vaccine", "exposure"), has_etl=True)
     needs = {"visit_histo": {"employee", "firm"}, "visit_document": {"visit_histo"}, "exposure": {"employee"}}
     risks = cockpit.group_risks(d, group.resources, group.has_etl, needs)
     assert risks == [
@@ -1620,9 +1591,9 @@ def test_a_group_dag_runs_all_its_resources_so_each_one_is_checked_before_launch
         "visit_histo (jalon 4), visit_document (jalon 12) : de jalons plus tardifs que le reste du groupe (jalon 1)",
         "employee n'est pas terminée, et visit_histo, exposure en ont besoin : des lignes risquent de ne pas se lier"]
     # un groupe sans ETL, et un groupe sans rien à signaler
-    only_tl = cockpit.GroupLines("base", [DagChoice("demo_tl_group_base", "demo", "transform_and_load-group", "base", ())], ("employee",))
+    only_tl = SimpleNamespace(resources=("employee",), has_etl=False)
     assert cockpit.group_risks(d, only_tl.resources, only_tl.has_etl, {}) == ["ce groupe n'a pas d'ETL, seulement un transform & load : rien n'est extrait, il relit les fichiers du dernier extract"]
-    clean = cockpit.GroupLines("salaries", [DagChoice("demo_etl_group_salaries", "demo", "etl_group", "salaries", ())], ("employee", "employment_contract"))
+    clean = SimpleNamespace(resources=("employee", "employment_contract"), has_etl=True)
     assert cockpit.group_risks(d, clean.resources, clean.has_etl, {"employment_contract": {"employee", "firm"}}) == []
 
     # « Non concerné » : relevé à la lecture de la fiche, là où ces cartes sont écartées
@@ -1639,10 +1610,8 @@ def test_a_group_dag_runs_all_its_resources_so_each_one_is_checked_before_launch
     monkeypatch.setattr(main.dag_catalogue, "known_dag", lambda customers, dag_id, path=None: True)
     monkeypatch.setattr(main.dag_catalogue, "dependencies", lambda path=None: needs)
     c = in_cockpit()
-    shown = column(c.get(FICHE).text, "injections")
-    assert '>5 remarques</span>' in shown and 'title="vaccine : marquée « Non concerné » pour ce client dans Notion' in shown  # compté sur la ligne, détaillé au survol
-    risks = re.search(r'class="ck-group-check" title="([^"]*)"', shown)[1]
-    assert "vaccine : marquée « Non concerné »" in risks and " · exposure : aucune carte" in risks
+    shown = c.get(f"{FICHE}/a-faire/injections?injections=groupes&jalon=toutes&ouvert=demo.medical").text
+    assert "vaccine : marquée « Non concerné »" in shown and "exposure : aucune carte" in shown
 
     # deux DAGs ne chargent pas la même ressource en même temps sur le même environnement
     launched = []
@@ -1671,9 +1640,10 @@ def test_a_client_without_dates_is_told_its_real_stage(demo_today, monkeypatch):
     ready = replace(demo, milestones={}, configured=True, notion_url="https://notion.test/x", orchestrator=["demo"], synced_at="01/11/2026 09:00")
     monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: ready)
     page = in_cockpit().get(FICHE).text
-    assert "Étape 2 sur 5" in page and "sans dates, le projet reste à l'étape Construction" in page and "au cadrage" not in page
+    assert "Étape 2 sur 5" in page and "Aucun jalon lu dans Notion : le projet reste à cette étape." in page and "au cadrage" not in page
     monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: replace(ready, orchestrator=[]))
-    assert "sans dates, le projet reste à l'étape Cadrage" in in_cockpit().get(FICHE).text
+    page = in_cockpit().get(FICHE).text
+    assert "Étape 1 sur 5" in page and "le projet reste à cette étape" in page
 
 
 def test_owners_read_from_notion_show_on_the_client_screen(demo_today, monkeypatch):
@@ -1692,7 +1662,7 @@ def test_the_number_of_open_actions_is_the_number_of_lines_it_opens(demo_today, 
     page = c.get(f"{FICHE}?etape=construction").text
     href, count = re.search(r'href="([^"]*/actions[^"]*)"[^>]*>Toutes les équipes : (\d+) actions ouvertes', page).groups()
     listed = c.get(href.replace("&amp;", "&")).text
-    lines = re.findall(r'<tr class="[^"]*"([^>]*data-group="[a-z_]+")>', listed)
+    lines = re.findall(r'<article class="ck-strip [^"]*"([^>]*)>', listed)
     assert int(count) == 2 == sum("hidden" not in line for line in lines) and len(lines) == len(actions)
     assert 'class="active" data-view="actions.tous:ouvertes"' in listed
     board = c.get(href.replace("&amp;", "&") + "&vue=kanban").text
@@ -1706,7 +1676,9 @@ def test_one_card_is_not_written_in_the_plural(demo_today, monkeypatch):
     monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: one)
     c = in_cockpit()
     text = lambda path: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", c.get(path).text))
-    assert "0/1 carte terminée" in text(f"{FICHE}?jalon=4") and "0/1 carte terminée" in text(f"{FICHE}?etape=cadrage")
+    assert "0 sur 1 terminée " in text(f"{FICHE}?jalon=4") and "0 sur 1 carte " in text(f"{FICHE}?etape=cadrage")
+    assert re.search(r"Recette \d ouvert sur 1 ", text(f"{FICHE}/recette")) and "1 terminés" not in text(f"{FICHE}/synthese")
+    c.cookies.set("jarvis_interface", "classique")
     summary = text(f"{FICHE}/synthese")
     assert "· 1 carte " in summary and "· 1 retour " in summary and "1 cartes" not in summary and "1 retours" not in summary
 
@@ -1715,3 +1687,79 @@ def test_a_bar_never_says_done_while_something_is_left():
     bar = main.templates.env.get_template("_charts.html").module.segbar("Injections", {"todo": 1, "done": 249}, "cartes")
     assert "<strong>99 %</strong> terminé" in bar and "100 %" not in bar and "· 250 cartes" in bar
     assert "<strong>100 %</strong> terminé" in main.templates.env.get_template("_charts.html").module.segbar("Injections", {"todo": 0, "done": 3}, "cartes")
+
+
+def test_only_failures_nothing_has_settled_since_are_recent():
+    failed = "en échec ou incomplet"
+    w = lambda i, hours, status, dag="dag", env="snap": replace(watch(i, 0, status, slug="client-demo"), dag_id=dag, padoa_env=env, started_at=NOW_FIXED - timedelta(hours=hours), ended_at=NOW_FIXED - timedelta(hours=hours) + timedelta(minutes=5))
+    NOW_FIXED = datetime(2026, 12, 29, 12, 0)
+    runs = [w(1, 5, failed), w(2, 1, "vert"), w(3, 3, failed, env="recette"), w(4, 2, failed, "autre"), w(5, 24 * 9, failed, "vieux"), w(6, 1, "DAG arrêté", "stop"), replace(w(7, 1, failed, "ailleurs"), slug="x")]
+    assert [x.id for x in dag_page.recent_failures(runs, "client-demo", now=NOW_FIXED)] == [4, 3]  # relancé vert, trop vieux, arrêté à la main, autre client : non
+    elsewhere = dag_page.DagEntry("autre", "demo", "etl", "autre", runs=[runs[3]], airflow={"state": "success", "run_id": "ailleurs", "env": "snap"})
+    assert [x.id for x in dag_page.recent_failures(runs, "client-demo", [elsewhere], NOW_FIXED)] == [3]  # reverdi hors de Jarvis
+    assert [dag_page.state_word(s) for s in ("vert", failed, "DAG arrêté", "arrêté", "suivi en cours", "non lancé")] == ["Réussi", "En échec", "Arrêté", "Suivi interrompu", "En cours", "Non lancé"]
+    assert dag_page.state_word(failed, f"⚠️ {dag_page.INCOMPLETE}") == "Réussi, incomplet"
+
+
+def test_a_recent_failure_heads_the_dags_page_and_the_card_of_its_resource(demo_today, monkeypatch):
+    d = replace(main.fiches.get_deployment("client-demo"), orchestrator=["demo"])
+    monkeypatch.setattr(main.fiches, "get_deployment", lambda slug: d)
+    choices = [DagChoice("demo_etl_firm", "demo", "etl", "", ("firm",)), DagChoice("demo_etl_site", "demo", "etl", "", ("site",))]
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: [c for c in choices if resources is None or set(c.resources) & set(resources)])
+    monkeypatch.setattr(main.dag_catalogue, "ced_for", lambda customers, path=None: [])
+    monkeypatch.setattr(main.airflow, "last_runs", lambda dag_ids: None)
+    monkeypatch.setattr(main.dag_watch, "watches", [replace(watch(9, 0, "en échec ou incomplet", slug="client-demo"), dag_id="demo_etl_firm", summary="❌ Colonne absente", started_at=datetime.now(), ended_at=datetime.now()),
+                                                    replace(watch(8, 0, "suivi en cours", slug="client-demo"), dag_id="demo_etl_site", padoa_env="snap")])
+    c = in_cockpit()
+    page = c.get(f"{FICHE}/dags?stack=snap").text
+    assert page.index("Échec récent") < page.index("❌ Colonne absente") < page.index("data-dg-row") and f'href="{FICHE}">←' not in page
+    shown = card(c, "ressource", "firm").text
+    assert "❌ Colonne absente" in shown and shown.index("❌ Colonne absente") < shown.index("Derniers runs")
+    # « En cours » à la place de « Lancer », seulement sur la stack où il tourne
+    busy = lambda stack: {dag: state[4] for dag, state in c.get(f"{FICHE}/dags/etats?stack={stack}").json().items()}
+    assert busy("snap") == {"demo_etl_firm": False, "demo_etl_site": True} and busy("recette")["demo_etl_site"] is False
+    assert re.findall(r'data-dag="(\w+)"[^>]* data-busy', page) == ["demo_etl_site"] and "data-busy" not in c.get(f"{FICHE}/dags?stack=recette").text
+
+
+def test_an_authorization_shows_only_on_the_card_it_concerns(demo_today, monkeypatch):
+    from jarvis.sources.claude_runner import Ask
+    creation = AgentRun(id=7, slug="_libre", client="Libre", subject="x", branch="", prompt="", started_at=datetime.now(), status="en cours", about="client-demo",
+                        category="création DAG", title="Créer le DAG · Client Démo · amt_task")
+    monkeypatch.setattr(main.claude, "runs", [creation, replace(creation, id=8, category="réparation DAG", title="Réparer demo_firm · Client Démo")])
+    monkeypatch.setattr(main.claude, "pending", lambda run: [Ask(f"a{run.id}", "Bash", {"command": "make"})])
+    c = in_cockpit()
+    asked = lambda *ref: set(re.findall(r"/autorisations/(\d+)/a\d", card(c, *ref).text))
+    assert (asked("ressource", "amt_task"), asked("ressource", "visit_histo"), asked("reparations", "toutes"), asked("agent", "7")) == ({"7"}, set(), {"8"}, {"7"})
+    assert "pour=ressource/amt_task" in card(c, "ressource", "amt_task").text  # sa relecture et sa réponse gardent la même limite
+    assert set(re.findall(r"/autorisations/(\d+)/a\d", c.post(f"{FICHE}/autorisations/7/a7?carte=1&pour=agent/7", data={"choix": "oui"}).text)) == {"7"}
+    assert set(re.findall(r"/autorisations/(\d+)/a\d", c.get(f"{FICHE}/autorisations").text)) == {"7", "8"}  # l'écran du client, lui, les montre toutes
+    # un nom qui commence pareil n'est pas la même ressource ; une création groupée, dont le titre ne nomme personne, se reconnaît à _dag_builds
+    d = main.fiches.get_deployment("client-demo")
+    assert [main._creates(d, replace(creation, title="Créer le DAG · Client Démo · firm"), name) for name in ("firm", "firm_status")] == [True, False]
+    monkeypatch.setattr(main.claude, "runs", [replace(creation, title="Créer 2 DAGs · Client Démo")])
+    monkeypatch.setattr(main, "_dag_builds", {("client-demo", "amt_task"): 7, ("client-demo", "visit_histo"): 7})
+    assert (asked("ressource", "amt_task"), asked("ressource", "visit_histo"), asked("ressource", "firm")) == ({"7"}, {"7"}, set())
+
+
+def test_the_home_page_survives_a_request_answered_while_it_is_built(demo_today, monkeypatch):
+    from jarvis.sources.claude_runner import Ask
+    monkeypatch.setattr(main.claude, "runs", [AgentRun(id=7, slug="_libre", client="Libre", subject="x", branch="", prompt="", started_at=datetime.now(), status="en cours",
+                                                       about="client-demo", category="création DAG", title="Créer le DAG · Client Démo · amt_task")])
+    reads = iter([[Ask("a7", "Bash", {"command": "make"})]])
+    monkeypatch.setattr(main.claude, "pending", lambda run: next(reads, []))
+    assert main._waiting([]) == []
+
+
+def test_answering_an_agent_from_its_card_stays_on_the_card(demo_today, monkeypatch):
+    from jarvis.sources import ActionResult
+    questions = '<questions>{"questions": [{"question": "Garder les dates vides ?", "options": [{"libelle": "Oui"}, {"libelle": "Non"}]}]}</questions>'
+    monkeypatch.setattr(main.claude, "runs", [AgentRun(id=1, slug="client-demo", client="Client Démo", subject="retour R-01", branch="b", prompt="", started_at=datetime.now(),
+                                                       ended_at=datetime.now(), status="question en attente", summary="Vu. " + questions)])
+    said = []
+    monkeypatch.setattr(main.claude, "reply", lambda run_id, text: said.append(text) or ActionResult(True, "Agent #1 reparti.", False, "1"))
+    c = in_cockpit()
+    shown = card(c, "agent", 1).text
+    assert "Garder les dates vides" in shown and shown.count('name="choix_1"') == 3 and 'name="reponse_1"' in shown
+    stayed = c.post("/agents/1/repondre?carte=1", data={"choix_1": "2", "reponse_1": "sauf 2020"})
+    assert "Agent #1 reparti." in stayed.text and "HX-Redirect" not in stayed.headers and "option « Non » · sauf 2020" in said[0]
+    assert c.post("/agents/1/repondre", data={"choix_1": "1"}).headers["HX-Redirect"] == "/agents/1"  # depuis sa page : comme avant

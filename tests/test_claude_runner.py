@@ -1,6 +1,7 @@
 """Lanceur réel des agents, avec un faux `claude` et un dépôt git jetable (aucun appel réseau, aucun vrai Claude)."""
 
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -218,7 +219,7 @@ def test_history_survives_restart_and_running_agents_become_interrupted(tmp_path
 def test_max_running_agents(repo, fake_claude, tmp_path):
     runner = _runner(repo, fake_claude, tmp_path, max_running=0)
     result = runner.launch_retour(D, R, prompt="x")
-    assert not result.ok and "Déjà 0 agent(s)" in result.message and runner.runs == []
+    assert not result.ok and "Déjà 0 agent en cours" in result.message and runner.runs == []
 
 
 def _bash(command: str, output: str, ref: str = "t1", error: bool = False) -> str:
@@ -1039,7 +1040,7 @@ def test_pages_open_when_claude_code_counted_no_token(monkeypatch):
     client = TestClient(main.app, raise_server_exceptions=False)
     for path in ("/agents/1", "/agents/1/journal", "/agents"):
         page = client.get(path)
-        assert page.status_code == 200 and "<strong>0</strong> tokens au total" in page.text and 'style="width: 0%"' in page.text
+        assert page.status_code == 200 and 'id="tokens"' in page.text and re.search(r'style="width: 0(.0)?%"', page.text)
 
 
 def _asking(monkeypatch, tmp_path, category: str):

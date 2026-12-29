@@ -9,11 +9,11 @@
 {% set fiche = "/deploiements/" ~ d.slug %}
 {% macro checks_url(more=[]) %}{{ fiche }}/jalon/{{ ref }}/verifications?stack={{ stack }}&injections={{ "groupes" if by_groups else "ressources" }}{% for x in added + more %}&avec={{ x | urlencode }}{% endfor %}{% endmacro %}
 {% macro fix_button(fix, dag_id) %}
-{% if fix.kind == "add" %}<button type="button" class="ck-go" hx-get="{{ checks_url(fix.value | list) }}" hx-target="closest [data-launch]" hx-swap="outerHTML" hx-disabled-elt="this" title="Ajoute {{ fix.value | join(', ') }} à cet enchaînement, à sa place dans l'ordre">{{ fix.label }}</button>
-{% elif fix.kind == "create" %}<a data-ticket class="ck-go" href="{{ card_url(d.slug, 'ressource', fix.value[0]) }}">{{ fix.label }}</a>
-{% elif fix.kind == "see" %}<a data-ticket class="ck-go" href="{{ card_url(d.slug, 'suivi', fix.value[0]) }}">{{ fix.label }}</a>
-{% elif fix.kind == "activate" %}<button type="button" class="ck-go" hx-post="{{ fiche }}/activer-client" hx-vals='{{ {"client": fix.value[0]} | tojson }}' hx-params="client" hx-target="next .dag-out" hx-disabled-elt="this" hx-confirm="Ajouter {{ fix.value[0] }} aux clients actifs d'Airflow{% if airflow_url %} ({{ airflow_url }}){% endif %} ? Il chargera tous ses DAGs. Aucun n'est lancé.">{{ fix.label }}</button>
-{% elif fix.kind == "agent" %}<button type="button" class="ck-go" hx-post="{{ fiche }}/debloquer-dag" hx-vals='{{ {"dag_id": dag_id, "padoa_env": stack} | tojson }}' hx-params="dag_id,padoa_env" hx-target="next .dag-out" hx-disabled-elt="this" title="Un agent cherche dans le clone pourquoi Airflow ne charge pas ce DAG, et propose un correctif avant de modifier">{{ fix.label }}</button>
+{% if fix.kind == "add" %}<button type="button" class="secondary" hx-get="{{ checks_url(fix.value | list) }}" hx-target="closest [data-launch]" hx-swap="outerHTML" hx-disabled-elt="this" title="Ajoute {{ fix.value | join(', ') }} à cet enchaînement, à sa place dans l'ordre">{{ fix.label }}</button>
+{% elif fix.kind == "create" %}<a data-ticket class="btn-link" href="{{ card_url(d.slug, 'ressource', fix.value[0]) }}">{{ fix.label }}</a>
+{% elif fix.kind == "see" %}<a data-ticket class="btn-link" href="{{ card_url(d.slug, 'suivi', fix.value[0]) }}">{{ fix.label }}</a>
+{% elif fix.kind == "activate" %}<button type="button" class="secondary" hx-post="{{ fiche }}/activer-client" hx-vals='{{ {"client": fix.value[0]} | tojson }}' hx-params="client" hx-target="next .dag-out" hx-disabled-elt="this" hx-confirm="Ajouter {{ fix.value[0] }} aux clients actifs d'Airflow{% if airflow_url %} ({{ airflow_url }}){% endif %} ? Il chargera tous ses DAGs. Aucun n'est lancé.">{{ fix.label }}</button>
+{% elif fix.kind == "agent" %}<button type="button" class="secondary" hx-post="{{ fiche }}/debloquer-dag" hx-vals='{{ {"dag_id": dag_id, "padoa_env": stack} | tojson }}' hx-params="dag_id,padoa_env" hx-target="next .dag-out" hx-disabled-elt="this" title="Un agent cherche dans le clone pourquoi Airflow ne charge pas ce DAG, et propose un correctif avant de modifier">{{ fix.label }}</button>
 {% endif %}
 {% endmacro %}
 <section class="ticket-section" data-launch>
@@ -22,7 +22,7 @@
     <button type="button" class="btn-link" hx-get="{{ checks_url() }}" hx-target="closest [data-launch]" hx-swap="outerHTML" hx-disabled-elt="this">Revérifier</button>
   </div>
   {% if checks.problem %}<p class="ck-check-stop"><strong>Rien ne peut partir pour l'instant.</strong> {{ checks.problem }}</p>
-  <div class="ck-check-fix"><span hx-get="/airflow/local" hx-trigger="load" hx-swap="outerHTML"></span> <a class="ck-go" href="/reglages#AIRFLOW_BASE_URL">Réglages d'Airflow</a></div>{% endif %}
+  <div class="ck-check-fix"><span hx-get="/airflow/local" hx-trigger="load" hx-swap="outerHTML"></span> <a class="btn-link" href="/reglages#AIRFLOW_BASE_URL">Réglages d'Airflow</a></div>{% endif %}
   <form class="dag-form ck-launch" hx-post="/actions/chaine/{{ d.slug }}" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]">
     <input type="hidden" name="padoa_env" value="{{ stack }}"><input type="hidden" name="jalon" value="{{ ref }}">
     <ol class="ck-plan">
@@ -42,5 +42,5 @@
   </form>
   <div class="dag-out"></div>
   {% include "_kept_grants.html" %}
-  <p class="muted ck-check-foot">Contrôlé à {{ at.strftime("%H:%M") }} : {% if not checks.problem %}présence et chargement dans Airflow, {% endif %}runs en cours, ressources nécessaires, dernier run, mappings. {{ "Dans l'ordre conseillé par l'orchestrator" if plan.ordered else "Ordre conseillé inconnu (ton clone ne déclare pas les dépendances) : vérifie-le" }} ; le suivant part quand le précédent finit vert. Jamais en prod.</p>
+  <p class="muted ck-check-foot">Contrôlé à {{ at.strftime("%H:%M") }} : {% if not checks.problem %}présence et chargement dans Airflow, {% endif %}runs en cours, ressources nécessaires, dernier run, mappings. {{ "Dans l'ordre conseillé par l'orchestrator" if plan.ordered else "Ordre conseillé inconnu (ton clone ne déclare pas les dépendances) : vérifie-le" }} ; le suivant part quand le précédent a réussi. Jamais en prod.</p>
 </section>

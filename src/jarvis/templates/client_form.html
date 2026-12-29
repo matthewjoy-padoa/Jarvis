@@ -4,9 +4,10 @@
 {# cfg : ClientConfig existante (modification) ou None ; form : valeurs saisies à réafficher après une erreur. #}
 {% set v = form if form else {} %}
 {% macro val(name, default="") -%}{{ v.get(name) if v.get(name) is not none and form else default }}{%- endmacro %}
-<div class="page-head">
+<div class="pg pg-form">
+<div class="page-head ck-head">
   <h1>{{ "Ajouter un client" if new else "Configurer " ~ cfg.client }}</h1>
-  <a href="/clients" class="btn-link">← Clients</a>
+  {% if not cockpit %}<a href="/clients" class="btn-link">← Clients</a>{% endif %}
 </div>
 <p class="muted">Enregistré sur ta machine seulement (<code>config/clients/</code>, hors git).{{ " Ses données se chargent dès l'ajout." if new }}</p>
 {% if error %}<p class="result ko">{{ error | reglages }}</p>{% endif %}
@@ -41,7 +42,7 @@
   {% set fiche_found = from_directory and v.get('page_id') %}
   {% set dashboard_found = from_directory and v.get('notion_url') %}
   {% set software_found = from_directory and v.get('software') %}
-  {% set software_field %}<label class="field">Logiciel(s) d'origine
+  {% set software_field %}<label class="field">Logiciel d'origine
     <input name="software" value="{{ val('software', cfg.software if cfg else '') }}" placeholder="ex. Preventiel, Pulse + Uegar"></label>{% endset %}
   {% set fiche_field %}<label class="field"><span>Fiche du client dans « Clients en déploiement » <span class="req">obligatoire</span></span>
     <input name="page_id" required value="{{ val('page_id', cfg.page_id if cfg else '') }}" placeholder="adresse de la page ou son id (32 caractères)"{% if fiches %} list="fiches-notion"{% endif %}>
@@ -98,7 +99,7 @@
 
   <div class="form-actions">
     <button type="submit">{{ "Ajouter le client" if new else "Enregistrer" }}</button>
-    <a href="/clients" class="btn-link">Annuler</a>
+    <a href="{{ "/deploiements/" ~ cfg.slug if cockpit and not new else "/clients" }}" class="btn-link">Annuler</a>
   </div>
 </form>
 {% if collapsed %}</details>{% endif %}
@@ -123,4 +124,5 @@
   <button type="submit" class="secondary">Retirer du suivi</button>
 </form>
 {% endif %}
+</div>
 {% endblock %}

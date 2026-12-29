@@ -270,7 +270,7 @@ def test_a_request_opens_as_a_panel_or_a_page_and_links_its_followed_client(boar
 
 def test_home_shows_where_the_team_stands(board):
     home = client.get("/").text
-    assert "2 demande(s) ouverte(s)" in home and "1 en retard" in home
+    assert "2 demandes ouvertes" in home and "1 en retard" in home
 
 
 def test_refresh_starts_the_routine_for_the_requests_only(board, monkeypatch):
@@ -304,7 +304,9 @@ def test_changing_the_followed_page_is_a_first_passage_not_hundreds_of_changes(r
 def test_home_without_any_client_talks_about_the_requests_instead_of_asking_for_a_client(board, monkeypatch):
     monkeypatch.setattr(main.fiches, "list_deployments", lambda: [])
     home = client.get("/").text
-    assert "demande(s) BAU ouverte(s)" in home and "Ajoute ton premier client" not in home
+    assert "2 demandes BAU ouvertes" in home and "Ajoute ton premier client" not in home
+    home = client.get("/accueil", headers={"cookie": f"{main.INTERFACE_COOKIE}=cockpit"}).text  # de même dans le cockpit
+    assert "2 demandes BAU ouvertes" in home and "Ajoute ton premier client" not in home
 
 
 # ------------------------------------------------------------------------------------- agent, épingle, rappel : comme un retour

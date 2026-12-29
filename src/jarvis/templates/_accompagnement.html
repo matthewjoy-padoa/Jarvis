@@ -1,11 +1,18 @@
 {# Attend : deployments. Notion : « Remontées Opsbot » (Slack), filtrées sur la reprise de données. #}
-<table data-filterable data-fold-filters>
+{% if cockpit %}
+{% set all = deployments | map(attribute="remontees") | sum(start=[]) %}
+{% with name = "Accompagnement", tools = "", note = "%d remontée%s" % (all | length, "s" if all | length > 1 else "") if all else "" %}{% include "_list_head.html" %}{% endwith %}
+{% if all %}<div class="ck-filters" data-filter-bar></div>{% endif %}
+{% endif %}
+{% if cockpit and not all %}<p class="muted">Aucune remontée.</p>{% else %}
+<table data-filterable data-fold-filters{% if cockpit %} class="li-table"{% endif %}>
   <thead><tr><th>Remontée</th><th data-filter>Contexte</th><th data-filter>Statut</th><th>Posté le</th><th data-nosort>Slack</th></tr></thead>
   <tbody>
   {% for d in deployments %}{% for r in d.remontees %}
-    <tr><td>{{ r.title }}</td><td class="muted">{{ r.contexte }}</td><td><span class="badge">{{ r.status }}</span></td>
+    <tr{% if cockpit %} data-ticket-card{% endif %}><td>{% if cockpit %}<a data-ticket href="{{ card_url(d.slug, 'remontee', card_key(r)) }}">{{ r.title }}</a>{% else %}{{ r.title }}{% endif %}</td><td class="muted">{{ r.contexte }}</td><td><span class="badge">{{ r.status }}</span></td>
       <td class="muted" data-sort="{{ r.posted.isoformat() if r.posted else '' }}">{{ r.posted.strftime("%d/%m/%Y") if r.posted else "—" }}</td>
       <td>{% if r.slack_url and r.slack_url.startswith("https://") %}<a href="{{ r.slack_url }}" target="_blank" rel="noopener">Ouvrir</a>{% else %}—{% endif %}</td></tr>
   {% else %}<tr><td colspan="5" class="muted">Aucune remontée.</td></tr>{% endfor %}{% endfor %}
   </tbody>
 </table>
+{% endif %}

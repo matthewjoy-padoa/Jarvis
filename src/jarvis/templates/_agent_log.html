@@ -1,101 +1,77 @@
-<div id="agent-log"{% if run.running %} hx-get="/agents/{{ run.id }}/journal" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>
-  <p><span class="badge g-{{ run.group }}">{{ run.status }}{{ " (simulé)" if run.simulated }}</span>
-    {% if run.pr_url %} · <a href="{{ run.pr_url }}" target="_blank" rel="noopener">Pull request ↗</a>{% endif %}
-    <span class="muted">· {{ "depuis" if run.running else "durée" }} {{ run.duration | duree }}{% if run.num_turns %} · {{ run.num_turns }} tours{% endif %}</span></p>
-  {% if run.context_pct is not none or run.tokens is not none %}
-  {% import "_charts.html" as charts %}
-  <section class="panel token-panel" id="tokens">
-    {% if run.context_pct is not none %}
-    <div class="token-ring">{{ charts.ring(run.context_pct, 72) }}
-      <div><strong>{{ run.context_pct }} %</strong> du contexte{{ " utilisé" if run.running else " utilisé à la fin" }}<br>
-        <span class="muted">{{ run.context_tokens | tokens }} sur {{ run.context_window | tokens }} tokens</span></div></div>
+{# Ce qui bouge sur la fiche d'un agent, dans l'ordre où on le lit : son état, ce qu'il attend de toi, son verdict, son compte
+   rendu, de quoi le faire repartir (replié), son journal. Relu toutes les 5 s tant qu'il travaille, et dès qu'on lui répond. #}
+<div id="agent-log"{% if run.running %} hx-get="/agents/{{ run.id }}/journal" hx-trigger="every 5s, agent-repondu from:body" hx-swap="outerHTML"{% endif %}>
+  <div class="ag-state">
+    <span class="badge g-{{ run.group }}">{{ run.status }}{{ " (simulé)" if run.simulated }}</span>
+    <span class="muted">{{ "depuis" if run.running else "durée" }} {{ run.duration | duree }}</span>
+    {% if run.pr_url %}<a class="btn-primary" href="{{ run.pr_url }}" target="_blank" rel="noopener">Relire la PR ↗</a>{% endif %}
+    {% if run.running and not run.simulated %}
+    <form method="post" action="/agents/{{ run.id }}/arreter" onsubmit="return confirm('Arrêter l\'agent #{{ run.id }} ?')"><button type="submit" class="secondary">Arrêter l'agent</button></form>
     {% endif %}
-    {% if run.tokens is not none %}
-    <div class="token-kinds">
-      <p><strong>{{ run.tokens | tokens }}</strong> tokens au total{% if run.num_turns %} <span class="muted">· {{ run.num_turns }} tours</span>{% endif %}</p>
-      <ul class="hbars">
-        {% for label, n in run.token_parts %}
-        <li title="{{ label }} : {{ '{:,}'.format(n).replace(',', ' ') }} tokens"><span class="hbar-label">{{ label }}</span>
-          <span class="hbar-track"><span class="hbar" style="width: {{ (100 * n / run.tokens) | round(1) if run.tokens else 0 }}%"></span></span>
-          <span class="hbar-value">{{ n | tokens }}</span></li>
-        {% endfor %}
-      </ul>
-    </div>
+    {% if run.archived_at %}
+    <form hx-post="/agents/{{ run.id }}/ressortir" hx-target="#archive-out-{{ run.id }}"><button type="submit" class="secondary">Ressortir des archives</button></form>
+    <span class="muted">archivé le {{ run.archived_at.strftime("%d/%m/%Y") }}</span>
+    {% elif archivable %}
+    <form hx-post="/agents/{{ run.id }}/archiver" hx-target="#archive-out-{{ run.id }}" hx-confirm="Archiver l'agent #{{ run.id }} ? Il quitte la page Agents ; son worktree est retiré s'il est propre (la branche reste)."><button type="submit" class="secondary">Archiver</button></form>
     {% endif %}
-  </section>
+    <span id="archive-out-{{ run.id }}" role="status"></span>
+  </div>
+  {% include "_agent_need.html" %}
+  {% if review %}
+  <details class="ag-fold review" id="relecture"{{ " open" if need != "question" }}><summary><h2>Relecture guidée</h2></summary>
+    <ul class="review-checks">
+      {% for level, text in review.checks %}<li class="review-{{ level }}">{{ text }}</li>{% endfor %}
+    </ul>
+    {% if review.files %}
+    <h3>Fichiers changés</h3>
+    <table class="review-files">
+      <tbody>{% for path, added, removed in review.files %}<tr><td><code>{{ path }}</code></td><td class="muted">{% if review.from_git %}+{{ added }} −{{ removed }}{% endif %}</td></tr>{% endfor %}</tbody>
+    </table>
+    {% if not review.from_git %}<p class="muted">D'après le journal : le worktree n'existe plus.</p>{% endif %}
+    {% endif %}
+    {% if review.tests %}
+    <h3>Tests lancés</h3>
+    <ul class="review-tests">
+      {% for t in review.tests %}<li><span class="badge g-{{ 'done' if t.passed else 'ko' }}">{{ "passé" if t.passed else "échec ou refusé" }}</span> <code>{{ t.command }}</code>{% if t.outcome %} <span class="muted">{{ t.outcome }}</span>{% endif %}</li>{% endfor %}
+    </ul>
+    {% endif %}
+    {% if review.refused %}
+    <h3>Ce que l'agent n'a pas pu faire</h3>
+    <ul class="review-tests">
+      {% for call, why in review.refused %}<li><code>{{ call }}</code>{% if why %}<br><span class="muted">{{ why }}</span>{% endif %}</li>{% endfor %}
+    </ul>
+    {% endif %}
+  </details>
   {% endif %}
-  {% if run.running and not run.simulated %}
-  <form method="post" action="/agents/{{ run.id }}/arreter" onsubmit="return confirm('Arrêter l\'agent #{{ run.id }} ?')"><button type="submit" class="secondary">Arrêter l'agent</button></form>
-  {% endif %}
-  {% if run.archived_at %}
-  <form class="toolbar" hx-post="/agents/{{ run.id }}/ressortir" hx-target="#archive-out-{{ run.id }}">
-    <span class="badge">Archivé le {{ run.archived_at.strftime("%d/%m/%Y") }}</span> <button type="submit" class="secondary">Ressortir des archives</button>
-    <span id="archive-out-{{ run.id }}"></span></form>
-  {% elif archivable %}
-  <form class="toolbar" hx-post="/agents/{{ run.id }}/archiver" hx-target="#archive-out-{{ run.id }}" hx-confirm="Archiver l'agent #{{ run.id }} ? Il quitte la page Agents ; son worktree est retiré s'il est propre (la branche reste).">
-    <button type="submit" class="secondary">Archiver</button> <span class="muted" id="archive-out-{{ run.id }}"></span></form>
-  {% endif %}
-  {% if relaunchable %}
-  <form class="toolbar" hx-post="/agents/{{ run.id }}/relancer" hx-target="#relaunch-out-{{ run.id }}" hx-disabled-elt="find button"
-        hx-confirm="Relancer l'agent #{{ run.id }} avec le même brief{{ (', sur la branche ' ~ run.branch) if run.branch }} ?">
-    <button type="submit">Relancer l'agent</button>
-    <span class="muted">{% if run.chat and run.session_id %}La discussion reprend sa session, avec ton dernier message.{% elif run.chat %}La discussion repart de ta demande, dans une nouvelle session.{% else %}Même brief, même branche : l'agent repart sur cette fiche et reprend le worktree là où il s'est arrêté.{% endif %}</span>
-    <div id="relaunch-out-{{ run.id }}"></div>
-  </form>
-  {% elif relaunch %}<p class="muted">Relancé dans <a href="/agents/{{ relaunch.id }}">l'agent #{{ relaunch.id }}</a>.</p>{% endif %}
-  {% if waiting %}
-  <section class="panel agent-waiting" id="repondre">
-    <h2>{{ "L'agent a une question" if questions | length == 1 else "L'agent a %d questions" % questions | length }}</h2>
-    {% if intro %}<div class="md agent-context"><h3>Ce que l'agent a constaté</h3>{{ intro | md }}</div>{% endif %}
-    <form class="agent-reply" hx-post="/agents/{{ run.id }}/repondre" hx-target="#reply-out-{{ run.id }}" hx-disabled-elt="find button">
-      {% for q in questions %}{% set n = loop.index %}
-      <div class="agent-question">
-        <p class="agent-question-text"><span class="agent-question-num">{{ n }}</span> {{ q.text | md_inline }}</p>
-        {% if q.detail %}<div class="md agent-question-detail">{{ q.detail | md }}</div>{% endif %}
-        {% if q.options %}
-        <fieldset class="agent-options">
-          <legend class="sr-only">Options de la question {{ n }}</legend>
-          {% for label, consequence in q.options %}{% set reco = loop.index == q.recommended %}
-          <label class="agent-option">
-            <input type="radio" name="choix_{{ n }}" value="{{ loop.index }}"{{ ' checked' if reco }}>
-            <span><span class="agent-option-label">{{ label | md_inline }}</span>{% if reco %} <span class="badge g-done">recommandé</span>{% endif %}
-              {% if consequence %}<span class="agent-option-why">{{ consequence | md_inline }}</span>{% endif %}</span>
-          </label>
-          {% endfor %}
-          <label class="agent-option"><input type="radio" name="choix_{{ n }}" value="0"{{ ' checked' if not q.recommended }}> <span>Aucune : je réponds ci-dessous</span></label>
-          {% if q.why %}<p class="muted agent-reco-why">Pourquoi l'agent recommande ce choix : {{ q.why | md_inline }}</p>{% endif %}
-        </fieldset>
-        {% endif %}
-        <textarea id="reponse-{{ run.id }}-{{ n }}" name="reponse_{{ n }}" rows="2" aria-label="Réponse libre à la question {{ n }}"
-                  placeholder="{{ 'Précision ou autre réponse (facultatif)' if q.options else 'Ta réponse à la question %d' % n }}"></textarea>
-      </div>
-      {% endfor %}
-      <label for="reponse-{{ run.id }}">Autre précision (facultatif)</label>
-      <textarea id="reponse-{{ run.id }}" name="reponse" rows="2"></textarea>
-      <p class="muted">L'agent repart sur cette fiche et la branche <code>{{ run.branch }}</code>. S'il retrouve son worktree, il reprend sa session et garde ce qu'il a déjà lu ; sinon il repart du brief, avec ce compte rendu et ta réponse.</p>
-      <button type="submit">Répondre et relancer</button>
-      <div id="reply-out-{{ run.id }}"></div>
-    </form>
-  </section>
-  <details class="panel"><summary>Compte rendu complet de l'agent</summary><div class="md">{{ run.report | md }}</div></details>
-  {% elif run.summary %}<section class="panel"><h2>Compte rendu</h2><div class="md">{{ run.report | md }}</div>
+  {% if run.summary and not run.running %}
+  <details class="ag-fold"{{ " open" if need != "question" }}><summary><h2>Compte rendu</h2></summary><div class="md">{{ run.report | md }}</div>
     {% if follow_up %}<p class="muted">Réponse envoyée : suite dans <a href="/agents/{{ follow_up.id }}">l'agent #{{ follow_up.id }}</a>.</p>{% endif %}
-  </section>{% endif %}
-  {% if sayable %}
+  </details>
+  {% endif %}
+  {% if sayable and need != "question" %}
   {# Agent fini : un message de plus, comme dans une conversation. Il repart sur cette fiche (claude_runner.say). #}
-  <section class="panel" id="continuer">
-    <h2>Continuer</h2>
+  <details class="ag-fold" id="continuer"><summary>Lui écrire la suite</summary>
     <form class="agent-say" hx-post="/agents/{{ run.id }}/continuer" hx-target="#say-out-{{ run.id }}" hx-disabled-elt="find button" hx-sync="this:drop" data-send-on-enter>
       <label class="sr-only" for="message-{{ run.id }}">Ton message à l'agent</label>
-      <div class="field"><textarea id="message-{{ run.id }}" name="message" rows="3" required placeholder="Écris la suite : une précision, une correction, une autre question… (⌘ Entrée pour envoyer)"></textarea></div>
+      <div class="field"><textarea id="message-{{ run.id }}" name="message" rows="3" required placeholder="Une précision, une correction, une autre question… (⌘ Entrée pour envoyer)"></textarea></div>
       <div class="agent-actions"><button type="submit">Envoyer</button>
-        <span class="muted">{% if run.chat %}La discussion reprend avec ce message.{% else %}L'agent repart sur cette fiche et la branche <code>{{ run.branch }}</code> ; il garde ce qu'il a déjà lu s'il retrouve son worktree.{% endif %}</span></div>
+        <span class="muted">{% if run.chat %}La discussion reprend.{% else %}Il repart sur <code>{{ run.branch }}</code>.{% endif %}</span></div>
       <div id="say-out-{{ run.id }}"></div>
     </form>
-  </section>
+  </details>
   {% endif %}
+  {% if relaunchable %}
+  <details class="ag-fold" id="relancer"><summary>Relancer avec le même brief</summary>
+    <form class="agent-actions" hx-post="/agents/{{ run.id }}/relancer" hx-target="#relaunch-out-{{ run.id }}" hx-disabled-elt="find button"
+          hx-confirm="Relancer l'agent #{{ run.id }} avec le même brief{{ (', sur la branche ' ~ run.branch) if run.branch }} ?">
+      <button type="submit">Relancer l'agent</button>
+      <span class="muted">{% if run.chat and run.session_id %}La discussion reprend sa session, avec ton dernier message.{% elif run.chat %}La discussion repart de ta demande, dans une nouvelle session.{% else %}Même brief, même branche : l'agent repart sur cette fiche et reprend le worktree là où il s'est arrêté.{% endif %}</span>
+      <div id="relaunch-out-{{ run.id }}"></div>
+    </form>
+  </details>
+  {% elif relaunch %}<p class="muted">Relancé dans <a href="/agents/{{ relaunch.id }}">l'agent #{{ relaunch.id }}</a>.</p>{% endif %}
   {% if run.passages %}
-  <details class="panel agent-passages" data-keep-open="passages-{{ run.id }}"><summary>{{ run.passages | length + 1 }} passages sur cette fiche</summary>
+  <details class="ag-fold agent-passages" data-keep-open="passages-{{ run.id }}"><summary>{{ run.passages | length + 1 }} passages sur cette fiche</summary>
     <ol>
       {% for p in run.passages %}
       <li><span class="badge g-{{ p.status | agent_group }}">{{ p.status }}</span>
@@ -108,39 +84,13 @@
     </ol>
   </details>
   {% endif %}
-  {% if review %}
-  <section class="panel review" id="relecture">
-    <h2>Relecture guidée</h2>
-    <ul class="review-checks">
-      {% for level, text in review.checks %}<li class="review-{{ level }}">{{ text }}</li>{% endfor %}
-    </ul>
-    <h3>Ce qui a changé</h3>
-    {% if review.files %}
-    <table class="review-files">
-      <tbody>{% for path, added, removed in review.files %}<tr><td><code>{{ path }}</code></td><td class="muted">{% if review.from_git %}+{{ added }} −{{ removed }}{% endif %}</td></tr>{% endfor %}</tbody>
-    </table>
-    <p class="muted">{{ "Diff de la branche par rapport à origin/main, dans le worktree." if review.from_git else "Worktree absent : fichiers relevés dans le journal de l'agent." }}</p>
-    {% else %}<p class="muted">Rien.</p>{% endif %}
-    <h3>Tests lancés</h3>
-    {% if review.tests %}
-    <ul class="review-tests">
-      {% for t in review.tests %}<li><span class="badge g-{{ 'done' if t.passed else 'ko' }}">{{ "passé" if t.passed else "échec ou refusé" }}</span> <code>{{ t.command }}</code>{% if t.outcome %} <span class="muted">· {{ t.outcome }}</span>{% endif %}</li>{% endfor %}
-    </ul>
-    {% else %}<p class="muted">Aucun.</p>{% endif %}
-    {% if review.refused %}
-    <h3>Ce que l'agent n'a pas pu faire</h3>
-    <ul class="review-tests">
-      {% for call, why in review.refused %}<li><code>{{ call }}</code>{% if why %}<br><span class="muted">{{ why }}</span>{% endif %}</li>{% endfor %}
-    </ul>
-    {% endif %}
-  </section>
-  {% endif %}
-  <section class="panel">
-    <h2>Journal{% if run.running %} <span class="muted">· mis à jour toutes les 5 s</span>{% endif %}</h2>
+  <section class="ag-journal">
+    <h2>Journal</h2>
     {% if log %}
-    <ol class="agent-log">
+    <ol class="agent-log" data-keep-scroll="journal-{{ run.id }}" tabindex="0" aria-label="Journal de l'agent">
       {% for kind, text in log %}<li class="log-{{ kind }}"><span class="log-kind">{{ kind }}</span><pre>{{ text }}</pre></li>{% endfor %}
     </ol>
     {% else %}<p class="muted">{{ "Rien pour l'instant : l'agent prépare son worktree." if run.running else ("Journal effacé par le rangement automatique : restent le compte rendu, le coût et la PR." if run.log_removed else "Pas de journal (agent simulé ou arrêté avant de démarrer).") }}</p>{% endif %}
   </section>
 </div>
+{% if reread %}{% include "_agent_side.html" %}{% endif %}

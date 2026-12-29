@@ -3,7 +3,8 @@
    (sources/flow_digger.Launch) : un échec (error, can_force), ou une mise à jour disponible (behind, can_restart). #}
 {% block title %}{{ tool }} · Jarvis{% endblock %}
 {% block content %}
-<h1>{{ tool }}</h1>
+<div class="pg">
+<div class="page-head ck-head"><h1>{{ tool }}</h1></div>
 {% if launch.behind %}
 <p>Une mise à jour de {{ tool }} est disponible : <strong>{{ launch.behind }} commit{{ "s" if launch.behind > 1 }}</strong> de plus sur sa branche. La version en service continue de tourner tant que tu ne la relances pas.</p>
 <div class="tool-choice">
@@ -18,7 +19,7 @@
     <button type="submit" class="secondary">Ouvrir la version actuelle</button>
   </form>
 </div>
-<p class="muted">{% if launch.can_restart %}Relancer coupe la session {{ tool }} en cours : enregistre d'abord ce qui doit l'être.{% else %}Cette session de {{ tool }} n'a pas été lancée par Jarvis (ou avant qu'il sache la relancer) : pour la mettre à jour, arrête-la (Ctrl+C dans son terminal), puis reclique sur le bouton {{ tool }} de la barre.{% endif %}</p>
+<p class="muted">{% if launch.can_restart %}Relancer coupe la session {{ tool }} en cours : enregistre d'abord ce qui doit l'être.{% else %}Cette session de {{ tool }} n'a pas été lancée par Jarvis (ou avant qu'il sache la relancer) : pour la mettre à jour, arrête-la (Ctrl+C dans son terminal), puis reclique sur {{ tool }}.{% endif %}</p>
 {% else %}
 <p class="tool-error" role="alert">{{ ic.icon("alert") }} {{ launch.error }}</p>
 {% if launch.can_force %}
@@ -28,7 +29,8 @@
   <button type="submit" class="secondary">Lancer quand même la version actuelle</button>
 </form>
 {% else %}
-<p class="muted">Rien n'a été lancé. Corrige ce point puis reclique sur le bouton {{ tool }} de la barre.</p>
+<p class="muted">Rien n'a été lancé. Corrige ce point puis reclique sur {{ tool }}.</p>
 {% endif %}
 {% endif %}
+</div>
 {% endblock %}

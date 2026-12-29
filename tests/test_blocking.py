@@ -54,7 +54,7 @@ def test_synthesis_shows_the_top_five_and_the_rest(monkeypatch):
     html = TestClient(main.app).get("/deploiements/acme/synthese").text
     assert "Où ça coince" in html and html.count('class="blocking-row"') == 5
     assert html.index("recette#type=AMT") < html.index("recette#type=Type%200")  # à KO égal, le plus d'ouverts d'abord
-    assert 'href="/deploiements/acme/recette#type=AMT"' in html and "+ 2 autre(s) point(s) avec un KO" in html
+    assert 'href="/deploiements/acme/recette#type=AMT"' in html and "+ 2 autres points avec un KO" in html
 
 
 def test_synthesis_says_when_nothing_is_blocking(monkeypatch):

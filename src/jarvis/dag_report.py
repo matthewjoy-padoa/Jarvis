@@ -34,6 +34,11 @@ def resources(d: Deployment) -> list[str]:
     return sorted({r for b in d.injection_lines for r in b["resources"]} | {r.name for r in d.resources})
 
 
+def watch_group(w) -> str:
+    """Couleur de l'état d'un run suivi (filtre « etat_couleur ») : rouge pour un échec seulement, pas pour un arrêt voulu ni un suivi interrompu."""
+    return TODO if w.status == dag_page.RUN_STOPPED else GROUPS[dag_page.watch_state(w)]
+
+
 def _count(cell: str) -> int:
     """Nombre d'une cellule du rapport (« 1 204 », « – ») ; 0 s'il n'y en a pas."""
     digits = re.sub(r"\D", "", cell)
@@ -44,13 +49,18 @@ def _s(n: int) -> str:
     return "s" if n > 1 else ""
 
 
+def table(text: str) -> list[list[str]]:
+    """Les cellules d'un tableau Markdown, en-tête compris, sans son trait."""
+    rows = [[c.strip() for c in line.strip().strip("|").split("|")] for line in text.splitlines() if line.startswith("|")]
+    return rows[:1] + rows[2:]
+
+
 def unlinked_mandatory(text: str) -> int:
     """Lignes non liées par un lien obligatoire d'après le tableau du compare d'un rapport de fin (0 sans tableau). Le run
     peut être vert : c'est une erreur non bloquante, que la réparation automatique d'un enchaînement prend en charge."""
     if not (m := COMPARE.search(text)):
         return 0
-    rows = [[c.strip() for c in row.strip("|").split("|")] for row in m["rows"].splitlines()[2:]]  # sans l'en-tête ni son trait
-    return sum(_count(r[NOT_LINKED_MANDATORY]) for r in rows if len(r) > NOT_LINKED_MANDATORY)
+    return sum(_count(r[NOT_LINKED_MANDATORY]) for r in table(m["rows"])[1:] if len(r) > NOT_LINKED_MANDATORY)
 
 
 def notes(watch, text: str) -> tuple[list[str], bool]:

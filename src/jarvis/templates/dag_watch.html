@@ -1,11 +1,7 @@
 {% extends "base.html" %}
-{% block title %}Suivi #{{ w.id }} · Jarvis{% endblock %}
+{% block title %}{{ w.dag_id }} · Jarvis{% endblock %}
 {% block content %}
-<p class="muted"><a href="/agents">← Agents</a></p>
-<div class="page-head">
-  <h1>Suivi #{{ w.id }} · {{ w.client }}</h1>
-</div>
-<p><code>{{ w.dag_id }}</code></p>
+{% if not cockpit %}<p class="muted"><a href="/agents">← Agents</a> · {{ w.client }}</p>{% endif %}
+<div class="{{ 'ck-head' if cockpit else 'page-head' }}"><h1 class="rf-title">{{ w.dag_id }}</h1>{% if cockpit %}<span class="muted">{{ w.client }}</span>{% endif %}</div>
 {% include "_run_follow.html" %}
-<p class="muted">Jarvis relance seul les tâches en échec passager (disque plein, délai, connexion, mémoire), par vagues pour les lots ; une erreur SQL ou Python n'est jamais relancée et te notifie aussitôt.</p>
 {% endblock %}

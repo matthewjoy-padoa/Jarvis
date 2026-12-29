@@ -63,7 +63,7 @@ def test_client_shows_and_switches_the_current_client(acme):
 
 def test_status_and_blocking_points(acme):
     etat = text(run(acme, "etat"))
-    assert "Acme" in etat and "1 retour(s) ouvert(s) sur 2" in etat and "1 en cours · 0 KO" in etat  # injections : d'après « Statut »
+    assert "Acme" in etat and "1 retour ouvert sur 2" in etat and "1 en cours · 0 KO" in etat  # injections : d'après « Statut »
     coince = text(run(acme, "coince"))
     assert "t-head" in coince and "AMT" in coince and 'href="/deploiements/acme/recette#type=AMT"' in coince  # un retour KO, pas une injection
 

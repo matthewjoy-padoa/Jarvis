@@ -2,12 +2,10 @@
 {% import "_icons.html" as ic %}
 {% block title %}Brief du matin · Jarvis{% endblock %}
 {% block content %}
-<div class="page-head">
-  <div>
-    <h1>Brief du matin</h1>
-    <p class="muted">Le résumé de l'accueil en texte : à coller dans Slack ou à lire au daily. Tu peux le retoucher avant de copier.</p>
-  </div>
-  <div class="head-side">
+<div class="pg">
+<div class="page-head ck-head">
+  <h1>Brief du matin</h1>
+  <div class="head-side ck-head-end">
     <button type="button" id="brief-copy">{{ ic.icon("copy") }} Copier</button>
     <span class="result ok" id="brief-copied" role="status" hidden>Copié dans le presse-papiers</span>
   </div>
@@ -18,7 +16,7 @@
 </div>
 {% endif %}
 <textarea id="brief-text" class="brief-text" rows="{{ [text.count('\n') + 2, 30] | min }}" spellcheck="false" aria-label="Texte du brief">{{ text }}</textarea>
-<p class="muted"><a href="/accueil">← Retour à l'accueil</a></p>
+{% if not cockpit %}<p class="muted"><a href="/accueil">← Retour à l'accueil</a></p>{% endif %}
 <script>
   (function () {
     const text = document.getElementById("brief-text"), done = document.getElementById("brief-copied");
@@ -30,4 +28,5 @@
     });
   })();
 </script>
+</div>
 {% endblock %}

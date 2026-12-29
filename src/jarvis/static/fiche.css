@@ -1,0 +1,171 @@
+/* Interface « cockpit » : les listes d'un client (recette, actions, injections, PR, règles, accompagnement, synthèse) et la
+   fenêtre d'un ticket. Chargée après cadre.css, qui porte les pièces communes. */
+
+/* ── Tête de page ── */
+[data-interface="cockpit"] .ck-head .refresh { position: relative; margin: 0; }
+[data-interface="cockpit"] .ck-head .sync-btn .ic { width: 14px; height: 14px; margin: 0 2px 0 0; }
+[data-interface="cockpit"] .ck-head .refresh-out { position: absolute; top: calc(100% + 4px); right: 0; z-index: 8; width: max-content; max-width: min(420px, 80vw); }
+.li-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 10px; padding: 8px 12px; border-radius: 7px; background: var(--hold); }
+.li-note p { margin: 0; }
+
+/* ── Répartition : une barre fine et sa légende, qui filtrent ── */
+.li-meter { margin: 2px 0 6px; }
+.li-meter .ck-meter { margin: 0 0 7px; }
+.li-meter .ck-meter > [data-filter-set] { position: relative; cursor: pointer; }
+.li-meter .ck-meter > [data-filter-set]::after { content: ""; position: absolute; inset: -7px 0; }  /* 4 px se visent mal */
+.li-meter .g-other { background: var(--faint); }
+.li-meter ul { display: flex; flex-wrap: wrap; gap: 2px 4px; margin: 0 -7px; padding: 0; list-style: none; font-size: 13px; }
+.li-meter li { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 7px; border-radius: 6px; color: var(--muted); }
+.li-meter li strong { color: var(--text); font-weight: 650; }
+.li-meter li[data-filter-set] { cursor: pointer; }
+.li-meter li[data-filter-set]:hover { background: var(--hover); }
+.li-meter li.is-selected { background: var(--hold); color: var(--text); }
+.li-meter li > i { width: 7px; height: 7px; border-radius: 2px; background: color-mix(in srgb, var(--text) 22%, var(--surface)); }
+.li-meter li > i.g-ko { background: var(--ko); } .li-meter li > i.g-in_progress { background: var(--run); }
+.li-meter li > i.g-done { background: var(--ok); } .li-meter li > i.g-wait { background: var(--wait-dot); }
+
+/* ── Barre de filtres (filters.js y range la recherche et les menus) ── */
+[data-interface="cockpit"] .ck-filters > input[type="search"] { flex: 1 1 110px; min-width: 110px; max-width: 260px; height: 30px; margin: 0; padding: 0 10px; font-size: 13px; }
+[data-interface="cockpit"] .ck-filters > .filter { margin: 0; }
+[data-interface="cockpit"] .ck-filters > .filter :is(summary, select), [data-interface="cockpit"] .ck-filters > select.filter { box-sizing: border-box; min-height: 30px; height: 30px; margin: 0; padding: 0 10px; border: 1px solid var(--edge); border-radius: 7px; background: var(--page); color: var(--text); font-size: 13px; font-weight: 500; line-height: 28px; }
+[data-interface="cockpit"] .ck-filters > .segmented { margin-left: auto; }
+[data-interface="cockpit"] .ck-filters .more-out { white-space: nowrap; }
+
+/* ── Bandes ── */
+.ck-tag.is-ok { background: color-mix(in srgb, var(--ok) 13%, var(--surface)); } .ck-tag.is-ok * { color: color-mix(in srgb, var(--ok) 80%, var(--text)); }
+.li-strip { grid-template-columns: 64px minmax(0, 1fr) 176px 58px 128px; column-gap: 16px; scroll-margin-top: 60px; }
+.li-strip.is-short { grid-template-columns: 74px minmax(0, 1fr) 176px 84px; }
+.li-strip::after { left: 80px; } .li-strip.is-short::after { left: 90px; }
+.li-strip .ck-tag { min-height: 42px; }
+.li-strip .ck-do { min-width: 0; } .li-strip .ck-do > * { flex: 1; padding: 0 8px; white-space: nowrap; }
+.li-strip:target { background: var(--hover); }
+.li-strip.is-done .ck-strip-text > a { color: var(--muted); font-weight: 500; }
+.li-state { min-width: 0; font-size: 13px; line-height: 1.35; }
+.li-state > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.li-state small { color: var(--muted); font-size: 12.5px; }
+.ck-when small { display: block; font-size: 11.5px; font-weight: 400; }
+
+/* ── Côté : classements qui filtrent, doublons ── */
+.li-side { padding-top: 20px; }
+.li-side > * + * { margin-top: 24px; }
+.li-side .chart { padding: 0; border: 0; background: none; box-shadow: none; }
+.li-side .chart figcaption { margin-bottom: 8px; font-size: 15px; font-weight: 650; letter-spacing: -.008em; }
+.li-side .hbars { gap: 1px; margin: 0 -8px; }
+.li-side .hbars li { grid-template-columns: minmax(0, 1fr) auto; gap: 3px 8px; margin: 0; padding: 4px 8px 6px; border-radius: 6px; }
+.li-side .hbars li[data-filter-set]:hover { background: var(--hover); } .li-side .hbars li.is-selected { background: var(--hold); }
+.li-side .hbar-track { grid-area: 2 / 1 / 3 / 3; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--text) 10%, transparent); }
+.li-side .hbar { border-radius: 2px; background: color-mix(in srgb, var(--text) 62%, var(--surface)); }
+:root[data-interface="cockpit"]:has(.li-side) { --side-w: 300px; }  /* des barres fines : la place revient aux lignes */
+@media (min-width: 1600px) { :root[data-interface="cockpit"]:has(.li-side) { --side-w: 360px; } }
+.li-twins { border-top: 1px solid var(--border); }
+.li-side h2 + .li-twins { margin-top: 8px; }
+.li-twins > summary { padding: 7px 0; font-size: 13px; line-height: 1.35; cursor: pointer; }
+.li-twins > summary .muted { display: block; padding-left: 14px; }
+.li-twins .ck-line { padding-left: 14px; }
+
+/* ── La fenêtre (drawer.js) : sa place dans la liste, ‹ › et la croix restent au même endroit d'une ligne à l'autre ── */
+[data-interface="cockpit"] .drawer.modal .drawer-panel { width: min(760px, 100%); padding: 18px 24px 24px; }
+[data-interface="cockpit"] .drawer.modal.has-list { align-items: start; padding-top: 8vh; } [data-interface="cockpit"] .drawer.modal.has-list .drawer-panel { max-height: 86vh; }
+[data-interface="cockpit"] .drawer.modal .drawer-backdrop { background: light-dark(rgba(0, 18, 53, .28), rgba(0, 0, 0, .5)); backdrop-filter: none; }
+[data-interface="cockpit"] .drawer-close { width: 30px; min-height: 30px; border-color: transparent; background: var(--surface); color: var(--muted); }
+[data-interface="cockpit"] .drawer-close:hover { background: var(--hold); color: var(--text); }
+.drawer-nav:not([hidden]) { position: sticky; top: 0; float: right; z-index: 1; display: flex; align-items: center; margin-right: 4px; border-radius: 7px; background: var(--surface); }
+.drawer-nav span { min-width: 52px; color: var(--muted); font-size: 12.5px; text-align: center; }
+.drawer-nav button { width: 30px; padding: 0; font-size: 19px; line-height: 1; }
+.drawer-nav button:disabled { opacity: .35; }
+
+/* ── Ticket ── */
+.tk-head { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px; }
+.tk-head .ck-tag { align-self: start; min-width: 64px; min-height: 48px; }
+.tk-head h2, main .tk-head h2 { margin: 0; font-size: 18px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+.tk-head p { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 5px 0 0; color: var(--muted); font-size: 13px; }
+.tk-do { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0 18px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+.tk details.agent > summary { display: flex; width: max-content; align-items: center; gap: 7px; box-sizing: border-box; min-height: 30px; padding: 0 12px; border: 1px solid var(--accent); border-radius: 7px; background: var(--accent); color: var(--on-accent); font-size: 13px; font-weight: 600; list-style: none; cursor: pointer; }
+.tk details.agent > summary::-webkit-details-marker { display: none; }
+.tk details.agent > summary .ic { width: 15px; height: 15px; }
+.tk :is(.has-reply details.agent, details.agent[open]) > summary { border-color: var(--edge); background: var(--page); color: var(--text); }
+.tk details.agent[open] { flex: 1 1 100%; }
+.tk-do { position: relative; min-height: 30px; } .tk-do > .ticket-tools { position: absolute; top: 0; right: 0; }  /* à leur place, que le brief soit ouvert ou non */
+[data-interface="cockpit"] .drawer-panel:focus-visible { outline: none; }
+.tk-facts { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 7px 14px; margin: 0 0 14px; font-size: 13.5px; }
+.tk-facts:empty { display: none; }
+.tk-facts dt { color: var(--muted); font-size: 13px; }
+.tk-facts dd { margin: 0; overflow-wrap: anywhere; }
+.tk-content { padding-bottom: 14px; border-bottom: 1px solid var(--border); } .tk-content dd { white-space: pre-wrap; }
+.tk > section { margin-top: 16px; }
+.tk h3 { margin: 0 0 6px; font-size: 13px; font-weight: 650; } .tk h3 .muted { font-weight: 400; }
+.tk .ticket-history { gap: 5px; } .tk .ticket-history li { font-size: 13px; }
+.tk .tool-btn { border-color: transparent; background: none; color: var(--muted); } .tk .tool-btn:hover, .tk .tool-btn.on { background: var(--hold); color: var(--text); }
+[data-interface="cockpit"] .ticket-page.panel { max-width: 760px; margin: 0; padding: 22px 0; border: 0; background: none; box-shadow: none; }
+@media (max-width: 700px) {
+  [data-interface="cockpit"] .drawer.modal, [data-interface="cockpit"] .drawer.modal.has-list { padding: 0; } [data-interface="cockpit"] .drawer.modal .drawer-panel, [data-interface="cockpit"] .drawer.modal.has-list .drawer-panel { padding: 12px 14px 24px; border: 0; border-radius: 0; max-height: 100vh; }
+  .drawer-nav button, [data-interface="cockpit"] .drawer-close { width: 40px; min-height: 40px; }
+  .tk-head { clear: both; } .tk-facts { grid-template-columns: minmax(0, 1fr); gap: 1px; } .tk-facts dd { margin-bottom: 8px; }
+  .tk-do > .ticket-tools { position: static; }
+  .tk-do > .btn-primary, .tk-do > .btn-link, .tk details.agent > summary { min-height: 40px; } [data-interface="cockpit"] .tk .tk-do details.agent > summary { margin: 0; }
+}
+
+/* ── Injections ── */
+[data-interface="cockpit"] .dag-source { margin: 0 0 4px; }
+.li-strip.is-inj { grid-template-columns: 78px minmax(0, 1fr) 176px 230px; } .li-strip.is-inj::after { left: 94px; }
+.is-inj .ck-tag strong { font-size: 13px; }
+.is-inj .ck-do > :is(.muted, .quiet) { flex: none; margin-left: auto; }
+.li-strip.is-inj .ck-do > form { padding: 0; }
+.is-inj .dag-form { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin: 0; }
+.is-inj .dag-form select { min-width: 0; max-width: 136px; height: 30px; margin: 0; padding: 0 6px; font-size: 13px; text-overflow: ellipsis; }
+.is-inj .dag-form button { min-width: 80px; }
+.is-inj .ck-strip-more:empty { display: none; }
+.li-last { min-width: 0; } .li-last .badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.li-fold > summary { list-style: none; cursor: pointer; } .li-fold > summary::-webkit-details-marker { display: none; }
+.li-fold > summary > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.li-fold > summary strong { font-size: 14px; font-weight: 600; } .li-fold > summary strong::before { content: "▸"; margin-right: 6px; color: var(--muted); } .li-fold[open] > summary strong::before { content: "▾"; }
+.li-fold > summary small { color: var(--muted); font-size: 13px; }
+.li-strip:has(> .li-fold[open]) { align-items: start; } .li-strip:has(> .li-fold[open]) .ck-tag { align-self: start; }
+.li-fold .li-members { margin: 8px 0; overflow: visible; font-size: 13px; white-space: normal; }
+[data-interface="cockpit"] .ck-filters .inj-stack { margin-left: auto; } [data-interface="cockpit"] .ck-filters .inj-stack select { height: 30px; min-height: 30px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 7px; font-size: 13px; font-weight: 600; }
+[data-interface="cockpit"] .ck-filters .inj-stack.is-prod select { border-color: var(--ko); color: var(--ko); }
+[data-interface="cockpit"] .chain-box { margin: 20px 0 0; padding: 0; border: 0; background: none; box-shadow: none; }
+
+/* ── PR, synthèse ── */
+.li-strip.is-pr { grid-template-columns: 74px minmax(0, 1fr) 130px 170px 170px; } .li-strip.is-pr::after { left: 90px; }
+.li-strip.is-point { grid-template-columns: 74px minmax(0, 1fr) auto; } .li-strip.is-point::after { left: 90px; }
+[data-interface="cockpit"] #pr-history { margin-top: 26px; } .ck-group-title > button { margin-left: auto; }
+[data-interface="cockpit"] .pr-options { margin: 4px 0 8px; font-size: 13px; }
+.li-rest > summary { padding: 8px 0; color: var(--muted); font-size: 13px; cursor: pointer; }
+.li-side .li-meter { margin-top: 10px; }
+.li-notes > summary { list-style: none; } .li-notes > summary::-webkit-details-marker { display: none; } .li-notes > summary .muted { display: none; }
+.li-notes textarea { box-sizing: border-box; width: 100%; margin: 10px 0 14px; padding: 8px 10px; font-size: 13px; }
+
+/* ── Tableau (règles, accompagnement, PR fermées, fichiers) : des lignes, sans carte autour ── */
+[data-interface="cockpit"] table.li-table { width: 100%; margin: 0 0 12px; border: 0; border-radius: 0; background: none; box-shadow: none; }
+[data-interface="cockpit"] .li-table th { padding: 6px 14px 6px 0; border-bottom: 1px solid var(--border); background: none; color: var(--muted); font-size: 12px; font-weight: 500; letter-spacing: 0; text-align: left; text-transform: none; }
+[data-interface="cockpit"] .li-table td { padding: 9px 14px 9px 0; border-bottom: 1px solid var(--border); font-size: 13px; vertical-align: top; }
+[data-interface="cockpit"] .li-table td:first-child { font-weight: 600; } [data-interface="cockpit"] .li-table td:first-child a { color: var(--text); text-decoration: none; }
+[data-interface="cockpit"] .li-table tr[data-ticket-card]:hover td { background: var(--hover); }
+[data-interface="cockpit"] .li-table tr[data-ticket-card]:hover td:first-child a { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+.li-ced { margin: 14px 0 26px; } .li-ced .ced-head h2 { margin: 0; }
+.li-more { position: relative; } .li-more > summary { list-style: none; cursor: pointer; } .li-more > summary::-webkit-details-marker { display: none; }
+.li-more .auto-sync-box { padding: 2px 6px; } .li-more .last-sync { white-space: normal; }
+.li-state > .badge { width: max-content; max-width: 100%; }
+[data-interface="cockpit"] .drawer.modal { grid-template-columns: minmax(0, 1fr); justify-items: center; }
+
+/* ── Écrans étroits ── */
+@media (max-width: 1180px) { .li-strip.is-pr { grid-template-columns: 74px minmax(0, 1fr) 90px 130px auto; } .is-pr .ck-when { font-size: 12px; } }
+@media (max-width: 860px) {
+  .ck-head { padding-top: 10px; } .ck-head-end { width: 100%; margin-left: 0; gap: 4px; }
+  [data-interface="cockpit"] .ck-head .refresh { flex: 1 1 0; min-width: 0; justify-content: flex-start; } [data-interface="cockpit"] .ck-head .refresh-out { right: auto; left: 0; }
+  .ck-head .sync-btn { min-width: 0; padding: 0 4px; } .ck-head .sync-btn .btn-face { min-width: 0; } .ck-head .sync-btn .btn-idle { overflow: hidden; font-size: 12px; white-space: nowrap; }
+  /* La bande se range en étages : le sujet et sa date, l'état et la personne sur une ligne, puis l'action. */
+  .li-strip, .li-strip:is(.is-short, .is-inj, .is-pr, .is-point) { grid-template-columns: 62px minmax(0, 1fr) auto; column-gap: 12px; } .li-strip::after, .li-strip:is(.is-short, .is-inj, .is-pr, .is-point)::after { left: 74px; }
+  .li-strip > .ck-strip-text { grid-area: 1 / 2; } .li-strip > .ck-when { grid-area: 1 / 3; } .li-strip.is-inj > .ck-strip-text { grid-column: 2 / -1; }
+  .li-strip > :is(.li-state, .li-last) { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; margin-top: 2px; } .li-strip > .li-last:empty { display: none; }
+  .li-strip.is-pr > .ck-strip-text { grid-column: 2 / -1; } .li-strip.is-pr > .ck-when { grid-area: auto / 2 / auto / -1; text-align: left; } .is-pr .ck-when small { display: inline; margin-left: 8px; }
+  .li-strip .ck-tag { padding: 0 6px; } .li-strip .ck-tag strong { font-size: 12.5px; }
+  .li-strip.is-inj { grid-template-columns: 70px minmax(0, 1fr) auto; } .li-strip.is-inj::after { left: 82px; }  /* « En cours », « Terminé » en entier */
+  .ck-filters:has(.inj-stack) { flex-wrap: wrap; overflow: visible; } [data-interface="cockpit"] .ck-filters:has(.inj-stack) > input[type="search"] { flex: 1 1 100%; max-width: none; }
+  .li-strip .ck-do:empty { display: none; } .li-strip .ck-do > form { flex: 1; } .is-inj .dag-form select { height: 40px; } .is-inj .dag-form button { flex: 1; min-height: 40px; }
+  .is-inj .ck-do > .muted { flex: 1; min-height: 0; margin: 0; }
+  .ck-filters:has(details[open]) { flex-wrap: wrap; overflow: visible; }  /* une barre qui défile rognerait le menu ouvert */
+  [data-interface="cockpit"] .li-table thead { display: none; } [data-interface="cockpit"] .li-table tr { display: block; padding: 9px 0; border-bottom: 1px solid var(--border); }
+  [data-interface="cockpit"] .li-table td { display: inline-block; padding: 0 10px 2px 0; border: 0; } [data-interface="cockpit"] .li-table td:first-child { display: block; }
+}

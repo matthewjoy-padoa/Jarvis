@@ -1,25 +1,26 @@
 {% extends "base.html" %}
 {% block title %}Agents archivés · Jarvis{% endblock %}
 {% block content %}
-<p class="muted"><a href="/agents">← Agents</a></p>
-<h1>Agents archivés</h1>
-<p class="muted">Archivés à la main (bouton ou glisser-déposer) ou par le rangement automatique : un agent fini depuis plus de {{ archive_days }} jours
-  quitte la page Agents et son worktree est retiré (la branche reste). Après {{ log_days }} jours, son journal est effacé ; la fiche garde compte rendu,
-  coût, tokens et PR. Réglages : JARVIS_AGENT_ARCHIVE_DAYS et JARVIS_AGENT_LOG_DAYS.</p>
-<table data-filterable>
-  <thead><tr><th>#</th><th>Lancé le</th><th data-filter>Client</th><th>Sujet</th><th data-filter>État</th><th>Archivé le</th><th>PR</th><th data-nosort></th></tr></thead>
+{% if not cockpit %}<link rel="stylesheet" href="/static/agents.css?v=1">
+<p class="muted"><a href="/agents">← Agents</a></p>{% endif %}
+<header class="ck-head"><h1>Agents archivés</h1>
+  <div class="ck-head-end"><span class="muted">Rangés seuls après {{ archive_days }} jours, journal effacé après {{ log_days }} · <a href="/reglages#reglage-JARVIS_AGENT_ARCHIVE_DAYS">changer</a></span></div></header>
+{% if runs %}
+<table class="ag-table" data-filterable>
+  <thead><tr><th>#</th><th>Sujet</th><th data-filter="pour">Client</th><th data-filter>État</th><th>Lancé le</th><th>Archivé le</th><th>PR</th><th data-nosort><span class="sr-only">Action</span></th></tr></thead>
   <tbody>
   {% for r in runs %}
     <tr data-ticket-card title="Ouvrir l'agent #{{ r.id }}">
-      <td><a href="/agents/{{ r.id }}" data-row-link>#{{ r.id }}</a></td><td class="muted">{{ r.started_at.strftime("%d/%m/%Y") }}</td>
-      <td>{{ r.client }}</td><td><a href="/agents/{{ r.id }}">{{ r.name }}</a></td>
-      <td><span class="badge g-{{ r.group }}">{{ r.status }}</span></td>
-      <td class="muted">{{ r.archived_at.strftime("%d/%m/%Y") if r.archived_at }}</td>
-      <td>{% if r.pr_url %}<a href="{{ r.pr_url }}" target="_blank" rel="noopener">PR ↗</a>{% endif %}</td>
+      <td class="ag-n{{ ' is-ko' if r.group == 'ko' }}"><a href="/agents/{{ r.id }}" data-row-link>#{{ r.id }}</a></td>
+      <td class="ag-what"><a href="/agents/{{ r.id }}">{{ r.name }}</a></td><td class="ag-client">{{ r.client }}</td><td class="ag-is">{{ r.status }}</td>
+      <td class="muted ag-when" data-sort="{{ r.started_at.isoformat() }}">{{ r.started_at.strftime("%d/%m/%Y") }}</td>
+      <td class="muted" data-sort="{{ r.archived_at.isoformat() if r.archived_at }}">{{ r.archived_at.strftime("%d/%m/%Y") if r.archived_at }}</td>
+      <td>{% if r.pr_url %}<a href="{{ r.pr_url }}" target="_blank" rel="noopener">#{{ r.pr_url.rsplit("/", 1)[1] }} ↗</a>{% endif %}</td>
       <td><form hx-post="/agents/{{ r.id }}/ressortir" hx-target="#unarchive-{{ r.id }}"><button type="submit" class="secondary">Ressortir</button>
         <span id="unarchive-{{ r.id }}"></span></form></td>
     </tr>
-  {% else %}<tr><td colspan="8" class="muted">Aucun agent archivé.</td></tr>{% endfor %}
+  {% endfor %}
   </tbody>
 </table>
+{% else %}<p class="muted">Aucun agent archivé.</p>{% endif %}
 {% endblock %}

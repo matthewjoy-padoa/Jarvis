@@ -48,6 +48,6 @@ def test_fiche_and_card_show_the_last_sync(monkeypatch):
     fiche = unescape(client.get("/deploiements/acme/synthese").text)
     assert f"Dernière synchro : aujourd'hui à {now:%H:%M}" in fiche
     assert fiche.index("Dernière synchro") < fiche.index('hx-post="/actions/rafraichir/acme"')  # à côté du bouton
-    assert f"Dernière synchro : aujourd'hui à {now:%H:%M}" in unescape(client.get("/clients").text)  # sur la carte du client
+    assert f"Notion lu aujourd'hui à {now:%H:%M}" in unescape(client.get("/clients").text)  # sur la ligne du client
     d.synced_at = ""
     assert "Jamais synchronisé" in client.get("/deploiements/acme/synthese").text

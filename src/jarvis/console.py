@@ -12,6 +12,7 @@ from datetime import date
 from html import escape
 
 from jarvis.models import DONE, KO, Deployment
+from jarvis.rendu import compte
 from jarvis.search import fold
 
 LIMIT = 15  # lignes affichées par liste, le reste est compté
@@ -145,12 +146,12 @@ def _etat(args, ctx, out):
         out.say(f"Déploiement   {d.go_live:%d/%m/%Y}" + (f"  (J-{d.days_left})" if d.days_left >= 0 else "  (passé)"))
     expected = f"  (attendu {d.expected_progress} %)" if d.expected_progress is not None else ""
     out.say(f"Avancement    {d.progress} % intégré{expected}")
-    out.say(f"Recette       {len(d.open_retours)} retour(s) ouvert(s) sur {len(d.retours)}")
+    out.say(f"Recette       {compte(len(d.open_retours), 'retour ouvert')} sur {len(d.retours)}")
     groups = d.injection_groups
     out.say(f"Injections    {groups.get('todo', 0)} à faire · {groups.get('in_progress', 0)} en cours · "
-            f"{groups.get(KO, 0)} KO · {groups.get(DONE, 0)} terminée(s)", "t-ko" if groups.get(KO) else "")
+            f"{groups.get(KO, 0)} KO · {compte(groups.get(DONE, 0), 'terminée')}", "t-ko" if groups.get(KO) else "")
     late = [i for i in ctx.deadlines([d]) if i["kind"] != "Jalon" and i["date"] < ctx.today]
-    return out.say(f"En retard     {len(late)} action(s) ou retour(s)", "t-ko" if late else "t-ok")
+    return out.say(f"En retard     {compte(len(late), 'action ou retour', 'actions ou retours')}", "t-ko" if late else "t-ok")
 
 
 def _coince(args, ctx, out):

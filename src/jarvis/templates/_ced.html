@@ -6,9 +6,9 @@
 {% if show_client %}<h2>{{ d.client }}</h2>{% endif %}
 {% for c in ceds %}
 {% set n = c.ressources.values() | map("length") | sum %}
-<section class="panel ced">
+<section class="{{ 'li-ced' if cockpit else 'panel ced' }}">
   <div class="ced-head">
-    <h2><code>{{ c.dag_id }}</code> <span class="muted">· {{ n }} requête(s) de fichiers sur {{ c.ressources | length }} ressource(s)</span></h2>
+    <h2><code>{{ c.dag_id }}</code> <span class="muted">· {{ n }} requête{{ "s" if n > 1 }} de fichiers sur {{ c.ressources | length }} ressource{{ "s" if c.ressources | length > 1 }}</span></h2>
     <form class="dag-form" hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" data-dag-form>
       <input type="hidden" name="dag_id" value="{{ c.dag_id }}">
       <input type="hidden" name="card" value="CED {{ c.customer }}">
@@ -17,11 +17,11 @@
     </form>
   </div>
   <div class="dag-out"></div>
-  <div class="chart-row">
+  {% if not cockpit %}<div class="chart-row">
     {% set counts = [] %}{% for r, qs in c.ressources | dictsort %}{% set _ = counts.append((r, qs | length)) %}{% endfor %}
     {{ charts.hbars("Requêtes de fichiers par ressource", counts | sort(attribute="1", reverse=true), 8) }}
-  </div>
-  <table data-filterable>
+  </div>{% endif %}
+  <table data-filterable{% if cockpit %} class="li-table"{% endif %}>
     <thead><tr><th data-filter>Ressource</th><th data-nosort>Requêtes (types de fichiers)</th></tr></thead>
     <tbody>
     {% for r, qs in c.ressources | dictsort %}
@@ -36,14 +36,14 @@
 <p class="muted">Aucun DAG CED pour {{ d.client }}{% if not d.orchestrator %} : le client n'est pas encore dans l'orchestrator{% else %} : CED désactivé ou sans requête dans <code>dags/config_deployment.py</code>{% endif %}.</p>
 {% endfor %}
 
-<section class="panel">
+<section class="{{ 'li-ced' if cockpit else 'panel' }}">
   <h2>Cartes Notion sur les fichiers</h2>
   {% if d.ced_cards %}
-  <table>
-    <thead><tr><th>Carte</th><th>Statut</th><th>Deadline</th></tr></thead>
+  <table{% if cockpit %} class="li-table"{% endif %}>
+    <thead><tr><th>Carte</th><th>Statut</th><th>Échéance</th></tr></thead>
     <tbody>
     {% for a in d.ced_cards %}
-      <tr><td>{% if a.notion_url %}<a href="{{ a.notion_url }}" target="_blank" rel="noopener">{{ a.title }}</a>{% else %}{{ a.title }}{% endif %}</td>
+      <tr{% if cockpit and a.ref %} data-ticket-card{% endif %}><td>{% if cockpit and a.ref %}<a data-ticket href="{{ ticket_url(d.slug, 'action', a.ref) }}">{{ a.title }}</a>{% elif a.notion_url %}<a href="{{ a.notion_url }}" target="_blank" rel="noopener">{{ a.title }}</a>{% else %}{{ a.title }}{% endif %}</td>
         <td><span class="badge g-{{ a.group }}">{{ a.status }}</span></td>
         <td class="muted">{{ a.due.strftime("%d/%m/%Y") if a.due else "—" }}</td></tr>
     {% endfor %}

@@ -2,6 +2,16 @@
 {% import "_icons.html" as ic %}
 {% block title %}{{ d.client }} · Jarvis{% endblock %}
 {% block content %}
+{% if cockpit %}
+{# Cockpit : le menu de gauche porte le client, ses pages et J-x ; chaque page pose sa tête (_list_head.html), avec ces avis. #}
+{% set ended = d.ended_on() %}{% set report = "/deploiements/" ~ d.slug ~ "/rapport/" %}
+{% set notices %}
+{% if d.archived %}{% import "_archive.html" as archive %}<div class="li-note"><p><strong>{{ archive.since(d.archived_at) }}.</strong> Ce client est {{ archive.effects() }}.</p>{{ archive.unarchive_form(d.slug) }}</div>
+{% elif ended %}<div class="li-note"><p><strong>Déploiement terminé le {{ ended.strftime("%d/%m/%Y") }}.</strong></p><a class="btn-link" href="{{ report }}bilan" target="_blank" rel="noopener">Bilan final ↗</a></div>{% endif %}
+{% if d.unreadable %}<p class="result ko">{{ d.unreadable }}</p>{% elif d.pending and not d.archived %}<p class="result ok pending-note">Pas encore synchronisé : les données arriveront à la première synchro.</p>{% endif %}
+{% endset %}
+{% with show_client = false %}{% include "_" ~ tab ~ ".html" %}{% endwith %}
+{% else %}
 <div class="page-head">
   <div>
     <h1>{{ ic.health(d, "lg") }} {{ ic.client_emoji(d) }}{{ d.client }} <span class="badge">{{ d.software }}</span></h1>
@@ -58,4 +68,5 @@
   <button type="submit" name="vue" value="simple">Afficher ces onglets</button>
 </form>
 {% with show_client = false %}{% include "_" ~ tab ~ ".html" %}{% endwith %}
+{% endif %}
 {% endblock %}

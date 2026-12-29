@@ -6,11 +6,19 @@
    défaut, un autre au choix. Un clic sur la ligne montre ses cartes et ses derniers DAG lancés (état, stack, dernière
    nouvelle d'air.py), chacun menant à la page de son suivi. Sous les ressources, une ligne par groupe de
    ressources du catalogue (dags.groups_for) : « Lancer » y prend l'ETL du groupe ; un groupe ne se lance que de là. #}
+{% if cockpit %}
+<div class="ck-filters" data-inj-toolbar>
+  <input type="search" placeholder="Rechercher une ressource ou une carte…" aria-label="Rechercher">
+  <span class="muted count-label"></span>
+  {{ stack_pick() }}
+</div>
+{% else %}
 <div class="toolbar inj-toolbar" data-inj-toolbar>
   <input type="search" placeholder="Rechercher une ressource ou une carte…" aria-label="Rechercher">
   <label class="inj-stack dag-form" data-dag-form>Lancer sur <select name="padoa_env" data-inj-stack aria-label="Stack cible">{% for e in padoa_envs %}<option value="{{ e }}">{{ e }}</option>{% endfor %}</select></label>
   <span class="muted count-label"></span>
 </div>
+{% endif %}
 {# Champ « dag_id » d'un formulaire de ligne : caché s'il n'y a qu'un DAG ; sinon une liste courte (« ETL », « Transform &
    load ») qui montre celui qui part, le premier proposé. inside_group : la ligne nomme déjà le groupe ;
    customers : les clients orchestrator de la fiche (s'il y en a plusieurs, chaque DAG dit le sien). #}
@@ -22,7 +30,7 @@
    last_runs : quand on ouvre la ligne, le dernier, puis « Voir plus » ajoute les précédents 3 par 3 (il peut y en avoir
    beaucoup). Chacun mène à la page du suivi (journal, rapport de fin). #}
 {% macro last_run(runs) %}
-{% if runs %}{% set w = runs[0][0] %}<a class="badge g-{{ w.group }} inj-last" href="/agents/suivis/{{ w.id }}" title="Dernier DAG lancé : {{ runs[0][1].short }} sur {{ w.padoa_env }}, {{ w.started_at | quand }}. Ouvrir son suivi.">{{ w.padoa_env }} · {{ w.status }}</a>{% endif %}
+{% if runs %}{% set w = runs[0][0] %}<a class="badge g-{{ w.group }} inj-last" href="/agents/suivis/{{ w.id }}" title="Dernier DAG lancé : {{ runs[0][1].short }} sur {{ w.padoa_env }}, {{ w.started_at | quand }}. Ouvrir son suivi.">{{ w.padoa_env }} · {{ w.status | run_word }}</a>{% endif %}
 {% endmacro %}
 {% macro last_runs(runs) %}
 <p class="inj-sub">Dernier DAG lancé</p>
@@ -32,7 +40,7 @@
   <li{% if not loop.first %} hidden{% endif %}><a href="/agents/suivis/{{ w.id }}" title="Ouvrir le suivi #{{ w.id }} : journal et rapport de fin">
     <span class="inj-run-when">{{ w.started_at | quand }}</span>
     <span class="badge">{{ w.padoa_env }}</span>
-    <span class="badge g-{{ w.group }}">{{ w.status }}{% if w.ended_at %} · {{ (w.ended_at - w.started_at) | duree }}{% endif %}</span>
+    <span class="badge g-{{ w.group }}">{{ w.status | run_word }}{% if w.ended_at %} · {{ (w.ended_at - w.started_at) | duree }}{% endif %}</span>
     <span>{{ dag.short }}</span>
     {% if w.summary %}<span class="muted">{{ w.summary | truncate(140) }}</span>{% endif %}
   </a></li>
@@ -42,6 +50,100 @@
 {% if runs | length > 1 %}<button type="button" class="secondary inj-more" data-inj-more>Voir plus</button>{% endif %}
 {% else %}<p class="muted inj-none">Aucun DAG lancé depuis Jarvis pour cette ligne.</p>{% endif %}
 {% endmacro %}
+{% macro chain(d, groups) %}
+{% if not (d.injection_lines or d.resources or groups) %}<p class="muted">Aucune carte d'injection{% if show_client %} pour {{ d.client }}{% endif %}.</p>{% endif %}
+{% set all_dags = dags_for(d.orchestrator) %}
+{% if all_dags | length > 1 %}
+<details class="panel chain-box">
+  <summary>Enchaîner plusieurs DAG{% if show_client %} de {{ d.client }}{% endif %} <span class="muted">· le suivant ne part que si le précédent a réussi</span></summary>
+  <form class="chain-form" hx-post="/actions/chaine/{{ d.slug }}" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]" data-chain-form>
+    <input type="hidden" name="ordre" value="">
+    <p class="muted">Coche les DAG dans l'ordre où ils doivent passer.</p>
+    <ul class="chain-pick">
+      {% for c in all_dags %}<li><label title="{{ c.dag_id }}"><input type="checkbox" name="dag_id" value="{{ c.dag_id }}"> <span class="chain-rank"></span>{{ c.label }}</label></li>{% endfor %}
+    </ul>
+    <div class="dag-form">
+      <select name="padoa_env" aria-label="Stack cible">{% for e in padoa_envs if e != "prod" %}<option value="{{ e }}">{{ e }}</option>{% endfor %}</select>
+      <button type="submit">Lancer la chaîne</button>
+    </div>
+  </form>
+  <div class="dag-out"></div>
+</details>
+{% endif %}
+{% endmacro %}
+{% if cockpit %}
+{# Une bande par ressource : son état, sa carte la plus en retard, son dernier DAG, « Lancer ». La bande ouvre la carte de la
+   ressource (cartes liées, DAG lancés, retours). #}
+{% macro no_dag(text, why) %}<span class="muted" title="{{ why }}">{{ text }}</span>{% endmacro %}
+{% for d in deployments %}
+{% set groups = groups_for(d.orchestrator) %}
+{% if show_client and (d.injection_lines or d.resources) %}<h2 class="ck-group-title">{{ d.client }}</h2>{% endif %}
+<ul class="ck-strips">
+{% for b in d.injection_lines %}
+  {% set choices = own_dags_for(d.orchestrator, b.resources) %}{% set all_choices = dags_for(d.orchestrator, b.resources) %}
+  {% set worst = b.cards[0] %}
+  {% set tag = charts.GROUP_LABELS[worst.group] %}
+  {% set detail = [worst.status or "Sans statut" if worst.status != tag, worst.title if worst.group == "ko", b.cards | length | compte("carte") if b.cards | length > 1] | select | join(" · ") %}{# l'étiquette dit déjà l'état #}
+  <li class="ck-strip li-strip is-inj" id="{{ d.slug }}-{{ b.id }}" data-group="{{ worst.group }}" data-inj-row data-ticket-card>
+    <span class="ck-tag{{ charts.TONES.get(worst.group, '') }}"><strong>{{ tag }}</strong></span>
+    <div class="ck-strip-text"><a data-ticket href="{{ card_url(d.slug, 'ressource', b.id) }}">{{ b.resources | join(", ") or b.label }}</a>{% if detail %}<small title="{{ detail }}">{{ detail }}</small>{% endif %}
+      <span class="sr-only">{{ b.cards | map(attribute="title") | join(", ") }}</span></div>
+    <div class="li-last">{{ last_run(runs_of(all_choices)) }}</div>
+    <div class="ck-do">{% if choices %}
+      <form class="dag-form" hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" data-dag-form>
+        <input type="hidden" name="card" value="{{ b.label }}"><input type="hidden" name="padoa_env" value="{{ padoa_envs[0] }}" data-inj-env>
+        {{ dag_field(choices, d.orchestrator) }}
+        <button type="submit" class="secondary" title="{{ choices[0].label }}">Lancer</button>
+      </form>
+      {% elif all_choices %}{{ no_dag("seulement par son groupe", "« Lancer » d'ici n'injecterait pas que " ~ b.label ~ " : lance le groupe de sa ligne, sous les ressources") }}
+      {% elif b.resources %}{{ no_dag("aucun DAG" ~ (" (client absent de l'orchestrator)" if not d.orchestrator), "Aucun DAG de " ~ (d.orchestrator | join(", ") or d.client) ~ " ne traite " ~ b.label ~ " dans dags/config_deployment.py") }}
+      {% else %}{{ no_dag("pas de ressource liée", "Ces cartes n'ont pas de ressource liée dans Notion (ni sur la carte, ni sur sa carte Bible)") }}{% endif %}</div>
+    <div class="dag-out ck-strip-more"></div>
+  </li>
+{% endfor %}
+{% for r in d.resources %}
+  {% set out = "out-" ~ d.slug ~ "-" ~ r.name %}{% set detail = r.status ~ (" · " ~ r.note if r.note) %}
+  <li class="ck-strip li-strip is-inj" id="{{ d.slug }}-fiche-{{ r.name }}" data-group="{{ r.group }}" data-inj-row data-ticket-card>
+    <span class="ck-tag{{ charts.TONES.get(r.group, '') }}"><strong>{{ charts.GROUP_LABELS[r.group] }}</strong></span>
+    <div class="ck-strip-text"><a data-ticket href="{{ card_url(d.slug, 'ressource', r.name) }}">{{ r.name }}</a><small title="{{ detail }}">{{ detail }}</small></div>
+    <div class="li-last"></div>
+    <div class="ck-do">
+      <button class="quiet" hx-post="/actions/claude/{{ d.slug }}/{{ r.name }}" hx-target="#{{ out }}" hx-confirm="Lancer Claude sur {{ r.name }} ?">Claude</button>
+      {% if own_dag_id(d, r.name) %}<form class="dag-form" hx-post="/actions/dag/{{ r.dag_id }}" hx-target="#{{ out }}" data-dag-form>
+        <input type="hidden" name="dag_id" value="{{ r.dag_id }}"><input type="hidden" name="slug" value="{{ d.slug }}"><input type="hidden" name="padoa_env" value="{{ padoa_envs[0] }}" data-inj-env>
+        <button type="submit" class="secondary" title="{{ r.dag_id }}">Lancer</button></form>{% endif %}
+    </div>
+    <div class="dag-out ck-strip-more" id="{{ out }}"></div>
+  </li>
+{% endfor %}
+</ul>
+{% if groups %}
+<h2 class="ck-group-title">Groupes de ressources <span>{{ groups | length }}</span></h2>
+<ul class="ck-strips">
+{% for g in groups %}
+  {% set state = d.injection_state(g.resources) %}{% set runs = runs_of(g.dags) %}
+  <li class="ck-strip li-strip is-inj" id="{{ d.slug }}-groupe-{{ g.customer }}-{{ g.groupe }}" data-group="{{ state.group }}" data-inj-row>
+    <span class="ck-tag{{ charts.TONES.get(state.group, '') }}"><strong>{{ charts.GROUP_LABELS.get(state.group, "—") }}</strong></span>
+    <details class="ck-strip-text li-fold">
+      <summary><strong>{{ g.groupe }}{% if d.orchestrator | length > 1 %} ({{ g.customer }}){% endif %}</strong>
+        <small>{{ g.resources | length }} ressource{{ "s" if g.resources | length > 1 }}{% if state.ko %} · {{ state.ko }} carte{{ "s" if state.ko > 1 }} en KO{% elif not state.cards %} · aucune carte d'injection{% endif %}</small></summary>
+      <p class="li-members">{% for r in g.resources %}<a data-ticket href="{{ card_url(d.slug, 'ressource', r) }}">{{ r }}</a>{{ ", " if not loop.last }}{% endfor %}</p>
+      {{ last_runs(runs) }}
+    </details>
+    <div class="li-last">{{ last_run(runs) }}</div>
+    <div class="ck-do"><form class="dag-form" hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" data-dag-form>
+      <input type="hidden" name="card" value="Groupe {{ g.groupe }}"><input type="hidden" name="padoa_env" value="{{ padoa_envs[0] }}" data-inj-env>
+      {{ dag_field(g.dags, d.orchestrator, inside_group=true) }}
+      <button type="submit" class="secondary" title="{{ g.dags[0].label }}">Lancer</button>
+    </form></div>
+    <div class="dag-out ck-strip-more"></div>
+  </li>
+{% endfor %}
+</ul>
+{% endif %}
+{{ chain(d, groups) }}
+{% endfor %}
+{% else %}
 {% for d in deployments %}
 {% if show_client and (d.injection_lines or d.resources) %}<h2>{{ d.client }}</h2>{% endif %}
 {% if d.injection_lines or d.resources %}
@@ -51,7 +153,7 @@
   {% set worst = b.cards[0] %}{# cartes triées : la plus en retard d'abord #}
   {% set all_choices = dags_for(d.orchestrator, b.resources) %}
   {% set runs = runs_of(all_choices) %}
-  <li class="inj-row" id="{{ d.slug }}-{{ b.id }}" data-group="{{ worst.group }}">
+  <li class="inj-row" id="{{ d.slug }}-{{ b.id }}" data-group="{{ worst.group }}" data-inj-row>
     <span class="key g-{{ worst.group }}" aria-hidden="true"></span>
     <details class="inj-what">
       <summary class="unfold">
@@ -85,7 +187,7 @@
 {% endfor %}
 {% for r in d.resources %}
   {% set out = "out-" ~ d.slug ~ "-" ~ r.name %}
-  <li class="inj-row" id="{{ d.slug }}-fiche-{{ r.name }}" data-group="{{ r.group }}">
+  <li class="inj-row" data-inj-row id="{{ d.slug }}-fiche-{{ r.name }}" data-group="{{ r.group }}">
     <span class="key g-{{ r.group }}" aria-hidden="true"></span>
     <div class="inj-what"><span class="res-name"><code class="res">{{ r.name }}</code></span> <span class="inj-state">{{ r.status }}{% if r.note %} · {{ r.note }}{% endif %}</span></div>
     <span class="inj-go">
@@ -107,7 +209,7 @@
 {% for g in groups %}
   {% set state = d.injection_state(g.resources) %}
   {% set runs = runs_of(g.dags) %}
-  <li class="inj-row" id="{{ d.slug }}-groupe-{{ g.customer }}-{{ g.groupe }}" data-group="{{ state.group }}">
+  <li class="inj-row" data-inj-row id="{{ d.slug }}-groupe-{{ g.customer }}-{{ g.groupe }}" data-group="{{ state.group }}">
     <span class="key g-{{ state.group or 'other' }}" aria-hidden="true"></span>
     <details class="inj-what">
       <summary class="unfold">
@@ -129,96 +231,6 @@
 {% endfor %}
 </ul>
 {% endif %}
-{% if not (d.injection_lines or d.resources or groups) %}<p class="muted">Aucune carte d'injection{% if show_client %} pour {{ d.client }}{% endif %}.</p>{% endif %}
-{% set all_dags = dags_for(d.orchestrator) %}
-{% if all_dags | length > 1 %}
-<details class="panel chain-box">
-  <summary>Enchaîner plusieurs DAG{% if show_client %} de {{ d.client }}{% endif %} <span class="muted">· le suivant ne part que si le précédent finit vert</span></summary>
-  <form class="chain-form" hx-post="/actions/chaine/{{ d.slug }}" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]" data-chain-form>
-    <input type="hidden" name="ordre" value="">
-    <p class="muted">Coche les DAG dans l'ordre où ils doivent passer.</p>
-    <ul class="chain-pick">
-      {% for c in all_dags %}<li><label title="{{ c.dag_id }}"><input type="checkbox" name="dag_id" value="{{ c.dag_id }}"> <span class="chain-rank"></span>{{ c.label }}</label></li>{% endfor %}
-    </ul>
-    <div class="dag-form">
-      <select name="padoa_env" aria-label="Stack cible">{% for e in padoa_envs if e != "prod" %}<option value="{{ e }}">{{ e }}</option>{% endfor %}</select>
-      <button type="submit">Lancer la chaîne</button>
-    </div>
-  </form>
-  <div class="dag-out"></div>
-</details>
-{% endif %}
+{{ chain(d, groups) }}
 {% endfor %}
-<script>
-  // Enchaînement : l'ordre des clics devient l'ordre de passage (numéro devant chaque DAG coché, champ « ordre »).
-  document.querySelectorAll("[data-chain-form]").forEach((form) => {
-    const picked = [];
-    form.addEventListener("change", (e) => {
-      if (e.target.name !== "dag_id") return;
-      const at = picked.indexOf(e.target.value);
-      if (e.target.checked && at < 0) picked.push(e.target.value);
-      if (!e.target.checked && at >= 0) picked.splice(at, 1);
-      form.querySelectorAll("input[name=dag_id]").forEach((box) => {
-        const n = picked.indexOf(box.value);
-        box.parentElement.querySelector(".chain-rank").textContent = n < 0 ? "" : `${n + 1}. `;
-      });
-      form.elements.ordre.value = picked.join(",");
-    });
-  });
-  // Liste des ressources : la stack choisie en haut vaut pour tous les boutons « Lancer » ; recherche ; un lien
-  // #<client>-<ressource> (« Où ça coince ») ouvre la ligne. La stack est gardée dans ce navigateur, sauf la prod :
-  // elle se rechoisit à chaque visite.
-  (function () {
-    const bar = document.querySelector("[data-inj-toolbar]");
-    if (!bar) return;
-    const search = bar.querySelector("input"), stack = bar.querySelector("[data-inj-stack]"), count = bar.querySelector(".count-label");
-    const rows = [...document.querySelectorAll(".inj-row")], memory = "jarvis.injections.stack";
-    function setStack() {  // la liste du haut passe elle-même en alerte sur la prod (dag.js) ; ici, les boutons « Lancer »
-      const prod = stack.value === "prod";
-      document.querySelectorAll("[data-inj-env]").forEach((field) => {
-        field.value = stack.value;
-        field.closest("[data-dag-form]").classList.toggle("is-prod", prod);
-      });
-      try { prod ? localStorage.removeItem(memory) : localStorage.setItem(memory, stack.value); } catch (e) {}
-    }
-    try {
-      const saved = localStorage.getItem(memory);
-      if (saved && [...stack.options].some((o) => o.value === saved)) stack.value = saved;
-    } catch (e) {}
-    stack.addEventListener("change", setStack);
-    setStack();
-    // Liste des DAG : large comme l'option choisie, pas comme la plus longue. Le CSS le fait (field-sizing) ; à défaut, on
-    // mesure le texte choisi.
-    if (!CSS.supports("field-sizing", "content")) {
-      const ruler = document.createElement("canvas").getContext("2d");
-      const fit = (pick) => {
-        const style = getComputedStyle(pick);
-        ruler.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-        pick.style.width = `${Math.ceil(ruler.measureText(pick.options[pick.selectedIndex].text).width) + 38}px`;  // + marges et flèche
-      };
-      document.querySelectorAll(".dag-pick").forEach((pick) => { fit(pick); pick.addEventListener("change", () => fit(pick)); });
-    }
-    // « Voir plus » : montre les 3 runs suivants de la ligne ; plus rien à montrer, le bouton disparaît.
-    document.addEventListener("click", (e) => {
-      const more = e.target.closest("[data-inj-more]");
-      if (!more) return;
-      const hidden = [...more.previousElementSibling.querySelectorAll("li[hidden]")];
-      hidden.slice(0, 3).forEach((li) => { li.hidden = false; });
-      if (hidden.length <= 3) more.remove();
-    });
-    const fold = (text) => text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");  // sans accents ni majuscules
-    function apply() {
-      const q = fold(search.value); let n = 0;
-      for (const row of rows) { const ok = !q || fold(row.textContent).includes(q); row.hidden = !ok; n += ok; }
-      count.textContent = q ? `${n} / ${rows.length} lignes` : `${rows.length} lignes`;
-    }
-    search.addEventListener("input", apply);
-    apply();
-    const target = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
-    if (target && target.classList.contains("inj-row")) {
-      const more = target.querySelector("details");
-      if (more) more.open = true;
-      target.scrollIntoView({ block: "center" });
-    }
-  })();
-</script>
+{% endif %}

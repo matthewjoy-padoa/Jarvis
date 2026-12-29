@@ -39,12 +39,12 @@ LIVE = [ti("reporting.send_to_slack"), ti(f"{TL}.loader_action_create"), ti(f"{T
 
 def test_a_single_resource_run_shows_its_stages_in_order():
     follow = run_follow.build(run(), [run()], LIVE, ["firm"], False, "", "")
-    assert shape(follow.parts) == [("Préparation", "vert"), ("Extraction", "vert"), ("Transformation", "en cours : transform · 2/3 tâches"), ("Nettoyage", "en attente"),
+    assert shape(follow.parts) == [("Préparation", "réussie"), ("Extraction", "réussie"), ("Transformation", "en cours : transform · 2/3 tâches"), ("Nettoyage", "en attente"),
                                    ("Comparaison avec la base", "en attente"), ("Injection", "en attente"), ("Fin de la ressource", "en attente"), ("Fin du run", "en attente")]
     assert (follow.done, follow.total, follow.now, follow.broken) == (5, 11, "Transformation", [])
     preparation, _, transformation, *_ = follow.parts
     assert preparation.took == timedelta(seconds=9) and [p.name for p in preparation.parts] == ["wake_up_backend", "check_storage"]
-    assert transformation.took is None and transformation.since and shape(transformation.parts) == [("download_source_files", "vert"), ("transform", "1/2 lots")]
+    assert transformation.took is None and transformation.since and shape(transformation.parts) == [("download_source_files", "réussi"), ("transform", "1/2 lots")]
 
 
 def test_a_group_run_shows_its_resources_then_their_stages():
@@ -73,7 +73,7 @@ def test_a_failed_batch_is_named_and_a_task_that_never_started_says_so():
 
 def test_a_dag_without_any_known_resource_lists_its_tasks():
     follow = run_follow.build(run(dag="acme-ced"), [], [ti("copie", "running", 1), ti("wake_up_backend", "success", 0, 1)], [], False, "", "")
-    assert shape(follow.parts) == [("Préparation", "vert"), ("Tâches du run", "en cours : copie · 0/1 tâches")]
+    assert shape(follow.parts) == [("Préparation", "réussie"), ("Tâches du run", "en cours : copie · 0/1 tâches")]
 
 
 def test_a_shared_extraction_is_not_taken_for_a_resource():
@@ -99,8 +99,8 @@ def test_the_end_report_is_cut_into_parts():
 def test_the_journal_is_said_in_plain_words_without_the_report_it_copies():
     start = "Suivi de etl-firm / r (relances max 3 par tâche, toutes les 60 s)"
     log = "\n".join([start, "Vague de 2 batchs en parallèle", start, "Erreur API : 500", "Erreur API : 500", notif("✅ etl-firm vert"), "## ✅ etl-firm", "| firm | 12 |"])
-    assert run_follow.told(log) == ({}, ["Suivi démarré : 3 relance(s) au plus par tâche, vérifié toutes les 60 s", "Vague de 2 batchs en parallèle",
-                                         "Suivi repris : 3 relance(s) au plus par tâche, vérifié toutes les 60 s", "Erreur API : 500 × 2", "✅ etl-firm vert"])
+    assert run_follow.told(log) == ({}, ["Suivi démarré : 3 relances au plus par tâche, vérifié toutes les 60 s", "Vague de 2 batchs en parallèle",
+                                         "Suivi repris : 3 relances au plus par tâche, vérifié toutes les 60 s", "Erreur API : 500 × 2", "✅ etl-firm vert"])
 
 
 @pytest.fixture
@@ -120,12 +120,12 @@ def followed(demo_today, monkeypatch):
 def test_the_card_sums_up_a_run_then_stops_reading_it(followed):
     followed["log"] = "Suivi démarré\nClear load (1/3) : OOM"
     live = followed["show"]("suivi en cours")
-    assert f'hx-get="{FICHE}/carte/suivi/7" hx-trigger="every 5s' in live and "closest('.drawer[hidden]')" in live.replace("&#39;", "'") and 'aria-valuenow="5"' in live and "<strong>5/11 tâches</strong> · maintenant : Transformation" in live
-    assert "<strong>Extraction</strong>" in live and "Dernière nouvelle : ↻ load relancée (1/3) : OOM" in live and 'href="/agents/suivis/7">Voir le suivi complet' in live
+    assert f'hx-get="{FICHE}/carte/suivi/7" hx-trigger="every 5s' in live and "closest('.drawer[hidden]')" in live.replace("&#39;", "'") and 'aria-valuenow="5"' in live and "<strong>5/11 tâches</strong> · Transformation" in live
+    assert "<strong>Extraction</strong>" in live and "↻ load relancée (1/3) : OOM" in live and 'href="/agents/suivis/7">Ouvrir en grand' in live
     followed["report"] = "### Volumétrie injectée (loader) · 12 créations"
     done = followed["show"]("vert", summary="✅ firm vert · 12 créés", clears=2)
     assert "every 5s" not in done and "✅ firm vert · 12 créés" in done and "<dt>Relances automatiques</dt><dd>2</dd>" in done
-    assert "<details" not in done and "Rapport de fin" not in done and "Journal du suivi" not in done  # le détail est sur la page
+    assert done.index("En échec" if "En échec" in done else "Réussi") < done.index("Déroulé") < done.index("Journal du suivi") and "<details class=\"fold\" open" not in done  # l'état d'abord, le détail replié
     assert followed["asked"] == [False, True]
     assert '<span class="badge">snap</span>' in done and '<span class="badge g-ko">prod</span>' in followed["show"]("vert", env="prod")
     followed["show"]("arrêté")
@@ -135,11 +135,11 @@ def test_the_card_sums_up_a_run_then_stops_reading_it(followed):
 def test_the_page_shows_everything_and_refreshes_only_itself(followed):
     page = followed["show"]("suivi en cours", "/agents/suivis/7")
     assert 'hx-get="/agents/suivis/7/journal"' in page and "<strong>Extraction</strong>" in page and "Arrêter le suivi" in page
-    assert "Airflow n'a pas encore donné" not in page and "Rapport de fin" not in page and "<dt>Run</dt><dd><code>r</code></dd>" in page
+    assert "Airflow n'a pas encore donné" not in page and "Volumes" not in page and "<dt>Run</dt><dd><code>r</code></dd>" in page
     followed["report"] = "### Volumétrie injectée (loader) · 12 créations\n| resource | create |\n|---|---:|\n| firm | 12 |"
     followed["log"] = "Clear load (1/3) : OOM\n" + notif("✅ firm vert")
     done = followed["show"]("vert", "/agents/suivis/7")
-    assert "/journal" not in done and "Arrêter le suivi" not in done and "Injecté · 12 créations" in done and "<td>firm</td>" in done
+    assert "/journal" not in done and "Arrêter le suivi" not in done and "<h3>Volumes</h3>" in done and "<th>Créées</th>" in done and "<td>firm</td>" in done
     assert done.index("<li>✅ firm vert</li>") < done.index("<li>↻ load relancée") and "Texte brut" in done
     followed["tasks"] = None
     assert "Airflow n'a pas encore donné les tâches" in followed["show"]("suivi en cours", "/agents/suivis/7/journal").replace("&#39;", "'")
@@ -151,3 +151,90 @@ def test_what_airflow_says_is_escaped(followed):
     followed["tasks"] = [ti(f"{TL}.clean", "failed", 0, 1)]
     html = followed["show"]("en échec ou incomplet")
     assert "<script>alert(1)" not in html and "&lt;script&gt;alert(1)" in html
+
+
+REPORT = """## ❌ acme-etl-firm · snap · failed
+- Run `r`
+
+### Volumétrie injectée (loader) · 1 204 créations · 31 mises à jour
+| resource | create | update |
+|---|---:|---:|
+| firm | 1 204 | 31 |
+
+### Compare and identify
+| resource | in flow only | flow ≠ db | not linked mandatory | not linked optional |
+|---|---:|---:|---:|---:|
+| firm | 1 204 | 31 | 18 | – |
+| site | 2 | 0 | 0 | – |
+
+### Tâches les plus longues
+| task | instances | durée cumulée |
+|---|---:|---:|
+| clean | 1 | 3 min |
+
+⚠️ Tâches en échec : `clean`
+
+### Mappings manquants (3 valeurs)
+**type_visite** · 2 valeurs · volumétrie 9
+
+`mappings.py` :
+```python
+    'A': ENUM_TODO.TODO,  # 5
+    'B': ENUM_TODO.TODO,  # 4
+```
+Excel / Google Sheet (mapping · valeur · volumétrie) :
+```
+type_visite\tA\t5
+type_visite\tB\t4
+```
+Slack (ops) :
+```
+2 nouvelles valeurs de mapping à valider
+```
+**sexe** · 1 valeurs · volumétrie 1
+
+`mappings.py` :
+```python
+    'X': ENUM_TODO.TODO,  # 1
+```
+"""
+
+
+def test_volumes_and_mappings_come_out_of_the_report_ready_to_paste():
+    follow = run_follow.build(run("en échec ou incomplet", took=5), [], [ti(f"{TL}.clean", "failed", 0, 9)], ["firm"], True, "", REPORT)
+    heads, rows = follow.volumes  # le chargement et la comparaison en un tableau, une ligne par ressource
+    assert heads[:5] == ["Ressource", "Créées", "Mises à jour", "Absentes de la base", "Différentes de la base"] and run_follow.ALERT in heads
+    assert rows == [["firm", "1 204", "31", "1 204", "31", "18", "–"], ["site", "–", "–", "2", "0", "0", "–"]]
+    visit, sexe = follow.mappings
+    assert (visit.name, visit.values, visit.volume) == ("type_visite", 2, "9") and [who for who, _ in visit.copies] == ["le code", "la feuille", "Slack"]
+    assert visit.copies[1][1] == "type_visite\tA\t5\ntype_visite\tB\t4" and [t for _, t in sexe.copies] == ["    'X': ENUM_TODO.TODO,  # 1"]
+    assert [title for title, _ in follow.report] == ["Le run", "Tâches les plus longues"] and follow.remarks == []  # rien d'écrit deux fois
+
+
+def test_the_bars_of_a_run_follow_its_time():
+    tasks = [ti("wake_up_backend", "success", 0, 20), ti(f"{TL}.transform", "success", 20, 60), ti(f"{TL}.clean", "failed", 60, 100), ti(f"{TL}.loader_action_create", "upstream_failed")]
+    follow = run_follow.build(run("en échec ou incomplet", took=2), [], tasks, ["firm"], True, "", "")
+    bars = {p.name: follow.bars(p) for p in follow.parts}
+    assert (bars["Préparation"], bars["Transformation"], bars["Nettoyage"], bars["Injection"]) == ([(0.0, 20.0, "done")], [(20.0, 40.0, "done")], [(60.0, 40.0, "ko")], [])
+    group = [ti(f"{GROUP}.transform_and_load_firm.{t}", "success", a, b) for t, a, b in (("transform", 0, 50), ("clean", 50, 100))] + [ti(f"{GROUP}.transform_and_load_site.clean")]
+    follow = run_follow.build(run(dag="acme-etl_group-base", took=2), [], group, ["firm", "site"], True, "", "")
+    assert follow.bars(follow.parts[0]) == [(0.0, 50.0, "done"), (50.0, 50.0, "done")]  # une ressource : une barre par étape
+
+
+def test_a_failed_run_offers_what_can_follow_and_says_its_cause_first(followed, monkeypatch):
+    from jarvis.sources.dag_chain import DagChain, Step
+    failed = "en échec ou incomplet"
+    monkeypatch.setattr(main.dag_chains, "chains", [DagChain(id=4, slug="client-demo", client="Client Démo", padoa_env="snap", started_at=datetime.now(),
+                                                             steps=[Step("dag_7", failed, 7), Step("dag_e", "non lancé")], status="arrêtée à l'étape 1")])
+    followed["tasks"], followed["log"] = None, notif(f"❌ firm · {TL}.clean : erreur de code/données, pas de relance. Va voir : KeyError: 'x'")
+    shown = followed["show"](failed, summary="❌ firm en échec")
+    assert shown.index("En échec</span>") < shown.index("KeyError: ") < shown.index("Relancer et continuer") < shown.index("Passer outre") < shown.index("Déroulé")
+    assert 'hx-post="/agents/chaines/4/relancer"' in shown and 'hx-post="/agents/chaines/4/continuer"' in shown and "❌ firm en échec" not in shown.split("Déroulé")[0]
+    assert run_follow.cause(main.dag_watch.watches[0], followed["log"]).startswith("clean : KeyError: ") and run_follow.cause(run(summary="Résumé"), "") == "Résumé"
+
+
+def test_an_error_settled_since_is_not_shown_on_a_green_run():
+    log = notif(f"❌ acme-etl-firm · {TL}.clean : erreur de code/données, pas de relance. Va voir : KeyError: 'x'")
+    causes = lambda status, tasks: run_follow.build(run(status), [], tasks, ["firm"], True, log, "").causes
+    assert causes("vert", [ti(f"{TL}.clean", "success", 5, 9, tries=2)]) == causes("vert", None) == {}
+    assert "clean" in causes("en échec ou incomplet", None)  # sans les tâches d'Airflow, le journal reste la seule explication

@@ -9,6 +9,7 @@ Ce que la carte sait d'un run vient du suivi (sources/dag_watch.py) : son état,
 son rapport de fin. air.py ne dit pas quelle tâche tourne : la carte ne l'invente pas.
 """
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -17,16 +18,15 @@ from jarvis.sources.dag_chain import STEP_CARD
 from jarvis.sources.dags import TYPE_LABELS
 
 TYPES = sorted(TYPE_LABELS, key=len, reverse=True)  # le plus long d'abord : « transform_and_load-group » avant « transform_and_load »
+KIND = re.compile(r"^(?:.*?[-_])??(%s)[-_](?=.)" % "|".join(kind.replace("-", "[-_]") for kind in TYPES))  # « - » ou « _ » autour du type
 
 
 def dag_name(dag_id: str, customer: str = "") -> tuple[str, str]:
     """(nom lisible, type) d'un DAG, « <client>-<type>-<ressource ou groupe> » dans l'orchestrator :
     « acme-etl_group-administratif » → (« administratif », « ETL groupe »). Un DAG hors convention (« acme-ced ») garde ce
     qui suit son client, ou son nom entier si le client n'est pas connu (lancement sans suivi)."""
-    for kind in TYPES:
-        _, found, what = dag_id.partition(f"-{kind}-")
-        if found and what:
-            return what, TYPE_LABELS[kind]
+    if (m := KIND.match(dag_id)):
+        return dag_id[m.end():], TYPE_LABELS[next(kind for kind in TYPES if kind.replace("-", "_") == m[1].replace("-", "_"))]
     return (dag_id[len(customer) + 1:] if customer and dag_id.startswith(customer + "-") else dag_id), ""
 
 
@@ -61,6 +61,7 @@ class RunCard:
     watch_id: int | None = None  # suivi à ouvrir (celui de l'étape en cours ou fautive pour un enchaînement)
     chain_id: int | None = None
     simulated: bool = False
+    fresh: bool = False  # échec encore d'actualité : montré en tête
     steps: list[BoardStep] = field(default_factory=list)
 
     @property
@@ -72,14 +73,18 @@ class RunCard:
         return (self.ended_at or datetime.now()) - self.started_at
 
 
-def board(watcher, chains, launches) -> list[RunCard]:
-    """Cartes de l'onglet, du plus récent au plus ancien (le gabarit les range par état)."""
+def board(watcher, chains, launches, fresh=()) -> list[RunCard]:
+    """Cartes de l'onglet, du plus récent au plus ancien (le gabarit les range par état). fresh : les suivis en échec que rien n'a
+    réglés depuis (dag_page.recent_failures)."""
     by_id = {w.id: w for w in watcher.watches}
     in_chain = {s.watch_id for c in chains for s in c.steps if s.watch_id}
     cards = [_chain_card(c, by_id, watcher) for c in chains]
     cards += [_watch_card(w, watcher) for w in watcher.watches if w.id not in in_chain]
     # Lancements sans run créé (simulation, refus) : eux seuls n'ont pas de suivi. Ceux d'une chaîne sont sur sa carte.
     cards += [_launch_card(i, run) for i, run in enumerate(launches) if not run.run_id and not run.card.startswith(STEP_CARD)]
+    failing = {w.id for w in fresh}
+    for c in cards:
+        c.fresh = c.group == KO and c.watch_id in failing
     return sorted(cards, key=lambda c: c.started_at, reverse=True)
 
 

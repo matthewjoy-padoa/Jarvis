@@ -1,26 +1,25 @@
 {# Pièces partagées par l'écran d'un client (cockpit.html) et le volet « Ma todo » (_todo_panel.html) : la ligne d'une liste,
    et celle d'un retour inté ↔ delivery (carte de la base « Actions de déploiement » créée depuis un ticket du projet, de type
    « Demande inté » ou « Retour CDP »). Aucune ne lit le contexte : tout passe par leurs paramètres. #}
-{% import "_icons.html" as ic %}
-{# « Lancer » dans la colonne « Injections » : un DAG, ou plusieurs à la suite. Un clic lance ; cockpit.js écrit « En cours » dessus.
+{# Compteur d'une page du menu de gauche (rail.Badge). oob : renvoyé seul par une relecture (_rail_badges.html). #}
+{% macro badge(key, b, oob=false) %}<span class="ck-nav-n{{ ' is-waiting' if b and b.waiting }}{{ ' is-live' if b and b.live }}" id="rail-{{ key }}"{% if oob %} hx-swap-oob="true"{% endif %}{% if b and b.title %} title="{{ b.title }}"{% endif %}>{{ b.text if b }}</span>{% endmacro %}
+{# « Lancer » dans « Injections » : un DAG, ou plusieurs à la suite. Un clic lance ; cockpit.js écrit « En cours » dessus.
    hx-swap : à la suite d'un DAG qui attend l'ouverture de la base ; errors.js retire le reste. #}
 {% macro launch(slug, env, dag_ids, card, label="Lancer", born=none) %}
 {% set chained = dag_ids | length > 1 %}
 <form class="dag-form ck-relaunch" hx-post="/actions/{{ 'chaine' if chained else 'injection' }}/{{ slug }}" hx-target="#ck-relaunch-out" hx-swap="beforeend" hx-disabled-elt="find button">
     {% for dag_id in dag_ids %}<input type="hidden" name="dag_id" value="{{ dag_id }}">{% endfor %}<input type="hidden" name="padoa_env" value="{{ env }}">{% if not chained %}<input type="hidden" name="card" value="{{ card }}">{% endif %}<input type="hidden" name="sur_le_bouton" value="1">
-    <button type="submit" class="ck-go{{ ' ck-run' if label == 'Lancer' }}{{ ' is-born' if born is not none }}"{% if born is not none %} style="--from: {{ born }}"{% endif %} aria-label="{{ label }} : {{ card }}" title="Lance {{ 'ses ' ~ dag_ids | length ~ ' DAGs à la suite' if chained else dag_ids[0] }} sur {{ env }}, tout de suite">{{ ic.icon("play") }}{{ label }}</button></form>
+    <button type="submit" class="secondary{{ ' is-born' if born is not none }}"{% if born is not none %} style="--from: {{ born }}"{% endif %} aria-label="{{ label }} : {{ card }}" title="Lance {{ 'ses ' ~ dag_ids | length ~ ' DAGs à la suite' if chained else dag_ids[0] }} sur {{ env }}, tout de suite">{{ label }}</button></form>
 {% endmacro %}
 {# Ce que lance le DAG d'un groupe dans un jalon : ses ressources à faire, puis celles qu'il injecte avec. #}
 {% macro group_scope(entry, milestone) %}{% if entry.is_group %}
 {% set also = entry.resources | reject("in", milestone.to_inject) | list %}
 <p class="ck-plan-scope">{{ entry.resources | select("in", milestone.to_inject) | join(", ") or "Rien à faire dans ce jalon" }}{% if also %} <span class="is-also">· injecte aussi {{ also | join(", ") }}, hors de ce qui reste à faire dans ce jalon</span>{% endif %}</p>
 {% endif %}{% endmacro %}
-{# « Lancer » qui ouvre la carte d'une ressource, où se choisissent le DAG et la stack (affichage d'avant). Avec ses ressources, il
-   est doublé d'un « En cours » : les deux sont dans la page, un seul est montré, et cockpit.js bascule à chaque relecture de la
-   liste « En cours » (5 s), sans recharger l'écran. *born* : la part de la barre déjà remplie quand son DAG vient d'être créé. #}
-{% macro launch_card(card, resources=(), busy=false, born=none) -%}
-{% if resources %}<a data-ticket class="ck-go ck-running" data-ck-line="{{ resources | join(' ') }}"{{ " hidden" if not busy }} href="{{ card }}" title="Un DAG de cette ressource tourne en ce moment dans Airflow">En cours</a>{% endif -%}
-<a data-ticket class="ck-go ck-run{{ ' is-born' if born is not none }}"{% if born is not none %} style="--from: {{ born }}"{% endif %}{% if resources %} data-ck-line="{{ resources | join(' ') }}"{% endif %}{{ " hidden" if busy }} href="{{ card }}" title="Choisir le DAG et la stack, puis lancer">{{ ic.icon("play") }}Lancer</a>
+{# « Lancer » qui ouvre la carte d'une ressource, où se choisissent le DAG et la stack : quand plusieurs DAGs la traitent.
+   *born* : la part de la barre déjà remplie quand son DAG vient d'être créé. #}
+{% macro launch_card(card, born=none) -%}
+<a data-ticket class="btn-link{{ ' is-born' if born is not none }}"{% if born is not none %} style="--from: {{ born }}"{% endif %} href="{{ card }}" title="Choisir le DAG et la stack, puis lancer">Lancer</a>
 {%- endmacro %}
 {# Adresse où un bouton de création relit son état (main.dag_build_button). #}
 {% macro build_url(slug, names, where, jalon="") -%}
@@ -28,13 +27,13 @@
 {%- endmacro %}
 {# « Créer le DAG » au bout d'une ligne : ouvre la carte *card*. Pendant la création, le bouton se remplit (Build), puis devient
    « Lancer ». L'évènement ck-creation, envoyé quand une création part de la carte, le fait commencer aussitôt. *name* : celui de
-   main._dag_builds. *where* : « liste » ou « colonnes ». #}
-{% macro create_dag(slug, name, label, card, where, build=none, title="") -%}
-{% set url = build_url(slug, [name], where) %}
+   main._dag_builds. #}
+{% macro create_dag(slug, name, label, card, build=none) -%}
+{% set url = build_url(slug, [name], "liste") %}
 {% if build and build.going %}{% set asks = build.state == "ask" %}
-<a data-ticket class="ck-go ck-building{{ ' is-waiting' if asks }}" style="--since: -{{ build.seconds }}s" href="{{ card_url(slug, 'agent', build.agent) if asks else card }}" aria-label="{{ 'Autoriser' if asks else 'Création du DAG en cours' }} : {{ label }}" hx-get="{{ url }}&etat={{ build.state }}" hx-trigger="every 2s" hx-target="this" hx-swap="outerHTML">{{ "Autoriser" if asks else "Création…" }}</a>
+<a data-ticket class="btn-link ck-building{{ ' is-waiting' if asks }}" style="--since: -{{ build.seconds }}s" href="{{ card_url(slug, 'agent', build.agent) if asks else card }}" aria-label="{{ 'Autoriser' if asks else 'Création du DAG en cours' }} : {{ label }}" hx-get="{{ url }}&etat={{ build.state }}" hx-trigger="every 2s" hx-target="this" hx-swap="outerHTML">{{ "Autoriser" if asks else "Création…" }}</a>
 {%- else %}
-<a data-ticket class="ck-go ck-create{{ ' is-failed' if build }}" href="{{ card }}"{% if title or build %} title="{{ build.why if build else title }}"{% endif %} aria-label="{{ 'À revoir' if build else 'Créer le DAG' }} : {{ label }}" data-build="{{ name }}" hx-get="{{ url }}" hx-trigger="ck-creation[detail.noms.includes(this.dataset.build)] from:body" hx-target="this" hx-swap="outerHTML">{{ "À revoir" if build else "Créer le DAG" }}</a>
+<a data-ticket class="btn-link ck-create{{ ' is-failed' if build }}" href="{{ card }}"{% if build %} title="{{ build.why }}"{% endif %} aria-label="{{ 'À revoir' if build else 'Créer le DAG' }} : {{ label }}" data-build="{{ name }}" hx-get="{{ url }}" hx-trigger="ck-creation[detail.noms.includes(this.dataset.build)] from:body" hx-target="this" hx-swap="outerHTML">{{ "À revoir" if build else "Créer le DAG" }}</a>
 {%- endif %}
 {%- endmacro %}
 {# Le même, à la place du bouton d'envoi d'une carte : la barre seule, le reste du formulaire s'efface (cockpit.css). #}
@@ -72,7 +71,7 @@
     <strong>{{ p.finies }}/{{ p.total }} tâches</strong>
     {%- if p.en_cours %} · en cours :
       {%- for r in p.en_cours[:3] %}{% set ago = r.depuis | depuis %} <code>{{ r.tache }}</code>{% if ago %} ({{ ago }}){% endif %}{{ "," if not loop.last }}{% endfor %}
-      {%- if p.en_cours | length > 3 %} et {{ p.en_cours | length - 3 }} autre(s){% endif %}
+      {%- if p.en_cours | length > 3 %} et {{ p.en_cours | length - 3 }} de plus{% endif %}
     {%- endif %}
     {%- if p.en_attente %} · {{ p.en_attente }} en attente{% endif %}
     {%- if p.vague %} · lots de <code>{{ p.vague.tache }}</code> par vagues de {{ p.vague.lots }}{% endif %}
@@ -83,14 +82,29 @@
     {% if e.bloquee %}<small class="ck-dag-fail is-stuck">⛔ <code>{{ e.tache }}</code> : à regarder, pas de relance automatique</small>
     {% else %}<small class="ck-dag-fail">↻ <code>{{ e.tache }}</code> : en échec, relancée {{ e.relances }}/{{ p.max_relances }}</small>{% endif %}
   {% endfor %}
-  {% if failures | length > 5 %}<small class="muted">et {{ failures | length - 5 }} autre(s) échec(s) : voir le suivi</small>{% endif %}
-  {% if p.amont %}<small class="muted">{{ p.amont }} tâche(s) bloquée(s) par un échec en amont</small>{% endif %}
+  {% if failures | length > 5 %}<small class="muted">et {{ failures | length - 5 }} de plus : voir le suivi</small>{% endif %}
+  {% if p.amont %}<small class="muted">{{ p.amont }} bloquée{{ "s" if p.amont > 1 }} par un échec en amont</small>{% endif %}
 </span>
 {% endif %}
 {%- endmacro %}
+{# Le même en une ligne : une barre fine, puis le compte et ce qui coince ; les tâches au survol, le reste dans la carte du suivi.
+   lead : ce qui vient avant. #}
+{% macro track(p, lead="") -%}
+{% if p and p.total %}
+{% set told = namespace(tasks=[]) %}
+{% for r in p.en_cours %}{% set ago = r.depuis | depuis %}{% set told.tasks = told.tasks + ["en cours : " ~ r.tache ~ (" (" ~ ago ~ ")" if ago else "")] %}{% endfor %}
+{% for e in p.echecs %}{% set told.tasks = told.tasks + [e.tache ~ (" : à regarder, pas de relance automatique" if e.bloquee else " : en échec, relancée " ~ e.relances ~ "/" ~ p.max_relances)] %}{% endfor %}
+{% if p.en_attente %}{% set told.tasks = told.tasks + [p.en_attente ~ " en attente"] %}{% endif %}
+{% if p.vague %}{% set told.tasks = told.tasks + ["lots de " ~ p.vague.tache ~ " par vagues de " ~ p.vague.lots] %}{% endif %}
+{% set failed = p.echecs | selectattr("bloquee") | list | length %}
+{% set retried = p.echecs | length - failed %}
+<span class="ck-track" role="progressbar" aria-label="Tâches finies" aria-valuemin="0" aria-valuemax="{{ p.total }}" aria-valuenow="{{ p.finies }}"><i style="width: {{ (100 * p.finies / p.total) | round | int }}%"></i></span>
+<small title="{{ told.tasks | join(' · ') }}">{{ p.finies }}/{{ p.total }} tâches{% if failed %} · <b class="is-ko">{{ failed }} en échec</b>{% endif %}{% if p.amont %} · <b class="is-ko">{{ p.amont }} bloquée{{ "s" if p.amont > 1 }}</b>{% endif %}{% if retried %} · {{ retried }} en nouvel essai{% endif %}{{ " · " ~ lead if lead }}</small>
+{% else %}<small>{{ lead }}</small>{% endif %}
+{%- endmacro %}
 {# Type du retour, dans les couleurs de Notion : la demande de l'inté en rouge, le retour du chef de projet en vert. #}
 {% macro kind(retour_type) -%}
-<span class="ck-kind{{ ' is-ask' if retour_type == 'Demande inté' }}">{{ retour_type }}</span>
+<span class="ck-kind">{{ retour_type }}</span>
 {%- endmacro %}
 {# À qui est la ligne : « moi », « à prendre » quand personne ne l'a prise, sinon ses responsables. mine : je suis l'un d'eux. #}
 {% macro who(owners, mine) -%}

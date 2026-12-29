@@ -1,8 +1,8 @@
 {# Carte de détail d'une ligne du cockpit (main.cockpit_card), dans la fenêtre de drawer.js ou en page (cockpit_card.html).
    Même habillage que la fenêtre d'un ticket (_ticket.html : .ticket, .ticket-section, .meta-list, .ticket-history).
    Attend : d, kind, ref, stages, et selon kind : report (etape), mark et due (jalon), block, resource, choices et retours
-   (ressource), item (regle, remontee, agent, suivi) et can_reply (agent : il attend encore une réponse). Un lien
-   [data-ticket] ouvre une autre carte, ou un ticket, à la place. #}
+   (ressource), item (regle, remontee, agent, suivi) et can_reply (agent : il attend encore une réponse) avec intro et questions. Chaque
+   carte : le sujet et l'action, son contenu, le reste replié. Un lien [data-ticket] ouvre une autre carte, ou un ticket, à la place. #}
 {% import "_icons.html" as ic %}
 {% set fiche = "/deploiements/" ~ d.slug %}
 {% set group_words = {"todo": "à faire", "in_progress": "en cours", "ko": "KO", "done": "terminé"} %}
@@ -11,7 +11,7 @@
 {% from "_cockpit_bits.html" import line %}
 {% macro head(kicker, title) %}
 <header class="ticket-head">
-  <p class="ticket-kicker muted"><span>{{ kicker }}</span> · <a href="{{ fiche }}">{{ d.client }}</a></p>
+  <p class="ticket-kicker muted"><span>{{ kicker }}</span>{% if not cockpit %} · <a href="{{ fiche }}">{{ d.client }}</a>{% endif %}</p>
   <h2 class="ticket-title">{{ title }}</h2>
   {{ caller() }}
 </header>
@@ -19,8 +19,8 @@
 {# Fin du formulaire de lancement d'une ressource : la stack (de test) et le bouton. La dernière stack choisie est
    reproposée (cookie des choix de vue, clé dags.stack, la même que la page « Tous les DAGs ») ; sans choix, celle de l'étape. #}
 {% macro stack_field(label="Lancer le DAG", born=false) %}
-<label>Stack{% if stack_kept %} <small>le dernier environnement choisi</small>{% elif stack in padoa_envs %} <small>celle de l'étape en cours</small>{% endif %}
-  <select name="padoa_env" aria-label="Stack cible" data-view-key="dags.stack">{% for e in padoa_envs %}<option value="{{ e }}"{{ " selected" if e == stack }}>{{ e }}</option>{% endfor %}</select></label>
+<label>Stack
+  <select name="padoa_env" aria-label="Stack cible" data-view-key="dags.stack"{% if stack_kept %} title="le dernier environnement choisi"{% elif stack in padoa_envs %} title="celle de l'étape en cours"{% endif %}>{% for e in padoa_envs %}<option value="{{ e }}"{{ " selected" if e == stack }}>{{ e }}</option>{% endfor %}</select></label>
 <button type="submit" class="ck-run{{ ' is-born' if born }}">{{ ic.icon("play") }}{{ label }}</button>
 {% endmacro %}
 {% macro kept_line() %}{% include "_kept_grants.html" %}{% endmacro %}
@@ -43,7 +43,7 @@
              pattern="[A-Za-z0-9][A-Za-z0-9._\/\-]*" title="Nom de branche git : lettres, chiffres, . _ / -" aria-describedby="ck-branch-hint"></label>
     <datalist id="ck-branch-names"><option value="{{ source.label }}"><option value="{{ proposed_branch }}"></datalist>
     <button type="submit" class="ck-run">Créer le DAG</button>
-    <small class="muted ck-launch-hint" id="ck-branch-hint">{% if default_branch == source.label %}Par défaut <code>{{ source.label }}</code>, la branche où se trouve ton clone : rien ne bouge. Écris un autre nom (par exemple <code>{{ proposed_branch }}</code>) pour que Jarvis crée cette branche à partir d'elle{% else %}Ton clone est sur <code>{{ source.label }}</code>, où on ne crée pas de DAG directement : Jarvis crée cette branche à partir d'elle{% endif %} ; si elle existe déjà, le clone s'y place. À la fin, le DAG part en commit sur la PR de la branche, sans tes modifications en cours. Ce que tu lui autorises une fois reste permis, pour cette discussion et pour les prochaines créations.</small>
+    <small class="muted ck-launch-hint" id="ck-branch-hint">{% if default_branch == source.label %}La branche de ton clone. Un autre nom, par exemple <code>{{ proposed_branch }}</code>, crée une branche à partir d'elle.{% else %}Ton clone est sur <code>{{ source.label }}</code>, où on ne crée pas de DAG : Jarvis crée cette branche à partir d'elle.{% endif %} Le DAG part en commit sur sa PR, sans tes modifications en cours.</small>
   </form>
   {% endif %}
   {{ kept_line() }}
@@ -71,28 +71,21 @@
   <ol class="ticket-history">
     {% for e in report.events %}
     <li><span class="muted ticket-when">{{ e.when.strftime("%d/%m") }}{% if e.kind != "jalon" %} {{ e.when.strftime("%H:%M") }}{% endif %}</span>
-      <span><span class="key ck-dot g-{{ e.group }}" aria-hidden="true"></span>{% if e.href %}<a data-ticket href="{{ e.href }}">{{ e.title }}</a>{% else %}{{ e.title }}{% endif %}{% if e.detail %} <span class="muted">· {{ e.detail }}</span>{% endif %}</span></li>
+      <span><span class="key ck-dot g-{{ e.group }}" aria-hidden="true"></span>{% if e.href %}<a data-ticket href="{{ e.href }}">{{ e.title }}</a>{% else %}{{ e.title }}{% endif %}{% if e.detail %}{% set env, _, state = e.detail.partition(" · ") %} <span class="muted">· {{ env ~ " · " ~ (state | etat) if e.kind == "dag" and state else e.detail | etat if e.kind == "agent" else e.detail }}</span>{% endif %}</span></li>
     {% endfor %}
   </ol>
   {% elif report.state == "future" %}<p class="muted">L'étape n'a pas commencé.</p>
   {% else %}<p class="muted">Aucun DAG suivi, agent ni changement Notion noté par Jarvis entre ces dates.</p>{% endif %}
-  <p class="muted">D'après ce que Jarvis a noté lui-même : jalons, runs de DAG suivis, agents lancés et changements vus par la synchro Notion.
-    {% if report.notion_since %}Les changements Notion ne sont gardés que depuis le {{ report.notion_since.strftime("%d/%m/%Y") }} : ceux d'avant manquent à cette étape.{% endif %}</p>
+  {% if report.notion_since %}<p class="muted">Les changements Notion d'avant le {{ report.notion_since.strftime("%d/%m/%Y") }} ne sont pas gardés.</p>{% endif %}
 </section>
 
 {% elif kind == "jalon" %}
 {% set states = {"past": ("Passé", "done"), "next": ("Prochain jalon", "in_progress"), "future": ("À venir", "other")} %}
 {% call head("Jalon", mark.label) %}
-  <div class="ticket-badges"><span class="badge g-{{ states[mark.state][1] }}">{{ states[mark.state][0] }}</span></div>
+  <div class="ticket-badges"><span class="badge g-{{ states[mark.state][1] }}">{{ states[mark.state][0] }}</span>
+    <span>{{ mark.day.strftime("%d/%m/%Y") }} · {{ "aujourd'hui" if mark.delta == 0 else "dans %d j" % mark.delta if mark.delta > 0 else "il y a %d j" % -mark.delta }}</span>
+    {% if mark.gap is not none %}<span class="muted">{{ mark.gap }} j après le jalon précédent</span>{% endif %}</div>
 {% endcall %}
-<section class="ticket-section">
-  <h3>Informations</h3>
-  <dl class="meta-list">
-    <dt>Date</dt><dd>{{ mark.day.strftime("%d/%m/%Y") }}</dd>
-    <dt>Écart</dt><dd>{{ "aujourd'hui" if mark.delta == 0 else "dans %d j" % mark.delta if mark.delta > 0 else "il y a %d j" % -mark.delta }}</dd>
-    {% if mark.gap is not none %}<dt>Depuis le jalon précédent</dt><dd>{{ mark.gap }} j</dd>{% endif %}
-  </dl>
-</section>
 <section class="ticket-section">
   <h3>À finir avant ce jalon <span class="muted">· {{ due | length }}</span></h3>
   {% for a in due %}{{ line(a.group, a.status, a.title, ticket_url(d.slug, "action", a.ref) if a.ref else "", "échéance le " ~ a.due.strftime("%d/%m")) }}
@@ -106,8 +99,7 @@
   {% if not missing %}<p class="muted">Toutes les ressources de {{ d.client }} ont un DAG{% if source.local and source.label %} sur la branche <code>{{ source.label }}</code>{% endif %}.</p>
   {% elif creation_problem %}<p class="result ko">{{ creation_problem | reglages }}</p>
   {% else %}
-  <p class="muted ck-many-intro">{{ missing | length }} ressource{{ "s" if missing | length > 1 }} sans DAG sur la branche <code>{{ source.label }}</code> de ton clone orchestrator (<code>{{ source.commit }}</code>).
-    {% if checked %}Celles de <strong>{{ milestone.label }}</strong> qui restent à faire sont cochées ({{ checked | length }}) : ajuste si besoin.{% else %}Coche celles dont tu veux le DAG.{% endif %}</p>
+  <p class="muted ck-many-intro">{{ missing | length }} ressource{{ "s" if missing | length > 1 }} sans DAG sur <code>{{ source.label }}</code> (<code>{{ source.commit }}</code>){% if checked %}, {{ checked | length }} cochée{{ "s" if checked | length > 1 }} pour <strong>{{ milestone.label }}</strong>{% endif %}</p>
   {{ not_created() }}
   {% if build and build.going %}<p class="ck-launch">{{ bits.building(d.slug, build_names, build, ref) }}</p>
   {% else %}
@@ -126,7 +118,7 @@
     <datalist id="ck-branch-names"><option value="{{ source.label }}"><option value="{{ proposed_branch }}"></datalist>
     <button type="submit" class="ck-run">Créer les DAGs cochés</button>
     <button type="button" class="secondary" onclick="const boxes = this.form.querySelectorAll('input[name=ressource]'); const all = [...boxes].every(b => b.checked); boxes.forEach(b => b.checked = !all); boxes[0]?.dispatchEvent(new Event('change', {bubbles: true}));">Tout cocher ou décocher</button>
-    <small class="muted ck-launch-hint">Une seule discussion, sur une seule branche : par défaut celle de ton clone ; un autre nom (par exemple <code>{{ proposed_branch }}</code>), et Jarvis crée cette branche à partir d'elle. Les mappings, c'est Jarvis qui les copie de la feuille inversée, pas Claude. À la fin, le tout part en commit sur la PR de la branche, sans tes modifications en cours.</small>
+    <small class="muted ck-launch-hint">Un autre nom de branche, par exemple <code>{{ proposed_branch }}</code>, en crée une à partir de celle de ton clone. Le tout part en commit sur sa PR, sans tes modifications en cours.</small>
   </form>
   {% endif %}
   <div class="dag-out" id="ck-build-said"></div>
@@ -142,8 +134,7 @@
 {% set quiet = lines | selectattr("watch") | rejectattr("problem") | list %}
 {% set never = lines | rejectattr("watch") | list %}
 {% call head("Injections", "Rapport des DAGs") %}
-  <p class="muted">Le dernier run suivi par Jarvis de chaque DAG de {{ d.client }} sur un environnement, et ce qu'il faut y regarder. Des comptes
-    seulement ; un run lancé ailleurs que dans Jarvis n'y figure pas.</p>
+  <p class="muted">Le dernier run de chaque DAG, parmi ceux que Jarvis a suivis.</p>
   <p class="segmented ck-report-envs" role="group" aria-label="Environnement du rapport">
     {%- for e in stacks %}<a data-ticket href="{{ card_url(d.slug, 'rapport-dags', ref) }}?stack={{ e }}" class="{{ 'active' if e == stack }}" data-view="dags.stack:{{ e }}">{{ e }}</a>{% endfor -%}
   </p>
@@ -159,7 +150,7 @@
   <form class="dag-form ck-launch" hx-post="{{ fiche }}/rapport-dags" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]">
     <input type="hidden" name="padoa_env" value="{{ stack }}">
     <button type="submit">Lancer un agent sur {{ "ces " ~ problems | length ~ " DAGs" if problems | length > 1 else "ce DAG" }}</button>
-    <p class="ck-launch-hint muted">Il lit leurs rapports de fin et le code de l'orchestrator, puis propose une cause et une solution pour chacun. Il ne modifie rien et ne lance rien.</p>
+    <p class="ck-launch-hint muted">Il propose une cause et une solution pour chacun, sans rien modifier ni lancer.</p>
   </form>
   <div class="dag-out"></div>
   {% include "_cockpit_asks.html" %}
@@ -178,22 +169,21 @@
   <p class="muted">{{ never | map(attribute="entry.name") | unique | join(", ") }}</p></details>
 </section>
 {% endif %}
+{% if reports %}
 <section class="ticket-section">
   <h3>Analyses demandées <span class="muted">· {{ reports | length }}</span></h3>
-  {% for r in reports %}{{ line(r.group, r.status, r.name, card_url(d.slug, "agent", r.id), r.started_at | quand) }}
-  {% else %}<p class="muted">Aucun agent lancé sur les DAGs de {{ d.client }}.</p>{% endfor %}
+  {% for r in reports %}{{ line(r.group, r.status, r.name, card_url(d.slug, "agent", r.id), r.started_at | quand) }}{% endfor %}
 </section>
+{% endif %}
 
 {% elif kind == "reparations" %}
 {# Rapport des réparations (repairs.py) : par DAG, d'où venait l'erreur, ce qui a changé, ce qu'a donné la relance et ce qu'il
    reste à faire. La dernière réparation de chaque DAG, ses tentatives d'avant dessous. #}
-{% call head("Injections", "Rapport des réparations") %}
-  <p class="muted">Chaque DAG confié à un agent : d'où venait l'erreur, ce qui a changé, et ce que montre la relance.</p>
-{% endcall %}
+{% call head("Injections", "Rapport des réparations") %}{% endcall %}
 {% include "_cockpit_asks.html" %}
-{{ kept_line() }}
 {% for row, before in repaired %}{% include "_repair.html" %}
 {% else %}<section class="ticket-section"><p class="muted">Aucun DAG de {{ d.client }} n'a encore été confié à un agent de réparation.</p></section>{% endfor %}
+{{ kept_line() }}
 
 {% elif kind == "lancer-jalon" %}
 {# Lancer un jalon : les DAGs de ses injections à faire, dans l'ordre conseillé (next_steps.milestone_plan). La carte
@@ -246,15 +236,18 @@
 
 {% elif kind == "groupe" %}
 {% call head("Groupe de ressources", group.groupe) %}
-  <p class="muted ck-launch">{{ group.resources | join(", ") }}</p>
   {% if group.dags %}<p class="muted">{{ creation_problem | reglages }}</p>
   {% else %}
-  <p class="muted ck-launch">L'orchestrator définit ce groupe pour {{ d.client }}, mais son DAG n'est pas déclaré{% if source.local and source.label %} sur la branche <code>{{ source.label }}</code> de ton clone (<code>{{ source.commit }}</code>){% endif %}.</p>
+  <p class="muted ck-launch">Son DAG n'est pas déclaré{% if source.local and source.label %} sur <code>{{ source.label }}</code> (<code>{{ source.commit }}</code>){% endif %}.</p>
   {{ creation_form("groupe " ~ group.groupe, "creer-dag-groupe/" ~ (ref | urlencode)) }}
   {% endif %}
   <div class="dag-out" id="ck-build-said"></div>
   {% include "_cockpit_asks.html" %}
 {% endcall %}
+<section class="ticket-section">
+  <h3>Ressources <span class="muted">· {{ group.resources | length }}</span></h3>
+  <p>{{ group.resources | join(", ") }}</p>
+</section>
 
 {% elif kind == "ressource" %}
 {% call head("Injection", block.label if block else resource.name) %}
@@ -280,7 +273,7 @@
   {% else %}
   {# Aucun DAG : le créer, par défaut sur la branche où se trouve le clone de l'orchestrator ; un autre nom, et Jarvis crée
      cette branche à partir de l'actuelle (dag_creation.place_on_branch). Sur main, c'est un nouveau nom qui est proposé. #}
-  <p class="muted ck-launch">{% if group_dags %}Cette ressource n'a pas de DAG à elle{% else %}Aucun DAG ne traite cette ressource{% endif %}{% if source.local and source.label %} sur la branche <code>{{ source.label }}</code> de ton clone orchestrator (<code>{{ source.commit }}</code>){% endif %} : {% if group_dags %}seul un groupe la traite, avec d'autres{% else %}rien à lancer d'ici{% endif %}.</p>
+  <p class="muted ck-launch">{% if group_dags %}Pas de DAG à elle, seulement celui d'un groupe{% else %}Aucun DAG ne la traite{% endif %}{% if source.local and source.label %} sur <code>{{ source.label }}</code> (<code>{{ source.commit }}</code>){% endif %}.</p>
   {{ creation_form(ref, "creer-dag/" ~ ref, mappings=true) }}
   {# Le DAG d'un groupe injecte toutes ses ressources : replié, il les nomme et demande confirmation. #}
   {% for g, names in group_dags %}
@@ -295,8 +288,14 @@
   {% endif %}
   <div class="dag-out" id="ck-build-said"></div>
   {% include "_cockpit_asks.html" %}
-  <div class="ticket-actions"><a href="{{ fiche }}/injections?vue=ressources#{{ d.slug }}-{{ ref }}">Ouvrir dans Injections</a></div>
 {% endcall %}
+{# Ce qui a cassé d'abord : le dernier run d'un DAG de cette ressource, s'il a échoué et n'a pas été relancé depuis. #}
+{% if failures %}
+<section class="ticket-section">
+  {% for w in failures %}<div class="rf-broken"><p><a data-ticket href="{{ card_url(d.slug, 'suivi', w.id) }}"><strong>{{ w.dag_id }}</strong></a> · {{ w.status | etat(w.summary) }} sur {{ w.padoa_env }} · {{ w.started_at | quand }}</p>
+    <code class="rf-why">{{ cause_of(w) }}</code></div>{% endfor %}
+</section>
+{% endif %}
 {% if (choices or own_dag_id) and source.local and source.label and d.orchestrator %}
 {# La ressource a son DAG : ses mappings se complètent d'ici (sans DAG, ils sont dans le formulaire de création, plus haut).
    Juste sous le lancement, avant les cartes et les runs : c'est ce qu'on regarde avant de lancer. #}
@@ -317,25 +316,29 @@
   {% endfor %}
 </section>
 {% endif %}
+{% if retours %}
+<section class="ticket-section">
+  <h3>Retours ouverts sur cette ressource <span class="muted">· {{ retours | length }}</span></h3>
+  {% for r in retours %}{{ line(r.group, r.status, r.id ~ " · " ~ r.subject, ticket_url(d.slug, "retour", r.id)) }}{% endfor %}
+</section>
+{% endif %}
+{% set runs = runs_of(treated_by) %}
+{% if runs %}
+<section class="ticket-section">
+  <h3>Derniers runs</h3>
+  {% for w, c in runs %}{{ line(w | etat_couleur, w.status | etat(w.summary), w.dag_id, card_url(d.slug, "suivi", w.id), w.padoa_env ~ " · " ~ (w.started_at | quand)) }}{% endfor %}
+</section>
+{% endif %}
 <section class="ticket-section">
   {% set fiche_dag = own_dag_id if not choices else "" %}{# sans DAG au catalogue : celui que la fiche donne #}
-  <h3>DAG <span class="muted">· {{ treated_by | length + (1 if fiche_dag else 0) }}</span></h3>
+  {% set dag_count = treated_by | length + (1 if fiche_dag else 0) %}
+  <details class="fold" data-keep-open="ressource-{{ ref }}-dags"><summary>{{ dag_count or "Aucun" }} DAG{{ "s" if dag_count > 1 }}</summary>
   {% for c in treated_by %}<p class="ticket-run"><code>{{ c.dag_id }}</code> <span class="muted">· {{ c.type }}</span></p>
   {% endfor %}
   {% if fiche_dag %}<p class="ticket-run"><code>{{ fiche_dag }}</code> <span class="muted">· donné par la fiche</span></p>
   {% elif not treated_by %}<p class="muted">Aucun DAG du catalogue pour cette ressource.</p>{% endif %}
-  {% set runs = runs_of(treated_by) %}
-  {% if runs %}
-  <h3>Derniers runs suivis</h3>
-  {% for w, c in runs %}{{ line(w.group, w.status, w.dag_id, card_url(d.slug, "suivi", w.id), w.padoa_env ~ " · " ~ (w.started_at | quand)) }}{% endfor %}
-  {% endif %}
+  <p><a href="{{ fiche }}/injections?vue=ressources#{{ d.slug }}-{{ ref }}">Ouvrir dans Injections</a></p></details>
 </section>
-{% if retours %}
-<section class="ticket-section">
-  <h3>Retours ouverts sur cette ressource <span class="muted">· {{ retours | length }}</span></h3>
-  {% for r in retours %}{{ line(r.group, r.status, r.id ~ " · " ~ (r.ligne or r.data_type or "Type de données non précisé"), ticket_url(d.slug, "retour", r.id)) }}{% endfor %}
-</section>
-{% endif %}
 
 {% elif kind == "regle" %}
 {% call head("Règle de reprise", item.title) %}
@@ -367,73 +370,68 @@
 
 {% elif kind == "agent" %}
 {% call head("Agent #" ~ item.id, item.name) %}
-  <div class="ticket-badges"><span class="badge g-{{ item.group }}">{{ item.status }}</span>{% if item.simulated %}<span class="badge">simulé</span>{% endif %}
-    {%- if need %}<span class="badge g-todo">{{ "Demande une autorisation" if need == "autorisation" else "Te pose une question" }}</span>{% endif %}</div>
-  {# Un agent lancé depuis cet écran (own) se suit ici : autorisations et réponse dans sa carte, pas sur la page Claude. #}
+  <div class="ticket-badges">{% if need != "question" %}<span class="badge g-{{ item.group }}">{{ item.status | capitalize }}</span>{% endif %}{% if item.simulated %}<span class="badge">simulé</span>{% endif %}
+    {%- if need %}<span class="badge g-todo is-wait">{{ "Demande une autorisation" if need == "autorisation" else "Te pose une question" }}</span>{% endif %}
+    <span class="muted">{{ item.started_at | quand }} · {{ item.duration | duree }}</span></div>
   {% if own and progress %}<p class="muted">Il travaille : {{ progress[0] }} action{{ "s" if progress[0] > 1 }}{% if progress[1] %} · {{ progress[1] }}{% endif %}</p>{% endif %}
-  {% if own and need == "autorisation" %}{% include "_cockpit_asks.html" %}{% endif %}
+  {% if need == "autorisation" %}{% include "_cockpit_asks.html" %}{% endif %}
   <div class="ticket-actions">
-    {% if own %}
-    {% elif item.chat %}<a class="btn-primary" href="/claude/{{ item.id }}">Ouvrir la discussion : lui répondre, lui demander un détail</a>
-    {% else %}<a class="btn-primary" href="/agents/{{ item.id }}{{ '#repondre' if can_reply }}">{{ "Répondre à l'agent" if can_reply else "Ouvrir l'agent : journal, relance, archive" }}</a>{% endif %}
     {% if item.pr_url %}<a class="btn-link" href="{{ item.pr_url }}" target="_blank" rel="noopener">PR sur GitHub ↗</a>{% endif %}
+    {% if not own %}<a class="{{ 'btn-link quiet' if can_reply else 'btn-primary' }}" href="{{ '/claude/' if item.chat else '/agents/' }}{{ item.id }}">{{ "Ouvrir la discussion" if item.chat else "Ouvrir l'agent" }}</a>{% endif %}
   </div>
 {% endcall %}
-<section class="ticket-section">
-  <h3>Informations</h3>
-  <dl class="meta-list">
-    <dt>Lancé</dt><dd>{{ item.started_at | quand }}</dd>
-    <dt>Temps de travail</dt><dd>{{ item.duration | duree }}</dd>
-    {% if item.tokens is not none %}<dt>Tokens</dt><dd>{{ item.tokens | tokens }}{% if item.context_pct is not none %} · contexte {{ item.context_pct }} %{% endif %}</dd>{% endif %}
-    {% if item.branch %}<dt>Branche</dt><dd><code>{{ item.branch }}</code></dd>{% endif %}
-  </dl>
-</section>
-{% if item.report %}
-<section class="ticket-section">
-  <h3>Compte rendu</h3>
-  <div class="md">{{ item.report | md }}</div>
+{# Lui répondre d'ici : ses questions, chacune avec ses choix et un champ libre. Un agent lancé depuis cet écran (own) reçoit un
+   message dans sa discussion ; un autre repart avec la réponse, comme depuis sa page. Sans question, un champ pour lui écrire. #}
+{% if can_reply or (own and not item.running) %}
+{% set asked = can_reply or need == "question" %}
+<section class="ticket-section ck-answer">
+  <h3>{{ "Lui répondre" if asked else "Lui écrire" }}</h3>
+  {% if asked and intro %}<div class="md">{{ intro | md }}</div>{% endif %}
+  <form class="dag-form ck-reply" hx-post="{{ fiche ~ '/agents/' ~ item.id ~ '/message' if own else '/agents/' ~ item.id ~ '/repondre?carte=1' }}" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]">
+    {% for q in questions if asked %}{% set n = loop.index %}
+    <fieldset class="ck-question"><legend>{{ q.text | md_inline }}</legend>
+      {% if q.detail %}<div class="md">{{ q.detail | md }}</div>{% endif %}
+      {% for label, consequence in q.options %}{% set reco = loop.index == q.recommended %}
+      <label class="agent-option"><input type="radio" name="choix_{{ n }}" value="{{ loop.index }}"{{ " checked" if reco }}>
+        <span><span class="agent-option-label">{{ label | md_inline }}</span>{% if reco %} <span class="badge">recommandé</span>{% endif %}
+          {% if consequence %}<span class="agent-option-why">{{ consequence | md_inline }}</span>{% endif %}</span></label>
+      {% endfor %}
+      {% if q.options %}<label class="agent-option"><input type="radio" name="choix_{{ n }}" value="0"{{ " checked" if not q.recommended }}> <span>Autre réponse</span></label>{% endif %}
+      {% if q.why %}<p class="muted">{{ q.why | md_inline }}</p>{% endif %}
+      <textarea name="reponse_{{ n }}" rows="2" aria-label="Ta réponse à la question {{ n }}" placeholder="{{ 'Précision ou autre réponse' if q.options else 'Ta réponse' }}"></textarea>
+    </fieldset>
+    {% endfor %}
+    {% if not (asked and questions | length == 1) %}
+    <textarea name="{{ 'message' if own else 'reponse' }}" rows="{{ 2 if asked and questions else 3 }}"{{ " required" if not (asked and questions) }} aria-label="Ton message à l'agent" placeholder="{{ 'Autre précision' if asked and questions else 'Ta réponse à sa question' if asked else 'Une précision, une suite à lui donner' }}"></textarea>
+    {% endif %}
+    <button type="submit" class="ck-run">{{ "Répondre" if asked else "Envoyer" }}</button>
+  </form>
+  <div class="dag-out" role="status"></div>
 </section>
 {% endif %}
-{{ kept_line() }}
-{% if own and not item.running %}
-<section class="ticket-section{{ ' ck-needs' if need == 'question' }}">
-  <h3>{{ "Lui répondre" if need == "question" else "Lui écrire" }}</h3>
-  <form class="dag-form ck-launch ck-reply" hx-post="{{ fiche }}/agents/{{ item.id }}/message" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]">
-    <textarea name="message" rows="3" required aria-label="Ton message à l'agent" placeholder="{{ 'Ta réponse à sa question' if need == 'question' else 'Une précision, une suite à lui donner' }}"></textarea>
-    <button type="submit">Envoyer</button>
-    <p class="ck-launch-hint muted">Il repart avec ton message ; tu le retrouves dans « En cours ».</p>
-  </form>
-  <div class="dag-out"></div>
+{% if item.report %}
+<section class="ticket-section">
+  {% if can_reply or need == "question" %}<details class="fold" data-keep-open="agent-{{ item.id }}-rendu"><summary>Compte rendu</summary><div class="md">{{ item.report | md }}</div></details>
+  {% else %}<h3>Compte rendu</h3>
+  <div class="md">{{ item.report | md }}</div>{% endif %}
+</section>
+{% endif %}
+{% if item.branch or item.tokens is not none or kept %}
+<section class="ticket-section">
+  <details class="fold" data-keep-open="agent-{{ item.id }}-infos"><summary>Détails</summary>
+  <dl class="meta-list">
+    {% if item.branch %}<dt>Branche</dt><dd><code>{{ item.branch }}</code></dd>{% endif %}
+    {% if item.tokens is not none %}<dt>Tokens</dt><dd>{{ item.tokens | tokens }}{% if item.context_pct is not none %} · contexte {{ item.context_pct }} %{% endif %}</dd>{% endif %}
+  </dl>
+  {{ kept_line() }}</details>
 </section>
 {% endif %}
 
 {% elif kind == "suivi" %}
-{% call head("Suivi de DAG #" ~ item.id, item.dag_id) %}
+{% call head("Suivi de DAG", item.dag_id) %}
   {# Tant que le run tourne, la carte entière se relit : à la fin, ses boutons et son enchaînement suivent. Fenêtre fermée (cachée) : plus rien n'est demandé. #}
   {% if item.running %}<span hx-get="{{ fiche }}/carte/suivi/{{ item.id }}" hx-trigger="every 5s [!document.hidden && !this.closest('.drawer[hidden]')]" hx-target="closest article" hx-swap="outerHTML" hidden></span>{% endif %}
-  <div class="ticket-actions"><a class="btn-primary" href="/agents/suivis/{{ item.id }}">Voir le suivi complet</a>
-    {% if can_relaunch %}<form class="dag-form" hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]" data-dag-form>
-      <input type="hidden" name="dag_id" value="{{ item.dag_id }}"><input type="hidden" name="padoa_env" value="{{ item.padoa_env }}"><input type="hidden" name="card" value="{{ item.card }}">
-      <button type="submit" class="secondary">Lancer sur {{ item.padoa_env }}</button></form>{% endif %}</div>
-  <div class="dag-out"></div>
 {% endcall %}
 {% include "_run_follow.html" %}
-{# Ce run était une étape d'un enchaînement qui s'est arrêté sur lui : on peut passer outre et lancer la suite. #}
-{% if chain %}
-<section class="ticket-section">
-  <h3>Enchaînement #{{ chain.id }} <span class="muted">· {{ chain.status }}</span></h3>
-  {% if stopped_here %}
-  <p class="muted">Il s'est arrêté sur ce DAG. Reste à lancer, dans l'ordre : {% for dag in chain.left %}<code>{{ dag }}</code>{{ ", " if not loop.last }}{% endfor %}.</p>
-  <form class="dag-form ck-launch" hx-post="/agents/chaines/{{ chain.id }}/continuer" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]"
-        hx-confirm="Continuer l'enchaînement #{{ chain.id }} sur {{ chain.padoa_env }} sans relancer {{ item.dag_id }} ? Les DAGs restants partent dans l'ordre.">
-    <button type="submit" class="ck-run">Continuer l'enchaînement</button>
-    <small class="muted ck-launch-hint">On passe outre : <code>{{ item.dag_id }}</code> n'est pas relancé, les {{ chain.left | length }} DAG(s) suivants partent, chacun quand le précédent finit vert.</small>
-  </form>
-  <div class="dag-out"></div>
-  {% else %}
-  <p class="muted">{% for s in chain.steps %}<code>{{ s.dag_id }}</code> <span class="badge g-{{ s.group }}">{{ s.status }}</span>{{ " → " if not loop.last }}{% endfor %}</p>
-  {% endif %}
-</section>
-{% endif %}
 {% endif %}
 </article>

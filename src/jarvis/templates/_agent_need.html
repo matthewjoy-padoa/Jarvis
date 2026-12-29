@@ -1,0 +1,47 @@
+{# Ce qu'un agent attend de toi, en tête de sa fiche et dans la fenêtre « Répondre » de la page Agents : ses autorisations, ou ses
+   questions avec leurs choix. Attend (main._agent_context) : run, need, asks, waiting, intro, questions. #}
+{% import "_agent_bits.html" as bits %}
+{% if asks %}
+<section class="panel agent-waiting" id="repondre">
+  {% for a in asks %}
+  <h2>L'agent veut {{ a.title }}</h2>
+  {% if a.target %}<p>{{ a.target }}</p>{% endif %}
+  {{ bits.ask(run, a) }}
+  {% endfor %}
+</section>
+{% elif need == "question" %}
+<section class="panel agent-waiting" id="repondre">
+  <h2>{{ "L'agent a une question" if questions | length == 1 else "L'agent a %d questions" % questions | length }}</h2>
+  {% if intro %}<details class="ag-fold agent-context"{{ " open" if intro | length < 600 }}><summary>Ce que l'agent a constaté</summary><div class="md">{{ intro | md }}</div></details>{% endif %}
+  <form class="agent-reply" hx-post="/agents/{{ run.id }}/{{ 'repondre' if waiting else 'continuer' }}" hx-target="#reply-out-{{ run.id }}" hx-disabled-elt="find button">
+    {% for q in questions %}{% set n = loop.index %}
+    <div class="agent-question">
+      <p class="agent-question-text">{% if questions | length > 1 %}<span class="agent-question-num">{{ n }}</span> {% endif %}{{ q.text | md_inline }}</p>
+      {% if q.detail %}<div class="md agent-question-detail">{{ q.detail | md }}</div>{% endif %}
+      {% if q.options and waiting %}
+      <fieldset class="agent-options">
+        <legend class="sr-only">Options de la question {{ n }}</legend>
+        {% for label, consequence in q.options %}{% set reco = loop.index == q.recommended %}
+        <label class="agent-option">
+          <input type="radio" name="choix_{{ n }}" value="{{ loop.index }}"{{ ' checked' if reco }}>
+          <span><span class="agent-option-label">{{ label | md_inline }}</span>{% if reco %} <span class="muted">recommandé{% if q.why %} : {{ q.why | md_inline }}{% endif %}</span>{% endif %}
+            {% if consequence %}<span class="agent-option-why">{{ consequence | md_inline }}</span>{% endif %}</span>
+        </label>
+        {% endfor %}
+        <label class="agent-option"><input type="radio" name="choix_{{ n }}" value="0"{{ ' checked' if not q.recommended }}> <span>Autre réponse, écrite dessous</span></label>
+      </fieldset>
+      {% elif q.options %}<ul>{% for label, consequence in q.options %}<li>{{ label | md_inline }}{% if loop.index == q.recommended %} <span class="muted">recommandé</span>{% endif %}{% if consequence %} : {{ consequence | md_inline }}{% endif %}</li>{% endfor %}</ul>{% endif %}
+      {% if waiting %}<textarea id="reponse-{{ run.id }}-{{ n }}" name="reponse_{{ n }}" rows="{{ 1 if q.options else 2 }}" aria-label="Réponse libre à la question {{ n }}"
+                placeholder="{{ 'Précision (facultatif)' if q.options else 'Ta réponse' }}"></textarea>{% endif %}
+    </div>
+    {% endfor %}
+    {% if not waiting %}{# discussion lancée depuis l'écran d'un client : elle reprend avec un message #}
+    <textarea name="message" rows="2" required aria-label="Ta réponse" placeholder="Ta réponse"></textarea>
+    {% elif questions | length > 1 %}
+    <textarea id="reponse-{{ run.id }}" name="reponse" rows="1" aria-label="Autre précision" placeholder="Autre précision (facultatif)"></textarea>{% endif %}
+    <div class="ag-do"><button type="submit">Répondre</button>
+      <span class="muted">{% if run.branch %}Il repart sur <code>{{ run.branch }}</code>.{% else %}La discussion reprend.{% endif %}</span></div>
+    <div id="reply-out-{{ run.id }}" role="status"></div>
+  </form>
+</section>
+{% endif %}

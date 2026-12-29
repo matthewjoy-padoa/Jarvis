@@ -5,7 +5,7 @@ import difflib
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from jarvis.models import ACTION_STATUSES, INJECTION_STATUSES, RETOUR_STATUSES, Deployment, notion_link, status_group
@@ -145,7 +145,7 @@ def group_changes(changes: list[Change]) -> list[tuple[str, list[ChangedItem]]]:
         item.changes = [c for c in item.changes if c.type != "modifie" or c.before != c.after]
     days: dict[str, list[ChangedItem]] = {}
     for item in sorted((i for i in items.values() if i.changes), key=lambda i: i.when, reverse=True):
-        days.setdefault(_day_label(item.when), []).append(item)
+        days.setdefault(day_label(item.when), []).append(item)
     return list(days.items())
 
 
@@ -153,13 +153,18 @@ DAYS = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
 MONTHS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre")
 
 
-def _day_label(when: datetime) -> str:
+def day_text(day: date) -> str:
+    """« mardi 29 décembre »."""
+    return f"{DAYS[day.weekday()]} {day.day} {MONTHS[day.month - 1]}"
+
+
+def day_label(when: datetime) -> str:
     delta = (datetime.now().date() - when.date()).days
     if delta == 0:
         return "Aujourd'hui"
     if delta == 1:
         return "Hier"
-    return f"{DAYS[when.weekday()]} {when.day} {MONTHS[when.month - 1]}"
+    return day_text(when)
 
 
 CONTEXT_WORDS = 8  # mots inchangés gardés de part et d'autre d'une modification

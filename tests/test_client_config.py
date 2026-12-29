@@ -72,6 +72,7 @@ def test_add_edit_and_retire_a_client_from_the_app(app, tmp_path):
     assert f'value="{PAGE}"' in edit and "readonly" in edit
     r = app.post("/clients/enregistrer", data={"existing_slug": "acme", "client": "Acme SST", "page_id": PAGE}, follow_redirects=False)
     assert r.status_code == 303 and client_config.load("acme").client == "Acme SST"
+    assert r.headers["location"].startswith("/deploiements/acme") and "Acme SST : configuration enregistrée." in app.get(r.headers["location"]).text  # retour chez le client
     assert app.post("/clients/acme/retirer", follow_redirects=False).status_code == 303
     assert app.get("/clients/acme/configuration").status_code == 404
 
@@ -288,7 +289,7 @@ def test_a_client_not_synced_yet_can_be_opened_from_the_clients_page(app, monkey
     monkeypatch.setattr(main, "_sync_new_client", lambda slug, background: None)
     app.post("/clients/enregistrer", data={"client": "Acme", "page_id": PAGE})
     page = app.get("/clients").text
-    assert "En attente de première synchro" in page and '<a class="card-link" href="/deploiements/acme"><strong>Acme</strong></a>' in page
+    assert "En attente de première synchro" in page and '<a href="/deploiements/acme"><strong>Acme</strong></a>' in page
     assert app.get("/deploiements/acme/synthese").status_code == 200
 
 

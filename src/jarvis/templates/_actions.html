@@ -7,7 +7,6 @@
   {% if a.due and a.due < today %}{% set ns.late = ns.late + 1 %}{% elif a.due and (a.due - today).days <= 7 %}{% set ns.week = ns.week + 1 %}{% endif %}
   {% if a.vigilance %}{% set ns.vig = ns.vig + 1 %}{% endif %}{% if a.event %}{% set ns.evt = ns.evt + 1 %}{% endif %}
 {% endfor %}{% endfor %}
-{{ charts.counts([("en retard", ns.late, "ko"), ("à échéance sous 7 jours", ns.week, "todo"), ("point(s) de vigilance", ns.vig, "ko"), ("date(s) clé(s) à venir", ns.evt, "")]) }}
 {% set base = request.url.path %}
 {% set kanban = vue == "kanban" %}
 {% set cards = actions_by_urgency(deployments) %}{# retards en tête, terminées en dernier #}
@@ -15,17 +14,10 @@
 {% set q_tous = "tous=true" if show_all else "tous=ouvertes" if only_open else "" %}
 {% set out_label = "hors des ouvertes" if only_open else "hors des actives" %}
 {% macro out(a) %}{% if not show_all and not (a.counts_as_open if only_open else a.is_active) %} hidden data-out{% endif %}{% endmacro %}
-<div class="view-bar">
-  <div class="segmented" role="group" aria-label="Actions affichées">
-    <a href="{{ base }}{{ '?vue=kanban' if kanban }}" class="{{ 'active' if not q_tous }}" title="Non terminées : vigilance, dates clés, en cours, en retard ou à échéance sous 30 jours" data-view="actions.tous:false">Actives</a><a href="{{ base }}?tous=ouvertes{{ q_vue }}" class="{{ 'active' if only_open }}" data-view="actions.tous:ouvertes" title="Toutes les actions non terminées, même sans date, sans les cartes d'injection">Ouvertes</a><a href="{{ base }}?tous=true{{ q_vue }}" class="{{ 'active' if show_all }}" data-view="actions.tous:true">Toutes</a>
-  </div>
-  <div class="segmented" role="group" aria-label="Présentation">
-    <a href="{{ base }}{{ '?' ~ q_tous if q_tous }}" class="{{ 'active' if not kanban }}" data-view="actions.vue:tableau">Tableau</a><a href="{{ base }}?vue=kanban{{ '&' ~ q_tous if q_tous }}" class="{{ 'active' if kanban }}" data-view="actions.vue:kanban">Kanban</a>
-  </div>
-</div>
-{% if kanban %}
-{% call(d, a) kb.board(kanban_columns(cards, ACTION_STATUSES), "Équipe:equipe,Responsable:responsable" ~ (",Client:client" if show_client else ""), "Actions par statut", out_label) %}
-<article class="kb-card"{% if a.ref %} data-ticket-card{% endif %}{{ out(a) }} data-group="{{ a.group }}" data-responsable="{{ a.responsibles | join('|') or 'Sans responsable' }}" data-equipe="{{ a.teams | join('|') if a.teams else 'Sans équipe' }}" data-client="{{ d.client }}">
+{% macro marks_of(a) %}{% set tone = due_gap(a.due, today)[0] if a.group != "done" %}{{ ["En retard" if tone == "late", "Sous 7 jours" if tone == "soon", "Vigilance" if a.vigilance and a.group != "done", "Date clé" if a.event and a.group != "done"] | select | join("|") }}{% endmacro %}{# repères d'une carte : ce que filtrent les compteurs du haut (cockpit) #}
+{% macro board() %}
+{% call(d, a) kb.board(kanban_columns(cards, ACTION_STATUSES), "Équipe:equipe,Responsable:responsable" ~ (",Repère:repere" if cockpit else "") ~ (",Client:client" if show_client else ""), "Actions par statut", out_label) %}
+<article class="kb-card"{% if a.ref %} data-ticket-card{% endif %}{{ out(a) }} data-group="{{ a.group }}" data-repere="{{ marks_of(a) }}" data-responsable="{{ a.responsibles | join('|') or 'Sans responsable' }}" data-equipe="{{ a.teams | join('|') if a.teams else 'Sans équipe' }}" data-client="{{ d.client }}">
   <p class="kb-title">{% if a.vigilance %}{{ ic.icon("alert", "Point de vigilance", "ic-alert") }} {% endif %}{% if a.event %}{{ ic.icon("flag", "Date clé", "ic-muted") }} {% endif %}{% if a.ref %}<a data-ticket href="{{ ticket_url(d.slug, 'action', a.ref) }}">{{ a.title }}</a>{% else %}{{ a.title }}{% endif %}</p>
   <p class="kb-meta">{% for t in a.teams %}<span class="team team-{{ t | lower }}">{{ t }}</span>{% endfor %}
     {% if show_client %}<a class="muted" href="/deploiements/{{ d.slug }}/actions?vue=kanban">{{ d.client }}</a>{% endif %}
@@ -33,6 +25,57 @@
     {% if a.due %}<span class="{{ 'late' if a.group != 'done' and a.due < today else 'muted' }}">{{ ic.icon("calendar") }} {{ a.due.strftime("%d/%m") }}</span>{% endif %}</p>
 </article>
 {% endcall %}
+{% endmacro %}
+{% macro scope_switch() %}<div class="segmented" role="group" aria-label="Actions affichées">
+  <a href="{{ base }}{{ '?vue=kanban' if kanban }}" class="{{ 'active' if not q_tous }}" title="Non terminées : vigilance, dates clés, en cours, en retard ou à échéance sous 30 jours" data-view="actions.tous:false">Actives</a><a href="{{ base }}?tous=ouvertes{{ q_vue }}" class="{{ 'active' if only_open }}" data-view="actions.tous:ouvertes" title="Toutes les actions non terminées, même sans date, sans les cartes d'injection">Ouvertes</a><a href="{{ base }}?tous=true{{ q_vue }}" class="{{ 'active' if show_all }}" data-view="actions.tous:true">Toutes</a>
+</div>{% endmacro %}
+{% macro view_switch() %}<div class="segmented" role="group" aria-label="Présentation">
+  <a href="{{ base }}{{ '?' ~ q_tous if q_tous }}" class="{{ 'active' if not kanban }}" data-view="actions.vue:tableau">{{ "Liste" if cockpit else "Tableau" }}</a><a href="{{ base }}?vue=kanban{{ '&' ~ q_tous if q_tous }}" class="{{ 'active' if kanban }}" data-view="actions.vue:kanban">Kanban</a>
+</div>{% endmacro %}
+{% if cockpit %}
+{% set shown = [] %}{% for d, a in cards if show_all or (a.counts_as_open if only_open else a.is_active) %}{% set _ = shown.append(a) %}{% endfor %}
+{% set side %}{% if not kanban and not show_client %}
+  {% set teams, people = [], [] %}{% for a in shown %}{% set _ = teams.extend(a.teams or ["Sans équipe"]) %}{% set _ = people.extend(a.responsibles or ["Sans responsable"]) %}{% endfor %}
+  {{ charts.tally("Par statut", shown | map(attribute="status") | list, "statut") }}
+  {{ charts.tally("Par équipe", teams, "equipe") }}
+  {{ charts.tally("Par responsable", people, "responsable") }}
+{% endif %}{% endset %}{% set side = side | trim %}{# rien à comparer : pas de côté, la liste prend la place #}
+{% if side %}<div class="ck-split"><div class="ck-sheet">{% endif %}
+{% set words = "" if show_all else "ouverte" if only_open else "active" %}{% set many = "s" if shown | length > 1 else "" %}
+{% with name = "Actions", tools = view_switch(), note = (shown | length ~ (" " ~ words ~ many if words) ~ (" sur " ~ cards | length if shown | length < cards | length)) if cards else "" %}{% include "_list_head.html" %}{% endwith %}
+{% if cards %}
+{# Repères : ce qui presse, chacun filtre la liste. #}
+<div class="li-meter" data-filterable-chart><ul>
+  {% for label, one, many, n, tone in (("En retard", "en retard", "en retard", ns.late, "ko"), ("Sous 7 jours", "sous 7 jours", "sous 7 jours", ns.week, "wait"), ("Vigilance", "point de vigilance", "points de vigilance", ns.vig, "ko"), ("Date clé", "date clé", "dates clés", ns.evt, "todo")) if n %}<li data-filter-set="repere={{ label }}" role="button" tabindex="0"><i class="g-{{ tone }}"></i><strong>{{ n }}</strong> {{ one if n == 1 else many }}</li>{% endfor %}
+</ul></div>
+<div class="ck-filters" data-filter-bar data-no-menu="groupe repere">{{ scope_switch() }}</div>
+{% if kanban %}{{ board() }}{% else %}
+<div class="ck-strips" data-filterable data-items=".ck-strip" data-filters="Statut:statut,Équipe:equipe,Responsable:responsable,Repère:repere{{ ',Client:client' if show_client }}" data-sorts="échéance:deadline,statut:statut,intitulé:titre" data-sort-default="urgence" data-out-label="{{ out_label }}">
+{% for d, a in cards %}
+{% set tone, gap = due_gap(a.due, today) if a.group != "done" else ("", "") %}
+<article class="ck-strip li-strip is-short{{ ' is-done' if a.group == 'done' }}"{% if a.ref %} data-ticket-card{% endif %}{{ out(a) }} data-group="{{ a.group }}" data-statut="{{ a.status }}" data-equipe="{{ a.teams | join('|') or 'Sans équipe' }}" data-responsable="{{ a.responsibles | join('|') or 'Sans responsable' }}" data-repere="{{ marks_of(a) }}" data-client="{{ d.client }}" data-deadline="{{ a.due.isoformat() if a.due else '' }}" data-titre="{{ a.title }}">
+  <span class="ck-tag{{ ' is-ko' if tone == 'late' else charts.TONES.get(a.group, '') }}" title="{{ a.teams | join(', ') or 'Sans équipe' }}"><strong>{{ a.teams[0] if a.teams else "—" }}</strong>{% if a.teams | length > 1 %}<small>+ {{ a.teams | length - 1 }}</small>{% endif %}</span>
+  <div class="ck-strip-text">{% if a.ref %}<a data-ticket href="{{ ticket_url(d.slug, 'action', a.ref) }}" title="{{ a.title }}">{% else %}<strong>{% endif %}{% if a.vigilance %}{{ ic.icon("alert", "Point de vigilance", "ic-alert") }} {% endif %}{% if a.event %}{{ ic.icon("flag", "Date clé", "ic-muted") }} {% endif %}{{ a.title }}{{ "</a>" | safe if a.ref else "</strong>" | safe }}
+    {% if show_client or a.comment %}<small title="{{ a.comment }}">{{ [d.client if show_client, a.comment] | select | join(" · ") }}</small>{% endif %}</div>
+  <div class="li-state" title="{{ a.status }}"><span>{{ a.status }}</span><small>{{ a.responsibles | join(", ") or "Sans responsable" }}</small></div>
+  <span class="ck-when{{ {'late': ' is-late', 'soon': ' is-today'}.get(tone, '') }}"{% if a.due %} title="{{ a.due.strftime('%d/%m/%Y') }}"{% endif %}>{% if a.due %}{{ a.due.strftime("%d/%m") }}{% if gap %}<small>{{ gap }}</small>{% endif %}{% endif %}</span>
+</article>
+{% endfor %}
+</div>
+{% endif %}
+{% else %}<p class="muted">Aucune action.</p>{% endif %}
+{% if side %}
+</div>
+<aside class="ck-side li-side">{{ side }}</aside></div>
+{% endif %}
+{% else %}
+{{ charts.counts([("en retard", ns.late, "ko"), ("à échéance sous 7 jours", ns.week, "todo"), ("point de vigilance" if ns.vig == 1 else "points de vigilance", ns.vig, "ko"), ("date clé à venir" if ns.evt == 1 else "dates clés à venir", ns.evt, "")]) }}
+<div class="view-bar">
+{{ scope_switch() }}
+{{ view_switch() }}
+</div>
+{% if kanban %}
+{{ board() }}
 {% else %}
 {% set all_actions = cards | map(attribute=1) | list %}
 {% set has_owner = all_actions | selectattr("responsibles") | list | length > 0 %}
@@ -57,4 +100,5 @@
   {% endfor %}
   </tbody>
 </table>
+{% endif %}
 {% endif %}

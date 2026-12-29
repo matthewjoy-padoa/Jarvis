@@ -56,7 +56,7 @@ def test_a_failed_dag_stops_the_chain(tmp_path):
     assert launch.launched == DAGS[:1] and chain.status == "arrêtée à l'étape 1" and chain.group == "ko"
     assert [s.status for s in chain.steps] == ["en échec ou incomplet", "non lancé", "non lancé"]
     note = notes.all()[0]
-    assert note.level == "urgent" and "2 DAG suivant(s) non lancé(s)" in note.detail and "2 tâches en échec" in note.detail
+    assert note.level == "urgent" and "2 DAGs suivants non lancés" in note.detail and "2 tâches en échec" in note.detail
     end(runner, 1, "vert")  # une fin rejouée ne relance rien
     assert launch.launched == DAGS[:1]
 

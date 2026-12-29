@@ -17,6 +17,9 @@
 //   se cumulent. Dans une ancre ou un data-filter-set, « a|b » coche les deux.
 // - Bloc [data-fold-filters] (listes de la fiche client) : la barre montre la recherche et un bouton « Filtres » (nombre de
 //   filtres actifs) ; les menus déroulants et le tri sont dans un panneau qu'il ouvre. Tous les filtres restent là.
+// - Barre écrite par le serveur (cockpit) : un [data-filter-bar] juste avant le bloc reçoit la recherche et les menus, tous en
+//   vue, avant ce qu'il porte déjà (Ouverts / Tous). data-no-menu="groupe" : filtre sans menu, les chiffres du haut le font.
+// - data-sort-default="urgence" : nom de l'ordre de départ, dans le menu de tri (sinon « ordre Notion »).
 // - Mémoire : recherche, filtres et tri de chaque bloc sont gardés dans ce navigateur (localStorage), par page, et remis
 //   au retour sur la page. Le filtre « Client » n'est pas gardé (il suit le client du menu) ; une ancre de filtres
 //   (#clé=valeur) l'emporte sur ce qui était gardé ; « Effacer les filtres » vide aussi la mémoire (le tri reste).
@@ -75,7 +78,7 @@
   // Filtre à choix multiple : un menu (details) de cases à cocher. options : liste de [valeur, libellé].
   // Le contrôle renvoyé garde l'interface d'un <select> pour le reste du script : value (valeurs cochées jointes par « | »,
   // "" : aucune), options ; plus add(valeur) et matches(valeurs de l'élément).
-  function multiSelect(label, options, onChange) {
+  function multiSelect(label, options, onChange, short = false) { // short : « Statut » au lieu de « Statut : tous »
     const wrap = document.createElement("details");
     wrap.className = "filter multi";
     const summary = document.createElement("summary");
@@ -92,7 +95,7 @@
     const sync = () => {
       boxes.forEach(([box], v) => (box.checked = chosen.has(v)));
       const names = [...chosen].map((v) => boxes.get(v)[1]);
-      summary.textContent = !names.length ? `${label} : tous` : names.length <= 2 ? `${label} : ${names.join(", ")}` : `${label} : ${names.length} choisis`;
+      summary.textContent = !names.length ? (short ? label : `${label} : tous`) : names.length <= 2 ? `${label} : ${names.join(", ")}` : `${label} : ${names.length} choisis`;
       summary.title = names.join(", ");
       wrap.classList.toggle("is-on", names.length > 0);
     };
@@ -120,8 +123,11 @@
 
 
   function toolbar(block, onChange) {
-    const bar = document.createElement("div");
-    bar.className = "toolbar";
+    const given = block.previousElementSibling?.matches("[data-filter-bar]") ? block.previousElementSibling : null;
+    const bar = given || document.createElement("div");
+    if (!given) bar.className = "toolbar";
+    const tail = document.createComment(""); // tout se range avant ce que le serveur a mis dans la barre
+    bar.prepend(tail);
     const search = document.createElement("input");
     search.type = "search";
     search.placeholder = "Rechercher…";
@@ -132,14 +138,14 @@
     const reset = document.createElement("button");
     reset.type = "button";
     reset.className = "secondary reset";
-    reset.textContent = "Effacer les filtres";
+    reset.textContent = given ? "Effacer" : "Effacer les filtres";
     reset.hidden = true;
     const more = reset.cloneNode();
     more.className = "secondary more-out";
-    bar.append(search);
+    tail.before(search);
     // Menus repliés : un bouton « Filtres » ouvre le panneau qui les porte ; sinon ils vont dans la barre.
-    let panel = bar, toggle = null;
-    if (block.hasAttribute("data-fold-filters")) {
+    let panel = { append: (...els) => tail.before(...els) }, toggle = null;
+    if (!given && block.hasAttribute("data-fold-filters")) {
       panel = document.createElement("div");
       panel.className = "filter-panel";
       panel.hidden = true;
@@ -152,10 +158,12 @@
         panel.hidden = !panel.hidden;
         toggle.setAttribute("aria-expanded", String(!panel.hidden));
       });
-      bar.append(toggle);
+      tail.before(toggle);
     }
-    block.before(bar);
-    return { bar, panel, toggle, search, count, reset, more, outLabel: block.dataset.outLabel || "masqué(s)", memory: memoryKey(block) };
+    if (!given) block.before(bar);
+    else for (const b of [reset, more]) b.classList.replace("secondary", "quiet");
+    const hidden = (bar.dataset.noMenu || "").split(" ");
+    return { bar, given: !!given, shown: (key) => !hidden.includes(key), tail, panel, toggle, search, count, reset, more, outLabel: block.dataset.outLabel || "masqués", memory: memoryKey(block) };
   }
 
   function groupSelect(items, apply) {
@@ -165,7 +173,7 @@
   }
 
   function register(tools, keys, apply, sort = null) { // sort : le <select> de tri du bloc, s'il en a un
-    const { bar, panel, toggle, search, count, reset, more } = tools;
+    const { tail, panel, toggle, search, count, reset, more } = tools;
     const entry = { ...tools, keys, apply, sort, out: null, shownOut: false }; // out : choix fait au bouton (null : aucun) ; shownOut : état affiché
     restore(entry);
     sort?.addEventListener("change", () => remember(entry));
@@ -175,9 +183,9 @@
       apply();
     });
     more.addEventListener("click", () => { entry.out = !entry.shownOut; apply(); });
-    bar.append(reset, more, count);
+    tail.before(reset, more, count);
     if (toggle) {
-      bar.append(panel);
+      tail.before(panel);
       toggle.hidden = !panel.children.length; // rien à filtrer : la recherche suffit
     }
     blocks.push(entry);
@@ -198,7 +206,8 @@
     const visible = new Set(out ? found : inside);
     items.forEach((el) => (el.hidden = !visible.has(el)));
     entry.more.hidden = !(narrowed && outside);
-    entry.more.textContent = out ? `${outside} ${entry.outLabel} affiché(s) · masquer` : `+ ${outside} ${entry.outLabel} · afficher`;
+    const few = (word) => outside > 1 ? word : word.replace(/^(\S+)s( ?)$/, "$1$2"); // « 1 terminé », « 2 terminés » ; « hors des actives » ne change pas
+    entry.more.textContent = out ? `${outside} ${few(entry.outLabel)} ${entry.given ? "" : few("affichés ")}· masquer` : `+ ${outside} ${few(entry.outLabel)} · afficher`;
     entry.reset.hidden = !active;
     if (entry.toggle) {
       const used = Object.values(entry.keys).filter((s) => s.value).length;
@@ -207,6 +216,7 @@
     }
     const total = out ? items.length : items.filter((el) => !el.hasAttribute("data-out")).length;
     entry.count.textContent = `${visible.size} / ${total}`;
+    if (entry.given) entry.count.hidden = !narrowed; // sans filtre, le titre de la page dit déjà le compte
     remember(entry);
     markCharts();
   }
@@ -232,13 +242,13 @@
         const multi = th.hasAttribute("data-multi");
         const cellValues = (r) => (multi ? (r.cells[i].dataset.values || "").split("|") : [text(r.cells[i])]);
         const values = [...new Set(rows.flatMap(cellValues))].filter((v) => v && v !== "—").sort(compare);
-        const [wrap, s] = multiSelect(text(th), values.map((v) => [v, v]), apply);
+        const [wrap, s] = multiSelect(text(th), values.map((v) => [v, v]), apply, tools.given);
         panel.append(wrap);
         keys[th.dataset.filter || text(th)] = s;
         return { i, s, cellValues };
       });
     const group = groupSelect(rows, apply);
-    if (group) { panel.append(group[0]); keys.groupe = group[1]; }
+    if (group) { if (tools.shown("groupe")) panel.append(group[0]); keys.groupe = group[1]; }
     const entry = register(tools, keys, apply);
 
     function apply() {
@@ -279,19 +289,19 @@
     const filters = pairs(block.dataset.filters).map(([label, attr]) => {
       const valuesOf = (it) => (it.dataset[attr] || "").split("|"); // « a|b » : la carte répond aux deux valeurs
       const values = [...new Set(items.flatMap(valuesOf))].filter(Boolean).sort(compare);
-      const [wrap, s] = multiSelect(label, values.map((v) => [v, v]), apply);
+      const [wrap, s] = multiSelect(label, values.map((v) => [v, v]), apply, tools.given);
       return { attr, s, wrap, valuesOf };
-    }).filter((f) => f.s.options.length > 1); // une seule valeur : rien à filtrer
-    filters.forEach((f) => { panel.append(f.wrap); keys[f.attr] = f.s; });
+    }).filter((f) => f.s.options.length > 1 || !tools.shown(f.attr)); // une seule valeur : rien à choisir dans un menu
+    filters.forEach((f) => { if (tools.shown(f.attr)) panel.append(f.wrap); keys[f.attr] = f.s; });
     const group = groupSelect(items, apply);
-    if (group) { panel.append(group[0]); keys.groupe = group[1]; }
+    if (group) { if (tools.shown("groupe")) panel.append(group[0]); keys.groupe = group[1]; }
     const sorts = pairs(block.dataset.sorts);
     let sort = null;
     if (sorts.length) {
       const wrap = document.createElement("label");
       wrap.className = "filter";
       const s = document.createElement("select");
-      s.innerHTML = `<option value="">Trier : ordre Notion</option>` + sorts.map(([l, a]) => `<option value="${a}">Trier : ${l}</option>`).join("");
+      s.innerHTML = `<option value="">Trier : ${block.dataset.sortDefault || "ordre Notion"}</option>` + sorts.map(([l, a]) => `<option value="${a}">Trier : ${l}</option>`).join("");
       const original = [...items];
       s.addEventListener("change", () => {
         const order = s.value ? [...items].sort((a, b) => compare(a.dataset[s.value] || "", b.dataset[s.value] || "")) : original;
@@ -334,13 +344,13 @@
     Object.entries(entry.keys).forEach(([k, s]) => { if (!(toggle && isClient(k) && !(k in wanted))) s.value = ""; });
     if (!(toggle && already)) Object.entries(wanted).forEach(([k, v]) => (entry.keys[k].value = v));
     entry.apply();
-    if (scroll) entry.bar.scrollIntoView({ behavior: window.jarvisCalm ? "auto" : "smooth", block: "start" });
+    if (scroll) entry.bar.scrollIntoView({ behavior: window.jarvisCalm ? "auto" : "smooth", block: entry.given ? "nearest" : "start" });
     return true;
   }
 
   // Surligne l'élément de graphique qui correspond aux filtres en cours, estompe les autres.
   function markCharts() {
-    document.querySelectorAll(".chart[data-filterable-chart]").forEach((chart) => {
+    document.querySelectorAll("[data-filterable-chart]").forEach((chart) => {
       let any = false;
       chart.querySelectorAll("[data-filter-set]").forEach((el) => {
         const wanted = parse(el.dataset.filterSet, ";");

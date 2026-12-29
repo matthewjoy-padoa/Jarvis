@@ -192,7 +192,7 @@ def test_chart_steps_from_day_to_day_and_marks_the_peak():
     assert [v for _, v in c.ticks] == [0, 5, 10]  # pas rond au-dessus du maximum (9)
     assert c.open_line.startswith("M34") and c.open_line.count("H") == len(POINTS) and c.ko_line  # un palier par jour gardé
     assert c.LEFT < c.peak[0] < c.RIGHT and c.peak[1] < c.end[0] < c.end[1]  # le plus haut au-dessus des deux fins, KO en bas
-    assert c.zones[1][2] == "02/11/2026 : 9 ouvert(s), dont 3 KO"
+    assert c.zones[1][2] == "02/11/2026 : 9 ouverts, dont 3 KO"
     flat = report.build(deployment(retours=[]), [], report.FINAL, TODAY, points=[past(date(2026, 11, 1), 0)]).trend.chart
     assert [v for _, v in flat.ticks] == [0, 1] and not flat.ko_line and flat.labels[0] == flat.end[0]  # rien d'ouvert : à zéro
 
@@ -216,7 +216,7 @@ def kept(monkeypatch, tmp_path):
 def test_pages_show_the_trend_once_days_are_kept(kept):
     client = TestClient(main.app)
     state = client.get(f"{FICHE}/rapport/etat-des-lieux").text
-    assert "Ce qui a bougé" in state and "il y a 9 jour(s)" in state and 'class="chart"' in state
+    assert "Ce qui a bougé" in state and "il y a 9 jours" in state and 'class="chart"' in state
     assert "Pas encore d'évolution" not in state
     final = client.get(f"{FICHE}/rapport/bilan").text
     assert "Les retours au fil du projet" in final and "Au plus haut" in final and "Ce qui a bougé" not in final
@@ -251,19 +251,15 @@ def test_runs_launched_at_one_moment_sit_in_the_middle():
     assert [at for at, _, _ in lanes[0].marks] == [50.0]
 
 
-def test_state_page_keeps_the_latest_lanes_in_their_order():
-    runs = report.build(deployment(), [carded(n, f"Carte {n}") for n in range(1, 6)] + [carded(8, "Carte 1")], report.STATE, TODAY).runs
-    assert [lane.label for lane in runs.latest_lanes(3)] == ["Carte 1", "Carte 4", "Carte 5"]  # la carte 1 a retourné en dernier
-    assert [lane.label for lane in runs.latest_lanes(12)] == [f"Carte {n}" for n in range(1, 6)]
-
-
 def test_report_page_draws_the_runs_by_card(monkeypatch):
     monkeypatch.setattr(main.dag_watch, "watches", [carded(1, "Injection des visites"), carded(3, "", "en échec ou incomplet", dag="demo_firm")])
-    page = TestClient(main.app).get(f"{FICHE}/rapport/etat-des-lieux").text
+    page = TestClient(main.app).get(f"{FICHE}/rapport/bilan").text
     assert "Les runs dans le temps, par carte d'injection" in page and '<i class="mk m-done" style="left: 0.0%"' in page
     assert "<code>demo_firm</code> <small>hors carte</small>" in page and '<i class="mk m-ko" style="left: 100.0%"' in page
+    state = TestClient(main.app).get(f"{FICHE}/rapport/etat-des-lieux").text  # l'état des lieux ne garde que les DAG en échec
+    assert "Les runs dans le temps" not in state and "DAG en échec" in state and "<code>demo_firm</code>" in state and "demo_visit" not in state
     monkeypatch.setattr(main.dag_watch, "watches", [])
-    assert "Les runs dans le temps" not in TestClient(main.app).get(f"{FICHE}/rapport/etat-des-lieux").text
+    assert "Les runs dans le temps" not in TestClient(main.app).get(f"{FICHE}/rapport/bilan").text
 
 
 def test_a_share_is_full_only_when_nothing_is_left():

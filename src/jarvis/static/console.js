@@ -172,10 +172,6 @@
       input.value = "";
       if (pending) { pending = null; form.classList.remove("is-confirm"); line("Annulé.", "t-dim"); }
       save();
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      close();
     }
   });
 

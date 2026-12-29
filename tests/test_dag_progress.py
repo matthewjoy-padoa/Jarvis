@@ -2,6 +2,7 @@
 le suivi de Jarvis le garde, la ligne du DAG le montre (tâches finies, en cours, échecs)."""
 
 import json
+import re
 from datetime import UTC, datetime, timedelta
 
 from test_cockpit import FICHE, column, in_cockpit, watch
@@ -49,18 +50,18 @@ def test_the_running_column_shows_tasks_done_running_and_failed(demo_today, monk
                            {"tache": "transform_and_load_vaccine.load", "relances": 0, "bloquee": True}]}
     monkeypatch.setattr(main.dag_watch, "watches", [watch(7, 0, "suivi en cours", slug="client-demo", progress=progress)])
     running = column(in_cockpit().get(FICHE).text, "en_cours")
-    assert 'aria-valuenow="14"' in running and 'style="width: 61%"' in running and "<strong>14/23 tâches</strong>" in running
-    assert "en cours : <code>transform_and_load_firm.load</code> (3 min)" in running and "6 en attente" in running
-    assert "lots de <code>batch</code> par vagues de 2" in running
-    assert "en échec, relancée 1/3" in running and "2 tâche(s) bloquée(s) par un échec en amont" in running
-    stuck, retried = running.index("ck-dag-fail is-stuck"), running.index("en échec, relancée")
-    assert stuck < retried  # à regarder d'abord
+    assert 'aria-valuenow="14"' in running and 'style="width: 61%"' in running and "14/23 tâches" in running
+    # ce qui coince se lit sur la ligne, le détail des tâches au survol
+    assert '<b class="is-ko">1 en échec</b>' in running and '<b class="is-ko">2 bloquées</b>' in running and "1 en nouvel essai" in running
+    detail = re.search(r'<small title="([^"]*)">14/23', running)[1]
+    assert "en cours : transform_and_load_firm.load (3 min)" in detail and "6 en attente" in detail and "lots de batch par vagues de 2" in detail
+    assert "transform_and_load_vaccine.load : à regarder, pas de relance automatique" in detail and "transform_and_load_location.clean : en échec, relancée 1/3" in detail
 
 
 def test_no_progress_yet_no_bar(demo_today, monkeypatch):
     monkeypatch.setattr(main.dag_watch, "watches", [watch(7, 0, "suivi en cours", slug="client-demo")])
     running = column(in_cockpit().get(FICHE).text, "en_cours")
-    assert "/carte/suivi/7" in running and "ck-dag-progress" not in running
+    assert "/carte/suivi/7" in running and "progressbar" not in running
 
 
 def test_a_chain_shows_its_running_step_progress_and_unfolds_on_all_its_steps(demo_today, monkeypatch):
@@ -70,7 +71,7 @@ def test_a_chain_shows_its_running_step_progress_and_unfolds_on_all_its_steps(de
     chain = DagChain(id=2, slug="client-demo", client="Client Démo", padoa_env="integration", started_at=datetime(2026, 11, 12, 9, 0),
                      steps=[Step("dag_a", "vert", 6), Step("dag_b", "en cours", 8), Step("dag_c")])
     monkeypatch.setattr(main.dag_chains, "chains", [chain])
-    live = in_cockpit().get(f"{FICHE}/en-cours").text.partition('class="ck-subhead"')[0]
-    summary, steps = live.split('<summary class="unfold">')[1].split("</summary>")[0], live.split('<ol class="ck-chain-steps">')[1].split("</ol>")[0]
-    assert "<strong>4/10 tâches</strong>" in summary  # visible même replié
-    assert [s for s in ("dag_a", "dag_b", "dag_c") if s in steps] == ["dag_a", "dag_b", "dag_c"] and "ck-dag-progress" not in steps
+    live = in_cockpit().get(f"{FICHE}/en-cours").text.partition('class="ck-history"')[0]
+    summary, steps = live.split('<summary class="unfold"')[1].split("</summary>")[0], live.split('<ol class="ck-chain-steps">')[1].split("</ol>")[0]
+    assert "4/10 tâches" in summary and "dag_b, puis 1 autre" in summary  # visible même replié
+    assert [s for s in ("dag_a", "dag_b", "dag_c") if s in steps] == ["dag_a", "dag_b", "dag_c"] and "progressbar" not in steps

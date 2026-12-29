@@ -217,12 +217,12 @@ def test_a_real_launch_starts_the_watch_and_the_agents_pages_show_it(live_app, m
     assert 'id="suivi-1"' in listing and 'href="/agents/suivis/1"' in listing and "Rapport de fin" in listing  # sa carte
     assert 'href="/agents/suivis/1" data-ticket' in listing  # son nom ouvre le résumé dans une fenêtre
     in_drawer = lambda: app.get("/agents/suivis/1", headers={"HX-Request": "true"}).text
-    assert "Voir le suivi complet" in in_drawer() and "Journal du suivi" not in in_drawer()
+    assert "Ouvrir en grand" in in_drawer() and "Journal du suivi" in in_drawer()
     with monkeypatch.context() as gone:
         gone.setattr(main.fiches, "get_deployment", lambda slug: None)
-        assert "Voir le suivi complet" not in in_drawer() and "Journal du suivi" in in_drawer()  # client retiré : tout, faute de carte
+        assert "Ouvrir en grand" not in in_drawer() and "Journal du suivi" in in_drawer()  # client retiré : tout, faute de carte
     detail = app.get("/agents/suivis/1").text
-    assert "Rapport de fin" in detail and "<h2>rapport de test</h2>" in detail and "Arrêter le suivi" not in detail
+    assert "Le reste du rapport" in detail and "<h2>rapport de test</h2>" in detail and "Arrêter le suivi" not in detail
     assert app.get("/agents/suivis/1/journal").status_code == 200 and app.get("/agents/suivis/9").status_code == 404
 
 

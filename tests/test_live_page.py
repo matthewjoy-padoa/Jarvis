@@ -65,8 +65,8 @@ def test_a_launch_waiting_for_the_base_says_where_it_will_go(client, monkeypatch
 
 def test_a_stopped_chain_says_where_its_dags_will_go(client):  # noqa: F811
     main.dag_chains.chains.append(DagChain(1, "acme", "Acme", "integration", [Step("etl-firm", TO_VALIDATE), Step("etl-vaccine", SKIPPED)], datetime.now(), "arrêtée", datetime.now()))
-    confirms = re.findall(r'hx-post="/agents/chaines/1/\w+"[^>]*hx-confirm="([^"]+)"', client.get(f"{PAGE}/en-cours").text)
-    assert len(confirms) == 2 and all("sur integration" in c for c in confirms)  # l'écran est sur snap
+    confirms = re.findall(r'hx-post="/agents/chaines/1/\w+"[^>]*hx-confirm="([^"]+)"', client.get(f"{PAGE}/a-faire/actions").text)
+    assert "firm sur integration" in client.get(PAGE).text and len(confirms) == 2 and all("sur integration" in c for c in confirms)  # l'écran est sur snap
 
 
 # --- Un second clic, une seconde Entrée ------------------------------------------------------------------------------
@@ -74,7 +74,7 @@ def test_a_stopped_chain_says_where_its_dags_will_go(client):  # noqa: F811
 def test_every_launch_form_of_a_card_ignores_a_second_click():
     card = (main.HERE / "templates" / "_cockpit_card.html").read_text(encoding="utf-8")
     forms = re.findall(r'<form class="dag-form[^>]*>', re.sub(r"\{\{.*?\}\}", "", card, flags=re.S))
-    assert len(forms) >= 8 and [f for f in forms if "hx-disabled-elt=" not in f] == []
+    assert len(forms) >= 7 and [f for f in forms if "hx-disabled-elt=" not in f] == []
 
 
 def test_a_message_to_claude_is_sent_once(client):  # noqa: F811
@@ -134,18 +134,53 @@ def test_a_run_log_keeps_its_scroll(client, monkeypatch):  # noqa: F811
 def test_a_refused_chain_answers_outside_the_rows_that_are_reread(client):  # noqa: F811
     for stopped, message in ((TO_VALIDATE, "une question"), ("en échec", "vert mais incomplet")):
         main.dag_chains.chains[:] = [DagChain(1, "acme", "Acme", "snap", [Step("etl-firm", stopped, message=message), Step("etl-vaccine", SKIPPED)], datetime.now(), "arrêtée", datetime.now())]
-        running = client.get(f"{PAGE}/en-cours").text
-        forms = re.findall(r'<form class="ck-paused-go"[^>]*>', running)
-        assert len(forms) == 2 and all('hx-target="#ck-running-out" hx-swap="beforeend"' in f for f in forms)
-        assert re.search(r'id="ck-running-out"[^>]* data-results hx-preserve', running)  # la relecture ne l'efface pas
-        assert "#ck-running form.htmx-request" in re.search(r'id="ck-running"[^>]*hx-trigger="([^"]+)"', running)[1]  # ni ne retire le formulaire qui attend
+        waiting = client.get(f"{PAGE}/a-faire/actions").text
+        forms = re.findall(r'<form hx-post="/agents/chaines/1/[^>]*>', waiting)
+        assert len(forms) == 2 and all('hx-target="#ck-wait-out" hx-swap="beforeend"' in f for f in forms)
+        assert re.search(r'id="ck-wait-out"[^>]* data-results hx-preserve', waiting)  # la relecture ne l'efface pas
+        assert "!this.querySelector('form.htmx-request')" in re.search(r'id="ck-next-actions"[^>]*hx-trigger="([^"]+)"', waiting)[1]  # ni ne retire le formulaire qui attend
 
 
 def test_the_page_scripts_agree_with_the_templates(client):  # noqa: F811
     page = client.get(PAGE).text
-    assert "[data-keep-scroll]" in page and "htmx:beforeOnLoad" in page  # base.html : défilement gardé, rechargement retenu pendant une saisie
+    assert "htmx:beforeOnLoad" in page  # base.html : rechargement retenu pendant une saisie
+    calm = client.get("/static/calm.js").text
+    assert "[data-keep-scroll]" in calm and "details[data-keep-open]" in calm  # défilement et blocs dépliés gardés
     drawer, errors = client.get("/static/drawer.js").text, client.get("/static/errors.js").text
     assert ".base-first.is-opening" in drawer and "drawer-waiting" in drawer  # le lancement qui attend sa base survit à une autre carte
     for panel in ("claude-body", "notes-body", "todo-body"):
         assert f'id="{panel}"' in page and f"#{panel}" in errors
     assert "Impossible de charger" in errors
+
+
+# --- Clavier (calm.js, base.html) : les parcours ont été rejoués dans Chrome --------------------------------------------
+
+@pytest.mark.parametrize("interface", ["cockpit", "classique"])
+def test_the_keyboard_starts_with_the_content_and_knows_its_shortcuts(client, interface):  # noqa: F811
+    client.cookies.set("jarvis_interface", interface)
+    page = client.get(PAGE).text
+    body = page[page.index("<body"):]
+    assert body.index('class="skip" href="#contenu"') == min(m.start() for m in re.finditer('class="', body))  # le premier arrêt
+    assert body.index('id="contenu" tabindex="-1"') < body.index("<main>")
+    assert 'id="announce" role="status"' in body
+    assert page.index("/static/calm.js") < page.index("/static/drawer.js")  # il voit Échap et les relectures avant les autres
+    keys = page[page.index('<dialog id="keys"'):page.index("</dialog>", page.index('<dialog id="keys"'))]
+    assert ("Ma todo" in keys) == (interface == "cockpit") == ("/static/todo.js" in page)  # rien que des raccourcis qui marchent
+    for key, script in (("c", "claude"), ("n", "notes"), ("&gt;", "palette"), ("/", "palette"), ("?", "calm")):
+        assert f"<kbd>{key}</kbd>" in keys and f'"{unescape(key)}"' in client.get(f"/static/{script}.js").text
+
+
+def test_every_window_and_panel_of_the_page_is_known_to_the_keyboard(client):  # noqa: F811
+    """Échap et « inert » reposent sur les classes que posent les scripts et sur les boutons « Fermer » des gabarits."""
+    page, calm = client.get(PAGE).text, client.get("/static/calm.js").text
+    for name, script in (("palette-open", "palette"), ("drawer-open", "drawer"), ("rail-open", "rail")):
+        assert f'"{name}"' in calm and f'"{name}"' in client.get(f"/static/{script}.js").text
+    for panel, close in (("claude-panel", "data-claude-close"), ("notes", "data-notes-close"), ("todo", "data-todo-close")):
+        assert f'id="{panel}"' in page and close in page and f"#{panel}" in calm and f"[{close}]" in calm
+
+
+def test_the_old_interface_says_how_to_come_back(client):  # noqa: F811
+    client.cookies.set("jarvis_interface", "classique")
+    page = client.get(PAGE).text
+    client.cookies.set("jarvis_interface", "cockpit")
+    assert "« Ancienne version », dans son menu Réglages" in page and "Ancienne version</button>" in client.get(PAGE).text

@@ -1,5 +1,5 @@
-// Claude : écrire à un agent comme dans une messagerie. Panneau flottant (champ « Demande à Claude… » [data-claude-open] en bas
-// de chaque page, touche « c » hors d'un champ, Échap ou la croix ferment) et page /claude, qui montrent la même conversation. Le panneau se remplit par htmx
+// Claude : écrire à un agent comme dans une messagerie. Panneau flottant (bouton [data-claude-open] : dans le menu de gauche,
+// en bas de page dans l'ancienne interface ; touche « c » hors d'un champ, Échap ou la croix ferment) et page /claude, qui montrent la même conversation. Le panneau se remplit par htmx
 // (/claude/panneau…) et se rouvre où il en était après un changement de page, tant que l'onglet reste ouvert.
 (function () {
   const root = document.documentElement;
@@ -94,7 +94,7 @@
   // Rechargée par Jarvis (fin du tour, arrêt, session renommée : HX-Refresh), elle retrouve aussi la place où on lisait.
   const box = document.querySelector(".cl");
   if (box) {
-    const fit = () => { box.style.height = narrow.matches ? "" : Math.max(440, innerHeight - box.getBoundingClientRect().top - scrollY - 24) + "px"; };
+    const fit = () => { box.style.height = narrow.matches ? "" : Math.max(440, innerHeight - box.getBoundingClientRect().top - scrollY - (root.dataset.interface === "cockpit" ? 0 : 24)) + "px"; };
     const READ = "jarvis-claude-lecture";
     let read = null;
     try {
@@ -119,7 +119,9 @@
     } catch (e) { /* stockage refusé : le panneau ne se rouvre pas tout seul, rien de plus */ }
     return null;
   };
+  let opener = null;  // d'où le panneau a été ouvert : le focus y revient à la fermeture
   function open(url, quiet) {
+    opener = quiet ? null : document.activeElement;
     panel.style.animation = quiet ? "none" : "";  // rouvert après un changement de page : il est déjà là, sans effet d'arrivée
     panel.hidden = false;
     fab.setAttribute("aria-expanded", "true");
@@ -132,7 +134,8 @@
     root.classList.remove("claude-open");
     body.innerHTML = "";  // plus de fil dans la page : son rafraîchissement s'arrête
     saved("");
-    fab.focus();
+    if (opener && opener !== document.body && opener.isConnected) opener.focus();
+    if (!opener || document.activeElement !== opener) fab.focus();
   }
   body.addEventListener("htmx:afterSettle", () => {
     const state = body.querySelector("[data-claude-url]");
@@ -146,12 +149,44 @@
     else if (e.target.closest("[data-claude-close]")) close();
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !panel.hidden && !root.matches(".palette-open, .drawer-open, .term-open") && (panel.contains(e.target) || e.target === document.body)) { e.stopPropagation(); close(); return; }
+    if (e.key === "Escape" && !panel.hidden && !root.matches(".palette-open, .drawer-open, .term-open") && (panel.contains(e.target) || e.target === document.body || e.target === fab || e.target === opener)) { e.stopPropagation(); close(); return; }
     const field = e.target.closest && e.target.closest("input, textarea, select, [contenteditable]");
     if (field || e.metaKey || e.ctrlKey || e.altKey || e.key !== "c") return;
     if (root.matches(".palette-open, .drawer-open, .term-open")) return;
     e.preventDefault();
     panel.hidden ? open(fab.dataset.claudeUrl) : close();
   });
+  // Le bouton dit où en est Claude (claude_status), relu toutes les 10 s : une session qui finit ou qui demande quelque chose
+  // s'y voit sans recharger la page. Rien n'est redessiné tant que rien n'a changé, ni quand l'onglet est caché.
+  let shown = "";
+  const tell = async () => {
+    if (document.hidden) return;
+    const r = await fetch("/claude/etat").catch(() => null);
+    if (!r || !r.ok) return;
+    const raw = await r.text();
+    if (raw === shown) return;
+    shown = raw;
+    const now = JSON.parse(raw), rail = fab.matches(".ck-claude");
+    fab.className = fab.className.replace(/ ?is-(running|waiting|unread)/g, "") + (now.kind ? " is-" + now.kind : "");
+    if (now.kind) fab.dataset.claudeUrl = now.url; else delete fab.dataset.claudeUrl;
+    fab.title = (now.kind ? `${now.text} : ${now.name}` : "Écrire à Claude") + " (touche c)";
+    fab.querySelector(rail ? ":scope > span:not(.ck-nav-n)" : ".claude-ask-text").textContent = now.kind ? (rail ? now.short : `${now.text} · ${now.name}`) : rail ? "Écrire à Claude" : "Demande à Claude…";
+    const tab = document.querySelector("[data-claude-tab] em");  // barre du bas, sur téléphone
+    if (tab) tab.textContent = now.unread || "";
+    let n = fab.querySelector(".ck-nav-n, .claude-badge");
+    if (!now.unread) { if (n) n.remove(); return; }
+    if (!n) {
+      n = document.createElement("span");
+      n.className = rail ? "ck-nav-n is-waiting" : "claude-badge";
+      (rail ? fab : fab.querySelector(".claude-ask-mark")).append(n);
+    }
+    const label = document.createElement("span");
+    label.className = "sr-only";
+    label.textContent = now.unread > 1 ? " réponses non lues" : " réponse non lue";
+    n.replaceChildren(String(now.unread), label);
+  };
+  setInterval(tell, 10000);
+  document.addEventListener("agent-repondu", () => setTimeout(tell, 400));
+  document.addEventListener("htmx:afterRequest", (e) => { if (e.detail.successful && e.detail.requestConfig.verb !== "get") setTimeout(tell, 400); }); // autorisation donnée depuis le cockpit
   document.addEventListener("DOMContentLoaded", () => { const url = saved(); if (url && url.startsWith("/claude/panneau")) open(url, true); });
 })();

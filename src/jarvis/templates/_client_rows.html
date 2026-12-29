@@ -1,0 +1,33 @@
+{# Les clients en lignes : l'accueil (full=false) et la page Clients (full=true : synchro, liens, actions). late_of et unknowns :
+   main._client_rows. sep : ce qui sépare deux informations d'une case là où pages.css n'est pas chargée (interface d'avant). Ce que Jarvis ne sait pas d'un client est écrit : jamais « rien ne bloque » sur une information qui manque. #}
+{% import "_icons.html" as ic %}
+{% import "_archive.html" as archive %}
+{% macro rows(deployments, late_of, unknowns, full=false, sep="") %}
+<table class="pg-clients">
+  <thead><tr><th>Client</th><th>Déploiement</th><th>Avancement</th><th>Ce qui bloque</th>{% if full %}<th><span class="sr-only">Actions</span></th>{% endif %}</tr></thead>
+  <tbody>
+  {% for d in deployments %}
+  {% set base = "/deploiements/" ~ d.slug %}
+  {% set ko, unknown = d.injection_groups.get("ko", 0), unknowns[d.slug] %}
+  {% set retours_ko = d.open_retours | selectattr("group", "equalto", "ko") | list | length %}
+  <tr>
+    <td class="pg-client"><a href="{{ base }}"><strong>{{ ic.client_emoji(d) }}{{ d.client }}</strong></a><br><small>{{ d.software }}</small>
+      {% if full and (d.stacks or d.drive) %}{% if sep %}<br>{% endif %}<span class="pg-client-links">{% for st in d.stacks %}<a href="{{ st.url }}" target="_blank" rel="noopener" title="{{ st.url }}">{% if st.env %}{{ st.env }} · {% endif %}{{ st.label }} ↗</a>{{ sep }}{% endfor %}{% for l in d.drive %}<a href="{{ l.url }}" target="_blank" rel="noopener noreferrer" title="Google Drive">{{ l.label }} ↗</a>{{ sep if not loop.last }}{% endfor %}</span>{% endif %}</td>
+    <td class="pg-golive">{% if d.go_live %}<strong{% if 0 <= d.days_left < 14 %} class="is-soon"{% endif %}>{{ "J-" ~ d.days_left if d.days_left >= 0 else "Passé" }}</strong><br><small>{{ d.go_live.strftime("%d/%m/%Y") }}</small>{% else %}<span class="muted">Pas de date</span>{% endif %}</td>
+    <td class="pg-progress">{% if d.injection_groups.values() | sum %}<strong>{{ d.progress }} %</strong> {% if d.expected_progress is not none and d.progress < 100 %}<small{% if d.health_level in ("warn", "ko") %} class="is-late"{% endif %}>prévu {{ d.expected_progress }} %</small>{% endif %}
+      <span class="pg-bar" aria-hidden="true"><i style="width: {{ d.progress }}%"></i>{% if d.expected_progress is not none and d.progress < 100 %}<u style="left: {{ d.expected_progress }}%"></u>{% endif %}</span>{% else %}<span class="muted">Inconnu</span>{% endif %}</td>
+    <td class="pg-block">
+      {%- if late_of[d.slug] %}<a class="is-late" href="/deadlines?client={{ d.slug }}&periode=retard">{{ late_of[d.slug] }} en retard</a>{{ sep }}{% endif %}
+      {%- if ko %}<a class="is-late" href="{{ base }}/injections?vue=liste#groupe=ko">{{ ko | compte("injection KO") }}</a>{{ sep }}{% endif %}
+      {%- if retours_ko %}<a class="is-late" href="{{ base }}/recette#groupe=ko">{{ retours_ko | compte("retour KO") }}</a>{{ sep }}{% endif %}
+      {%- if d.open_retours | length > retours_ko %}<a href="{{ base }}/recette">{{ (d.open_retours | length) | compte("retour ouvert") }}</a>{{ sep }}{% endif %}
+      {%- if d.vigilance %}<a href="{{ base }}/actions">{{ d.vigilance | length | compte("point de vigilance", "points de vigilance") }}</a>{{ sep }}{% endif %}
+      {%- for u in unknown %}<span class="pg-unknown">{{ u }}</span>{{ sep }}{% endfor %}
+      {%- if not (late_of[d.slug] or ko or d.open_retours or d.vigilance or unknown) %}<span class="muted">Rien</span>{% endif %}
+      {%- if full and d.last_sync %}<small class="last-sync">Notion lu {{ d.last_sync | quand }}</small>{% endif %}</td>
+    {% if full %}<td class="pg-acts"><a class="quiet" href="/clients/{{ d.slug }}/configuration" title="Configurer {{ d.client }}">Configurer</a>{{ sep }}<a class="quiet" href="/clients/{{ d.slug }}/liens" title="Liens de {{ d.client }}">Liens</a>{% if d.configured %}{{ archive.archive_form(d.slug, d.client, "link-button quiet") }}{% endif %}</td>{% endif %}
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}

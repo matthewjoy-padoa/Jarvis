@@ -121,7 +121,7 @@ html:root[data-style="sobre"] {
 
   /* ---- Cartes, tableaux, compteurs -------------------------------------------------------------------------------- */
   .card, .kpi, .stat, .chart, .panel, .retour, .run-card, table { border-width: 1px; border-radius: var(--radius); box-shadow: none; }
-  .card-linked:hover, a.kpi-link:hover, .kb-card:hover, .wn-item:hover, a.stat-link:hover, a.tl-mark:hover { box-shadow: none; border-color: var(--muted); }
+  a.kpi-link:hover, .kb-card:hover, .wn-item:hover, a.stat-link:hover, a.tl-mark:hover { box-shadow: none; border-color: var(--muted); }
   .panel { padding: 4px 16px 10px; }
   .panel h2 { font-size: 14px; }
   th { padding: 7px 10px; background: var(--bg); font-size: 11px; letter-spacing: .04em; text-transform: uppercase; }

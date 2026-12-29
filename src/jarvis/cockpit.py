@@ -1,6 +1,6 @@
 """Cockpit : l'écran d'un client rangé par étape du projet (interface choisie par navigateur, cookie INTERFACE_COOKIE de main.py).
 
-L'étape se déduit de la mise en place du client puis des jalons lus dans Notion : aucun réglage. Chaque étape choisit les colonnes de l'écran, ses
+L'étape se déduit de la mise en place du client puis des jalons lus dans Notion : aucun réglage. Chaque étape choisit les blocs de l'écran, ses
 deux raccourcis et l'environnement Padoa mis en avant ; le reste de Jarvis reste joignable par le menu « ⋯ » et par ⌘K.
 Ce découpage est une proposition : tout ce qui le décide est dans STAGES (dans l'ordre du projet) et stage_index."""
 
@@ -13,6 +13,8 @@ from urllib.parse import quote
 
 from jarvis import report
 from jarvis.models import DONE, GROUP_RANK, KO, TODO, Deployment, first_milestone, group_counts, milestone_number
+from jarvis.sources import dag_board
+from jarvis.sources.dag_watch import RUN_STOPPED
 
 
 @dataclass(frozen=True)
@@ -20,18 +22,12 @@ class Stage:
     key: str
     label: str
     purpose: str
-    columns: tuple[str, ...]  # blocs de cockpit.html, de gauche à droite
+    columns: tuple[str, ...]  # blocs de cockpit.html : dans « À toi de jouer », ou à droite
     links: tuple[tuple[str, str], ...]  # (libellé, chemin avec {slug}) : raccourcis de l'étape
     # Jalon qui ouvre l'étape (clé de Deployment.milestones) ; vide : la première, et la dernière (fin du projet). Pour la
     # construction, ce jalon ne borne que son résumé (stage_starts) : elle s'ouvre à la mise en place du client (stage_index).
     since: str = ""
     stack: str = ""  # environnement Padoa (main.PADOA_STACKS) mis en avant à cette étape
-
-    @property
-    def listed(self) -> bool:
-        """Ses colonnes sont triées, un bouton par ligne (next_steps.py). Pas avant la mise en production : ses points bloquants
-        et de vigilance, toutes équipes, n'y sont pas."""
-        return "injections" in self.columns and "bloquants" not in self.columns
 
 
 # Stack d'Airflow (padoa_env) qui correspond à l'environnement Padoa d'une étape, quand leurs noms diffèrent : la recette se
@@ -50,7 +46,7 @@ STAGES = (
           ("a_traiter", "mise_en_place", "jalons"),
           (("Configuration", "/clients/{slug}/configuration"), ("Liens du client", "/clients/{slug}/liens"))),
     Stage("construction", "Construction", "Injecter sur snap et corriger jusqu'à la première recette.",
-          ("a_traiter", "injections", "en_cours"),  # la colonne « mappings » existe (cockpit.html), retirée des écrans pour l'instant
+          ("a_traiter", "injections", "en_cours"),
           (("PR", "/deploiements/{slug}/pr"),), since="reception_donnees", stack="snap"),
     Stage("recette", "Recette", "Traiter les retours du client et réinjecter jusqu'au freeze.",
           ("retours", "injections", "en_cours"),
@@ -104,6 +100,27 @@ def setup_steps(d: Deployment) -> list[dict]:
 def set_up(d: Deployment) -> bool:
     """Le client est mis en place : tout ce qu'il faut pour injecter est réglé. La construction commence là."""
     return all(s["done"] for s in setup_steps(d) if s["required"])
+
+
+def dag_name(dag_id: str) -> str:
+    """Ce que traite un DAG, d'après son identifiant : « visit_histo » pour « <client>-etl-visit_histo ». Son identifiant entier
+    s'il ne suit pas ce modèle."""
+    return dag_board.dag_name(dag_id)[0]
+
+
+# L'issue d'un run, avec les mêmes mots partout sur l'écran d'un client : état (dag_page.STATES) → (pastille, mot).
+RUN_STATES = {"ok": (DONE, "Réussi"), "warn": (KO, "Incomplet"), "ko": (KO, "En échec"), "lost": ("other", "Suivi interrompu")}
+RUN_WORDS = {"vert": "réussi", "terminée": "réussi", "en échec ou incomplet": "en échec", RUN_STOPPED: "arrêté", "fini, non vert": "fini, sans réussir"}
+
+
+def run_issue(state: str, watch=None) -> tuple[str, str]:
+    """(pastille, mot) d'un run fini ; watch : son suivi, qui sait si c'est toi qui l'as arrêté (pour Airflow, un échec)."""
+    return ("other", "Arrêté par toi") if watch and watch.status == RUN_STOPPED else RUN_STATES[state]
+
+
+def run_word(said: str) -> str:
+    """Un état gardé par un suivi ou un enchaînement, ou son message, dans les mots de RUN_STATES."""
+    return RUN_WORDS.get(said) or re.sub(r"^arrêtée\b", "arrêté", said).replace("vert mais incomplet", "incomplet")
 
 
 # --- Mappings à compléter -------------------------------------------------------------------------------------------------
@@ -233,14 +250,6 @@ def tickets(d: Deployment, nested: dict[str, list], me: str | None = None) -> li
                       and (a.ref in nested or (a.is_active and OUR_TEAM in a.teams and (me is None or is_mine(a, me)) and id(a) not in under)))
 
 
-def asked_elsewhere(stage: Stage, found: list, by_ticket: dict[str, list]) -> list:
-    """Tickets porteurs d'un retour ouvert que l'écran de cette étape ne montre nulle part ailleurs : il n'a pas de colonne
-    « À traiter », et la colonne des bloquants n'a que les points de vigilance. Ils vont dans « En cours »."""
-    if "a_traiter" in stage.columns:
-        return []
-    return [a for a in found if a.ref in by_ticket and not ("bloquants" in stage.columns and a.vigilance)]
-
-
 def injection_lines(d: Deployment, by_ticket: dict[str, list], lines: list[dict] | None = None) -> list[tuple]:
     """Colonne « Injections » : (ligne de Deployment.injection_lines, retours inté ↔ delivery ouverts sur ses cartes).
     lines : ces lignes-là seulement (celles d'un jalon) au lieu de toutes."""
@@ -309,40 +318,6 @@ class MilestoneGroup:
         return all(a.group == DONE for a in self.cards)
 
 
-@dataclass
-class GroupLines:
-    """Un groupe de ressources de l'orchestrator dans la partie « Groupes » de la colonne « Injections » : son DAG, et les
-    lignes d'injection de ses ressources."""
-    name: str
-    dags: list  # DagChoice du groupe : son ETL d'abord, puis son transform & load
-    resources: tuple[str, ...]  # toutes les ressources du groupe, dans l'ordre de l'orchestrator
-    lines: list = field(default_factory=list)  # (ligne, retours inté ↔ delivery) de celles qui ont des cartes d'injection
-
-    @property
-    def dag(self):
-        """Le DAG que lance « Lancer le groupe » : son ETL de groupe s'il existe, sinon son transform & load."""
-        return next((c for c in self.dags if c.type == "etl_group"), self.dags[0])
-
-    @property
-    def group(self) -> str:
-        """L'état le plus en retard de ses lignes."""
-        return min((b["cards"][0].group for b, _ in self.lines), key=GROUP_RANK.get)
-
-    @property
-    def counts(self) -> dict[str, int]:
-        return {g: sum(b["counts"].get(g, 0) for b, _ in self.lines) for g in GROUP_RANK}
-
-    @property
-    def has_etl(self) -> bool:
-        return any(c.type == "etl_group" for c in self.dags)
-
-    @property
-    def elsewhere(self) -> list[str]:
-        """Ressources du groupe sans ligne d'injection (aucune carte) : le DAG les traite aussi."""
-        shown = {r for b, _ in self.lines for r in b["resources"]}
-        return [r for r in self.resources if r not in shown]
-
-
 def _list(names: list[str]) -> str:
     return ", ".join(names)
 
@@ -382,18 +357,6 @@ def group_risks(d: Deployment, resources, has_etl: bool, needs: dict[str, set[st
     if not has_etl:
         risks.append("ce groupe n'a pas d'ETL, seulement un transform & load : rien n'est extrait, il relit les fichiers du dernier extract")
     return risks
-
-
-def resource_groups(pairs: list, groups: list[dict]) -> list[GroupLines]:
-    """Les groupes de ressources du client (sources/dags.groups_for) qui traitent au moins une ressource de ces lignes
-    d'injection, chacun avec les lignes de ses ressources : la partie « Groupes » de la colonne « Injections ». Une
-    ressource peut être dans plusieurs groupes ; chacun est une ligne à part, comme un DAG. Ce qui coince d'abord."""
-    found = []
-    for g in groups:
-        lines = [pair for pair in pairs if set(pair[0]["resources"]) & set(g["resources"])]
-        if lines:
-            found.append(GroupLines(g["groupe"], g["dags"], tuple(g["resources"]), lines))
-    return sorted(found, key=lambda g: (GROUP_RANK[g.group], g.name))
 
 
 def injection_milestones(d: Deployment, by_ticket: dict[str, list]) -> list[MilestoneGroup]:

@@ -80,7 +80,7 @@ def test_owner_status_and_command_prefixes():
     assert "Préparer la recette 2" in titles(ix.search("@Inté ouvert"))
     theme = ix.search(">thème")
     assert theme.chips == ["Commandes"] and [h.item.action for _, _, hits in theme.groups for h in hits] == ["theme"]
-    assert len(titles(ix.search(">"))) == 10  # 6 commandes simples + 4 verbes de console
+    assert len(titles(ix.search(">"))) == 12  # 8 commandes simples + 4 verbes de console
     assert parse("@cdp #valider retard", ix.deployments).chips == ["@cdp", "#valider", "En retard"]
 
 
@@ -138,7 +138,7 @@ def test_palette_route_renders_results():
     empty = client.get("/palette")
     assert "Pages" in empty.text and "Changer de thème" in empty.text and 'data-pal-action="theme"' in empty.text
     card = client.get("/palette", params={"q": "client-demo"})
-    assert 'class="pal-card"' in card.text and "Jarvis a compris" in card.text
+    assert 'class="pal-card"' in card.text and "Compris" in card.text
 
 
 def test_palette_route_escapes_the_query():

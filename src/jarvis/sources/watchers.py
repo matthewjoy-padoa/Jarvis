@@ -11,6 +11,7 @@ notifications (dict pour NotificationStore.add_many) et le nouvel état. Une cl�
 from datetime import date, datetime, timedelta
 
 from jarvis.models import DONE, KO, MILESTONE_LABELS, Deployment
+from jarvis.rendu import compte
 
 SYNC_LATE_HOURS = 4  # la routine passe toutes les 2 h de 8h à 18h en semaine
 WORK_HOURS = range(10, 20)  # pas d'alerte avant le premier passage du matin, ni le soir
@@ -48,9 +49,21 @@ def sync_late_notes(deployments: list[Deployment], now: datetime) -> list[dict]:
         if last and now - last > timedelta(hours=SYNC_LATE_HOURS):
             notes.append(_note(
                 f"sync-late:{d.slug}:{now.date()}", "sync", "urgent", f"{d.client} · synchro en retard",
-                f"Jarvis n'a rien reçu de Notion depuis le {last.strftime('%d/%m à %H:%M')}. La routine jarvis-sync "
-                "a-t-elle tourné (app Claude ouverte, Mac allumé) ?", f"/deploiements/{d.slug}", d.client))
+                f"Rien reçu de Notion depuis le {last.strftime('%d/%m à %H:%M')}. L'app Claude est-elle ouverte, le Mac allumé ?", f"/deploiements/{d.slug}", d.client))
     return notes
+
+
+def unknowns(d: Deployment, now: datetime) -> list[str]:
+    """Ce que Jarvis ne sait pas de ce client : tant qu'il en reste, une page n'écrit pas que tout va bien (accueil, Clients).
+    En journée, une lecture de Notion compte comme ancienne au même âge que pour la notification ; sinon au bout d'un jour."""
+    if d.unreadable:
+        return ["Fiche illisible"]
+    last = last_sync(d)
+    if not last:
+        return ["Jamais lu dans Notion"]
+    old = timedelta(hours=SYNC_LATE_HOURS if now.weekday() < 5 and now.hour in WORK_HOURS else 24)
+    return ([f"Notion lu le {last:%d/%m à %H:%M}"] if now - last > old else []) + (["Pas de date de déploiement"] if not d.go_live else []) \
+        + (["Aucune injection lue"] if not sum(d.injection_groups.values()) else [])
 
 
 def health_notes(deployments: list[Deployment], seen: dict[str, str], now: datetime) -> tuple[list[dict], dict[str, str]]:
@@ -83,6 +96,6 @@ def milestone_notes(deployments: list[Deployment], today: date) -> list[dict]:
             notes.append(_note(
                 f"jalon:{d.slug}:{key}:{day}:J-{left}", "deadline", REMINDERS[left],
                 f"{d.client} · {label} {'demain' if left == 1 else 'dans 7 jours'} ({day.strftime('%d/%m')})",
-                f"Reste {todo} injection(s) non terminée(s) dont {ko} KO, et {len(d.open_retours)} retour(s) de recette ouvert(s).",
+                f"Reste {compte(todo, 'injection à finir', 'injections à finir')}, dont {ko} KO, et {compte(len(d.open_retours), 'retour ouvert')}.",
                 f"/deploiements/{d.slug}/synthese", d.client))
     return notes

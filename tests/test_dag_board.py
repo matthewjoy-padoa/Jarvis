@@ -51,3 +51,10 @@ def test_the_dag_tab_sorts_the_cards_by_status(tmp_path, monkeypatch):
     page = TestClient(main.app).get("/agents").text
     places = [page.index(x) for x in ("En cours <", 'id="suivi-2"', "En échec ou arrêtés <", 'id="suivi-1"', "Terminés <", 'id="suivi-3"')]
     assert places == sorted(places) and "Simulations <" not in page  # une section par état présent, dans cet ordre
+
+
+def test_an_unsettled_failure_is_put_apart_from_the_old_ones(tmp_path):
+    watcher = DagWatcher(tmp_path, None, {})
+    watcher.watches = [watch(3, "acme-etl-firm", "en échec ou incomplet", 5), watch(2, "acme-etl-site", "en échec ou incomplet", 30), watch(1, "acme-etl-amt_task", "vert", 90)]
+    chain = DagChain(1, "acme", "Acme", "snap", [Step("acme-etl-firm", "en échec ou incomplet", 3)], NOW, "arrêtée à l'étape 1")
+    assert {c.key: c.fresh for c in board(watcher, [chain], [], [watcher.watches[0]])} == {"chaine-1": True, "suivi-2": False, "suivi-1": False}

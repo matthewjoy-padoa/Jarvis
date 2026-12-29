@@ -2,11 +2,12 @@
                      "logiciel": "PR du logiciel du client, fusionnée depuis la réception de ses données",
                      "commune": "PR commune à tous les clients (scope all), fusionnée depuis la réception de ses données"} %}
 <section id="pr-history">
-  <h3>Historique</h3>
+  {% if cockpit %}<h2 class="ck-group-title">Fermées <span>{{ prs | length if not error }}</span></h2>
+  {% else %}<h3>Historique</h3>
   <p class="muted">PR fusionnées ou fermées de l'orchestrator dont le scope du titre est ce client{% if d.orchestrator %} ({% for c in d.orchestrator %}<code>{{ c }}</code>{{ ", " if not loop.last }}{% endfor %}){% endif %}, ou ouvertes par un de ses agents.
-  </p>
+  </p>{% endif %}
   <form class="pr-options" hx-get="/deploiements/{{ d.slug }}/pr/historique" hx-trigger="change" hx-target="#pr-history" hx-swap="outerHTML">
-    <span class="muted">Ajouter les PR fusionnées depuis la réception des données{% if since %} ({{ since.strftime("%d/%m/%Y") }}){% else %} (date absente de la fiche){% endif %} :</span>
+    <span class="muted">{{ "Ajouter, depuis la réception des données" if cockpit else "Ajouter les PR fusionnées depuis la réception des données" }}{% if since %} ({{ since.strftime("%d/%m/%Y") }}){% else %} (date absente de la fiche){% endif %} :</span>
     <label><input type="checkbox" name="logiciel" value="true"{{ " checked" if logiciel and since }}{{ " disabled" if not since or not softwares }}>
       du logiciel{% if softwares %} ({% for s in softwares %}<code>{{ s }}</code>{{ ", " if not loop.last }}{% endfor %}){% endif %}</label>
     <label><input type="checkbox" name="tous" value="true"{{ " checked" if tous and since }}{{ " disabled" if not since }}>
@@ -17,7 +18,7 @@
      hx-trigger="load delay:2s" hx-target="#pr-history" hx-swap="outerHTML">Recherche des PR fermées depuis la dernière lecture…</p>
   {% endif %}
   {% if error %}<p class="result ko">{{ error | reglages }}</p>{% endif %}
-  <table>
+  <table{% if cockpit %} class="li-table"{% endif %}>
     <thead><tr><th>PR</th><th>Titre</th><th>Auteur</th><th>État</th><th title="Date de fusion ou de fermeture">Le</th></tr></thead>
     <tbody>
     {% for pr in prs %}

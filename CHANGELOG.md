@@ -11,6 +11,16 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.27.0] · 2026-12-29
+
+- **Refonte du cockpit.** L'écran d'un client s'ouvre sur une seule liste, « À toi de jouer » : d'abord ce qui t'attend (autorisations, questions d'agents, enchaînements arrêtés), puis les retards, aujourd'hui, cette semaine. Une ligne, un bouton. Les injections, ce qui tourne et les derniers runs restent à droite
+- **Menu à gauche**, le même partout, à la place de la barre du haut et des onglets : le client, sa base et ses stacks, ⌘K, Claude, les pages avec leurs compteurs, et la route du projet jusqu'au déploiement
+- **Toutes les pages du cockpit** reprennent la même forme : recette, actions, injections, synthèse, règles, PR, DAGs, agents, échéances, clients, réglages, suivi d'un run. Les échecs récents sont en tête de « DAGs » ; on répond à un agent, ou on l'autorise, depuis la page Agents
+- **Au clavier et sur téléphone** : ← → passent d'un ticket à l'autre, Échap ferme ce qui est au-dessus, `?` liste les raccourcis ; sur téléphone, un menu en bas et des boutons à la taille du doigt
+- **L'écran ne clignote plus** : une relecture ne redessine que ce qui a changé, et n'efface plus une saisie en cours
+- **Les mêmes mots partout** : « Réussi », « En échec », « Incomplet », à la place de « vert » et « OK »
+- L'ancienne interface reste disponible dans Réglages → Affichage. « Affichage d'avant », dans le cockpit, est retiré
+
 ## [0.26.1] · 2026-12-29
 
 - **Moi / Tous** : « Moi » ne renvoie plus aux Réglages, Jarvis te reconnaît à l'adresse git de la machine (« Ma todo » aussi). Il ne réduit plus que les actions : tes cartes avec toutes leurs sous-tâches, même celles des autres, et tes sous-tâches sous les cartes des autres. Les injections restent toutes affichées

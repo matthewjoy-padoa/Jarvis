@@ -100,7 +100,7 @@ def test_brief_of_a_quiet_client_says_so_and_long_sections_are_cut():
                       actions=[Action(title=f"Action {n}", status="À faire", due=today - timedelta(days=1)) for n in range(11)])
     text = brief.build([quiet, busy], main._deadlines([quiet, busy]), [], today, main._in_period)
     assert "Rien en retard ni à échéance cette semaine." in text
-    assert "🔴 En retard (11)" in text and "• … et 3 autre(s)" in text and "Action 8" not in text
+    assert "🔴 En retard (11)" in text and "• … et 3 autres" in text and "Action 8" not in text
 
 
 def test_home_has_the_brief_button_and_the_page_can_show_every_client(client):

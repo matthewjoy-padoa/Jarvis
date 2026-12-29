@@ -6,7 +6,8 @@ La requête mélange du texte et des mots que Jarvis comprend :
   retard, ko, ouvert, terminé, aujourd'hui, semaine, vigilance    un état
   @marie    un responsable        #bloqué    un statut        >thème    une commande
 Le reste est du texte : chaque mot doit se retrouver dans l'élément, sans tenir compte des accents ni de la casse.
-Les pages et les commandes, elles, se cherchent par leur nom tel qu'il est tapé (« recette » trouve la page Recette).
+Les pages et les commandes, elles, se cherchent par leur nom tel qu'il est tapé (« recette » trouve la page Recette), ou par
+un autre nom courant (ALIASES : « deadlines » trouve Échéances).
 
 Console : « > » suivi d'un verbe lance une action, toujours confirmée dans le navigateur avant de partir :
   >dag presoa visit_histo    les DAGs d'injection du client qui traitent la ressource → formulaire de lancement
@@ -87,7 +88,9 @@ class Item:
     late: bool = False
     vigilance: bool = False
     ticket: bool = False  # s'ouvre dans la fenêtre de détail
-    action: str = ""  # theme : bascule le thème · run : formulaire chargé dans la palette · post : appel confirmé (htmx)
+    action: str = ""  # run : formulaire chargé dans la palette · post : appel confirmé (htmx) · sinon un bouton de la page (palette.js, BUTTONS)
+    aliases: str = ""  # autres noms : cherchés, jamais affichés
+    extra: bool = False  # outil ou lien : après les pages, et seulement si on le cherche
     fill: str = ""  # texte mis dans le champ au choix de l'élément (verbes de console)
     syntax: str = ""  # arguments d'une commande, affichés sans être cherchés
     content: tuple[tuple[str, str], ...] = ()  # (libellé, texte) : cherchés en dernier, montrés en extrait
@@ -97,6 +100,7 @@ class Item:
         self.w_title = _words(self.f_title)
         self.f_meta = fold(" ".join([self.sub, self.badge]))
         self.w_meta = _words(self.f_meta)
+        self.w_aliases = _words(fold(self.aliases))
         self.f_ref = fold(self.ref)
         self.f_owners = fold(" ".join(self.owners))
         self.f_badge = fold(self.badge)
@@ -126,6 +130,8 @@ class Item:
             return 50
         if " " + token in self.w_title:
             return 40
+        if " " + token in self.w_aliases:
+            return 30
         if token in self.f_title:
             return 25
         if " " + token in self.w_meta:
@@ -269,11 +275,19 @@ def _action_items(d: Deployment, today: date, ticket_url) -> list[Item]:
     return out
 
 
-def _client_items(d: Deployment, tabs) -> list[Item]:
+def _client_items(d: Deployment, tabs, envs) -> list[Item]:
+    """La carte d'un client, ses pages, puis ce qui s'ouvre depuis son menu. envs : ses environnements, [(nom, adresse)]."""
+    base = f"/deploiements/{d.slug}"
     left = f"J-{d.days_left}" if d.go_live and d.days_left >= 0 else ""
     card = Item("client", d.client, f"/deploiements/{d.slug}", slug=d.slug, group=d.health_level,
                 sub=" · ".join(p for p in (d.software, f"{d.progress} % intégré", left) if p))
-    return [card] + [Item("page", f"{d.client} · {label}", f"/deploiements/{d.slug}/{tab}", slug=d.slug) for tab, label in tabs]
+    links = [("Tous les DAGs", f"{base}/dags", "airflow runs lancer", ""), ("État des lieux", f"{base}/rapport/etat-des-lieux", "rapport point imprimer pdf", ""),
+             ("Liens", f"/clients/{d.slug}/liens", "drive notion raccourcis", ""), ("Configuration", f"/clients/{d.slug}/configuration", "configurer réglages", "")]
+    links += [("Bilan final", f"{base}/rapport/bilan", "rapport fin", "")] if d.ended_on() else []
+    links += [("Ouvrir la base", base, "base de données bdd sql postgres psql tunnel database", "base")] if d.configured else []
+    links += [(name, url, "stack stacks environnement env padoa", "") for name, url in envs]
+    return [card] + [Item("page", f"{d.client} · {label}", f"{base}/{tab}", slug=d.slug) for tab, label in tabs] + [
+        Item("page", f"{d.client} · {label}", url, slug=d.slug, aliases=words, action=action, extra=True) for label, url, words, action in links]
 
 
 CHRISTMAS_ENDS = date(2027, 1, 1)  # premier jour sans thème Noël ; la même date est dans le script du <head> de base.html
@@ -290,11 +304,32 @@ def _theme_command(today: date) -> tuple[str, str, str]:
 
 COMMANDS = [
     ("Ajouter un client", "/clients/nouveau", ""),
+    ("Ouvrir Flow Digger", "/", "flow-digger"),
+    ("Ma todo", "/accueil", "todo"),
+    ("Mes notes", "/accueil", "notes"),
+    ("Console", "/accueil", "console"),
     ("Kanban des retours de recette", "/recette?vue=kanban", ""),
     ("Kanban des actions", "/actions?vue=kanban", ""),
-    ("Notifications", "/notifications", ""),
-    ("État des systèmes", "/sources", ""),
 ]
+# Pages hors du menu (nom, adresse, montrée sans rien taper).
+MORE_PAGES = [
+    ("Notifications", "/notifications", True),
+    ("Réglages", "/reglages", True),
+    ("Affichage : thème, vue, animations", "/reglages#affichage", False),
+    ("Brief du matin", "/brief", False),
+    ("État des systèmes", "/sources", False),
+    ("Agents archivés", "/agents/archives", False),
+    ("Clients archivés", "/clients#archives", False),
+]
+ALIASES = {  # adresse ou bouton → les autres noms qu'on lui donne
+    "/accueil": "tableau de bord aujourd'hui home", "/clients": "déploiements projets", "/claude": "discussions chat conversation",
+    "/deadlines": "deadlines dates calendrier planning agenda jalons", "/agents": "claude robots", "/bau": "demandes équipe",
+    "/notifications": "alertes cloche notifs", "/reglages": "paramètres configuration options settings préférences env jeton airflow notion",
+    "/reglages#affichage": "sombre nuit clair dark mode noël couleurs classique sobre ancienne version interface cockpit",
+    "/brief": "résumé daily slack", "/sources": "connexions état santé airflow notion statut", "/agents/archives": "archives historique",
+    "/clients#archives": "archives anciens terminés", "flow-digger": "flowdigger outil flux", "todo": "to-do tâches à faire",
+    "notes": "bloc-notes mémo", "console": "terminal commandes shell", "theme": "dark mode sombre couleurs apparence",
+}
 
 # Commandes de console à arguments. Choisies dans la liste, elles remplissent le champ ; le reste se tape.
 VERBS = {
@@ -310,12 +345,13 @@ VERB_LABELS = {"dag": "DAGs à lancer", "agent": "Lancer un agent sur", "rafraic
 class Index:
     """Tout ce que la palette sait trouver, préparé une fois (textes sans accents) tant que les fiches ne changent pas."""
 
-    def __init__(self, deployments: list[Deployment], runs, today: date, pages, tabs, ticket_url):
+    def __init__(self, deployments: list[Deployment], runs, today: date, pages, tabs, ticket_url, env_links=lambda d: ()):
         self.deployments, self.today = deployments, today
-        self.items = [Item("page", label, path) for path, label in pages]
-        self.items += [Item("commande", title, url, action=action) for title, url, action in [_theme_command(today)] + COMMANDS]
+        self.items = [Item("page", label, path, aliases=ALIASES.get(path, "")) for path, label in pages]
+        self.items += [Item("page", label, path, aliases=ALIASES[path], extra=not shown) for label, path, shown in MORE_PAGES]
+        self.items += [Item("commande", title, url, action=action, aliases=ALIASES.get(action, "")) for title, url, action in [_theme_command(today)] + COMMANDS]
         for d in deployments:
-            self.items += _client_items(d, tabs) + _retour_items(d, today, ticket_url) + _action_items(d, today, ticket_url)
+            self.items += _client_items(d, tabs, env_links(d)) + _retour_items(d, today, ticket_url) + _action_items(d, today, ticket_url)
             self.items += [Item("regle", g.title, f"/deploiements/{d.slug}/regles", slug=d.slug, badge=g.status,
                                 sub=" · ".join(p for p in (d.client, g.resource_table, g.type) if p)) for g in d.regles]
         self.items += [Item("agent", f"Agent #{r.id} · {r.subject}", f"/agents/{r.id}", sub=f"{r.client} · {r.branch or 'discussion'}",
@@ -354,7 +390,7 @@ class Index:
             else:
                 return None
             score = item.match(tokens)
-            return None if score is None else score + 5 + (1 if item.fill else 0)  # les verbes de console d'abord
+            return None if score is None else score + 5 + (1 if item.fill else 0) - (2 if item.extra else 0)  # les verbes de console d'abord
         if q.commands or (q.kinds and item.kind not in q.kinds):
             return None
         if not (q.text or q.filtered) and not item.late:  # un client seul : ce qui est en retard chez lui
@@ -390,7 +426,7 @@ class Index:
         urgent = sorted((i for i in self.items if i.late or (i.due == self.today and i.group != DONE)), key=lambda i: i.due, reverse=True)
         groups = [("À traiter", len(urgent), [self._hit(i, 0, []) for i in urgent[:5]])] if urgent else []
         for kind in ("page", "commande"):
-            nav = [self._hit(i, 0, []) for i in self.items if i.kind == kind and not i.slug]
+            nav = [self._hit(i, 0, []) for i in self.items if i.kind == kind and not i.slug and not i.extra]
             groups.append((KIND_LABELS[kind], len(nav), nav))
         return Results("", groups=groups)
 

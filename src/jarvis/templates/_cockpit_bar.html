@@ -1,82 +1,97 @@
-{# Barre du haut du cockpit (base.html, quand `cockpit`) : le client (son nom ouvre son écran, à un clic de toutes les pages ; la
-   flèche change de client ; le logo mène aussi à l'écran), la recherche, puis cinq icônes : notes, console, retour à
-   l'interface d'avant, notifications et « ⋯ », le menu de tout ce que Jarvis fait. Pas de navigation : on passe d'un écran à
-   l'autre par le client, la recherche (⌘K) et ce menu. Les icônes portent les mêmes attributs que les boutons flottants de
-   l'interface d'avant (data-notes-open, data-console-open), que notes.js et console.js écoutent ; les menus se ferment par
-   le script des menus déroulants de base.html (data-ck-menu). « Ma todo » (data-todo-open, todo.js) ouvre le volet de ce
-   qui m'attend, avec leur nombre. Attend : page_url (base.html), todo_count (main._render). #}
+{# Menu de gauche du cockpit (base.html, quand `cockpit`), présent sur toutes les pages : le client et ses environnements, la
+   recherche et Claude, les pages avec leurs compteurs, la route du projet (ses jalons), puis les outils. Sur téléphone, le haut du
+   menu devient une barre fixe et le reste s'ouvre par « Menu » (rail.js) ; les cinq pages les plus utiles sont en bas de l'écran.
+   Les outils portent les attributs que notes.js, console.js, todo.js et claude.js écoutent ; les menus déroulants se ferment par le
+   script de base.html (data-ck-menu). Attend : rail (main._rail : badges, page, marks, stack), page_url (base.html), todo_count. #}
 {% import "_icons.html" as ic %}
-<header class="topbar ck-bar">
-  <div class="ck-bar-side">
-    <a href="/" class="brand" aria-label="Jarvis, {{ 'cockpit' if current else 'accueil' }}" title="{{ 'Cockpit' if current else 'Accueil' }}">{{ ic.jarvis_mark(26) }}</a>
+{% import "_cockpit_bits.html" as bits %}
+{% set base = "/deploiements/" ~ current.slug if current else "" %}
+{% macro item(key, href, icon, label) %}<a href="{{ href }}"{% if rail.page == key %} aria-current="page"{% endif %}>{{ ic.icon(icon) }}<span>{{ label }}</span>{{ bits.badge(key, rail.badges.get(key)) }}</a>{% endmacro %}
+<header class="ck-rail" id="rail">
+  <div class="ck-rail-top">
+    {% if not current %}<a href="/" class="brand" aria-label="Jarvis, accueil" title="Accueil">{{ ic.jarvis_mark(30) }}<strong>Jarvis</strong></a>{% endif %}
     {% include "_client_switch.html" %}
+    <button type="button" class="ck-tool ck-phone" data-palette-open aria-label="Rechercher">{{ ic.icon("search") }}</button>
+    <button type="button" class="ck-tool ck-phone" data-rail-open aria-label="Menu" aria-expanded="false" aria-controls="rail-body">{{ ic.icon("menu") }}</button>
   </div>
-  <button type="button" class="ck-search" data-palette-open aria-label="Rechercher dans Jarvis" title="Demander à Jarvis">{{ ic.icon("search") }}<span class="ck-search-label">Rechercher, lancer un DAG, ouvrir une page…</span><kbd data-palette-key>⌘K</kbd></button>
-  <div class="ck-bar-side ck-bar-end">
-    <button type="button" class="ck-icon ck-todo-open" data-todo-open aria-label="Ma todo : {{ todo_count }} à faire" aria-expanded="false" aria-controls="todo" title="Ma todo : ce qui m'attend, tous clients (touche t)">
-      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h3M4 12h3M4 17.5h3M11 6.5h9M11 12h9M11 17.5h6"/></svg>{% if todo_count %}<span class="ck-count-badge">{{ todo_count }}</span>{% endif %}</button>
-    <button type="button" class="ck-icon" data-notes-open aria-label="Notes et to-do" aria-expanded="false" aria-controls="notes" title="Notes et to-do (touche n)">{{ ic.icon("note") }}</button>
-    <button type="button" class="ck-icon" data-console-open aria-label="Console" title="Console : commandes Jarvis et shell de la VM (touche >)">{{ ic.icon("terminal") }}</button>
-    <form method="post" action="/interface" class="ck-switch">
-      <input type="hidden" name="vers" value="{{ page_url }}">
-      <button type="submit" class="ck-icon ck-quiet" name="interface" value="classique" aria-label="Revenir à l'ancienne version de Jarvis" title="Revenir à l'ancienne version">
-        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15l-3.5-3.5M20 16H5l3.5 3.5"/></svg></button>
-    </form>
-    {% with bell_class = "ck-icon ck-framed" %}{% include "_bell.html" %}{% endwith %}
-    <details class="ck-more" data-ck-menu>
-      <summary class="ck-icon ck-framed" aria-label="Tout Jarvis" title="Tout Jarvis">
-        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg></summary>
-      <div class="ck-menu">
-        {% if current %}
-        <section aria-label="{{ current.client }}">
-          <h2>{{ current.client }}</h2>
-          <a href="/deploiements/{{ current.slug }}">Cockpit du client</a>
-          <a href="/clients/{{ current.slug }}/configuration">Configuration</a>
-          <a href="/clients/{{ current.slug }}/liens?vers={{ page_url | urlencode }}">Liens à modifier</a>
-          <a href="/deploiements/{{ current.slug }}/rapport/etat-des-lieux" target="_blank" rel="noopener">État des lieux</a>
-          {% if current.ended_on() %}<a href="/deploiements/{{ current.slug }}/rapport/bilan" target="_blank" rel="noopener">Bilan final</a>{% endif %}
-          {% for name, url in env_links(current) %}<a href="{{ url }}" target="_blank" rel="noopener">Padoa · {{ name }} ↗</a>{% endfor %}
-          {% for st in current.stacks %}<a href="{{ st.url }}" target="_blank" rel="noopener">Stack · {{ st.env or st.label }} ↗</a>{% endfor %}
-          {% if current.notion_url %}<a href="{{ current.notion_url }}" target="_blank" rel="noopener">Notion · {{ current.notion_label or "Dashboard" }} ↗</a>{% endif %}
-          {% for l in current.dashboards %}<a href="{{ l.url }}" target="_blank" rel="noopener">Notion · {{ l.label }} ↗</a>{% endfor %}
-          {% for l in current.drive %}<a href="{{ l.url }}" target="_blank" rel="noopener noreferrer">Drive · {{ l.label }} ↗</a>{% endfor %}
-          {% for l in current.links %}<a href="{{ l.url }}" target="_blank" rel="noopener">{{ l.label }} ↗</a>{% endfor %}
-        </section>
-        <section aria-label="Vues en grand">
-          <h2>Vues en grand</h2>
-          <a href="/deploiements/{{ current.slug }}/dags">Tous les DAGs</a>
-          {% for key, label in deployment_tabs %}<a href="/deploiements/{{ current.slug }}/{{ key }}">{{ label }}</a>
-          {% endfor %}
-        </section>
-        {% endif %}
-        <section aria-label="Agents et équipe">
-          <h2>Agents et Claude</h2>
-          <a href="/agents">Agents et suivis de DAG</a>
-          <a href="/claude">Sessions Claude</a>
-          <a href="/agents/archives">Archives</a>
-          <h2>Équipe</h2>
-          <a href="/accueil">Accueil</a>
-          <a href="/deadlines">Échéances</a>
-          <a href="/clients">Tous les clients</a>
-          <a href="/clients/nouveau">Ajouter un client</a>
-          <a href="/bau">BAU</a>
-        </section>
-        <section aria-label="Outils et Jarvis">
-          <h2>Outils</h2>
+  <div class="ck-rail-body" id="rail-body">
+    {% if current and not current.archived %}
+    {% set envs = env_links(current) %}
+    <div class="ck-reach">
+      {% if current.configured %}<div hx-get="/clients/{{ current.slug }}/base" hx-trigger="load" hx-swap="outerHTML"></div>{% endif %}
+      {% for name, url in envs if name == rail.stack %}<a class="ck-chip is-stage" href="{{ url }}" target="_blank" rel="noopener" title="Environnement de l'étape en cours">{{ name }} ↗</a>{% endfor %}
+      {% if envs or current.stacks %}
+      <details class="ck-envs" data-ck-menu>
+        <summary class="ck-chip" aria-label="Environnements de {{ current.client }}" title="Tous ses environnements">{% if not envs | selectattr(0, "equalto", rail.stack) | list %}Stacks{% endif %}{{ ic.icon("down") }}</summary>
+        <div class="ck-menu">
+          {% for name, url in envs %}<a href="{{ url }}" target="_blank" rel="noopener">{{ name }} ↗</a>{% endfor %}
+          {% for st in current.stacks %}<a href="{{ st.url }}" target="_blank" rel="noopener" title="{{ st.label }}">{{ st.env or st.label }} ↗</a>{% endfor %}
+        </div>
+      </details>
+      {% else %}<a class="ck-chip" href="/reglages">Adresse des stacks à renseigner</a>{% endif %}
+    </div>
+    {% endif %}
+    <button type="button" class="ck-find" data-palette-open aria-label="Rechercher dans Jarvis" title="Un client, un ticket, une page, une commande">{{ ic.icon("search") }}<span>Rechercher</span><kbd data-palette-key>⌘K</kbd></button>
+    {% set busy, unread = claude_status(), claude_unread() %}
+    {% if active == "/claude" %}<a class="ck-find ck-claude" href="/claude" aria-current="page">{{ ic.claude_mark() }}<span>Claude</span></a>
+    {% else %}<button type="button" class="ck-find ck-claude{{ (' is-' ~ busy.kind) if busy }}" data-claude-open aria-expanded="false" aria-controls="claude-panel"
+      {%- if busy %} data-claude-url="/claude/panneau/{{ busy.run.id }}"{% endif %} title="{{ busy.text ~ ' : ' ~ busy.run.name if busy else 'Écrire à Claude' }} (touche c)">{{ ic.claude_mark() }}<span>{{ busy.short if busy else "Écrire à Claude" }}</span>{% if unread %}<span class="ck-nav-n is-waiting">{{ unread }}<span class="sr-only"> réponse{{ "s" if unread > 1 }} non lue{{ "s" if unread > 1 }}</span></span>{% else %}<kbd>C</kbd>{% endif %}</button>{% endif %}
+    {% if current %}
+    <nav class="ck-nav" aria-label="{{ current.client }}">
+      {% for key, tail, icon, label in rail.client_pages %}{{ item(key, base ~ ("/" ~ tail if tail), icon, label) }}{% endfor %}
+    </nav>
+    {% endif %}
+    <nav class="ck-nav" aria-label="Équipe">
+      {% if not current %}{{ item("accueil", "/accueil", "home", "Accueil") }}{% endif %}
+      {% for key, url, icon, label in rail.team_pages %}{{ item(key, url, icon, label) }}{% endfor %}
+    </nav>
+    {% if current and rail.marks %}
+    {# La route du projet : où il en est, et ses jalons de haut en bas (report.milestones) ; un jalon ouvre ce qui reste à finir avant. #}
+    <section class="ck-route" aria-label="Avancement de {{ current.client }}">
+      <a class="ck-route-head" href="{{ base }}/synthese" title="Voir la synthèse">
+        {% if current.go_live %}<strong>J{{ "%+d" % (-current.days_left) }}</strong>{% endif %}
+        <span><b>{{ current.progress }} %</b> intégré{% if current.expected_progress is not none %}<br><span class="{{ 'is-late' if current.expected_progress - current.progress > 15 }}">attendu {{ current.expected_progress }} %</span>{% endif %}</span>
+      </a>
+      <div class="ck-route-bar" aria-hidden="true"><i style="width: {{ current.progress }}%"></i>{% if current.expected_progress is not none %}<u style="left: {{ current.expected_progress }}%"></u>{% endif %}</div>
+      <ol>
+        {% for m in rail.marks %}
+        <li class="is-{{ m.state }}"{% if m.state == "next" %} aria-current="step"{% endif %}><a data-ticket href="{{ card_url(current.slug, 'jalon', m.key) }}" title="{{ m.label }} : ce qui reste à finir avant ce jalon"><span>{{ m.label }}</span>
+          <time datetime="{{ m.day.isoformat() }}" title="{{ m.day.strftime('%d/%m/%Y') }}">{% if m.state == "next" %}{{ "aujourd'hui" if m.delta == 0 else "dans %d j" % m.delta }}{% else %}{{ m.day.strftime("%d/%m") }}{% endif %}</time></a></li>
+        {% endfor %}
+      </ol>
+      {% if rail.marks | length > 1 %}<button type="button" class="btn-link ck-route-more" aria-expanded="false">Tous les jalons</button>{% endif %}{# écran bas : seul le prochain est montré (cadre.css) #}
+    </section>
+    {% endif %}
+    <div class="ck-tools">
+      <button type="button" class="ck-tool" data-todo-open aria-label="Ma todo : {{ todo_count }} à faire" aria-expanded="false" aria-controls="todo" title="Ma todo : ce qui m'attend, tous clients (touche t)">{{ ic.icon("todo") }}{% if todo_count %}<span class="ck-count-badge">{{ todo_count }}</span>{% endif %}</button>
+      <button type="button" class="ck-tool" data-notes-open aria-label="Notes" aria-expanded="false" aria-controls="notes" title="Notes (touche n)">{{ ic.icon("note") }}</button>
+      <button type="button" class="ck-tool" data-console-open aria-label="Console" title="Console (touche >)">{{ ic.icon("terminal") }}</button>
+      {% with bell_class = "ck-tool" %}{% include "_bell.html" %}{% endwith %}
+      <details class="ck-more" data-ck-menu>
+        <summary class="ck-tool" aria-label="Réglages et outils" title="Réglages et outils">{{ ic.icon("gear") }}</summary>
+        <div class="ck-menu">
+          <a href="/reglages">Réglages</a>
+          <button type="button" class="theme-toggle" id="theme-toggle" title="Changer de thème" aria-label="Thème">Auto</button>
+          <a href="/sources">État des systèmes</a>
           <form method="post" action="/outils/flow-digger" target="flow-digger" data-own-window>
             <button type="submit" title="Ouvrir Flow Digger dans une autre fenêtre (le démarre sur la VM s'il ne tourne pas)">Flow Digger ↗</button>
           </form>
-          <h2>Jarvis</h2>
-          <a href="/reglages">Réglages</a>
-          <a href="/sources">État des systèmes</a>
-          <a href="/notifications">Notifications</a>
-          <button type="button" class="theme-toggle" id="theme-toggle" title="Changer de thème" aria-label="Thème">Auto</button>
+          <a href="/claude">Discussions avec Claude</a>
+          <a href="/agents/archives">Agents archivés</a>
+          <a href="/accueil">Accueil</a>
           <form method="post" action="/interface">
             <input type="hidden" name="vers" value="{{ page_url }}">
-            <button type="submit" name="interface" value="classique">Ancienne version</button>
+            <button type="submit" name="interface" value="classique" title="Revenir à l'ancienne version de Jarvis, pour ce navigateur">Ancienne version</button>
           </form>
-        </section>
-      </div>
-    </details>
+        </div>
+      </details>
+    </div>
   </div>
 </header>
+<nav class="ck-tabbar" aria-label="Pages">
+  {% for key, href, icon, label in rail.tabs %}
+  {% set b = rail.badges.get(key) %}<a href="{{ href }}"{% if rail.page == key %} aria-current="page"{% endif %}>{{ ic.icon(icon) }}{{ label }}<em id="tab-{{ key }}">{{ b.text if b and b.waiting }}</em></a>
+  {% endfor %}
+  {% if active == "/claude" %}<a href="/claude" aria-current="page">{{ ic.claude_mark() }}Claude</a>{% else %}<button type="button" data-claude-tab>{{ ic.claude_mark() }}Claude<em>{{ unread or "" }}</em></button>{% endif %}
+</nav>
+<span hidden hx-get="/menu/compteurs{% if current %}?client={{ current.slug }}{% endif %}" hx-trigger="every 20s [!document.hidden], htmx:afterRequest[detail.successful&&detail.requestConfig.verb!='get'] from:body delay:300ms" hx-swap="none"></span>

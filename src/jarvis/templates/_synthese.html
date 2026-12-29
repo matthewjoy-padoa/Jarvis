@@ -1,6 +1,59 @@
 {% import "_icons.html" as ic %}
 {% import "_charts.html" as charts with context %}
 {# Attend : d. Notion : fiche « Clients en déploiement » + points de vigilance. Jalons dans la frise ; liens en tête de fiche. #}
+{# Notes libres et to-do list de ce client : gardées dans data/perso.json, jamais envoyées dans Notion. Un seul état
+   d'enregistrement pour les deux, en bas du bloc (data-save-scope, notes.js). #}
+{% macro my_notes() %}
+{% set note = perso.note(d.slug) %}{% set todo_left = perso.todos_left(d.slug) %}
+<details class="{{ 'li-notes' if cockpit else 'panel fold-panel' }} my-notes" data-save-scope{% if cockpit %} open{% endif %}>
+  <summary><h2>Mes notes</h2> <span class="muted">{% if todo_left %}· {{ todo_left }} à faire {% endif %}· {{ (note | truncate(70)) if note else "pour moi seulement, jamais envoyées dans Notion" }}</span></summary>
+  <textarea name="texte" rows="5" maxlength="20000" placeholder="Ce que je veux retenir sur {{ d.client }} : contacts, décisions, pièges…" aria-label="Mes notes sur {{ d.client }}"
+            autocomplete="off" hx-post="/perso/note/{{ d.slug }}" data-empreinte="{{ note_mark(note) }}" hx-trigger="keyup changed delay:800ms, change" hx-swap="none">{{ note }}</textarea>
+  {% with todo_slug = d.slug %}{% include "_todo.html" %}{% endwith %}
+  <div class="save-status" data-save-status role="status"></div>
+</details>
+{% endmacro %}
+{% if cockpit %}
+{# Avancement, J-x et jalons sont dans le menu : ici, ce que j'ai mis de côté, puis ce qui coince. #}
+{% set files = "/deploiements/" ~ d.slug %}
+<div class="ck-split"><div class="ck-sheet">
+{% set tools %}<a class="btn-link" href="{{ files }}/rapport/etat-des-lieux" target="_blank" rel="noopener">État des lieux ↗</a>{% if d.ended_on() %}<a class="btn-link" href="{{ files }}/rapport/bilan" target="_blank" rel="noopener">Bilan final ↗</a>{% endif %}{% endset %}
+{% with name = "Synthèse", note = "" %}{% include "_list_head.html" %}{% endwith %}
+{% set pins = pins_of(d) %}
+{% if pins %}
+<h2 class="ck-group-title">Épinglés <span>{{ pins | length }}</span></h2>
+<ul class="ck-lines">{% for p in pins %}
+  <li class="ck-line"{% if p.item %} data-ticket-card{% endif %}><i class="ck-dot key g-{{ p.item.group if p.item else 'other' }}"></i>
+    <div class="ck-line-text">{% if p.item %}<a data-ticket href="{{ ticket_url(p.slug, p.kind, p.ref) }}">{{ p.label }}</a><small>{{ p.item.status }}</small>{% else %}<strong>{{ p.ref }}</strong><small>n'est plus dans la fiche</small>{% endif %}</div>
+    <button type="button" class="quiet" hx-post="/perso/epingle/{{ p.slug }}/{{ p.kind }}/{{ p.ref }}" hx-target="closest li" hx-swap="delete">Désépingler</button></li>{% endfor %}
+</ul>
+{% endif %}
+{% set points = d.blocking_points %}
+<h2 class="ck-group-title"{% if points %} title="KO d'abord, puis le plus d'éléments ouverts"{% endif %}>Où ça coince{% if points %} <span>{{ points | length }}</span>{% endif %}</h2>
+{% if points %}<ul class="ck-strips">{% for p in points %}{% if loop.index == 6 %}</ul><details class="li-rest"><summary>Voir les {{ points | length - 5 }} autres</summary><ul class="ck-strips">{% endif %}
+  <li class="ck-strip li-strip is-point" data-ticket-card>
+    <span class="ck-tag is-ko"><strong>{{ p.counts.ko }} KO</strong></span>
+    <div class="ck-strip-text"><a href="{{ p.href }}" data-row-link>{{ p.resources | join(", ") or p.label }}</a>
+      <small>{{ "Injection" if p.kind == "injection" else "Recette" }} · {{ p.open }} {{ "carte" if p.kind == "injection" else "retour" }}{{ "s" if p.open > 1 }} ouvert{{ "e" if p.kind == "injection" }}{{ "s" if p.open > 1 }} sur {{ p.total }}</small></div>
+    <span class="ck-when">{{ [("%d en cours" % p.counts.in_progress) if p.counts.in_progress, ("%d à faire" % p.counts.todo) if p.counts.todo] | select | join(" · ") }}</span>
+  </li>{% endfor %}</ul>{% if points | length > 5 %}</details>{% endif %}
+{% else %}<p class="muted">Aucun KO, ni en injection ni en recette.</p>{% endif %}
+<h2 class="ck-group-title">Points de vigilance{% if d.vigilance %} <span>{{ d.vigilance | length }}</span>{% endif %}</h2>
+{% if d.vigilance %}<ul class="ck-strips">{% for a in d.vigilance %}{% set tone, gap = due_gap(a.due, today) %}
+  <li class="ck-strip li-strip is-point"{% if a.ref %} data-ticket-card{% endif %}>
+    <span class="ck-tag{{ ' is-ko' if tone == 'late' else charts.TONES.get(a.group, '') }}"><strong>{{ a.teams[0] if a.teams else "—" }}</strong></span>
+    <div class="ck-strip-text">{% if a.ref %}<a data-ticket href="{{ ticket_url(d.slug, 'action', a.ref) }}">{{ a.title }}</a>{% else %}<strong>{{ a.title }}</strong>{% endif %}
+      <small>{{ [a.status, a.comment] | select | join(" · ") }}</small></div>
+    <span class="ck-when{{ {'late': ' is-late', 'soon': ' is-today'}.get(tone, '') }}">{% if a.due %}{{ a.due.strftime("%d/%m") }}{% if gap %}<small>{{ gap }}</small>{% endif %}{% endif %}</span>
+  </li>{% endfor %}</ul>
+{% else %}<p class="muted">Aucun.</p>{% endif %}
+</div>
+<aside class="ck-side li-side">
+  {% if d.retours %}<section><h2>Recette</h2>{{ charts.meter(d.retour_groups, href=files ~ "/recette", hrefs={"done": files ~ "/recette?tous=true"}) }}</section>{% endif %}
+  {% if d.injection_counts or d.resources %}<section><h2>Injections</h2>{{ charts.meter(d.injection_groups, href=files ~ "/injections?vue=liste") }}</section>{% endif %}
+  <section>{{ my_notes() }}</section>
+</aside></div>
+{% else %}
 <div class="kpis">
   <div class="kpi"><span class="muted">Avancement</span><strong>{{ d.progress }} %</strong>
     {{ charts.progress(d.progress, d.expected_progress) }}</div>
@@ -21,14 +74,14 @@
     <span class="blocking-rank">{{ loop.index }}</span>
     <span class="blocking-main">
       <span class="blocking-name">{% for r in p.resources %}<code class="res">{{ r }}</code> {% else %}{{ p.label }}{% endfor %}<span class="blocking-kind k-{{ p.kind }}">{{ "Injection" if p.kind == "injection" else "Recette" }}</span></span>
-      <span class="muted">{{ p.open }} {{ "carte(s)" if p.kind == "injection" else "retour(s)" }} ouvert(s) sur {{ p.total }}</span>
+      <span class="muted">{{ p.open | compte("carte ouverte" if p.kind == "injection" else "retour ouvert") }} sur {{ p.total }}</span>
     </span>
     <span class="blocking-counts">{% for g, label in (("ko", "KO"), ("in_progress", "en cours"), ("todo", "à faire")) if p.counts[g] %}<span class="badge g-{{ g }}">{{ p.counts[g] }} {{ label }}</span>{% endfor %}</span>
   </a>
   {% else %}
   <p class="blocking-none">{{ ic.icon("check") }} Aucun point bloquant : aucun KO en injection ni en recette.</p>
   {% endfor %}
-  {% if points | length > 5 %}<p class="muted blocking-more">+ {{ points | length - 5 }} autre(s) point(s) avec un KO · <a href="/deploiements/{{ d.slug }}/injections">Injections</a> · <a href="/deploiements/{{ d.slug }}/recette">Recette</a></p>{% endif %}
+  {% if points | length > 5 %}<p class="muted blocking-more">+ {{ points | length - 5 }} autre{{ "s" if points | length > 6 }} point{{ "s" if points | length > 6 }} avec un KO · <a href="/deploiements/{{ d.slug }}/injections">Injections</a> · <a href="/deploiements/{{ d.slug }}/recette">Recette</a></p>{% endif %}
 </section>
 
 {{ charts.timeline(d.timeline, d.slug, fold_legend=true) }}
@@ -49,13 +102,5 @@
   </ul>
 </section>
 
-{# Notes libres et to-do list de ce client : gardées dans data/perso.json, jamais envoyées dans Notion. Un seul état
-   d'enregistrement pour les deux, en bas du bloc (data-save-scope, notes.js). #}
-{% set note = perso.note(d.slug) %}{% set todo_left = perso.todos_left(d.slug) %}
-<details class="panel fold-panel my-notes" data-save-scope>
-  <summary><h2>Mes notes</h2> <span class="muted">{% if todo_left %}· {{ todo_left }} à faire {% endif %}· {{ (note | truncate(70)) if note else "pour moi seulement, jamais envoyées dans Notion" }}</span></summary>
-  <textarea name="texte" rows="5" maxlength="20000" placeholder="Ce que je veux retenir sur {{ d.client }} : contacts, décisions, pièges…" aria-label="Mes notes sur {{ d.client }}"
-            autocomplete="off" hx-post="/perso/note/{{ d.slug }}" data-empreinte="{{ note_mark(note) }}" hx-trigger="keyup changed delay:800ms, change" hx-swap="none">{{ note }}</textarea>
-  {% with todo_slug = d.slug %}{% include "_todo.html" %}{% endwith %}
-  <div class="save-status" data-save-status role="status"></div>
-</details>
+{{ my_notes() }}
+{% endif %}

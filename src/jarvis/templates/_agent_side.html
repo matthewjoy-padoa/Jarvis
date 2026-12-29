@@ -1,0 +1,27 @@
+{# À côté de la fiche d'un agent : ce qu'il est, puis ce qu'il a consommé. Remplacé avec le journal à chaque relecture (reread). #}
+{% import "_agent_bits.html" as bits %}
+<div id="agent-side"{% if reread %} hx-swap-oob="true"{% endif %}>
+  <section>
+    <dl class="meta-list ag-facts">
+      <dt>Client</dt><dd>{{ run.client }}</dd>
+      <dt>Sujet</dt><dd><a href="{{ run_origin(run) }}"{% if run.slug == "_bau" %} data-ticket{% endif %}>{{ run.subject }}</a></dd>
+      {% if run.category %}<dt>Type</dt><dd>{{ run.category }}</dd>{% endif %}
+      <dt>Branche</dt><dd>{% if run.branch %}<code>{{ run.branch }}</code>{% else %}discussion dans le clone, sur sa branche du moment{% endif %}</dd>
+      {% if run.worktree %}<dt>{{ "Dossier" if run.chat else "Worktree" }}</dt><dd><code>{{ run.worktree }}</code></dd>{% endif %}
+      {% if run.reply_to %}<dt>Reprend</dt><dd><a href="/agents/{{ run.reply_to }}">l'agent #{{ run.reply_to }}</a>, avec ta réponse{{ " (même session Claude)" if run.resume }}</dd>{% endif %}
+      {% if run.relaunch_of %}<dt>Relance</dt><dd><a href="/agents/{{ run.relaunch_of }}">l'agent #{{ run.relaunch_of }}</a>, fini en erreur</dd>{% endif %}
+      <dt>Lancé</dt><dd>{{ run.started_at | quand }}</dd>
+      {% if run.ended_at %}<dt>Fini</dt><dd>{{ run.ended_at | quand }}</dd>{% endif %}
+      {% if run.num_turns %}<dt>Tours</dt><dd>{{ run.num_turns }}</dd>{% endif %}
+    </dl>
+  </section>
+  {% if run.context_pct is not none or run.tokens is not none %}
+  <section id="tokens">
+    <h2>Tokens{% if run.tokens is not none %} <span class="muted">{{ run.tokens | tokens }}</span>{% endif %}</h2>
+    <ul class="ag-bars">
+      {% if run.context_pct is not none %}<li title="{{ run.context_tokens | tokens }} sur {{ run.context_window | tokens }} tokens"><span>Contexte</span>{{ bits.bar(run.context_pct, "is-full" if run.context_pct >= 80 else "") }}<b>{{ run.context_pct }} %</b></li>{% endif %}
+      {% for label, n in run.token_parts %}<li title="{{ label }} : {{ '{:,}'.format(n).replace(',', ' ') }} tokens"><span>{{ label }}</span>{{ bits.bar(100 * n / run.tokens if run.tokens else 0) }}<b>{{ n | tokens }}</b></li>{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+</div>

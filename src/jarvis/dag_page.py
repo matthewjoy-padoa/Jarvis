@@ -7,11 +7,12 @@ l'enchaînement celui de sources/dag_chain.py (/actions/chaine : le suivant ne p
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from jarvis.models import DONE, IN_PROGRESS, Deployment, milestone_number
 from jarvis.sources import dags as dag_catalogue
 from jarvis.sources.dag_chain import INCOMPLETE  # ce qu'écrit le suivi (air.py) pour un run vert dont des tâches ont échoué
+from jarvis.sources.dag_watch import EXIT_STATUS, RUN_STOPPED
 
 CED = "ced"
 KINDS = {"etl": "ETL", "transform_and_load": "Transform & load", "etl_group": "ETL de groupe",
@@ -20,7 +21,7 @@ KIND_ORDER = list(KINDS)
 GROUP_KINDS = ("etl_group", "transform_and_load-group")
 # État du dernier run, ce qui coince d'abord. « warn » : Airflow dit le run vert, mais des tâches y ont échoué ou sont
 # restées bloquées (c'est le suivi de Jarvis, air.py, qui le relève : « vert mais incomplet »).
-STATES = {"ko": "En échec", "warn": "Vert, incomplet", "run": "En cours", "ok": "OK", "lost": "Suivi interrompu", "none": "Jamais lancé"}
+STATES = {"ko": "En échec", "warn": "Réussi, incomplet", "run": "En cours", "ok": "Réussi", "lost": "Suivi interrompu", "none": "Jamais lancé"}
 AIRFLOW_STATES = {"success": "ok", "failed": "ko", "running": "run", "queued": "run"}
 
 
@@ -36,6 +37,36 @@ def watch_state(w) -> str:
     if w.status in LOST_WATCH:
         return "lost"
     return "warn" if INCOMPLETE in (w.summary or "") else "ko"
+
+
+GREEN, FAILED = EXIT_STATUS[0], EXIT_STATUS[1]
+WORDS = {"suivi en cours": STATES["run"], GREEN: STATES["ok"], FAILED: STATES["ko"], RUN_STOPPED: "Arrêté", **dict.fromkeys(LOST_WATCH, STATES["lost"])}
+
+
+def state_word(status: str, note: str = "") -> str:
+    """L'état d'un run, d'une étape ou d'un enchaînement en clair (filtre « etat ») : les mots de STATES, les mêmes sur tous les
+    écrans. note : le résumé du suivi, qui dit « vert mais incomplet » ; un état propre aux enchaînements garde son nom."""
+    if status == FAILED and INCOMPLETE in (note or ""):
+        return STATES["warn"]
+    return WORDS.get(status) or status[:1].upper() + status[1:]
+
+
+RECENT = timedelta(days=7)  # un échec plus vieux n'est plus « récent » : il reste dans la liste et l'historique
+
+
+def recent_failures(watches, slug: str, listed=(), now: datetime | None = None) -> list:
+    """Les échecs encore d'actualité d'un client, le plus récent d'abord : le dernier run suivi d'un DAG sur un environnement,
+    fini en échec ou incomplet depuis moins de RECENT. Relancé depuis (en cours ou vert) ou arrêté par la personne : rien à dire.
+    listed : les DagEntry du client, dont le dernier run d'après Airflow peut avoir été lancé ailleurs."""
+    settled = {(e.dag_id, e.env) for e in listed if e.airflow and not e.watch and e.state in ("ok", "run")}
+    last: dict[tuple, object] = {}
+    for w in watches:
+        if w.slug == slug and ((key := (w.dag_id, w.padoa_env)) not in last or w.started_at > last[key].started_at):
+            last[key] = w
+    found = [w for w in last.values() if watch_state(w) in ("ko", "warn") and w.status != RUN_STOPPED and (w.dag_id, w.padoa_env) not in settled and (now or datetime.now()) - (w.ended_at or w.started_at) < RECENT]
+    return sorted(found, key=lambda w: w.started_at, reverse=True)
+
+
 RUNS_SHOWN = 3  # derniers runs montrés dans le panneau d'un DAG
 
 
@@ -74,6 +105,14 @@ class DagEntry:
         return "warn" if state == "ok" and self.watch and watch_state(self.watch) == "warn" else state
 
     @property
+    def state_label(self) -> str:
+        return STATES[self.state]
+
+    def runs_on(self, stack: str) -> bool:
+        """Il tourne en ce moment sur cette stack (ou on ne sait pas où) : un second lancement serait refusé."""
+        return self.state == "run" and self.env in ("", stack)
+
+    @property
     def run_id(self) -> str:
         """Le run dont parle son état."""
         if self.airflow is None:
@@ -94,11 +133,16 @@ class DagEntry:
             return self.watch.started_at if self.watch else None
 
     @property
+    def env(self) -> str:
+        """L'environnement de ce run ; "" : inconnu, ou jamais lancé."""
+        return (self.last.padoa_env if self.last else "") if self.airflow is None else self.airflow.get("env") or ""
+
+    @property
     def state_note(self) -> str:
         """D'où vient l'état affiché, en une phrase (info-bulle, panneau)."""
         if self.state == "warn":
             same = next((w for w in self.runs if INCOMPLETE in (w.summary or "")), None)
-            return (same.summary if same else "") or "Run vert dans Airflow, mais des tâches ont échoué."
+            return (same.summary if same else "") or "Run réussi dans Airflow, mais des tâches ont échoué."
         if self.airflow is None:
             return "D'après les runs suivis par Jarvis (Airflow n'a pas pu être lu)." if self.runs else "Jamais lancé depuis Jarvis (Airflow n'a pas pu être lu)."
         if not self.airflow:
@@ -192,6 +236,16 @@ def advised_ranks(found: list[DagEntry], needs: dict[str, set[str]]) -> dict[str
     # a passe avant b si b a besoin d'une ressource de a, et pas l'inverse
     after = {b: {a for a in own if a != b and own[a] & wanted[b] and not own[b] & wanted[a]} for b in own}
     return {dag: rank for rank, dag in enumerate(in_order(own, after.__getitem__))}
+
+
+# Ce qu'un DAG fait en plus du sien : l'ETL d'une ressource comprend son transform & load ; celui d'un groupe, l'ETL et le
+# transform & load de ses ressources.
+REACH = {"etl": ("transform_and_load",), "etl_group": ("etl", "transform_and_load", "transform_and_load-group"), "transform_and_load-group": ("transform_and_load",)}
+
+
+def covers(found: list[DagEntry]) -> dict[str, list[str]]:
+    """Pour chaque DAG, ceux dont il fait déjà tout le travail : les lancer aussi traiterait deux fois les mêmes ressources."""
+    return {e.dag_id: [o.dag_id for o in found if o.kind in REACH.get(e.kind, ()) and o.resources and set(o.resources) <= set(e.resources)] for e in found}
 
 
 def launch_order(found: list[DagEntry], needs: dict[str, set[str]]) -> list[DagEntry]:

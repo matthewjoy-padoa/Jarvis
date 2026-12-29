@@ -3,49 +3,14 @@
 {% import "_charts.html" as charts with context %}
 {% import "_kanban.html" as kb %}
 {% set base = request.url.path %}
-{% for d in deployments if d.retours %}
-{% set scope = {"client": d.client} if show_client else {} %}
-<section class="chart-row">
-  {{ charts.segbar((d.client ~ " · retours") if show_client else "Statut des retours", d.retour_groups, "retours", slim=true, filter_key="groupe", scope=scope, hrefs={} if show_all else {"done": base ~ "?tous=true"}) }}
-</section>
-{# Répartition par type : repliée sous la barre, une ligne qui s'ouvre au clic. #}
-{% set by_type = d.open_retours_by_type %}
-{% if by_type %}<details class="fold"><summary>Retours ouverts par type de données <span class="muted">· {{ by_type | length }} type(s){% if show_client %} · {{ d.client }}{% endif %}</span></summary>
-  {{ charts.hbars("Retours ouverts par type de données", by_type, 6, filter_key="type", scope=scope) }}
-</details>{% endif %}
-{# Doublons possibles : sur la fiche d'un client seulement. Jarvis propose, rien n'est modifié : le rapprochement se fait dans Notion. #}
-{% set duplicate_groups = possible_duplicates(d.open_retours) if not show_client else [] %}
-{% if duplicate_groups %}<details class="fold"><summary>Doublons possibles <span class="muted">· {{ duplicate_groups | length }} groupe(s) à vérifier</span></summary>
-  <p class="muted">Ces retours ouverts ont le même type de données et des textes proches : ils décrivent peut-être le même problème. Ce ne sont que des propositions : à toi de vérifier et, si c'est bien un doublon, de les rapprocher dans Notion. Jarvis ne modifie rien.</p>
-  {% for g in duplicate_groups %}
-  <div class="dup-group">
-    <p class="muted"><strong>{{ g.data_type or "Type de données non précisé" }}</strong> · {{ "au moins " if g.retours | length > 2 }}{{ g.percent }} % de mots communs{% if g.words %} : {{ g.words_text }}{% endif %}</p>
-    <ul>
-      {% for r in g.retours %}
-      <li data-ticket-card><span class="badge g-{{ r.group }}">{{ r.status }}</span> <code>{{ r.id }}</code>
-        <a data-ticket href="{{ ticket_url(d.slug, 'retour', r.id) }}">{{ r.ligne or r.data_type or "Type de données non précisé" }}</a>
-        {% if r.notion_url %}<a class="btn-link" href="{{ r.notion_url }}" target="_blank" rel="noopener">Notion ↗</a>{% endif %}</li>
-      {% endfor %}
-    </ul>
-  </div>
-  {% endfor %}
-</details>{% endif %}
-{% endfor %}
 {% set kanban = vue == "kanban" %}
-<div class="view-bar">
-<div class="segmented" role="group" aria-label="Présentation">
-  <a href="{{ base }}{{ '?tous=true' if show_all }}" class="{{ 'active' if not kanban }}" data-view="recette.vue:liste">Liste</a><a href="{{ base }}?vue=kanban{{ '&tous=true' if show_all }}" class="{{ 'active' if kanban }}" data-view="recette.vue:kanban">Kanban</a>
-</div>
-<div class="segmented" role="group" aria-label="Retours affichés">
-  <a href="{{ base }}{{ '?vue=kanban' if kanban }}" class="{{ 'active' if not show_all }}" data-view="recette.tous:false">Ouverts</a><a href="{{ base }}?tous=true{{ '&vue=kanban' if kanban }}" class="{{ 'active' if show_all }}" data-view="recette.tous:true">Tous</a>
-</div>
-</div>
-{% if kanban %}
-{% set ns_kb = namespace(cards=[]) %}
-{% for d in deployments %}{% for r in d.retours %}{% set ns_kb.cards = ns_kb.cards + [(d, r)] %}{% endfor %}{% endfor %}
-{% call(d, r) kb.board(kanban_columns(ns_kb.cards, RETOUR_STATUSES), "Responsable:responsable,Type de données:type,Logiciel:logiciel" ~ (",Client:client" if show_client else ""), "Retours par statut", "terminé(s)") %}
+{% set cards = retours_by_urgency(deployments) %}{# KO, retards et échéances proches en tête #}
+{% set rank, busy = {}, {} %}{# place de chaque retour dans Notion (tri « ordre Notion ») ; agents qui m'attendent ou travaillent, par client #}
+{% for d in deployments %}{% set _ = busy.update({d.slug: agents_on(d.slug)}) %}{% for r in d.retours %}{% set _ = rank.update({(d.slug, r.id): loop.index}) %}{% endfor %}{% endfor %}
+{% macro board() %}
+{% call(d, r) kb.board(kanban_columns(cards, RETOUR_STATUSES), "Responsable:responsable,Type de données:type,Logiciel:logiciel" ~ (",Client:client" if show_client else ""), "Retours par statut", "terminés") %}
 <article class="kb-card" data-ticket-card{% if not show_all and not r.is_open %} hidden data-out{% endif %} data-group="{{ r.group }}" data-responsable="{{ r.owners | join('|') if r.owners else 'Sans responsable' }}" data-type="{{ r.data_type }}" data-logiciel="{{ r.software or d.software }}" data-client="{{ d.client }}">
-  <p class="kb-title"><a data-ticket href="{{ ticket_url(d.slug, 'retour', r.id) }}">{{ r.ligne or r.data_type or "Type de données non précisé" }}</a></p>
+  <p class="kb-title"><a data-ticket href="{{ ticket_url(d.slug, 'retour', r.id) }}">{{ r.subject }}</a></p>
   <p class="kb-meta"><code>{{ r.id }}</code>{% if r.ligne and r.data_type %} <span class="muted">{{ r.data_type }}</span>{% endif %}
     {% if show_client %}<span class="muted">· {{ d.client }}</span>{% endif %}</p>
   <p class="kb-meta">{% if r.owners %}<span class="muted">{{ ic.icon("user") }} {{ r.owners | join(", ") }}</span>{% endif %}
@@ -53,18 +18,109 @@
     {% if r.notion_url %}<a href="{{ r.notion_url }}" target="_blank" rel="noopener">Notion ↗</a>{% endif %}</p>
 </article>
 {% endcall %}
+{% endmacro %}
+{% macro scope_switch() %}<div class="segmented" role="group" aria-label="Retours affichés">
+  <a href="{{ base }}{{ '?vue=kanban' if kanban }}" class="{{ 'active' if not show_all }}" data-view="recette.tous:false">Ouverts</a><a href="{{ base }}?tous=true{{ '&vue=kanban' if kanban }}" class="{{ 'active' if show_all }}" data-view="recette.tous:true">Tous</a>
+</div>{% endmacro %}
+{% macro view_switch() %}<div class="segmented" role="group" aria-label="Présentation">
+  <a href="{{ base }}{{ '?tous=true' if show_all }}" class="{{ 'active' if not kanban }}" data-view="recette.vue:liste">Liste</a><a href="{{ base }}?vue=kanban{{ '&tous=true' if show_all }}" class="{{ 'active' if kanban }}" data-view="recette.vue:kanban">Kanban</a>
+</div>{% endmacro %}
+{% if cockpit %}
+{% set opened = cards | map(attribute=1) | selectattr("is_open") | list %}
+{% set side %}{% if not kanban and not show_client %}
+  {{ charts.tally("Ouverts par type de données", opened | map(attribute="data_type") | list, "type") }}
+  {% set people = [] %}{% for r in opened %}{% set _ = people.extend(r.owners or ["Sans responsable"]) %}{% endfor %}
+  {{ charts.tally("Ouverts par responsable", people, "responsable") }}
+  {% set twins = possible_duplicates(opened) %}
+  {% if twins %}
+  <section>
+    <h2>Doublons possibles</h2>
+    {% for g in twins %}
+    <details class="li-twins"{% if twins | length < 3 %} open{% endif %}>
+      <summary{% if g.words %} title="Mots communs : {{ g.words_text }}"{% endif %}><strong>{{ g.data_type or "Type non précisé" }}</strong> <span class="muted">{{ g.retours | length }} retours · {{ "au moins " if g.retours | length > 2 }}{{ g.percent }} % de mots communs</span></summary>
+      <ul class="ck-lines">{% for r in g.retours %}        <li class="ck-line" data-ticket-card><i class="ck-dot key g-{{ r.group }}"></i>
+          <div class="ck-line-text"><a data-ticket href="{{ ticket_url(deployments[0].slug, 'retour', r.id) }}" title="{{ r.subject }}">{{ r.id }} · {{ r.subject }}</a><small>{{ r.status }}</small></div></li>{% endfor %}
+      </ul>
+    </details>
+    {% endfor %}
+  </section>
+  {% endif %}
+{% endif %}{% endset %}{% set side = side | trim %}{# le côté : de quoi filtrer, et les doublons ; rien à en dire, la liste prend la place #}
+{% if side %}<div class="ck-split"><div class="ck-sheet">{% endif %}
+{% with name = "Recette", tools = view_switch(), note = "%d ouvert%s sur %d" % (opened | length, "s" if opened | length > 1 else "", cards | length) if cards else "" %}{% include "_list_head.html" %}{% endwith %}
+{% for d in deployments if d.retours %}{{ charts.meter(d.retour_groups, scope={"client": d.client} if show_client else {}, hrefs={} if show_all else {"done": base ~ "?tous=true" ~ ("&vue=kanban" if kanban else "")}, label=d.client if show_client else "") }}{% endfor %}
+{% if cards %}
+<div class="ck-filters" data-filter-bar data-no-menu="groupe">{{ scope_switch() }}</div>
+{% if kanban %}{{ board() }}{% else %}
+<div class="ck-strips" data-filterable data-items=".ck-strip" data-filters="Statut:statut,Responsable:responsable,Type:type,Logiciel:logiciel{{ ',Client:client' if show_client }}" data-sorts="échéance:deadline,création:cree,statut:statut,ordre Notion:rang" data-sort-default="urgence" data-out-label="terminés">
+{% for d, r in cards %}
+{% set url = ticket_url(d.slug, "retour", r.id) %}
+{% set tone, gap = due_gap(r.due, today) if r.is_open else ("", "") %}
+{% set agent = busy[d.slug].get(r.id) if r.is_open else None %}
+<article id="{{ r.id }}" class="ck-strip li-strip{{ ' is-done' if not r.is_open }}" data-ticket-card{% if not show_all and not r.is_open %} hidden data-out{% endif %} data-group="{{ r.group }}" data-statut="{{ r.status }}" data-type="{{ r.data_type }}" data-logiciel="{{ r.software or d.software }}" data-responsable="{{ r.owners | join('|') if r.owners else 'Sans responsable' }}" data-client="{{ d.client }}" data-deadline="{{ r.due.isoformat() if r.due else '' }}" data-cree="{{ r.created.isoformat() if r.created else '' }}" data-rang="{{ rank[(d.slug, r.id)] }}" data-contenu="{{ r.content | map(attribute=1) | join(' ') }}">
+  <span class="ck-tag{{ charts.TONES.get(r.group, '') }}"><strong>{{ r.id }}</strong></span>
+    <div class="ck-strip-text"><a data-ticket href="{{ url }}" title="{{ r.subject }}">{{ r.subject }}</a>
+    <small>{{ [d.client if show_client, r.data_type if r.ligne, r.resource] | select | join(" · ") or (r.software or d.software) }}</small></div>
+  <div class="li-state" title="{{ r.status }}"><span>{{ r.status }}</span><small>{{ r.owners | join(", ") or "Sans responsable" }}</small></div>
+  <span class="ck-when{{ {'late': ' is-late', 'soon': ' is-today'}.get(tone, '') }}"{% if r.due %} title="{{ r.due.strftime('%d/%m/%Y') }}{{ ', ' ~ gap if gap }}"{% endif %}>{{ r.due.strftime("%d/%m") if r.due }}</span>
+  <div class="ck-do">{% if agent %}<a class="{{ 'btn-primary' if agent.waiting else 'btn-link' }}" href="/agents/{{ agent.id }}{{ '#repondre' if agent.waiting }}">{{ "Répondre à" if agent.waiting else "Suivre" }} #{{ agent.id }}</a>
+    {%- elif r.is_open %}<a class="btn-link" data-ticket href="{{ url }}?agent=1">Lancer un agent</a>{% endif %}</div>
+</article>
+{% endfor %}
+</div>
+{% endif %}
+{% else %}<p class="muted">Aucun retour de recette.</p>{% endif %}
+{% if side %}
+</div>
+<aside class="ck-side li-side">{{ side }}</aside></div>
+{% endif %}
 {% else %}
-<div data-filterable data-fold-filters data-items=".retour" data-filters="Statut:statut,Responsable:responsable,Type de données:type,Logiciel:logiciel{{ ',Client:client' if show_client }}" data-sorts="Deadline:deadline,Création:cree,Statut:statut" data-out-label="terminé(s)">
+{% for d in deployments if d.retours %}
+{% set scope = {"client": d.client} if show_client else {} %}
+<section class="chart-row">
+  {{ charts.segbar((d.client ~ " · retours") if show_client else "Statut des retours", d.retour_groups, "retours", slim=true, filter_key="groupe", scope=scope, hrefs={} if show_all else {"done": base ~ "?tous=true"}) }}
+</section>
+{# Répartition par type : repliée sous la barre, une ligne qui s'ouvre au clic. #}
+{% set by_type = d.open_retours_by_type %}
+{% if by_type %}<details class="fold"><summary>Retours ouverts par type de données <span class="muted">· {{ by_type | length | compte("type") }}{% if show_client %} · {{ d.client }}{% endif %}</span></summary>
+  {{ charts.hbars("Retours ouverts par type de données", by_type, 6, filter_key="type", scope=scope) }}
+</details>{% endif %}
+{# Doublons possibles : sur la fiche d'un client seulement. Jarvis propose, rien n'est modifié : le rapprochement se fait dans Notion. #}
+{% set duplicate_groups = possible_duplicates(d.open_retours) if not show_client else [] %}
+{% if duplicate_groups %}<details class="fold"><summary>Doublons possibles <span class="muted">· {{ duplicate_groups | length | compte("groupe") }} à vérifier</span></summary>
+  <p class="muted">Ces retours ouverts ont le même type de données et des textes proches : ils décrivent peut-être le même problème. Ce ne sont que des propositions : à toi de vérifier et, si c'est bien un doublon, de les rapprocher dans Notion. Jarvis ne modifie rien.</p>
+  {% for g in duplicate_groups %}
+  <div class="dup-group">
+    <p class="muted"><strong>{{ g.data_type or "Type de données non précisé" }}</strong> · {{ "au moins " if g.retours | length > 2 }}{{ g.percent }} % de mots communs{% if g.words %} : {{ g.words_text }}{% endif %}</p>
+    <ul>
+      {% for r in g.retours %}
+      <li data-ticket-card><span class="badge g-{{ r.group }}">{{ r.status }}</span> <code>{{ r.id }}</code>
+        <a data-ticket href="{{ ticket_url(d.slug, 'retour', r.id) }}">{{ r.subject }}</a>
+        {% if r.notion_url %}<a class="btn-link" href="{{ r.notion_url }}" target="_blank" rel="noopener">Notion ↗</a>{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endfor %}
+</details>{% endif %}
+{% endfor %}
+<div class="view-bar">
+{{ view_switch() }}
+{{ scope_switch() }}
+</div>
+{% if kanban %}
+{{ board() }}
+{% else %}
+<div data-filterable data-fold-filters data-items=".retour" data-filters="Statut:statut,Responsable:responsable,Type de données:type,Logiciel:logiciel{{ ',Client:client' if show_client }}" data-sorts="Échéance:deadline,Création:cree,Statut:statut,Ordre Notion:rang" data-sort-default="urgence" data-out-label="terminés">
 {# Tous les retours sont envoyés : en vue « Ouverts », les terminés sont masqués (data-out) et la recherche propose de les afficher. #}
-{% for d in deployments %}{% for r in d.retours %}
-<article id="{{ r.id }}" data-ticket-card class="retour {{ 'done' if not r.is_open }}"{% if not show_all and not r.is_open %} hidden data-out{% endif %} data-group="{{ r.group }}" data-statut="{{ r.status }}" data-type="{{ r.data_type }}" data-logiciel="{{ r.software or d.software }}" data-responsable="{{ r.owners | join('|') if r.owners else 'Sans responsable' }}" data-client="{{ d.client }}" data-deadline="{{ r.due.isoformat() if r.due else '' }}" data-cree="{{ r.created.isoformat() if r.created else '' }}">
+{% for d, r in cards %}
+<article id="{{ r.id }}" data-ticket-card class="retour {{ 'done' if not r.is_open }}"{% if not show_all and not r.is_open %} hidden data-out{% endif %} data-group="{{ r.group }}" data-statut="{{ r.status }}" data-type="{{ r.data_type }}" data-logiciel="{{ r.software or d.software }}" data-responsable="{{ r.owners | join('|') if r.owners else 'Sans responsable' }}" data-client="{{ d.client }}" data-deadline="{{ r.due.isoformat() if r.due else '' }}" data-cree="{{ r.created.isoformat() if r.created else '' }}" data-rang="{{ rank[(d.slug, r.id)] }}">
   <div class="retour-main">
     <header>
       <span class="badge g-{{ r.group }}">{{ r.status }}</span>
-      <strong><a data-ticket href="{{ ticket_url(d.slug, 'retour', r.id) }}">{{ r.ligne or r.data_type or "Type de données non précisé" }}</a></strong>{% if r.ligne and r.data_type %} <span class="muted">· {{ r.data_type }}</span>{% endif %}
+      <strong><a data-ticket href="{{ ticket_url(d.slug, 'retour', r.id) }}">{{ r.subject }}</a></strong>{% if r.ligne and r.data_type %} <span class="muted">· {{ r.data_type }}</span>{% endif %}
       {% if show_client %}<a href="/deploiements/{{ d.slug }}/recette" class="muted">{{ d.client }}</a>{% endif %}
     </header>
-    <p class="muted"><code>{{ r.id }}</code> · {{ r.software or d.software }}{% if r.owners %} · {{ ic.icon("user") }} {{ r.owners | join(", ") }}{% endif %}{% if r.resource %} · <code>{{ r.resource }}</code>{% endif %}{% if r.due %} · <span class="{{ 'late' if r.is_open and r.due < today }}">deadline {{ r.due.strftime("%d/%m/%Y") }}</span>{% endif %}{% if r.created %} · créé le {{ r.created.strftime("%d/%m/%Y") }}{% endif %}</p>
+    <p class="muted"><code>{{ r.id }}</code> · {{ r.software or d.software }}{% if r.owners %} · {{ ic.icon("user") }} {{ r.owners | join(", ") }}{% endif %}{% if r.resource %} · <code>{{ r.resource }}</code>{% endif %}{% if r.due %} · <span class="{{ 'late' if r.is_open and r.due < today }}">échéance {{ r.due.strftime("%d/%m/%Y") }}</span>{% endif %}{% if r.created %} · créé le {{ r.created.strftime("%d/%m/%Y") }}{% endif %}</p>
   </div>
   <div class="retour-actions">
     {% if r.notion_url %}<a class="btn-link" href="{{ r.notion_url }}" target="_blank" rel="noopener">Notion ↗</a>{% endif %}
@@ -85,9 +141,10 @@
   {% endif %}
   {% if r.content or r.is_open %}</div>{% endif %}
 </article>
-{% endfor %}{% endfor %}
+{% endfor %}
 </div>
 <p class="muted small-note" title="Le contenu des retours (commentaire, exemple, analyse…) est gardé sur cette machine : il n'est jamais versionné dans git.">Contenu des retours gardé en local, hors GitHub.</p>
 
 {% endif %}
 {% if not deployments | map(attribute="retours") | sum(start=[]) %}<p class="muted">Aucun retour de recette.</p>{% endif %}
+{% endif %}

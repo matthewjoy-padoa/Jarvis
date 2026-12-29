@@ -1,0 +1,37 @@
+{# Morceaux communs à la page Agents (agents.html) et à la fiche d'un agent. #}
+
+{# Ligne d'activité d'un agent : ce qu'il fait ou a dit (main._agent_line), et depuis quand. Relue seule par _agent_activity.html (oob). #}
+{% macro line(v, oob=false) -%}
+<span class="ag-line{{ ' is-wait' if v.need }}{{ ' is-ko' if v.lane == 'ko' }}" id="ag-line-{{ v.run.id }}"{% if oob %} hx-swap-oob="true"{% endif %}><span title="{{ v.line }}">{{ v.line }}</span>
+  <small>{% if v.questions | length > 1 %}{{ v.questions | length }} questions · {% endif %}{% if v.run.running %}depuis {{ v.run.duration | duree }}{% elif v.run.ended_at %}{{ v.run.ended_at | quand }}{% endif %}{{ " · simulé" if v.run.simulated }}</small></span>
+{%- endmacro %}
+
+{# Autorisation demandée par un agent : ce qui sera fait, en entier (la commande défile dans son cadre), puis ta réponse. Même
+   envoi que sur la page Claude ; ensuite, « agent-repondu » fait relire la page ou la fiche. #}
+{% macro ask(run, a) %}
+<form class="ag-ask" hx-post="/claude/{{ run.id }}/autorisation/{{ a.id }}" hx-swap="none" hx-disabled-elt="find button"
+      hx-on::after-request="document.body.dispatchEvent(new Event('agent-repondu'))" aria-label="Autorisation demandée par l'agent #{{ run.id }}">
+  {% if a.detail %}<pre tabindex="0">{{ a.detail }}</pre>{% endif %}
+  {% if run.remembers and a.lasting %}<p class="muted">Vaut aussi pour la suite : <code>{{ a.lasting }}</code></p>{% endif %}
+  <div class="ag-do"><button type="submit" name="choix" value="oui">Autoriser</button>
+    <button type="submit" name="choix" value="non" class="quiet">Refuser</button></div>
+</form>
+{% endmacro %}
+
+{# Répondre sur place : une seule question à choix, ses options en boutons ; sinon, ou pour écrire, la fenêtre de réponse. #}
+{% macro reply(v) %}
+{% set q = v.questions[0] if v.questions | length == 1 else none %}
+{% set quick = q and q.options and q.options | length <= 3 %}
+<form class="ag-do" hx-post="/agents/{{ v.run.id }}/{{ 'continuer' if v.run.chat else 'repondre' }}" hx-target="#ag-out-{{ v.run.id }}" hx-disabled-elt="find button">
+  {% if quick %}{% for label, why in q.options %}
+  <button type="submit" class="secondary" name="{{ 'message' if v.run.chat else 'choix_1' }}" value="{{ label if v.run.chat else loop.index }}"{% if why %} title="{{ why }}"{% endif %}><span>{{ label }}</span>{% if loop.index == q.recommended %} <small>recommandé</small>{% endif %}</button>
+  {% endfor %}{% endif %}
+  <a class="{{ 'quiet' if quick else 'btn-primary' }}" data-ticket href="/agents/{{ v.run.id }}#repondre">{{ "Autre réponse" if quick else "Répondre" }}</a>
+</form>
+<div id="ag-out-{{ v.run.id }}" class="ag-out" role="status"></div>
+{% endmacro %}
+
+{% macro need(v) %}{% if v.asks %}{{ ask(v.run, v.asks[0]) }}{% elif v.questions %}{{ reply(v) }}{% endif %}{% endmacro %}
+
+{# Barre fine : une part d'un tout, toujours à côté de son chiffre. #}
+{% macro bar(pct, cls="") %}<span class="ag-bar {{ cls }}" aria-hidden="true"><i style="width: {{ pct | round(1) }}%"></i></span>{% endmacro %}
