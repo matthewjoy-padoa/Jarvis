@@ -1,49 +1,19 @@
-/* Interface « cockpit » (base.html : data-interface="cockpit", chargée après style.css). Barre du haut réduite à des icônes
-   (_cockpit_bar.html) et écran d'un client sur toute la largeur (cockpit.html). Les couleurs viennent des variables de style.css :
+/* Interface « cockpit » (base.html : data-interface="cockpit", chargée après style.css). Écran d'un client sur toute
+   la largeur (cockpit.html) et ses cartes ; le menu de gauche et les liens sont dans menu.css. Les couleurs viennent des variables de style.css :
    chaque thème (clair, nuit, Noël) s'applique sans rien redire ici ; les couleurs de statut sont celles de .key.g-* et .seg.g-*.
    Classes en « ck- » ; rien ne change hors du cockpit. Les boutons s'écrivent « button.ck-… », comme ceux de style.css, pour
    passer devant sa règle générale « button » (et son survol). */
 [data-interface="cockpit"] { --ck-gutter: 32px; }
 
-/* ── Barre du haut ── */
-.ck-bar { display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; min-height: 48px; padding: 5px var(--ck-gutter); border-bottom-width: 1px; }
-.ck-bar-side { flex: 1 0 auto; display: flex; align-items: center; gap: 12px; }  /* les côtés gardent leur largeur : c'est la recherche qui cède la place */
-.ck-bar-side:first-child { flex-shrink: 1; min-width: 0; }  /* la recherche réduite à sa loupe, un nom de client long s'abrège */
-.ck-bar-end { justify-content: flex-end; gap: 4px; }
-.ck-bar .brand { flex: none; }
-/* Le client en cours, un bouton en deux zones (_client_switch.html) : le nom ouvre son écran, la flèche la liste des autres clients. */
-.topbar .ck-client { position: relative; flex: 0 1 auto; min-width: 0; gap: 0; padding: 0; }
-.ck-client.client-chip:hover { transform: none; }  /* sinon le menu, « fixed » sur téléphone, se placerait par rapport au bouton */
-.topbar a.ck-home { flex: 0 1 auto; display: flex; align-items: center; gap: 8px; align-self: stretch; min-width: 0; padding: 0 10px 0 12px; border-radius: 999px 0 0 999px; color: var(--text); text-decoration: none; }
-.ck-home > :not(.client-name) { flex: none; }  /* barre pleine : seul le nom s'abrège */
-.ck-home .ic { width: 17px; height: 17px; margin: 0; color: var(--accent); }
-a.ck-home[aria-current], a.ck-home:hover, summary.ck-client-more:hover, .client-switch[open] > summary.ck-client-more { background: var(--accent-soft); }
-.topbar .ck-client .client-switch { position: static; align-self: stretch; }  /* le menu s'aligne sur le bouton entier */
-.topbar summary.ck-client-more { display: flex; align-items: center; align-self: stretch; margin: 0; padding: 0 10px 0 9px; border-left: 1px solid var(--border); border-radius: 0 999px 999px 0; }
-.ck-client-more .switch-caret { margin: 0; }
-.ck-client .client-menu { font-weight: 400; }  /* le gras est pour le nom, pas pour la liste */
-button.ck-search { flex: 0 99999 590px; min-width: 36px; display: flex; align-items: center; gap: 8px; height: 36px; min-height: 0; padding: 0 10px; border: 1px solid var(--border);
-                   border-radius: 8px; background: var(--bg); color: var(--muted); font-size: 13px; font-weight: 400; box-shadow: none; }
-button.ck-search:hover:not(:disabled) { border-color: var(--accent); background: var(--bg); color: var(--text); box-shadow: none; transform: none; }
-.ck-search .ic { width: 16px; height: 16px; margin: 0; }
-.ck-search-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
-button.ck-icon, summary.ck-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; min-height: 0; margin: 0; padding: 0;
+/* ── Bouton à icône (la croix de « Ma todo ») ── */
+button.ck-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; min-height: 0; margin: 0; padding: 0;
                                   border: 0; border-radius: 8px; background: transparent; color: var(--text); box-shadow: none; cursor: pointer; }
-button.ck-framed, summary.ck-framed { border: 1px solid var(--border); background: var(--surface); }
-button.ck-icon:hover:not(:disabled), summary.ck-icon:hover, button.ck-icon[aria-expanded="true"], .ck-more[open] > summary { background: var(--accent-soft); box-shadow: none; transform: none; }
-.ck-icon .ic { width: 18px; height: 18px; margin: 0; vertical-align: 0; }
-button.ck-quiet { color: var(--muted); }  /* la bascule vers l'interface d'avant : présente, sans attirer l'œil */
-summary.ck-icon { list-style: none; }
-summary.ck-icon::-webkit-details-marker { display: none; }
-summary.ck-icon .ic { fill: currentColor; }
-.ck-switch { display: flex; margin: 0; }
+button.ck-icon:hover:not(:disabled) { background: var(--accent-soft); box-shadow: none; transform: none; }
 .ck-more, .ck-stage-pick { position: relative; }
 
-/* Menus déroulants : « ⋯ » (tout Jarvis, en colonnes) et « Autre étape ». */
+/* Menus déroulants : la roue du menu et « Autre étape ». */
 .ck-menu { position: absolute; top: calc(100% + 8px); right: 0; z-index: 40; display: flex; flex-direction: column; min-width: 220px; padding: 8px;
-           border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: 0 12px 32px rgba(0, 18, 53, .16); }
-.ck-more > .ck-menu { flex-direction: row; gap: 20px; width: max-content; max-width: calc(100vw - 32px); max-height: calc(100vh - 80px); padding: 14px 16px; overflow: auto; }
-.ck-menu section { display: flex; flex-direction: column; min-width: 170px; }
+           border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: var(--shade); }
 .ck-menu h2 { margin: 10px 8px 4px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 .ck-menu h2:first-child { margin-top: 2px; }
 .ck-menu form { display: flex; margin: 0; }
@@ -56,51 +26,6 @@ summary.ck-icon .ic { fill: currentColor; }
 /* ── Écran d'un client : toute la largeur, sans marge autour ── */
 [data-interface="cockpit"] main:has(> .ck-page) { max-width: none; padding: 0 0 24px; }
 [data-interface="cockpit"] main:has(> .ck-page) > .restart-note, .ck-note { margin: 16px var(--ck-gutter) 0; }  /* bandeaux : pas collés aux bords */
-/* Bandeau du client : une rangée basse (le nom et ses liens, les jalons, le compte à rebours), pour laisser l'écran aux colonnes. */
-.ck-hero { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 12px var(--ck-gutter) 14px; border-bottom: 1px solid var(--border); background: var(--surface); }
-.ck-id { flex: 1 1 460px; min-width: 0; }  /* de quoi tenir le nom, le logiciel et la base sur une ligne, cinq stacks sur l'autre */
-.ck-id-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; }
-.ck-id h1 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 700; }
-.ck-id p { margin: 0; }
-.ck-id .ck-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; color: var(--muted); font-size: 12px; line-height: 18px; }
-.ck-id > .ck-pills { margin-top: 4px; }  /* les stacks, sous la ligne du nom */
-.ck-pill, .ck-pills .client-db > button, .ck-pills .client-db > .btn-link { display: inline-flex; align-items: center; gap: 5px; min-height: 0; padding: 1px 8px; border: 1px solid var(--border);
-            border-radius: 11px; background: var(--surface); color: var(--text); font-size: 12px; font-weight: 500; line-height: 18px; white-space: nowrap; box-shadow: none; }
-.ck-pill:hover, .ck-pills .client-db > button:hover:not(:disabled), .ck-pills .client-db > .btn-link:hover { border-color: var(--accent); box-shadow: none; transform: none; }
-.ck-pill.is-stage { border-color: var(--accent-soft); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-.ck-pill.is-empty { border-style: dashed; color: var(--muted); }
-.ck-pills .client-db { justify-content: flex-start; gap: 6px; font-size: 12px; }
-.ck-pills .client-db-dialog { color: var(--text); font-size: 14px; line-height: 1.55; }  /* la fenêtre de la base garde son texte et ses boutons */
-
-/* Jalons (report.milestones) : passés, le prochain, à venir. */
-.ck-timeline { flex: 2 1 420px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); min-width: 0; margin: 0; padding: 0; list-style: none; }
-.ck-timeline li { position: relative; text-align: center; font-size: 12px; line-height: 18px; }
-.ck-timeline li > a { display: flex; flex-direction: column; align-items: center; color: inherit; }  /* un jalon ouvre sa carte */
-.ck-timeline li > a:hover strong { color: var(--accent); }
-.ck-timeline li::before { content: ""; position: absolute; top: 5px; right: 50%; width: 100%; height: 2px; background: var(--border); }
-.ck-timeline li:first-child::before { display: none; }
-.ck-timeline li.is-past::before { background: var(--accent); }
-/* Vers le prochain jalon, le trait s'arrête là où on en est (Milestone.reached : la part des jours écoulés), avec un repère. */
-.ck-timeline li.is-next::before { background: linear-gradient(to right, var(--accent) var(--ck-reached, 0%), var(--border) var(--ck-reached, 0%)); }
-.ck-timeline li.is-next::after { content: ""; position: absolute; top: 2px; left: calc(-50% + var(--ck-reached, 0%) - 4px); width: 8px; height: 8px; border-radius: 50%; background: var(--accent); pointer-events: none; }
-.ck-timeline li.is-next:first-child::after { display: none; }
-.ck-mark { position: relative; z-index: 1; width: 12px; height: 12px; margin-bottom: 6px; border: 2px solid var(--border); border-radius: 50%; background: var(--surface); }
-.ck-timeline .is-past .ck-mark { border-color: var(--accent); background: var(--accent); }
-.ck-timeline .is-next .ck-mark { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.ck-timeline strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.ck-timeline .is-next strong { font-weight: 700; }
-.ck-timeline small { color: var(--muted); font-size: 12px; white-space: nowrap; }  /* « 17/11, dans 5 j » déborde un peu plutôt que de passer sur deux lignes */
-.ck-timeline .is-next small { position: relative; z-index: 1; padding: 0 3px; background: var(--surface); color: var(--text); font-weight: 600; }  /* reste lisible s'il touche ses voisines */
-.ck-timeline-empty { flex: 2 1 420px; margin: 0; }
-
-.ck-count { flex: 0 1 230px; min-width: 0; }
-.ck-count .gauge { gap: 4px; }  /* la jauge de style.css, en plus bas : l'attendu reste lisible sur son repère */
-.ck-count .gauge-head strong { font-size: 15px; }
-.ck-count .gauge-gap .muted { display: none; }
-.ck-count .gauge-track { height: 6px; }
-.ck-days { display: flex; align-items: baseline; gap: 8px; margin: 0 0 2px; color: var(--text); }
-a.ck-days:hover strong { color: var(--accent); }
-.ck-days strong { font-size: 24px; line-height: 28px; font-weight: 700; white-space: nowrap; }
 
 .ck-stage { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px var(--ck-gutter) 0; }
 a.ck-stage-badge { padding: 2px 10px; border-radius: 999px; background: var(--text); color: var(--surface); font-size: 12px; font-weight: 700; white-space: nowrap; }  /* « a. » : passe devant a[data-ticket] de style.css */
@@ -247,7 +172,7 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 .ck-launch .dg-repair-branch { flex: 1 1 100%; margin: 0; font-size: 12px; }
 .ck-col { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow: hidden; }
 .ck-col > header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 14px 20px 12px; }
-.ck-col h2 { margin: 0; font-size: 15px; font-weight: 700; }
+.ck-col h2 { margin: 0; white-space: nowrap; font-size: 15px; font-weight: 700; }
 .ck-col > header .muted { font-size: 12px; text-align: right; }
 .ck-col ul { margin: 0; padding: 0; list-style: none; }
 .ck-row { display: flex; align-items: flex-start; gap: 10px; padding: 9px 20px; border-top: 1px solid var(--border); }
@@ -401,12 +326,6 @@ form.ck-launch .ck-launch-fixed code { padding: 6px 0; color: var(--text); font-
 
 @media (max-width: 760px) {
   [data-interface="cockpit"] { --ck-gutter: 16px; }
-  .ck-bar { flex-wrap: wrap; padding: 8px 12px; }
-  .ck-bar-side { flex: 1 1 auto; min-width: 0; }
-  .ck-search-label, .ck-search kbd { display: none; }
-  button.ck-search { flex: none; width: 36px; justify-content: center; padding: 0; }
-  .ck-timeline strong { font-size: 11px; }
-  .ck-timeline small { white-space: normal; }  /* jalons serrés : la date du prochain passe à la ligne plutôt que sur ses voisines */
 }
 
 /* ── Retours inté ↔ delivery, « Moi / Tous » et volet « Ma todo » ── */
@@ -419,11 +338,9 @@ form.ck-launch .ck-launch-fixed code { padding: 6px 0; color: var(--text); font-
 .ck-sub-mark { flex: none; margin-top: 1px; color: var(--muted); }
 .ck-row-text small .ck-kind { margin-right: 4px; }
 .ck-seg { margin: 0; }  /* « Moi / Tous » : le contrôle segmenté de style.css, sans ses marges dans la barre de l'étape */
-button.ck-todo-open { width: auto; min-width: 36px; gap: 6px; padding: 0 8px; }
-button.ck-todo-open[aria-expanded="true"] { color: var(--accent); }
 .ck-count-badge { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--on-accent); font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
-.ck-todo { position: fixed; top: var(--topbar-h, 56px); right: 0; bottom: 0; z-index: 30; display: flex; flex-direction: column; width: min(440px, 100vw);
-           border-left: 1px solid var(--border); background: var(--surface); box-shadow: -12px 0 32px rgba(0, 18, 53, .14); }
+.ck-todo { position: fixed; top: 0; bottom: 0; left: var(--rail-w); z-index: 30; display: flex; flex-direction: column; width: min(440px, 100vw);
+           border-right: 1px solid var(--border); background: var(--surface); box-shadow: var(--shade); }
 .ck-todo[hidden] { display: none; }
 .ck-todo-bar { display: flex; align-items: baseline; gap: 8px; padding: 14px 12px 10px 20px; }
 .ck-todo-bar strong { font-size: 17px; }
@@ -442,7 +359,6 @@ button.ck-todo-open[aria-expanded="true"] { color: var(--accent); }
 .dg { padding: 0 var(--ck-gutter) 24px; }
 .dg-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 14px 0 12px; }
 .dg-head h1 { margin: 0; font-size: 22px; line-height: 28px; font-weight: 700; }
-.dg-back { color: var(--muted); font-size: 13px; }
 .dg-source { font-size: 12px; }
 .dg-stack { display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: 12px; }
 .dg-empty { margin: 24px 0; }

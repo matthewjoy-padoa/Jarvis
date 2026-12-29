@@ -11,6 +11,12 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.28.0] · 2026-12-29
+
+- **Menu à gauche** dans le cockpit, à la place de la barre du haut, du bandeau du client et des onglets : le client, sa base, la recherche, Claude, les pages avec leurs compteurs, et les jalons jusqu'au déploiement. Il se ferme (bouton, ou touche `m`) : il reste une bande d'icônes, et chacune dit au survol où en est sa page. Sur téléphone, les pages utiles sont en bas de l'écran
+- **Liens du client en haut de chaque page**, à un clic : ses environnements Padoa, ses stacks, Google Drive et Notion. Pour en ajouter un, colle son adresse : Jarvis reconnaît sa sorte. ⌘K les trouve aussi
+- Recette, Synthèse, Règles, Accompagnement et BAU ne sont plus dans le menu : ils s'ouvrent par la recherche (⌘K)
+
 ## [0.27.3] · 2026-12-29
 
 - **Lancer le jalon** : la carte se ferme dès le clic sur « Lancer », et le résultat se lit en tête de « En cours ». Elle revient seulement si rien n'est parti (refus, base du client à ouvrir, réseau coupé), avec la raison

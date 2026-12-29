@@ -176,7 +176,7 @@ def _cherche(args, ctx, out):
     if not args:
         return out.say("Usage : cherche <mots>", "t-ko")
     results = ctx.search(f"{ctx.current.slug} {' '.join(args)}")
-    hits = [h.item for _, _, group in results.groups for h in group if h.item.kind not in ("page", "client")]
+    hits = [h.item for _, _, group in results.groups for h in group if h.item.kind not in ("page", "client", "lien")]
     if not hits:
         return out.say(f"Rien pour « {' '.join(args)} » chez {ctx.current.client}.", "t-dim")
     rows = [([i.kind, i.badge or "", i.title], "t-ko" if i.group == KO else "", i.url, i.ticket) for i in hits[:LIMIT]]

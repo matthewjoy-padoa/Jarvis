@@ -1,0 +1,5 @@
+{# Compteurs du menu de gauche, relus toutes les 20 secondes : chacun remplace le sien (hx-swap-oob), le reste de la page ne bouge pas. #}
+{% import "_cockpit_bits.html" as bits %}
+{% for key in keys %}{% set b = badges.get(key) %}{{ bits.badge(key, b, oob=true) }}
+{%- if key in tab_keys %}<em id="tab-{{ key }}" hx-swap-oob="true">{{ b.text if b and b.waiting }}</em>{% endif %}{# barre du bas, sur téléphone #}
+{% endfor %}

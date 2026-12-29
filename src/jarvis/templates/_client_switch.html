@@ -1,5 +1,5 @@
-{# Sélecteur du client en cours, dans la barre du haut des deux interfaces (base.html, _cockpit_bar.html). Dans le cockpit, un seul
-   bouton en deux zones : le nom ouvre l'écran du client, la flèche ouvre la liste des autres. #}
+{# Sélecteur du client en cours, en haut des deux interfaces (base.html, _cockpit_bar.html). Dans le cockpit, un seul bouton en deux
+   zones : le nom ouvre l'écran du client ; la flèche ouvre la liste des autres, puis les rapports et la configuration de celui-ci. #}
 {% import "_icons.html" as ic %}
 {# Le client en cours : on travaille sur un client à la fois ; les autres sont dans le menu, pas à côté. #}
 {% if current %}
@@ -8,12 +8,13 @@
 {% set name %}<span class="dot" aria-hidden="true"></span>{{ ic.client_emoji(current) }}<span class="client-name">{{ current.client }}</span>{{ ic.countdown(current) }}{% endset %}
 {% set caret %}<svg class="switch-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>{% endset %}
 {% if cockpit %}
-<div class="client-chip strong h-{{ current.health_level }} ck-client">
-<a class="ck-home" href="{{ fiche_url }}"{% if request.url.path == fiche_url %} aria-current="page"{% endif %} title="Ouvrir le cockpit de {{ state }}">
-  <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h4v14H4zM10 5h4v9h-4zM16 5h4v11.5h-4z"/></svg>{{ name }}</a>
+<div class="ck-client">
+<a class="ck-home" href="{{ fiche_url }}"{% if request.url.path == fiche_url %} aria-current="page"{% endif %} title="Ouvrir le cockpit de {{ state }}" data-page="client">
+  {{ ic.jarvis_mark(30) }}<span class="ck-home-name"><span class="client-name">{{ current.client }}</span><small>{{ ic.client_emoji(current) }}{{ "archivé" if current.archived else current.software }}</small></span>
+  {% if current.go_live %}<span class="ck-home-days ck-phone">J{{ "%+d" % (-current.days_left) }}</span>{% endif %}</a>
 {% endif %}
 <details class="client-switch" data-client-switch>
-  {% if cockpit %}<summary class="ck-client-more" aria-label="Changer de client" title="Changer de client">{{ caret }}</summary>
+  {% if cockpit %}<summary class="ck-client-more" aria-label="Changer de client" title="Changer de client, rapports et configuration">{{ caret }}</summary>
   {% else %}<summary class="client-chip strong h-{{ current.health_level }}" title="Client en cours : {{ state }}">{{ name }}
     {{ caret }}</summary>{% endif %}
   <div class="client-menu" role="menu">
@@ -29,10 +30,20 @@
     </div>
     {% endfor %}
     {% endif %}
-    <a role="menuitem" class="client-menu-all" href="/clients">Tous les clients et réglages</a>
+    {% if cockpit %}
+    <p class="client-menu-label">{{ current.client }}</p>
+    {% if current.archived %}{# en cours, ses liens sont en haut de la page (_client_links.html) #}
+    {% for name, url in all_links(current) %}<a role="menuitem" href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ name }} ↗</a>{% endfor %}
+    {% endif %}
+    <a role="menuitem" href="{{ fiche_url }}/rapport/etat-des-lieux" target="_blank" rel="noopener">État des lieux</a>
+    {% if current.ended_on() %}<a role="menuitem" href="{{ fiche_url }}/rapport/bilan" target="_blank" rel="noopener">Bilan final</a>{% endif %}
+    <a role="menuitem" href="/clients/{{ current.slug }}/configuration">Configuration</a>
+    {% endif %}
+    <a role="menuitem" class="client-menu-all" href="/clients">{{ "Tous les clients" if cockpit else "Tous les clients et réglages" }}</a>
+    {% if cockpit %}<a role="menuitem" href="/clients/nouveau">Ajouter un client</a>{% endif %}
   </div>
 </details>
 {% if cockpit %}</div>{% endif %}
-{% else %}{# Aucun client : le sélecteur (et son lien vers Clients) n'existe pas ; on garde un chemin pour en ajouter un. #}
+{% elif not cockpit %}{# Aucun client : le sélecteur (et son lien vers Clients) n'existe pas ; on garde un chemin pour en ajouter un (dans le cockpit, la page Clients du menu). #}
 <a class="client-chip client-add" href="/clients/nouveau" title="Ajouter un client à suivre">+ Ajouter un client</a>
 {% endif %}

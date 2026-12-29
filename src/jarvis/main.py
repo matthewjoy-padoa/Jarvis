@@ -28,19 +28,19 @@ from markupsafe import Markup, escape
 
 from jarvis import client_config
 from jarvis.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
-from jarvis.models import (ACTION_STATUSES, DONE, IN_PROGRESS, INJECTION_STATUSES, KO, TODO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
+from jarvis.models import (ACTION_STATUSES, DONE, GROUP_LABELS, IN_PROGRESS, INJECTION_STATUSES, KO, TODO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
                                actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
-from jarvis import bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, duplicates, env_file, first_launch, group_view, history, launch_checks, log_mask, next_steps, repairs, resource_runs, run_follow, report, shell, sync_notion
+from jarvis import bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, duplicates, env_file, first_launch, group_view, history, launch_checks, log_mask, next_steps, rail, repairs, resource_runs, run_follow, report, shell, sync_notion
 from jarvis.search import Index, christmas
 from jarvis.sources import ALREADY_RUNNING, ActionResult
 from jarvis.sources import brochures
 from jarvis.sources import dags as dag_catalogue
 from jarvis.sources.airflow import CONFIRM_PROD, PADOA_ENVS, AirflowSource
-from jarvis.rendu import md, md_inline
+from jarvis.rendu import compte, md, md_inline
 from jarvis.sources.claude_runner import (AGENT_STATUSES, FREE_KEY, PASSAGES, TO_FILL, WAITING, ClaudeRunner, agent_questions, answer_text, chosen_answer, clean_title,
                                               demande_prompt, duration_text, read_log, report_of, retour_prompt, session_folders, session_groups, thread, tokens_text,
                                               usage)
-from jarvis.sources.dag_board import board
+from jarvis.sources.dag_board import board, dag_name
 from jarvis.sources.dag_chain import ChainRunner, MAX_STEPS, REPAIRING, Step
 from jarvis.sources.dag_source import DagSource
 from jarvis.sources.dag_watch import RUN_STOPPED, DagWatcher
@@ -474,7 +474,7 @@ app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 # Choix d'affichage de ce navigateur, connus de tous les gabarits, fragments htmx compris : `plain`, la vue classique (cookie
 # STYLE_COOKIE) ; `still`, animations coupées (MOTION_COOKIE). Un gabarit relu sur le disque avant la relance, par un processus
 # qui ne les fournit pas encore, les voit faux : vue originale, animations actives. `cockpit` : l'interface cockpit
-# (INTERFACE_COOKIE), barre du haut réduite et écran du client rangé par étape ; faux : l'interface d'avant.
+# (INTERFACE_COOKIE), menu à gauche et écran du client rangé par étape ; faux : l'interface d'avant.
 templates = Jinja2Templates(directory=HERE / "templates", context_processors=[lambda request: {
     "plain": request.cookies.get(STYLE_COOKIE) == "sobre", "still": request.cookies.get(MOTION_COOKIE) == "off",
     "cockpit": _in_cockpit(request)}])
@@ -550,6 +550,7 @@ templates.env.filters["group_counts"] = group_counts  # [groupe, …] → {group
 templates.env.globals["auto_sync_every"] = auto_sync_every  # bouton « Synchro auto » d'une fiche
 templates.env.globals["auto_sync_note"] = auto_sync_note
 templates.env.tests["drive"] = client_config.is_drive  # {% if l.url is drive %} : logo Google Drive dans le dock
+templates.env.globals["link_kind"] = client_config.link_kind  # « drive », « notion » ou « stack » : le logo d'un lien
 templates.env.tests["notion"] = client_config.is_notion  # {% if l.url is notion %} : logo Notion dans le dock
 templates.env.globals["intecg_url"] = intecg.url  # lien InteCG du pied de page et animation du booster gagné (base.html)
 templates.env.globals["intecg_waiting"] = boosters.waiting  # boosters gagnés ici, pas encore portés au jeu
@@ -600,7 +601,7 @@ CLIENT_COOKIE = "jarvis_client"  # client en cours : celui de la dernière fiche
 # sobre.css) et `plain` (gabarits) désignent la vue « Classique » de l'écran ; l'identifiant reste, pour les cookies déjà posés.
 STYLE_COOKIE, MOTION_COOKIE = "jarvis_affichage", "jarvis_animations"
 # Interface, par navigateur : « cockpit » (cockpit.py, _cockpit_bar.html, cockpit.html), celle de tout navigateur qui n'a rien
-# choisi, ou « classique », celle d'avant. Chacun passe de l'une à l'autre par la bascule de la barre du haut (les deux) ou du
+# choisi, ou « classique », celle d'avant. On passe de l'une à l'autre par la roue du menu (cockpit), la barre du haut (l'autre) ou le
 # pied de page (interface d'avant).
 INTERFACE_COOKIE, DEFAULT_INTERFACE = "jarvis_interface", "cockpit"
 
@@ -648,7 +649,6 @@ DEPLOYMENT_TABS = [
     ("regles", "Règles"),
     ("accompagnement", "Accompagnement"),
 ]
-templates.env.globals["deployment_tabs"] = DEPLOYMENT_TABS  # menu « ⋯ » du cockpit : les onglets de la fiche, en vues en grand
 TABS_COOKIE = "jarvis_onglets"  # vue de la fiche, par navigateur : « simple:injections.recette.pr » ou « complete:… » (pas de virgule dans un cookie)
 SIMPLE_TABS = ("injections", "recette", "pr")  # onglets que garde la vue simplifiée tant qu'on n'en a pas choisi d'autres
 
@@ -752,6 +752,79 @@ def _remember(response, slug: str):
     return _keep(response, CLIENT_COOKIE, slug)
 
 
+def _rail_badges(d: Deployment | None) -> dict[str, rail.Badge]:
+    """Compteurs du menu de gauche du cockpit : ce que le client attend de moi, et ce qui tourne."""
+    needs = [r for r in claude.runs if _agent_need(r)]
+    stopped = sum(len(some) for key, some in _client_chains(d).items() if key != "chains") if d else 0
+    return rail.badges(d, waiting=stopped + sum(d.slug in (r.slug, r.about) for r in needs) if d else 0,
+                       dags_running=sum(w.running for w in dag_watch.watches if w.slug == d.slug) if d else 0,
+                       agents_running=sum(r.running for r in claude.runs), agents_waiting=len(needs))
+
+
+def _rail(request: Request) -> SimpleNamespace:
+    d = _current(request)
+    return SimpleNamespace(client_pages=rail.client_pages(d), team_pages=rail.TEAM_PAGES, tabs=rail.tabs(d), badges=_rail_badges(d),
+                           page=rail.current_page(request.url.path, d), **rail.route(d))
+
+
+@app.get("/menu/compteurs", response_class=HTMLResponse)
+def rail_badges(request: Request, client: str = ""):
+    """Compteurs du menu de gauche, relus par chaque page du cockpit. client : celui de la page, pas celui d'un autre onglet."""
+    d = fiches.get_deployment(client) if client else None
+    pages = (*(rail.CLIENT_PAGES if d else ()), *rail.TEAM_PAGES)
+    return templates.TemplateResponse(request, "_rail_badges.html", {"badges": _rail_badges(d), "keys": [key for key, *_ in pages], "tab_keys": [key for key, *_ in rail.tabs(d)]})
+
+
+PEEK_ROWS = 4  # lignes d'une bulle du menu fermé
+
+
+def _menu_peek(key: str, d: Deployment | None, deployments: list[Deployment]) -> tuple[str, list[tuple[str, str]]]:
+    """Ce que dit la bulle d'une page, menu fermé : une phrase et quelques lignes (texte, détail). Rien qui interroge Airflow ou GitHub."""
+    today, runs = date.today(), claude.runs
+    days = lambda day: "aujourd'hui" if day == today else f"{day:%d/%m}"
+    if key == "echeances":
+        coming = [i for i in _deadlines(deployments) if i["kind"] == "Jalon" and i["date"] >= today][:PEEK_ROWS]
+        return "Prochains jalons" if coming else "Aucun jalon à venir", [(f"{i['label']} · {i['d'].client}", days(i["date"])) for i in coming]
+    if key == "clients":
+        return compte(len(deployments), "client suivi"), [(x.client, " · ".join(filter(None, (f"J{-x.days_left:+d}" if x.go_live else "", f"{x.progress} %")))) for x in deployments[:PEEK_ROWS]]
+    if key == "agents":
+        needs, working = [r for r in runs if _agent_need(r)], [r for r in runs if r.running and not _agent_need(r)]
+        said = [compte(len(needs), "t'attend", "t'attendent") if needs else "", f"{len(working)} au travail" if working else ""]
+        return ", ".join(filter(None, said)) or "Aucun agent au travail", [(r.name, "t'attend") for r in needs][:PEEK_ROWS] + [(r.name, "au travail") for r in working][:max(0, PEEK_ROWS - len(needs))]
+    if d is None:
+        return "", []
+    if key == "client":
+        ahead = next((m for m in rail.route(d)["marks"] if m.state == "next"), None)
+        late = f"attendu {d.expected_progress} %" if d.expected_progress is not None else ""
+        return " · ".join(filter(None, (f"J{-d.days_left:+d}" if d.go_live else "", f"{d.progress} % intégré", late))), [(ahead.label, days(ahead.day))] if ahead else []
+    if key == "cockpit":
+        waiting = _rail_badges(d)["cockpit"].title or "Rien ne t'attend"
+        ko = d.retour_groups.get(KO, 0)
+        return waiting, [(compte(len(d.open_retours), "retour de recette ouvert", "retours de recette ouverts"), f"dont {ko} KO" if ko else "")] if d.open_retours else []
+    lead = _rail_badges(d)[key].title if key in ("injections", "dags") else ""
+    if key == "actions":
+        found = [a for _, a in actions_by_urgency([d]) if a.counts_as_open]
+        late = sum(due_gap(a.due, today)[0] == "late" for a in found)
+        return (compte(len(found), "action ouverte") + (f", {late} en retard" if late else "")) if found else "Aucune action ouverte", [(a.title, days(a.due) if a.due else "") for a in found[:PEEK_ROWS]]
+    if key == "injections":
+        return lead or "Aucune injection lue", [(GROUP_LABELS[g], str(d.injection_groups[g])) for g in (KO, IN_PROGRESS, TODO) if d.injection_groups[g]]
+    if key == "dags":
+        mine = [w for w in dag_watch.watches if w.slug == d.slug]  # le plus récent d'abord
+        rows = [(dag_name(w.dag_id)[0], f"en cours · {w.padoa_env}") for w in mine if w.running][:PEEK_ROWS - 1]
+        last = next((w for w in mine if not w.running), None)
+        return lead or "Rien ne tourne", rows + ([(dag_name(last.dag_id)[0], f"{_issue(last)[1]} · {last.padoa_env}")] if last else [])
+    if key == "pr":
+        return "Les PR de l'orchestrator pour ce client", [(r.name, "PR d'agent") for r in _open_agent_prs(d)[:PEEK_ROWS]]
+    return "", []
+
+
+@app.get("/menu/apercu/{key}", response_class=HTMLResponse)
+def menu_peek(request: Request, key: str, client: str = ""):
+    """Bulle d'une icône du menu fermé, lue au survol (rail.js)."""
+    lead, rows = _menu_peek(key, fiches.get_deployment(client) if client else None, _deployments(request) if key in ("echeances", "clients") else [])
+    return templates.TemplateResponse(request, "_rail_peek.html", {"lead": lead, "rows": rows})
+
+
 def _render(request: Request, template: str, active: str, **context) -> HTMLResponse:
     return templates.TemplateResponse(
         request,
@@ -777,6 +850,7 @@ def _render(request: Request, template: str, active: str, **context) -> HTMLResp
             "sync_running": sync_routine.running,  # synchro lancée avant ce chargement : le bouton reprend son avancement
             "today": date.today(),
             "todo_count": _todo(_deployments(request)).count if _in_cockpit(request) else 0,  # pastille de « Ma todo » (barre du cockpit)
+            "rail": _rail(request) if _in_cockpit(request) else None,
             **context,
         },
     )
@@ -866,16 +940,16 @@ def today_page(request: Request):
     )
 
 
-_index: tuple[tuple, Index] | None = None  # index de la palette, refait quand une fiche, le catalogue des DAGs, le jour ou un agent change
+_index: tuple[tuple, Index] | None = None  # index de la palette, refait quand une fiche, le catalogue des DAGs, le jour, un agent ou l'adresse des environnements change
 
 
 def _search_index(deployments: list[Deployment]) -> Index:
     """Les fiches sont gardées en mémoire par FicheSource : tant que ce sont les mêmes objets, l'index reste valable.
     La clé compare des id() : sûr parce que l'Index garde ces fiches en vie (self.deployments), Python ne peut pas réutiliser leurs id."""
     global _index
-    key = (tuple(id(d) for d in deployments), dag_catalogue.catalogue(), date.today(), tuple((r.id, r.status) for r in claude.runs))
+    key = (tuple(id(d) for d in deployments), dag_catalogue.catalogue(), date.today(), tuple((r.id, r.status) for r in claude.runs), os.environ.get("PADOA_ENV_URL"))
     if _index is None or _index[0] != key:
-        _index = (key, Index(deployments, claude.runs, date.today(), PAGES + CROSS_PAGES, DEPLOYMENT_TABS, ticket_url))
+        _index = (key, Index(deployments, claude.runs, date.today(), PAGES + CROSS_PAGES, DEPLOYMENT_TABS, ticket_url, _all_links))
     return _index[1]
 
 
@@ -1064,14 +1138,60 @@ async def client_links_save(request: Request, slug: str):
     vers = _local_path(str(form.get("vers") or ""), _fiche_url(request, slug))
     rows = {group: _form_rows(form, group) for group in ("integration", "drive", "dashboards", "stacks")}
     try:
-        check = client_config.checked_links
-        integration = (check(rows["integration"], "notion") or [{"label": "", "url": ""}])[0]  # retiré : plus de dashboard
-        client_config.save(dataclasses.replace(
-            cfg, notion_url=integration["url"], notion_label="" if integration["label"] in ("Notion", DASHBOARD_LABEL) else integration["label"],
-            drive=check(rows["drive"], "drive"), dashboards=check(rows["dashboards"], "notion"), stacks=check(rows["stacks"], "stack")))
+        client_config.save(_with_links(cfg, rows))
     except client_config.ConfigError as e:
         return _links_page(request, cfg, vers, str(e), rows)
     return RedirectResponse(vers, status_code=303)
+
+
+def _link_rows(d: Deployment) -> list[dict]:
+    """Les liens d'un client en une seule liste, pour la fenêtre « Modifier » de la barre des liens (_client_links.html)."""
+    return [{"label": l.label, "url": l.url} for l in d.drive] + (
+        [{"role": "integration", "label": d.notion_label or DASHBOARD_LABEL, "url": d.notion_url}] if d.notion_url else []) + [
+        {"label": l.label, "url": l.url} for l in d.dashboards] + [{"env": s.env, "kept": s.label, "label": s.env or s.label, "url": s.url} for s in d.stacks]
+
+
+def _client_pages(d: Deployment) -> list[SimpleNamespace]:
+    """Les liens Drive et Notion d'un client, et ceux de sa fiche Notion, dans l'ordre où la barre des liens les montre."""
+    mine = [SimpleNamespace(label=r["label"], url=r["url"]) for r in _link_rows(d) if "env" not in r]
+    return mine + [l for l in d.links if l.url not in {m.url for m in mine}]
+
+
+def _all_links(d: Deployment) -> list[tuple[str, str]]:
+    """Tous les liens d'un client (nom, adresse), pour la recherche ⌘K : environnements, stacks, Drive et Notion."""
+    return _env_links(d) + [(s.env or s.label, s.url) for s in d.stacks] + [(p.label, p.url) for p in _client_pages(d)]
+
+
+templates.env.globals.update(link_rows_of=_link_rows, client_pages=_client_pages, all_links=_all_links)
+
+
+LINK_FIELDS = ("role", "env", "kept", "label", "url")  # une ligne de la fenêtre des liens
+
+
+def _with_links(cfg, rows: dict[str, list[dict]]):
+    """La configuration avec ces liens ; ConfigError si une adresse ne convient pas."""
+    check = client_config.checked_links
+    integration = (check(rows["integration"], "notion") or [{"label": "", "url": ""}])[0]  # retiré : plus de dashboard
+    return dataclasses.replace(
+        cfg, notion_url=integration["url"], notion_label="" if integration["label"] in ("Notion", DASHBOARD_LABEL) else integration["label"],
+        drive=check(rows["drive"], "drive"), dashboards=check(rows["dashboards"], "notion"), stacks=check(rows["stacks"], "stack"))
+
+
+@app.post("/clients/{slug}/menu-liens", response_class=HTMLResponse)
+async def client_menu_links(request: Request, slug: str):
+    """Fenêtre « Modifier » de la barre des liens : la liste entière est renvoyée, une ligne par lien."""
+    cfg = client_config.load(slug)
+    if cfg is None:
+        raise HTTPException(404, f"Client sans configuration : {slug}")
+    form = await request.form()
+    rows = [dict(zip(LINK_FIELDS, map(str.strip, r))) for r in zip(*(form.getlist(k) for k in LINK_FIELDS), strict=True)]
+    rows, error = [r for r in rows if r["label"] or r["url"]], ""
+    try:
+        client_config.save(_with_links(cfg, client_config.links_by_kind(rows)))
+    except client_config.ConfigError as e:
+        error = str(e)
+    d = _get(slug)
+    return templates.TemplateResponse(request, "_client_links.html", {"current": d, "rail_stack": rail.route(d)["stack"], "link_error": error, "link_rows": rows if error else None})
 
 
 @app.post("/clients/enregistrer", response_class=HTMLResponse)
@@ -1527,11 +1647,19 @@ def claude_status() -> SimpleNamespace | None:
                                ("running", "Claude travaille", lambda r: r.running),
                                ("unread", "Claude a répondu", lambda r: r.unread)):
         if (run := next((r for r in sessions if wanted(r)), None)):
-            return SimpleNamespace(kind=kind, text=text, run=run)
+            return SimpleNamespace(kind=kind, text=text, run=run, short="Claude t'attend" if kind == "waiting" else text)  # short : au menu, étroit
     return None
 
 
 templates.env.globals["claude_status"] = claude_status
+
+
+@app.get("/claude/etat", response_class=HTMLResponse)
+def claude_state(request: Request):
+    """Le bouton Claude du menu, relu par claude.js : il suit une session qui finit ou qui demande quelque chose sans recharger la page."""
+    return templates.TemplateResponse(request, "_claude_button.html")
+
+
 templates.env.globals["claude_unread"] = lambda: sum(r.unread for r in _sessions())  # pastille du bouton Claude
 
 
@@ -1924,7 +2052,7 @@ def _running(d: Deployment) -> dict:
     needs = {r.id: need for r in mine if (need := _agent_need(r))}
     # Une création de DAG n'y est que si elle attend quelque chose : son avancement est la barre de son bouton (_dag_build).
     busy = sorted((r for r in mine if (r.running and r.category != dag_creation.CATEGORY) or r.id in needs), key=lambda r: r.id not in needs)
-    return {"agents": busy, "agent_needs": needs, "agent_prs": [r for r in mine if r.pr_url and r not in busy and not pulls.ended(r.pr_url, r.ended_at)][:3],
+    return {"agents": busy, "agent_needs": needs, "agent_prs": [r for r in _open_agent_prs(d) if r not in busy][:3],
             "branch_pr": _branch_pr(dag_source.status(dag_catalogue.CATALOGUE).get("label", ""), d.slug),
             "watches": [w for w in dag_watch.watches if w.slug == d.slug and w.running],
             **_client_chains(d),
@@ -1941,6 +2069,16 @@ PAUSED_SHOWN = timedelta(hours=24)  # un enchaînement arrêté sur un DAG vert 
 HISTORY_STATES = {"ok": ("done", "vert"), "warn": ("todo", "vert, incomplet"), "ko": ("ko", "en échec"), "lost": ("other", "suivi interrompu")}  # état → (pastille, mot)
 
 
+def _issue(w) -> tuple[str, str]:
+    """(pastille, mot) d'un run suivi et fini : dans l'historique et dans la bulle « DAGs » du menu."""
+    return HISTORY_STATES[dag_page.watch_state(w)] if w.status != RUN_STOPPED else ("other", "arrêté par toi")
+
+
+def _open_agent_prs(d: Deployment) -> list:
+    """Les agents de ce client, ou d'une discussion à son sujet, dont la PR est encore ouverte."""
+    return [r for r in claude.runs if d.slug in (r.slug, r.about) and r.pr_url and not pulls.ended(r.pr_url, r.ended_at)]
+
+
 def _run_history(d: Deployment) -> list[dict]:
     """Historique sous « En cours » : les derniers DAGs suivis et enchaînements finis de ce client, le plus récent d'abord.
     Un run lancé par un enchaînement n'est pas répété : il se lit dans la ligne de son enchaînement."""
@@ -1951,7 +2089,7 @@ def _run_history(d: Deployment) -> list[dict]:
     rows = []
     for w in dag_watch.watches:
         if w.slug == d.slug and not w.running and w.id not in chained:
-            group, word = HISTORY_STATES[dag_page.watch_state(w)] if w.status != RUN_STOPPED else ("other", "arrêté par toi")
+            group, word = _issue(w)
             rows.append({"at": w.ended_at or w.started_at, "group": group, "title": f"DAG {w.dag_id}", "sub": f"{w.padoa_env} · {word}",
                          "href": cockpit.card_url(d.slug, "suivi", w.id), "ticket": True})
     for c in chains:

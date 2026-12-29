@@ -2,6 +2,8 @@
    et celle d'un retour inté ↔ delivery (carte de la base « Actions de déploiement » créée depuis un ticket du projet, de type
    « Demande inté » ou « Retour CDP »). Aucune ne lit le contexte : tout passe par leurs paramètres. #}
 {% import "_icons.html" as ic %}
+{# Compteur d'une page du menu de gauche (rail.Badge). oob : renvoyé seul par une relecture (_rail_badges.html). #}
+{% macro badge(key, b, oob=false) %}<span class="ck-nav-n{{ ' is-waiting' if b and b.waiting }}{{ ' is-live' if b and b.live }}" id="rail-{{ key }}"{% if oob %} hx-swap-oob="true"{% endif %}{% if b and b.title %} title="{{ b.title }}"{% endif %}>{{ b.text if b }}</span>{% endmacro %}
 {# « Lancer » dans la colonne « Injections » : un DAG, ou plusieurs à la suite. Un clic lance ; cockpit.js écrit « En cours » dessus.
    hx-swap : à la suite d'un DAG qui attend l'ouverture de la base ; errors.js retire le reste. #}
 {% macro launch(slug, env, dag_ids, card, label="Lancer", born=none) %}

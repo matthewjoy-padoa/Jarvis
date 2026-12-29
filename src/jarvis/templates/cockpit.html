@@ -1,9 +1,8 @@
 {% extends "base.html" %}
 {% import "_icons.html" as ic %}
-{% import "_charts.html" as charts %}
 {% import "_cockpit_bits.html" as bits %}
-{# Cockpit d'un client (interface « cockpit », main.deployment_root) : un seul écran, sans onglets. En haut, le client, ses
-   jalons et son compte à rebours ; dessous, trois colonnes choisies par l'étape du projet (cockpit.STAGES). Tout se clique :
+{# Cockpit d'un client (interface « cockpit », main.deployment_root) : un seul écran, sans onglets : trois colonnes choisies par
+   l'étape du projet (cockpit.STAGES). Le client, ses jalons et son compte à rebours sont dans le menu de gauche (_cockpit_bar.html). Tout se clique :
    une ligne, un jalon ou l'étape ouvrent leur carte dans la fenêtre de drawer.js (lien [data-ticket] : le ticket d'un retour
    ou d'une action, sinon une carte de main.cockpit_card) ; « Tout voir » ouvre la vue en grand (les onglets de la fiche
    d'avant), où se lancent les DAGs. Un retour inté ↔ delivery s'affiche sous son ticket (cockpit.tickets, injection_lines) ;
@@ -185,47 +184,7 @@
 {% endmacro %}
 
 <div class="ck-page">
-<section class="ck-hero" aria-label="{{ d.client }}">
-  <div class="ck-id">
-    <div class="ck-id-head">{# le nom, le logiciel et la base sur une ligne ; les stacks dessous #}
-      <h1>{{ ic.client_emoji(d) }}{{ d.client }}</h1>
-      <p class="muted">{{ d.software }}{% if d.archived %} · archivé{% elif d.last_sync %} · Notion lu {{ d.last_sync | quand }}{% else %} · jamais synchronisé{% endif %}</p>
-      {% if d.configured and not d.archived %}
-      <div class="ck-pills"><span>Base</span><div hx-get="/clients/{{ d.slug }}/base" hx-trigger="load" hx-swap="outerHTML"></div></div>
-      {% endif %}
-    </div>
-    {% set envs = env_links(d) %}
-    <p class="ck-pills"><span>Stacks</span>
-      {%- for name, url in envs %}<a class="ck-pill{{ ' is-stage' if name == stages[real].stack }}" href="{{ url }}" target="_blank" rel="noopener"{% if name == stages[real].stack %} title="Environnement de l'étape en cours"{% endif %}>{{ name }} ↗</a>{% endfor %}
-      {%- for st in d.stacks %}<a class="ck-pill" href="{{ st.url }}" target="_blank" rel="noopener" title="{{ st.label }}">{{ st.env or st.label }} ↗</a>{% endfor %}
-      {%- if not envs and not d.stacks %}<a class="ck-pill is-empty" href="/reglages">adresse à renseigner</a>{% endif %}</p>
-  </div>
-
-  {% if marks %}
-  <ol class="ck-timeline" aria-label="Jalons">
-    {% for m in marks %}
-    <li class="is-{{ m.state }}"{% if m.state == "next" %} aria-current="step" style="--ck-reached: {{ m.reached }}%"{% endif %}>
-      <a data-ticket href="{{ card_url(d.slug, 'jalon', m.key) }}" title="Ce qui reste à finir avant ce jalon">
-      <span class="ck-mark" aria-hidden="true"></span>
-      <strong>{{ m.label }}</strong>
-      <small>{{ m.day.strftime("%d/%m") }}{% if m.state == "next" %}, {{ "aujourd'hui" if m.delta == 0 else "dans %d j" % m.delta }}{% endif %}</small>
-      </a>
-    </li>
-    {% endfor %}
-  </ol>
-  {% else %}
-  <p class="ck-timeline-empty muted">Aucun jalon lu dans Notion : sans dates, le projet reste à l'étape {{ stages[real].label }}.</p>
-  {% endif %}
-
-  <div class="ck-count">
-    {% if d.go_live %}
-    <a data-ticket class="ck-days" href="{{ card_url(d.slug, 'jalon', 'deploiement') }}"><strong>J{{ "%+d" % (-d.days_left) }}</strong> <span class="muted">{{ "avant le déploiement" if d.days_left > 0 else "jour du déploiement" if d.days_left == 0 else "après le déploiement" }}</span></a>
-    {% else %}
-    <p class="ck-days"><span class="muted">Date de déploiement inconnue</span></p>
-    {% endif %}
-    {{ charts.progress(d.progress, d.expected_progress) }}
-  </div>
-</section>
+<h1 class="sr-only">Cockpit de {{ d.client }}</h1>
 
 {% if d.archived %}{% import "_archive.html" as archive %}
 <section class="panel archived-note ck-note">
@@ -252,6 +211,7 @@
     </div>
   </details>
   <span class="ck-stage-purpose muted">{% if shown != real %}Aperçu : le projet est à l'étape {{ real + 1 }}, {{ stages[real].label | lower }}. <a href="{{ fiche }}">Y revenir</a>{% else %}{{ stage.purpose }}{% endif %}</span>
+  {% if not marks %}<span class="ck-stage-purpose muted">Aucun jalon lu dans Notion : sans dates, le projet reste à l'étape {{ stages[real].label }}.</span>{% endif %}
   {# L'environnement de la page : celui où partent les DAGs lancés d'ici et dont le rapport des DAGs montre les runs. Un seul
      choix pour tout l'écran, gardé (data-view, filters.js, clé dags.stack : la même que la liste « Stack » d'une carte et
      que la page « Tous les DAGs ») ; le lien recharge l'écran. Sans choix : l'environnement de l'étape du projet. #}

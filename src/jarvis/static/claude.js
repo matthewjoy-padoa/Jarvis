@@ -1,5 +1,5 @@
-// Claude : écrire à un agent comme dans une messagerie. Panneau flottant (champ « Demande à Claude… » [data-claude-open] en bas
-// de chaque page, touche « c » hors d'un champ, Échap ou la croix ferment) et page /claude, qui montrent la même conversation. Le panneau se remplit par htmx
+// Claude : écrire à un agent comme dans une messagerie. Panneau flottant (bouton [data-claude-open] : dans le menu de gauche,
+// en bas de page dans l'ancienne interface ; touche « c » hors d'un champ, Échap ou la croix ferment) et page /claude, qui montrent la même conversation. Le panneau se remplit par htmx
 // (/claude/panneau…) et se rouvre où il en était après un changement de page, tant que l'onglet reste ouvert.
 (function () {
   const root = document.documentElement;
@@ -119,7 +119,9 @@
     } catch (e) { /* stockage refusé : le panneau ne se rouvre pas tout seul, rien de plus */ }
     return null;
   };
+  let opener = null;  // d'où le panneau a été ouvert : le focus y revient à la fermeture
   function open(url, quiet) {
+    opener = quiet ? null : document.activeElement;
     panel.style.animation = quiet ? "none" : "";  // rouvert après un changement de page : il est déjà là, sans effet d'arrivée
     panel.hidden = false;
     fab.setAttribute("aria-expanded", "true");
@@ -132,7 +134,8 @@
     root.classList.remove("claude-open");
     body.innerHTML = "";  // plus de fil dans la page : son rafraîchissement s'arrête
     saved("");
-    fab.focus();
+    if (opener && opener !== document.body && opener.isConnected) opener.focus();
+    if (!opener || document.activeElement !== opener) fab.focus();
   }
   body.addEventListener("htmx:afterSettle", () => {
     const state = body.querySelector("[data-claude-url]");
@@ -146,12 +149,34 @@
     else if (e.target.closest("[data-claude-close]")) close();
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !panel.hidden && !root.matches(".palette-open, .drawer-open, .term-open") && (panel.contains(e.target) || e.target === document.body)) { e.stopPropagation(); close(); return; }
+    if (e.key === "Escape" && !panel.hidden && !root.matches(".palette-open, .drawer-open, .term-open") && (panel.contains(e.target) || e.target === document.body || e.target === fab || e.target === opener)) { e.stopPropagation(); close(); return; }
     const field = e.target.closest && e.target.closest("input, textarea, select, [contenteditable]");
     if (field || e.metaKey || e.ctrlKey || e.altKey || e.key !== "c") return;
     if (root.matches(".palette-open, .drawer-open, .term-open")) return;
     e.preventDefault();
     panel.hidden ? open(fab.dataset.claudeUrl) : close();
   });
+  // Dans le menu du cockpit, le bouton dit où en est Claude (claude_status), relu toutes les 10 s : une session qui finit ou qui
+  // demande quelque chose s'y voit sans recharger la page. Rien n'est redessiné tant que rien n'a changé, ni quand l'onglet est caché.
+  let shown = "";
+  const tell = async () => {
+    if (document.hidden) return;
+    const r = await fetch("/claude/etat").catch(() => null);
+    if (!r || !r.ok) return;
+    const raw = await r.text();
+    if (raw === shown) return;
+    shown = raw;
+    const next = new DOMParser().parseFromString(raw, "text/html").querySelector("[data-claude-open]");
+    fab.className = next.className;
+    fab.title = next.title;
+    if (next.dataset.claudeUrl) fab.dataset.claudeUrl = next.dataset.claudeUrl; else delete fab.dataset.claudeUrl;
+    const tab = document.querySelector("[data-claude-tab] em"), unread = next.querySelector(".ck-nav-n");  // barre du bas, sur téléphone
+    if (tab) tab.textContent = unread ? unread.firstChild.data : "";
+    fab.replaceChildren(...next.childNodes);
+  };
+  if (fab.matches(".ck-claude")) {
+    setInterval(tell, 10000);
+    document.addEventListener("htmx:afterRequest", (e) => { if (e.detail.successful && e.detail.requestConfig.verb !== "get") setTimeout(tell, 400); });  // autorisation donnée depuis le cockpit
+  }
   document.addEventListener("DOMContentLoaded", () => { const url = saved(); if (url && url.startsWith("/claude/panneau")) open(url, true); });
 })();

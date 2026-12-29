@@ -12,7 +12,6 @@
 {% set dots = {"ok": "done", "ko": "ko", "warn": "todo", "run": "in_progress", "lost": "todo", "none": "other"} %}
 <div class="ck-page dg" data-dags data-slug="{{ d.slug }}" data-max="{{ max_steps }}" data-stack="{{ stack }}" data-states="{{ fiche }}/dags/etats">
   <header class="dg-head">
-    <a class="dg-back" href="{{ fiche }}" title="Revenir à l'écran du client">← {{ d.client }}</a>
     <h1>Tous les DAGs</h1>
     <span class="muted"><span data-dg-shown>{{ entries | length }}</span> sur {{ entries | length }}</span>
     {% if not airflow_read %}<span class="dg-source muted" title="Airflow n'a pas répondu, ou n'est pas réglé : seuls les runs lancés et suivis depuis Jarvis donnent un état">États d'après Jarvis seulement ·</span>{% endif %}
