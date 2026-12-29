@@ -302,16 +302,17 @@ class AirflowSource:
             text = f"Airflow refuse d'ajouter {customer} à ses clients actifs : il faut le droit de modifier la Variable active_clients."
         return ActionResult(ok, f"{customer} est dans les clients actifs d'Airflow. Laisse-lui le temps de charger ses DAGs, puis revérifie." if ok else text, simulated=False)
 
-    def last_runs(self, dag_ids: list[str]) -> dict[str, dict] | None:
+    def last_runs(self, dag_ids: list[str]) -> dict[str, dict | None] | None:
         """Dernier run de chaque DAG d'après Airflow, lancé d'ici ou non : {dag_id: {"state", "run_id", "env", "at"}} (state :
         success, failed, running, queued ; env : la stack du run ; at : son départ, en ISO). Lu par lots (RUNS_PAGE runs, les plus récents d'abord,
-        RUNS_PAGES lots au plus) et gardé RUNS_KEPT secondes. None : Airflow non configuré ou injoignable."""
+        RUNS_PAGES lots au plus) et gardé RUNS_KEPT secondes. Un DAG absent n'a aucun run ; à None, son dernier run est plus ancien
+        que ceux lus. None : Airflow non configuré ou injoignable."""
         if not self.live or not dag_ids:
             return None
         return self._last_runs.get(tuple(sorted(dag_ids)), self._read_last_runs)
 
-    def _read_last_runs(self, *dag_ids: str) -> dict[str, dict] | None:
-        found: dict[str, dict] = {}
+    def _read_last_runs(self, *dag_ids: str) -> dict[str, dict | None] | None:
+        found: dict[str, dict | None] = {}
         try:
             for page in range(RUNS_PAGES):
                 r = self.http.post("/dags/~/dagRuns/list", timeout=RUNS_TIMEOUT, json={
@@ -324,6 +325,8 @@ class AirflowSource:
                                                     "at": run.get("start_date") or run.get("run_after") or ""})
                 if len(runs) < RUNS_PAGE or len(found) == len(dag_ids):
                     break
+            else:  # il reste des runs plus anciens : un DAG absent d'ici n'est pas lu, il n'est pas « jamais lancé »
+                found |= {x: None for x in dag_ids if x not in found}
         except httpx.TransportError:
             self._silent_until = time.monotonic() + RUNS_KEPT  # run_tasks n'attend pas une seconde fois
             return None

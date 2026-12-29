@@ -564,7 +564,7 @@ def test_the_last_run_is_part_of_the_checks(client, monkeypatch):
 def test_a_run_jarvis_cannot_follow_is_left_to_the_person(client, monkeypatch):
     monkeypatch.setattr(main.airflow, "preview", lambda dag_id, env: ActionResult(True, "⚠️ 1 run(s) déjà en cours pour ce DAG.", kind=ALREADY_RUNNING))
     verdict, checked, possible, notes = verdicts(client)["etl-contract"]
-    assert (verdict, checked, possible) == ("Pas coché", False, True) and "coche-le pour lancer quand même" in notes[0][0]
+    assert (verdict, checked, possible) == ("Pas coché", False, True) and "attends sa fin, sinon l'enchaînement s'arrêtera sur ce DAG" in notes[0][0]
 
 
 def test_two_dags_never_load_the_same_resource_at_once():

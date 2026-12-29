@@ -877,7 +877,7 @@ def test_all_dags_page_lists_every_dag_to_filter_launch_and_chain(demo_today, mo
         ("visit_histo", "Transform & load", "ko", J4), ("documents", "CED", "none", ""), ("site", "ETL", "none", "")]
     assert dag_page.facets(found) == {
         "kind": [("etl", "ETL", 3), ("transform_and_load", "Transform & load", 1), ("etl_group", "ETL de groupe", 1), ("ced", "CED", 1)],
-        "state": [("ko", "En échec", 1), ("warn", "Vert, incomplet", 0), ("run", "En cours", 1), ("ok", "OK", 1), ("none", "Jamais lancé", 3)],
+        "state": [("ko", "En échec", 1), ("warn", "Vert, incomplet", 0), ("run", "En cours", 1), ("ok", "OK", 1), ("lost", "Suivi interrompu", 0), ("none", "Jamais lancé", 3)],
         "milestone": [(J1, J1, 1), (J4, J4, 3), ("", "Sans jalon", 2)]}
     c = in_cockpit()
     assert f'href="{FICHE}/dags">Tous les DAGs : voir, lancer, enchaîner' in column(c.get(FICHE).text, "injections")
