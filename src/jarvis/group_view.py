@@ -127,15 +127,10 @@ def _progress(tasks: list[dict], resources: set[str]) -> dict:
             "en_attente": len(tasks) - finished - len(active) - stuck, "echecs": [], "amont": 0, "vague": None, "max_relances": 0}
 
 
-def _latest(entries: list[dag_page.DagEntry]) -> dag_page.DagEntry | None:
-    """Celui dont le run compte : il tourne, sinon c'est le plus récent."""
-    return max((e for e in entries if e.state != "none"), key=lambda e: (e.state == "run", e.at or datetime.min), default=None)
-
-
 def _group(d: Deployment, found: dict, states: dict, active: dict, needs: dict, needed, dags_of: dict, stack: str, cards: dict, known: set[str], is_open: bool, run_tasks, can_create: bool) -> Group:
     key, names = key_of(found), dag_page.in_order(found["resources"], needed)
     own_dags = [states[c.dag_id] for c in found["dags"] if c.dag_id in states]  # l'ETL du groupe d'abord
-    run = _latest(own_dags)
+    run = dag_page.latest(own_dags)
     tasks = None
     if run and is_open:
         tasks = run_tasks(run.dag_id, run.run_id, run.state != "run")
@@ -146,7 +141,7 @@ def _group(d: Deployment, found: dict, states: dict, active: dict, needs: dict, 
     resources, from_group = [], 0
     for name in names:
         of = dags_of.get((found["customer"], name), [])
-        own, alive = _latest(of), next((active[e.dag_id] for e in of if e.dag_id in active), None)
+        own, alive = dag_page.latest(of), next((active[e.dag_id] for e in of if e.dag_id in active), None)
         line = Resource(name, "none", "jamais lancée", notion=cards.get(name, ""), dag_id=of[0].dag_id if of else "",
                         href=cockpit.card_url(d.slug, "ressource", name) if name in cards or name in known else "")
         if alive:

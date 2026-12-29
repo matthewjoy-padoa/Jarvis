@@ -170,7 +170,7 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 /* « Lancer » un DAG déjà passé, au bout d'une ligne : un formulaire, avec la pastille des autres boutons. */
 .ck-relaunch { flex: none; margin: 0; }
 .ck-relaunch .ck-go { min-height: 0; box-shadow: none; cursor: pointer; }
-.ck-next .ck-row:has(> .ck-relaunch) small { white-space: normal; }  /* ce que relève son dernier run se lit en entier */
+#ck-next-injections .ck-row small { white-space: normal; }  /* où en est la ressource, et par quel groupe, se lit en entier */
 .ck-next .ck-row:has(> .ck-relaunch) small a { color: var(--accent); }
 #ck-relaunch-out:not(:empty) { position: sticky; top: 0; z-index: 1; padding: 4px 20px 10px; background: var(--surface); }  /* visible même si la liste a défilé */
 #ck-relaunch-out .result { margin: 0; font-size: 12.5px; }

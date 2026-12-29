@@ -17,6 +17,7 @@ CED = "ced"
 KINDS = {"etl": "ETL", "transform_and_load": "Transform & load", "etl_group": "ETL de groupe",
          "transform_and_load-group": "Transform & load de groupe", CED: "CED"}
 KIND_ORDER = list(KINDS)
+GROUP_KINDS = ("etl_group", "transform_and_load-group")
 # État du dernier run, ce qui coince d'abord. « warn » : Airflow dit le run vert, mais des tâches y ont échoué ou sont
 # restées bloquées (c'est le suivi de Jarvis, air.py, qui le relève : « vert mais incomplet »).
 STATES = {"ko": "En échec", "warn": "Vert, incomplet", "run": "En cours", "ok": "OK", "none": "Jamais lancé"}
@@ -47,6 +48,11 @@ class DagEntry:
     @property
     def kind_label(self) -> str:
         return KINDS.get(self.kind, self.kind)
+
+    @property
+    def is_group(self) -> bool:
+        """Il traite tout un groupe de ressources."""
+        return self.kind in GROUP_KINDS
 
     @property
     def last(self):
@@ -151,6 +157,11 @@ def all_needs(needs: dict[str, set[str]]):
         return upstream[resource]
 
     return of
+
+
+def latest(found) -> DagEntry | None:
+    """Celui de ces DAGs dont le run compte : il tourne, sinon c'est le plus récent ; None : aucun n'a tourné."""
+    return max((e for e in found if e.state != "none"), key=lambda e: (e.state == "run", e.at or datetime.min), default=None)
 
 
 def in_order(items, before) -> list:

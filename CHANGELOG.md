@@ -14,6 +14,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 ## [0.22.0] · 2026-12-29
 
 - Cockpit, colonne « Injections » : une vue **« Groupes »** à côté de « Ressources ». Elle liste **tous** les groupes applicables au client, ceux que l'orchestrator définit pour lui ou son logiciel (`administratif`, `firm_base`, `ressource_a_1`…), ceux du jalon affiché d'abord, avec « Lancer » au bout. Déplié, un groupe montre ses ressources dans l'ordre, comme les étapes d'un enchaînement : verte, en cours (quelle tâche), en échec (quelle tâche), arrêtée par un échec avant elle. Le choix de la vue est gardé
+- La vue « Ressources » ne montre plus les DAGs de groupe, qui ont la leur. Une ressource à faire garde son état quand c'est son groupe qui a tourné (« en cours » ou « en échec », avec le nom du groupe), et « Lancer » y lance son propre DAG ; si elle n'en a pas, il lance tout le groupe et la ligne le dit
 - Un groupe sans DAG à lui propose **« Créer le DAG »**, comme une ressource : la branche se choisit dans sa carte, Claude ajoute la déclaration, et elle part sur la PR de la branche. En attendant, son détail permet de lancer à la suite les DAGs de ses ressources, dans l'ordre de leurs dépendances (un enchaînement va maintenant jusqu'à 30 DAGs)
 
 ## [0.21.0] · 2026-12-28

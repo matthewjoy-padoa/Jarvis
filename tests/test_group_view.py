@@ -247,3 +247,38 @@ def test_creating_the_dag_of_a_group_asks_claude_for_that_group_only(clone):
     assert "groupe de ressources « planning »" in brief and "DagName.ETL_GROUP" in brief and "dans l'orchestrator : acme)" in brief and "celles des autres groupes" in brief
     assert "a déjà son DAG" in clone.post("/deploiements/acme/creer-dag-groupe/acme.administratif").text
     assert "ne définit pas ce groupe" in clone.post("/deploiements/acme/creer-dag-groupe/acme.inconnu").text and len(clone.asked) == 1
+
+
+def rows(html: str) -> dict[str, tuple[str, list[str]]]:
+    """Vue « Ressources » : {titre d'une ligne: (son texte, les DAGs que lance son bouton)}."""
+    found = {}
+    for li in re.findall(r'<li class="ck-row.*?</li>', html, re.S):
+        found[re.search(r'<span class="ck-row-text"><a [^>]*>([^<]+)</a>', li)[1]] = (" ".join(re.sub(r"<[^>]+>", " ", li).split()), re.findall(r'name="dag_id" value="([^"]+)"', li))
+    return found
+
+
+def test_the_resources_view_has_no_group_dag_but_keeps_what_the_group_did_to_a_resource(grouped):
+    view = VIEW.replace("injections=groupes", "injections=ressources")
+    grouped.runs = {"etl-group-administratif": seen("running", "g", .1)}
+    shown = rows(grouped.get(view).text)
+    assert not [name for name in shown if name.startswith("groupe")]  # il est dans « En cours » et dans « Groupes »
+    assert "groupe administratif" in shown["location"][0] and shown["location"][0].endswith("En cours") and not shown["location"][1]
+    grouped.runs = {"etl-group-administratif": seen("failed", "g", 1)}
+    shown = rows(grouped.get(view).text)
+    assert list(shown) == ["location"] and "groupe administratif : en échec · snap" in shown["location"][0]  # zone est terminée dans Notion
+    grouped.runs = {"etl-group-administratif": seen("success", "g", 1)}
+    shown = rows(grouped.get(view).text)
+    assert list(shown) == ["location"] and "vert sur snap" in shown["location"][0]
+    assert "« Lancer » lance tout le groupe administratif" in shown["location"][0]  # elle n'a pas de DAG à elle
+    grouped.runs = {}
+    assert "« Lancer » lance tout le groupe administratif" in rows(grouped.get(view).text)["location"][0]
+
+
+def test_a_resource_of_a_failed_group_launches_its_own_dag(grouped, monkeypatch):
+    group_dag, before = DagChoice("etl-group-base", "acme", "etl_group", "base", ("contract", "employee")), main.dag_catalogue.dags_for
+    monkeypatch.setattr(main.dag_catalogue, "dags_for", lambda customers, resources=None, path=None: before(customers, resources) + [group_dag])
+    view = VIEW.replace("injections=groupes", "injections=ressources").replace("jalon=1", "jalon=toutes")
+    grouped.runs = {"etl-group-base": seen("failed", "g", 5), "etl-employee": seen("success", "e", 1)}
+    shown = rows(grouped.get(view).text)
+    assert "groupe base : en échec" in shown["contract"][0] and shown["contract"][1] == ["etl-contract"] and "lance tout" not in shown["contract"][0]
+    assert "vert sur snap" in shown["employee"][0] and shown["employee"][1] == ["etl-employee"]  # réussie depuis, par son propre DAG
