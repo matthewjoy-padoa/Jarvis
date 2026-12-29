@@ -28,23 +28,23 @@
     <input type="hidden" name="padoa_env" value="{{ stack }}"><input type="hidden" name="jalon" value="{{ ref }}">
     <ol class="ck-plan">
       {% for l in checks.lines %}
-      <li{% if l.instead %} class="is-replaced"{% endif %}>
+      <li>
         <label><input type="checkbox" name="dag_id" value="{{ l.entry.dag_id }}"{{ " checked" if l.checked }}{{ " disabled" if l.blocked or checks.problem }}> <code>{{ l.entry.dag_id }}</code><span class="badge g-{{ l.color }}">{{ l.verdict }}</span></label>
         {{ bits.group_scope(l.entry, group) }}
-        {% if l.instead %}<p class="ck-plan-instead">Fait par le {{ l.instead }}, créé d'abord</p>{% endif %}
         {% if l.notes %}<ul class="ck-check-notes">{% for t in l.notes %}<li class="is-{{ t.level }}"><span>{{ t.text }}</span>{% if t.fix %}{{ fix_button(t.fix, l.entry.dag_id) }}{% endif %}</li>{% endfor %}</ul>
         <div class="dag-out"></div>{% endif %}
       </li>
       {% endfor %}
     </ol>
     {% if checks.new and not checks.problem %}
-    {# Une seule case pour tous ; un groupe créé remplace les DAGs de ses ressources (is-replaced, cockpit.css ; chain_start les écarte aussi). #}
+    {# Une seule case pour tous. #}
     <label class="dg-repair"><input type="checkbox" name="creer" value="1" checked> Créer les DAGs manquants
       <small class="muted">{{ checks.new | map(attribute="name") | join(", ") }} · sur <code>{{ creation_branch }}</code>{% if creation_branch != source.label %} (nouvelle branche, ton clone est sur <code>{{ source.label }}</code>){% endif %}, avant de lancer</small></label>
     <input type="hidden" name="branche" value="{{ creation_branch }}">
     {% for e in checks.new %}<input type="hidden" name="manquant" value="{{ e.dag_id }}">{% endfor %}
     {% endif %}
     {% for why, names in checks.stuck.items() %}<p class="ck-plan-stuck muted">Sans DAG, {{ "ne partira pas" if names | length == 1 else "ne partiront pas" }} : {{ names | join(", ") }}. {{ why | reglages }}</p>{% endfor %}
+    {% if checks.settled %}<p class="ck-plan-stuck muted">Déjà vert ou en cours, rien à créer : {{ checks.settled | join(", ") }}.</p>{% endif %}
     {% if checks.launchable %}
     {% include "_chain_repair.html" %}
     <button type="submit" class="ck-run">{{ ic.icon("play") }}Lancer sur {{ stack }}</button>

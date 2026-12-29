@@ -11,6 +11,10 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.27.1] · 2026-12-29
+
+- **Lancer le jalon, vue « Groupes » : rien que des groupes.** Plus aucun DAG de ressource n'y est proposé, ni à lancer, ni à créer. Les ressources du jalon qui ne sont dans aucun groupe sont seulement nommées : elles se lancent depuis la vue « Ressources ». Les groupes sans DAG dont tout est déjà vert sont dits, pas recréés
+
 ## [0.27.0] · 2026-12-29
 
 - **Lancer le jalon crée les DAGs qui manquent** : une case « Créer les DAGs manquants », cochée d'avance, dans la carte. Au clic sur « Lancer », Claude les ajoute d'abord sur la branche du clone, avec leurs mappings prêts ; une fois créés et chargés par Airflow, tout part dans l'ordre. Depuis la vue « Groupes », ce sont les DAGs des groupes, à la place de ceux de leurs ressources. Ce qui est déjà vert n'est pas recréé. « En cours » montre où en est la création ; si elle échoue, rien ne part et « Lancer le reste » permet de continuer sans

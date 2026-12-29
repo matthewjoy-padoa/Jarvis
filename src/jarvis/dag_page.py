@@ -130,11 +130,6 @@ def _milestone_order(name: str) -> tuple:
     return (not name, number is None, number or 0, name)
 
 
-def covered(entry: DagEntry, group: DagEntry) -> bool:
-    """Le DAG de ce groupe traite déjà toutes les ressources de celui-ci : lancés tous les deux, ils feraient deux fois le même travail."""
-    return entry.customer == group.customer and set(entry.resources) <= set(group.resources)
-
-
 def entries(d: Deployment, watches=(), last_runs=None) -> list[DagEntry]:
     """Tous les DAGs du client au catalogue (ressource, groupe, CED), rangés par jalon puis par nom. last_runs(dag_ids) :
     le dernier run de chaque DAG d'après Airflow (AirflowSource.last_runs) ; absent ou None en retour : pas lu."""

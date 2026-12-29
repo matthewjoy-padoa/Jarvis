@@ -81,11 +81,11 @@ def add(monkeypatch, c, *dags):
 def test_one_box_ticked_beforehand_creates_what_misses(jalon):
     html = card(jalon)
     assert '<input type="checkbox" name="creer" value="1" checked> Créer les DAGs manquants' in html and html.count('name="creer"') == 1
-    assert to_create(html) == ["planning_item"] and ticked(html) == ["etl-employee", "etl-contract"] and "is-replaced" not in html
+    assert to_create(html) == ["planning_item"] and ticked(html) == ["etl-employee", "etl-contract"]
     assert 'name="branche" value="ma-branche"' in html and "nouvelle branche" not in html
     html = card(jalon, "groupes")  # la vue « Groupes » : ce sont les DAGs des groupes qui manquent
     assert sorted(to_create(html)) == ["groupe:acme.base", "groupe:acme.planning"]
-    assert html.count('class="is-replaced"') == 2 and html.count("Fait par le groupe base, créé d") == 2
+    assert 'name="dag_id"' not in html  # jamais le DAG d'une ressource, même s'il existe
 
 
 def test_what_is_already_green_is_not_created_nor_launched_again(jalon, monkeypatch):
@@ -96,7 +96,7 @@ def test_what_is_already_green_is_not_created_nor_launched_again(jalon, monkeypa
     html = card(jalon)
     assert to_create(html) == ["planning_item"] and not ticked(html)  # le reste à faire est le DAG à créer, pas les verts
     html = card(jalon, "groupes")
-    assert to_create(html) == ["groupe:acme.planning"] and "is-replaced" not in html
+    assert to_create(html) == ["groupe:acme.planning"] and "rien à créer : groupe base." in html
     jalon.dags.append(DagChoice("etl-group-planning", "acme", "etl_group", "planning", ("planning_item",)))  # vue « Ressources » : passée au vert par son groupe
     monkeypatch.setattr(main.dag_watch, "watches", [green("etl-employee"), green("etl-contract"), green("etl-group-planning")])
     add(monkeypatch, jalon)
@@ -147,9 +147,9 @@ def test_the_missing_dags_are_created_then_everything_leaves_in_order(jalon, mon
     assert chain.steps[0].status == CREATED and jalon.launched == [(chain.steps[1].dag_id, "snap")]
 
 
-def test_a_group_to_create_takes_the_place_of_the_dags_of_its_resources(jalon, monkeypatch):
+def test_by_groups_only_groups_are_created_and_launched(jalon, monkeypatch):
     add(monkeypatch, jalon)
-    jalon.post("/actions/chaine/acme", data={"padoa_env": "snap", "jalon": "1", "creer": "1", "dag_id": ["etl-employee", "etl-contract"], "manquant": ["groupe:acme.base", "groupe:acme.planning"], "branche": "ma-branche"})
+    jalon.post("/actions/chaine/acme", data={"padoa_env": "snap", "jalon": "1", "creer": "1", "manquant": ["groupe:acme.base", "groupe:acme.planning"], "branche": "ma-branche"})
     chain, = main.dag_chains.chains
     assert chain.steps[0].dag_id == "Création de 2 DAGs" and chain.steps[0].creates == ["groupe:acme.base", "groupe:acme.planning"]
     brief, title = jalon.briefs[0]
@@ -211,14 +211,14 @@ def test_a_chain_stopped_or_reloaded_during_the_creation(jalon, monkeypatch, tmp
     assert not jalon.launched and not chain.running and "ne partiront pas" in chain.steps[0].message
 
 
-def test_a_group_that_was_not_created_gives_its_dags_back(jalon, monkeypatch):
-    add(monkeypatch, jalon)
-    jalon.post("/actions/chaine/acme", data={"padoa_env": "snap", "jalon": "1", "creer": "1", "dag_id": ["etl-employee", "etl-contract"], "manquant": ["groupe:acme.base"], "branche": "ma-branche"})
-    main._creation_starts[7] = object()
-    finish(jalon)
-    jalon.follow()
-    chain, = main.dag_chains.chains
-    assert chain.left == ["etl-employee", "etl-contract"] and not jalon.launched
+def test_by_groups_a_resource_of_no_group_is_named_and_neither_created_nor_launched(jalon):
+    jalon.d.actions = [*jalon.d.actions, injection(4, "visit", J1)]
+    main.dag_catalogue.dags_for([]).append(DagChoice("etl-visit", "acme", "etl", "", ("visit",)))
+    shown = jalon.get(f"{PAGE}/carte/lancer-jalon/1?stack=snap&injections=groupes", headers={"HX-Request": "true"}).text
+    assert "Dans aucun groupe" in shown and "visit : elle se lance depuis la vue « Ressources »" in shown and "creer-dags" not in shown
+    html = card(jalon, "groupes")
+    assert "visit" not in html and all(x.startswith("groupe:") for x in to_create(html))
+    assert "planning_item" in to_create(card(jalon))  # la vue « Ressources », elle, ne change pas
 
 
 def test_the_boxes_ticked_beforehand_leave_room_for_the_dags_to_create(jalon, monkeypatch):
