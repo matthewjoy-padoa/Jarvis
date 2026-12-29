@@ -26,15 +26,17 @@ import time
 import httpx
 
 from jarvis.config import child_environment, data_dir, secret
-from jarvis.sources import ALREADY_RUNNING, MISSING, ActionResult, import_errors
+from jarvis.sources import ALREADY_RUNNING, MISSING, UNCONFIRMED, ActionResult, import_errors
 
 # Stacks proposées. La prod existe côté orchestrator mais est désactivée ici (décision du 2026-11-05) :
 # pour la réactiver, l'ajouter à cette liste (la confirmation « PROD » à taper est déjà en place).
 PADOA_ENVS = ("integration", "snap", "recette")
+RUN_GOING = ("running", "queued")  # états d'un run qu'on peut encore arrêter
 CONFIRM_PROD = "PROD"  # à taper pour lancer sur la prod, si elle est réactivée
 # `air.py run --yes` fait au plus 5 appels (DAG, runs en cours, tâches, sortie de pause, création du run) de 60 s chacun :
 # ne jamais le couper avant, sinon un run créé passerait pour un échec (pas de suivi, et un second clic le doublerait).
 AIR_TIMEOUT_S = 5 * 60 + 30
+STOP_TIMEOUT_S = 60  # arrêt d'un run : Airflow change l'état de toutes ses tâches avant de répondre
 PREVIEW_TIMEOUT_S = 60  # aperçu : lecture seule, le couper ne laisse rien à moitié fait
 AIR_COMMAND = [sys.executable, "-m", "jarvis.air"]  # air.py, pour le lancement et pour le suivi (dag_watch.py)
 LAUNCHED = re.compile(r"^Lancé : run_id (\S+)", re.MULTILINE)  # ligne imprimée par `air.py run --yes`
@@ -209,6 +211,48 @@ class AirflowSource:
         return self._log(dag_id, padoa_env, client, card, ActionResult(
             True, f"{dag_id} lancé sur {padoa_env} (run {run.group(1)}){warnings}", simulated=False, run_id=run.group(1)))
 
+    def _run(self, dag_id: str, run_id: str) -> str:
+        return f"/dags/{quote(dag_id, safe='')}/dagRuns/{quote(run_id, safe='')}"
+
+    def stop_run(self, dag_id: str, run_id: str) -> ActionResult:
+        """Arrête un run en cours : Airflow le passe en échec, interrompt ses tâches en cours et ne lance pas les suivantes. Relu
+        juste avant : un run fini entre-temps n'est pas touché (il passerait de vert à en échec), ni un run de prod ou dont
+        l'environnement n'est pas dit."""
+        said = lambda ok, message: ActionResult(ok, message, simulated=False)
+        if not self.live:
+            return self._refused(PADOA_ENVS[0])
+        path, asked = self._run(dag_id, run_id), False
+        try:
+            r = self.http.get(path)
+            r.raise_for_status()
+            state, env = r.json().get("state"), (r.json().get("conf") or {}).get("padoa_env", "")
+            if state not in RUN_GOING:
+                return said(False, f"{dag_id} a déjà fini dans Airflow ({state}) : rien à arrêter.")
+            if env not in PADOA_ENVS:
+                return said(False, f"{dag_id} tourne sur {env or 'un environnement que son run ne dit pas'} : Jarvis n'y touche pas, arrête-le dans Airflow.")
+            asked = True
+            self.http.patch(path, params={"update_mask": "state"}, json={"state": "failed"}, timeout=STOP_TIMEOUT_S).raise_for_status()
+        except httpx.HTTPStatusError as e:
+            code = e.response.status_code
+            return said(False, f"Airflow refuse d'arrêter {dag_id} ({code}) : " + (
+                "il faut le droit de modifier les runs." if code in (401, 403) else "ce run n'existe plus." if code == 404 else "réessaie, ou arrête-le dans Airflow."))
+        except (httpx.HTTPError, ValueError):
+            if not asked:
+                return said(False, f"Airflow injoignable ({self.base_url}) : {dag_id} n'est pas arrêté.")
+            if self._still_going(path):
+                return ActionResult(False, f"Airflow n'a pas confirmé l'arrêt de {dag_id} : regarde dans Airflow s'il tourne encore. Jarvis ne le suit plus et ne relance aucune de ses tâches.", simulated=False, kind=UNCONFIRMED)
+        self._last_runs, self._tasks = Kept(), {}  # lus avant l'arrêt
+        return said(True, f"{dag_id} arrêté sur {env}. Ce qui était déjà injecté reste dans la base.")
+
+    def _still_going(self, path: str) -> bool:
+        """Après une demande d'arrêt sans réponse : vrai si le run tourne encore, ou si on ne sait pas."""
+        try:
+            r = self.http.get(path)
+            r.raise_for_status()
+            return r.json().get("state") in (*RUN_GOING, None)
+        except (httpx.HTTPError, ValueError):
+            return True
+
     def _import_errors(self) -> list[dict]:
         """Les fichiers de DAG qu'Airflow n'arrive pas à lire, avec leur trace."""
         r = self.http.get("/importErrors", params={"limit": 100}, timeout=RUNS_TIMEOUT)
@@ -355,7 +399,7 @@ class AirflowSource:
         found: list[dict] = []
         try:
             for page in range(TASKS_PAGES):
-                r = self.http.get(f"/dags/{quote(dag_id, safe='')}/dagRuns/{quote(run_id, safe='')}/taskInstances", timeout=RUNS_TIMEOUT,
+                r = self.http.get(f"{self._run(dag_id, run_id)}/taskInstances", timeout=RUNS_TIMEOUT,
                                   params={"limit": RUNS_PAGE, "offset": page * RUNS_PAGE})
                 r.raise_for_status()
                 tasks = r.json().get("task_instances") or []

@@ -2,6 +2,7 @@
    journal), qui relit ce bloc seul. Sinon la carte « suivi » du cockpit, qui se relit elle-même (_cockpit_card.html) : le résumé
    (où il en est, l'échec et sa cause, ses étapes). Attend : w (DagWatch), f (run_follow.Follow), log, full. Un bloc déplié le
    reste (data-keep-open, base.html). #}
+{% import "_cockpit_bits.html" as run_bits %}
 {% macro facts(p) %}{{ p.text }}{% if p.since %} · depuis {{ p.since | depuis }}{% elif p.took is not none and p.state != "none" %} · {{ p.took | duree }}{% endif %}{% endmacro %}
 {% macro line(p) %}{% set tag = "strong" if p.parts else "code" %}<span class="key g-{{ p.color }}" aria-hidden="true"></span><{{ tag }}>{{ p.name }}</{{ tag }}> <span class="rf-facts">{{ facts(p) }}</span>{% endmacro %}
 {% macro part(p, key) %}
@@ -41,6 +42,8 @@
       <div><dt>Relances automatiques</dt><dd>{{ w.clears }}</dd></div>
       {% if full %}<div><dt>Run</dt><dd><code>{{ w.run_id }}</code></dd></div>{% endif %}
     </dl>
+    {% if w.running and w.padoa_env != "prod" %}{{ run_bits.stop_dag("/agents/suivis/" ~ w.id ~ "/arreter-dag", w.dag_id, w.padoa_env, "#rf-out-" ~ w.id, chain=chain_stopped, label="Arrêter le DAG") }}{% endif %}
+    <div class="dag-out" id="rf-out-{{ w.id }}" role="status" hx-preserve></div>
   </section>
   <section class="ticket-section">
     <h3>{{ "Déroulé" if full else "Étapes" }}</h3>
@@ -63,7 +66,7 @@
   <div class="rf-foot">
     {% if f.url %}<a href="{{ f.url }}" target="_blank" rel="noopener">Ouvrir le run dans Airflow ↗</a>{% endif %}
     {% if w.running %}<form method="post" action="/agents/suivis/{{ w.id }}/arreter" onsubmit="return confirm('Arrêter le suivi #{{ w.id }} ? Le run continue dans Airflow, sans relances automatiques.')">
-      <button type="submit" class="btn-link">Arrêter le suivi</button></form>{% endif %}
+      <button type="submit" class="btn-link">Arrêter seulement le suivi</button></form>{% endif %}
   </div>
   {% endif %}
 </div>

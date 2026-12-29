@@ -23,6 +23,7 @@ from pathlib import Path
 
 from jarvis.safe_write import read_items, write_json
 from jarvis.models import DONE, IN_PROGRESS, KO, TODO
+from jarvis.sources.dag_watch import RUN_STOPPED
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +37,7 @@ ENDED = "fini, non vert"  # run attendu seulement pour ne pas se chevaucher : so
 INCOMPLETE = "vert mais incomplet"  # ce qu'écrit le suivi (air.py) dans son résumé pour un run vert dont des tâches ont échoué
 STEP_STATUSES = {WAITING: TODO, RUNNING: IN_PROGRESS, REPAIRING: IN_PROGRESS, GREEN: DONE, SIMULATED: DONE, ENDED: TODO}  # tout autre état (échec, arrêté…) : KO
 CHAIN_STATUSES = {"en cours": IN_PROGRESS, "terminée": DONE}  # « arrêtée… » : KO
+STOPPED_BY_HAND = "arrêtée à la main"
 MAX_STEPS = 30  # le plus grand groupe de l'orchestrator tient en un enchaînement (26 ressources)
 MAX_REPAIRS = 2  # réparations automatiques tentées par DAG ; au-delà, la chaîne s'arrête
 STEP_CARD = "Enchaînement #"  # début de la « carte » d'un lancement fait par une chaîne (sources/dag_board.py le reconnaît)
@@ -237,6 +239,12 @@ class ChainRunner:
                     self._waited(chain, n, step, watch)
                     self._advance(chain) if chain.running else self._save()
                     continue
+                if watch.status == RUN_STOPPED:  # arrêté par toi : ni réparation, ni suite, ni notification
+                    step.status, step.message = watch.status, watch.summary
+                    self._skip_waiting(chain)
+                    chain.status, chain.ended_at = STOPPED_BY_HAND, datetime.now()
+                    self._save()
+                    continue
                 can_repair = chain.repair and self.repairer and step.repairs < MAX_REPAIRS
                 issues = self._review(watch) if can_repair and watch.status == GREEN else ""
                 if watch.status == GREEN and not issues:
@@ -437,7 +445,7 @@ class ChainRunner:
             for s in chain.steps:
                 if s.status == REPAIRING:  # son agent peut finir : la chaîne, elle, ne repartira pas seule
                     s.status, s.repair_note = "réparation abandonnée", "enchaînement arrêté à la main"
-            chain.status, chain.ended_at = "arrêtée à la main", datetime.now()
+            chain.status, chain.ended_at = STOPPED_BY_HAND, datetime.now()
             self._save()
             return True
 

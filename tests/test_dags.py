@@ -53,7 +53,8 @@ def app(catalogue, monkeypatch):
 
 def test_injection_tab_offers_the_card_dags_and_the_stacks(app):
     html = app.get("/deploiements/acme/injections").text
-    assert '<option value="acme-uegar-etl-firm"' in html and '<option value="acme-uegar-etl_group-firm_base"' in html
+    line = html[html.index('id="acme-firm"'):html.index("Groupes de ressources")]
+    assert 'name="dag_id" value="acme-uegar-etl-firm"' in line and "etl_group" not in line  # jamais le DAG d'un groupe, qui injecterait aussi les autres
     assert '<option value="acme-uegar-etl-vaccine"' not in html  # pas une ressource de la carte (proposé seulement à l'enchaînement)
     for env in ("integration", "snap", "recette"):
         assert f'<option value="{env}">' in html
@@ -75,8 +76,9 @@ def test_a_card_with_several_resources_is_under_each_of_them(app, monkeypatch):
     assert [(b["id"], b["resources"], len(b["cards"])) for b in d.injection_lines] == [("firm", ["firm"], 1), ("firm_status", ["firm_status"], 1)]
     page = app.get("/deploiements/acme/injections").text
     firm = page[page.index('id="acme-firm"'):page.index('id="acme-firm_status"')]
-    assert firm.index('<option value="acme-uegar-etl-firm"') < firm.index('<option value="acme-uegar-etl_group-firm_base"')  # l'ETL de la ressource d'abord
-    assert ">ETL</option>" in firm and ">ETL groupe firm_base</option>" in firm and ">Lancer</button>" in firm  # la liste dit ce qui part
+    assert 'name="dag_id" value="acme-uegar-etl-firm"' in firm and "etl_group" not in firm and ">Lancer</button>" in firm
+    status = page[page.index('id="acme-firm_status"'):page.index("Groupes de ressources")]  # sans DAG à elle : rien ne part d'ici
+    assert "seulement par son groupe" in status and "Lancer</button>" not in status and 'name="dag_id"' not in status
     assert "Lancer le groupe" not in page  # un groupe ne se lance que de sa ligne, section « Groupes de ressources »
 
 

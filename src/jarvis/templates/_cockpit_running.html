@@ -100,14 +100,18 @@
           {% endfor %}
         </ol>
       </details>
+      {% if current_watch and current_watch.padoa_env != "prod" %}<span class="ck-row-side">{{ bits.stop_dag("/agents/suivis/" ~ current_watch.id ~ "/arreter-dag", current_watch.dag_id, current_watch.padoa_env, "#ck-running-out", chain=c.id) }}</span>{% endif %}
     </li>
     {% endfor %}
     {% for w in alone %}
-    {% call bits.row("in_progress", "DAG " ~ w.dag_id, w.padoa_env ~ " · lancé " ~ (w.started_at | quand) ~ (" · " ~ w.clears ~ " relance(s) automatique(s)" if w.clears else "") ~ (" · " ~ w.summary if w.summary else ""), "", card_url(d.slug, "suivi", w.id), ticket=true) %}{{ bits.dag_progress(w.progress) }}{% endcall %}
+    {% call bits.row("in_progress", "DAG " ~ w.dag_id, w.padoa_env ~ " · lancé " ~ (w.started_at | quand) ~ (" · " ~ w.clears ~ " relance(s) automatique(s)" if w.clears else "") ~ (" · " ~ w.summary if w.summary else ""),
+                     bits.stop_dag("/agents/suivis/" ~ w.id ~ "/arreter-dag", w.dag_id, w.padoa_env, "#ck-running-out") if w.padoa_env != "prod" else "", card_url(d.slug, "suivi", w.id), ticket=true) %}{{ bits.dag_progress(w.progress) }}{% endcall %}
     {% endfor %}
     {# DAGs en cours dans Airflow sans suivi de Jarvis (lancés ailleurs) : annoncés aussi. #}
     {% for e in outside %}
-    {{ bits.row("in_progress", "DAG " ~ e.dag_id, "en cours dans Airflow" ~ (" · " ~ e.airflow.env if e.airflow and e.airflow.env else "") ~ " · lancé hors de Jarvis", "", "/deploiements/" ~ d.slug ~ "/dags") }}
+    {{ bits.row("in_progress", "DAG " ~ e.dag_id, "en cours dans Airflow" ~ (" · " ~ e.airflow.env if e.airflow and e.airflow.env else "") ~ " · lancé hors de Jarvis",
+                bits.stop_dag("/deploiements/" ~ d.slug ~ "/dags/arreter", e.dag_id, e.airflow.env, "#ck-running-out", run={"dag_id": e.dag_id, "run_id": e.run_id}) if e.airflow and e.run_id and e.airflow.env not in ("", "prod") else "",
+                "/deploiements/" ~ d.slug ~ "/dags") }}
     {% endfor %}
     {% for r in agents if r.id not in agent_needs %}
     {{ bits.row("in_progress", "Agent #" ~ r.id ~ " · " ~ r.name, "Travaille depuis " ~ (r.duration | duree), "", card_url(d.slug, "agent", r.id), ticket=true) }}

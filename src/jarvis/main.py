@@ -41,7 +41,7 @@ from jarvis.sources.claude_runner import (AGENT_STATUSES, FREE_KEY, PASSAGES, TO
 from jarvis.sources.dag_board import board
 from jarvis.sources.dag_chain import ChainRunner, MAX_STEPS, REPAIRING, Step
 from jarvis.sources.dag_source import DagSource
-from jarvis.sources.dag_watch import DagWatcher
+from jarvis.sources.dag_watch import RUN_STOPPED, DagWatcher
 from jarvis.sources.bau_details import DescriptionReader
 from jarvis.sources.client_directory import ClientDirectory, form_of, name_key, orchestrator_keys_of, software_of
 from jarvis.sources.sync_routine import SyncRoutine
@@ -747,6 +747,8 @@ def _render(request: Request, template: str, active: str, **context) -> HTMLResp
             "claude_problem": claude.problem(),
             "airflow": airflow,
             "dags_for": dag_catalogue.dags_for,
+            "own_dags_for": dag_catalogue.own_dags_for,
+            "own_dag_id": _own_dag_id,
             "ced_for": dag_catalogue.ced_for,
             "groups_for": dag_catalogue.groups_for,
             "padoa_envs": PADOA_ENVS,
@@ -1657,7 +1659,8 @@ def _follow_context(w) -> dict:
     """Ce que montre le suivi d'un run (_run_follow.html) : son déroulé, son résultat et son journal."""
     log, d = dag_watch.log(w), fiches.get_deployment(w.slug)
     resources = dag_page.in_order(sorted(_dag_resources(d, w.dag_id)), dag_page.all_needs(dag_catalogue.dependencies())) if d else []
-    return {"w": w, "log": log, "f": run_follow.build(w, dag_watch.watches, airflow.run_tasks(w.dag_id, w.run_id, w.run_over), resources, w.run_over, log,
+    chain = next((c.id for c in dag_chains.chains if c.running and any(s.watch_id == w.id and not s.adopted for s in c.steps)), None)
+    return {"w": w, "log": log, "chain_stopped": chain, "f": run_follow.build(w, dag_watch.watches, airflow.run_tasks(w.dag_id, w.run_id, w.run_over), resources, w.run_over, log,
                                                       dag_watch.report(w), airflow.base_url if airflow.live else "")}
 
 
@@ -1682,6 +1685,23 @@ def dag_watch_stop(watch_id: int):
     _watch_or_404(watch_id)
     dag_watch.stop(watch_id)
     return RedirectResponse(f"/agents/suivis/{watch_id}", status_code=303)
+
+
+@app.post("/agents/suivis/{watch_id}/arreter-dag", response_class=HTMLResponse)
+def dag_run_stop(request: Request, watch_id: int):
+    """Arrête le run d'un suivi en cours dans Airflow, et son suivi avec ; un enchaînement s'arrête là."""
+    _watch_or_404(watch_id)
+    return _result(request, dag_watch.stop_run(watch_id, airflow.stop_run))
+
+
+@app.post("/deploiements/{slug}/dags/arreter", response_class=HTMLResponse)
+def dag_run_stop_elsewhere(request: Request, slug: str, dag_id: str = Form(...), run_id: str = Form(...)):
+    """Arrête un run en cours d'un DAG de ce client que Jarvis ne suit pas (lancé ailleurs, ou suivi arrêté)."""
+    d = _get(slug)
+    if not dag_catalogue.known_dag(d.orchestrator, dag_id) and dag_id not in {r.dag_id for r in d.resources}:
+        return _result(request, ActionResult(False, f"{dag_id} n'est pas un DAG de {d.client} dans le catalogue.", simulated=False))
+    followed = next((w for w in dag_watch.watches if w.running and (w.dag_id, w.run_id) == (dag_id, run_id)), None)
+    return _result(request, dag_watch.stop_run(followed.id, airflow.stop_run) if followed else airflow.stop_run(dag_id, run_id))
 
 
 @app.get("/sources", response_class=HTMLResponse)
@@ -1893,7 +1913,7 @@ def _run_history(d: Deployment) -> list[dict]:
     rows = []
     for w in dag_watch.watches:
         if w.slug == d.slug and not w.running and w.id not in chained:
-            group, word = HISTORY_STATES[dag_page.watch_state(w)]
+            group, word = HISTORY_STATES[dag_page.watch_state(w)] if w.status != RUN_STOPPED else ("other", "arrêté par toi")
             rows.append({"at": w.ended_at or w.started_at, "group": group, "title": f"DAG {w.dag_id}", "sub": f"{w.padoa_env} · {word}",
                          "href": cockpit.card_url(d.slug, "suivi", w.id), "ticket": True})
     for c in chains:
@@ -1953,9 +1973,11 @@ def _resource_card(d: Deployment, ref: str) -> dict | None:
         return None
     # Lancement depuis la carte : les stacks de test seulement (la prod se lance de l'onglet Injections, en tapant PROD), celle
     # de l'étape du projet proposée d'abord (cockpit.airflow_env). Sans DAG : la création, sur la branche du clone (dag_creation).
-    choices, source = dag_catalogue.dags_for(d.orchestrator, [ref]), dag_source.status(dag_catalogue.CATALOGUE)
-    has_dag = bool(choices or (resource and resource.dag_id))
-    return {"block": block, "resource": resource, "choices": choices,
+    treated_by, source = dag_catalogue.dags_for(d.orchestrator, [ref]), dag_source.status(dag_catalogue.CATALOGUE)
+    has_dag = _has_dag(d, ref)
+    # Sans DAG à elle, aucun choix par défaut : celui de son groupe se lance à part, en disant tout ce qu'il injecte.
+    groups = [] if has_dag else [(c, dag_page.in_order(sorted(_dag_resources(d, c.dag_id)), dag_page.all_needs(dag_catalogue.dependencies()))) for c in treated_by if c.groupe]
+    return {"block": block, "resource": resource, "treated_by": treated_by, "choices": [c for c in treated_by if not c.groupe], "own_dag_id": _own_dag_id(d, ref), "group_dags": groups,
             **_creation_context(d, ref, dag_creation.problem(d, ref, dag_report.resources(d), source, has_dag), source),
             "retours": [r for r in d.open_retours if r.resource == ref],
             "padoa_envs": _test_stacks(), "stack": cockpit.airflow_env(cockpit.STAGES[cockpit.stage_index(d)]),
@@ -2263,8 +2285,15 @@ def client_ask_answer(request: Request, slug: str, run_id: int, ask_id: str, cho
     return templates.TemplateResponse(request, "_cockpit_asks.html", {"d": d, **_client_asks(d, carte)})
 
 
+def _own_dag_id(d: Deployment, resource: str) -> str:
+    """Le DAG que la fiche nomme pour cette ressource ; vide s'il n'y en a pas, ou si c'est celui d'un groupe."""
+    named = next((r.dag_id for r in d.resources if r.name == resource), "") or ""
+    return "" if any(c.groupe and c.dag_id == named for c in dag_catalogue.dags_for(d.orchestrator)) else named
+
+
 def _has_dag(d: Deployment, resource: str) -> bool:
-    return bool(dag_catalogue.dags_for(d.orchestrator, [resource]) or any(r.name == resource and r.dag_id for r in d.resources))
+    """Elle a un DAG à elle : celui de son groupe ne compte pas, il injecte aussi les autres."""
+    return bool(dag_catalogue.own_dags_for(d.orchestrator, [resource]) or _own_dag_id(d, resource))
 
 
 def _missing_dags(d: Deployment) -> list[str]:

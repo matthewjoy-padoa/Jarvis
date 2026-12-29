@@ -272,9 +272,22 @@ def test_the_resources_view_has_no_group_dag_but_keeps_what_the_group_did_to_a_r
     grouped.runs = {"etl-group-administratif": seen("success", "g", 1)}
     shown = rows(grouped.get(view).text)
     assert list(shown) == ["location"] and "vert sur snap" in shown["location"][0]
-    assert "« Lancer » lance tout le groupe administratif" in shown["location"][0]  # elle n'a pas de DAG à elle
+    assert not shown["location"][1]  # elle n'a pas de DAG à elle : sa ligne ne relance pas le groupe
     grouped.runs = {}
-    assert "« Lancer » lance tout le groupe administratif" in rows(grouped.get(view).text)["location"][0]
+    text, launched = rows(grouped.get(view).text)["location"]
+    assert "pas de DAG à elle, seulement celui du groupe administratif" in text and not launched
+
+
+def test_a_resource_never_launches_its_group_in_its_place(grouped):
+    """Lancer une ressource sans DAG à elle injectait tout son groupe : sa carte propose de créer son DAG, et le groupe ne part
+    que d'un bouton qui le nomme, après avoir dit tout ce qu'il injecte."""
+    card = grouped.get("/deploiements/acme/carte/ressource/location").text
+    launch = card[card.index('class="ck-group-launch"'):]
+    assert "n'a pas de DAG à elle" in card and "etl-group-administratif" not in card[:card.index('class="ck-group-launch"')]
+    assert "<code>etl-group-administratif</code>" in launch and "Aucun DAG du catalogue" not in card  # nommé dans la liste de ses DAGs
+    assert "Lancer tout le groupe</button>" in launch and re.search(r'hx-confirm="Lancer tout le groupe administratif \? Il injecte \d+ ressources : [^"]*location', launch)
+    own = grouped.get("/deploiements/acme/carte/ressource/contract").text  # elle a son DAG : rien ne parle de groupe
+    assert 'value="etl-contract"' in own and "ck-group-launch" not in own and "etl_group" not in own
 
 
 def test_a_resource_of_a_failed_group_launches_its_own_dag(grouped, monkeypatch):

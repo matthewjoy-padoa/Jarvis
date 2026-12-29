@@ -10,6 +10,14 @@
     {% for dag_id in dag_ids %}<input type="hidden" name="dag_id" value="{{ dag_id }}">{% endfor %}<input type="hidden" name="padoa_env" value="{{ env }}">{% if not chained %}<input type="hidden" name="card" value="{{ card }}">{% endif %}<input type="hidden" name="sur_le_bouton" value="1">
     <button type="submit" class="ck-go{{ ' ck-run' if label == 'Lancer' }}" aria-label="{{ label }} : {{ card }}" title="Lance {{ 'ses ' ~ dag_ids | length ~ ' DAGs à la suite' if chained else dag_ids[0] }} sur {{ env }}, tout de suite">{{ ic.icon("play") }}{{ label }}</button></form>
 {% endmacro %}
+{# « Arrêter » un DAG en cours, après confirmation : le run lui-même, dans Airflow (AirflowSource.stop_run), pas seulement son suivi. url : la route,
+   run : {dag_id, run_id} d'un run que Jarvis ne suit pas ; chain : le numéro de l'enchaînement qui s'arrête avec lui. #}
+{% macro stop_dag(url, dag_id, env, target, chain=none, run=none, label="Arrêter", cls="ck-stop") %}
+<form class="ck-stop-form" hx-post="{{ url }}" hx-target="{{ target }}" hx-swap="innerHTML" hx-disabled-elt="find button"
+      hx-confirm="Arrêter {{ dag_id }} sur {{ env }} ? Ses tâches en cours sont interrompues, les suivantes ne partent pas. Ce qui est déjà injecté reste dans la base.{% if chain %} L'enchaînement #{{ chain }} s'arrête là aussi.{% endif %}">
+  {% if run %}<input type="hidden" name="dag_id" value="{{ run.dag_id }}"><input type="hidden" name="run_id" value="{{ run.run_id }}">{% endif %}
+  <button type="submit" class="{{ cls }}" aria-label="Arrêter {{ dag_id }}">{{ label }}</button></form>
+{% endmacro %}
 {# Une ligne : la pastille de son état, son titre (un lien, qui ouvre la fenêtre de drawer.js quand ticket), un sous-texte et,
    à droite, une date ou un chiffre (late : en rouge). #}
 {% macro row(group, title, sub="", side="", href="", ticket=false, new_tab=false, late=false, cls="") %}

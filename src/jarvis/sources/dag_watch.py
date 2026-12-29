@@ -14,6 +14,7 @@ suivant les relance ; air.py reprend où il en était (son état watch__<dag>__<
 import json
 import os
 import re
+import signal
 import subprocess
 import threading
 from dataclasses import asdict, dataclass, field
@@ -23,10 +24,12 @@ from pathlib import Path
 from jarvis.config import child_environment
 from jarvis.models import DONE, IN_PROGRESS, KO, status_group
 from jarvis.safe_write import write_json
+from jarvis.sources import UNCONFIRMED, ActionResult
 from jarvis.sources.airflow import AIR_COMMAND
 
 WATCH_STATUSES = {"suivi en cours": IN_PROGRESS, "vert": DONE, "en échec ou incomplet": KO, "Airflow injoignable": KO,
-                  "arrêté": KO, "interrompu": KO}
+                  "arrêté": KO, "interrompu": KO, "DAG arrêté": KO}
+RUN_STOPPED = "DAG arrêté"  # le run lui-même, par la personne (stop_run) ; « arrêté » : son suivi seulement
 EXIT_STATUS = {0: "vert", 1: "en échec ou incomplet", 2: "Airflow injoignable", 3: "interrompu"}  # codes de sortie de air.py watch ; 3 : on ne sait pas comment le run a fini
 CLEAR = "Clear "  # début des lignes qu'air.py imprime à chaque relance d'une tâche ou d'un batch
 NOTIF = "[notif] "  # préfixe des lignes JSON imprimées par air.notify sous Jarvis (AIR_NOTIFY=print)
@@ -74,7 +77,7 @@ class DagWatch:
     @property
     def run_over(self) -> bool:
         """Le run est fini. Faux aussi pour un suivi arrêté, interrompu ou sans Airflow : le run continue peut-être sans lui."""
-        return self.status in (EXIT_STATUS[0], EXIT_STATUS[1])
+        return self.status in (EXIT_STATUS[0], EXIT_STATUS[1], RUN_STOPPED)
 
 
 def payload(line: str, prefix: str) -> dict | None:
@@ -103,7 +106,8 @@ class DagWatcher:
         self.on_end = on_end  # appelé avec le suivi quand il se termine (enchaînements : sources/dag_chain.py)
         self._lock = threading.RLock()
         self._procs: dict[int, subprocess.Popen] = {}
-        self._stopped: set[int] = set()  # arrêtés par la personne (bouton) : « arrêté »
+        self._stopped: dict[int, str] = {}  # arrêtés par la personne (bouton) : le suivi seul (« arrêté »), ou le run avec (RUN_STOPPED)
+        self._stopping: set[int] = set()  # runs dont l'arrêt est demandé à Airflow, en ce moment
         self._closing = False  # Jarvis s'arrête : les suivis gardent leur état, le Jarvis suivant les reprend
         self.watches: list[DagWatch] = self._load()
         for w in self.watches:
@@ -198,7 +202,9 @@ class DagWatcher:
         if self._closing and w.id not in self._stopped:
             return  # Jarvis s'arrête : le suivi reste « en cours », le Jarvis suivant le reprend
         if w.id in self._stopped:
-            status, w.summary = "arrêté", "Suivi arrêté depuis Jarvis : le run continue dans Airflow, sans relances automatiques."
+            status, done = self._stopped[w.id], w.progress
+            w.summary = ("Suivi arrêté depuis Jarvis : le run continue dans Airflow, sans relances automatiques." if status != RUN_STOPPED else
+                         "Arrêté depuis Jarvis" + (f" à {done['finies']}/{done['total']} tâches" if done.get("total") else "") + " : ce qui était déjà injecté reste dans la base.")
         else:
             status = EXIT_STATUS.get(code, "en échec ou incomplet")
             if code and not notes:  # sorti sans rien notifier (401, run introuvable…) : sa dernière ligne dit pourquoi
@@ -247,9 +253,32 @@ class DagWatcher:
         proc = self._procs.get(watch_id)
         if not proc:
             return False
-        self._stopped.add(watch_id)
+        self._stopped.setdefault(watch_id, "arrêté")
         threading.Thread(target=self._end, args=(proc,), daemon=True).start()
         return True
+
+    def stop_run(self, watch_id: int, stop) -> ActionResult:
+        """Arrête le run lui-même, et son suivi avec. stop(dag_id, run_id) : la demande faite à Airflow (AirflowSource.stop_run).
+        Le suivi est figé pendant ce temps : il relancerait les tâches qu'Airflow vient de couper. Refusée, il reprend ; sans
+        réponse, il s'arrête : si Airflow la prend en compte plus tard, il ferait repartir le run."""
+        with self._lock:
+            w, proc = self.get(watch_id), self._procs.get(watch_id)
+            if not w or not proc or watch_id in self._stopping or watch_id in self._stopped:
+                return ActionResult(False, "Ce DAG vient de finir, ou son arrêt est déjà demandé.", simulated=False)
+            self._stopping.add(watch_id)
+        ended = False
+        try:
+            proc.send_signal(signal.SIGSTOP)
+            result = stop(w.dag_id, w.run_id)
+            if ended := result.ok or result.kind == UNCONFIRMED:
+                self._stopped[watch_id] = RUN_STOPPED if result.ok else "arrêté"
+                proc.terminate()  # pris en compte au réveil, avant toute relance
+            return result
+        finally:
+            proc.send_signal(signal.SIGCONT)
+            self._stopping.discard(watch_id)
+            if ended:
+                threading.Thread(target=self._end, args=(proc,), daemon=True).start()
 
     def shutdown(self) -> None:
         """Arrêt de Jarvis : coupe les process (sinon ils survivraient) sans changer l'état ; le Jarvis suivant reprend."""

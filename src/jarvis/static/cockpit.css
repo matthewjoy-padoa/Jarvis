@@ -271,6 +271,9 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 .ck-reply textarea { flex: 1 1 100%; min-height: 72px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
 .ck-empty { margin: 0; padding: 14px 20px; border-top: 1px solid var(--border); }
 /* Enchaînement arrêté sur un DAG vert incomplet, dans « En cours » : sa ligne porte « Ne pas continuer » et « Continuer ». */
+#ck-running-out > .result { margin: 10px 20px; }
+.ck-group-launch { margin-top: 10px; }
+.ck-group-launch > summary { cursor: pointer; }
 .ck-paused { flex-wrap: wrap; align-items: center; background: color-mix(in srgb, var(--st-todo) 10%, transparent); }
 /* ses deux boutons sur leur propre ligne, sous le texte : la colonne est trop étroite pour les trois côte à côte */
 .ck-paused-actions { display: flex; flex-basis: 100%; justify-content: flex-end; gap: 8px; }
@@ -342,7 +345,7 @@ li.ck-more { padding: 6px 20px 8px 38px; border-top: 1px solid var(--border); fo
 form.ck-launch { align-items: flex-end; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
 form.ck-launch label { flex-direction: column; align-items: flex-start; gap: 3px; font-size: 11px; font-weight: 600; }
 form.ck-launch label small { font-weight: 400; }
-form.ck-launch select { min-width: 150px; padding: 6px 8px; font-size: 13px; }
+form.ck-launch select { height: auto; min-width: 150px; padding: 6px 8px; font-size: 13px; }
 form.ck-launch .ck-branch { flex: 1 1 240px; }
 form.ck-many .ck-many-list { flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 12px; margin: 0; padding: 0; border: 0; }
 form.ck-many .ck-many-list label { flex-direction: row; align-items: center; gap: 6px; font-size: 13px; font-weight: 400; color: var(--text); }
