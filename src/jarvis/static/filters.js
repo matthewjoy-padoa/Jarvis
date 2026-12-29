@@ -125,6 +125,7 @@
     const search = document.createElement("input");
     search.type = "search";
     search.placeholder = "Rechercher…";
+    search.setAttribute("aria-label", "Rechercher dans la liste");
     search.addEventListener("input", onChange);
     const count = document.createElement("span");
     count.className = "muted count-label";
@@ -400,6 +401,16 @@
     const el = e.target.closest && e.target.closest("[data-filter-set]");
     if (el && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); activate(el); }
   });
+
+  // Menu déroulant ouvert trop près d'un bord (filtre, « Branche », « Environnement », jalon) : ramené dans l'écran, au lieu
+  // d'élargir la page. « toggle » ne remonte pas : écouté en capture, il vaut aussi pour un menu renvoyé ouvert par htmx.
+  document.addEventListener("toggle", (e) => {
+    const menu = e.target.open && e.target.matches("details[data-ck-menu], details.multi") && e.target.querySelector(":scope > .ck-menu, :scope > .multi-list");
+    if (!menu) return;
+    menu.style.translate = "";
+    const { left, right } = menu.getBoundingClientRect(), edge = document.documentElement.clientWidth - 8;
+    if (right > edge) menu.style.translate = `${Math.max(edge - right, 8 - left)}px`;
+  }, true);
 
   document.addEventListener("DOMContentLoaded", () => {
     document.querySelectorAll("table[data-filterable]").forEach(setupTable);

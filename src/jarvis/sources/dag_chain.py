@@ -15,14 +15,13 @@ quand il est fini et s'il est vert. Sans Airflow configuré, rien ne part : la c
 Jamais en prod. État : data/airflow/chaines.json (noms de DAG et de client seulement).
 """
 
-import json
 import logging
 import threading
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
-from jarvis.safe_write import write_json
+from jarvis.safe_write import read_items, write_json
 from jarvis.models import DONE, IN_PROGRESS, KO, TODO
 
 log = logging.getLogger(__name__)
@@ -154,15 +153,9 @@ class ChainRunner:
         self.chains: list[DagChain] = self._load()
 
     def _load(self) -> list[DagChain]:
-        if not self.state_file.is_file():
-            return []
-        try:
-            items = json.loads(self.state_file.read_text(encoding="utf-8"))
-            return [DagChain(**{**i, "steps": [Step(**s) for s in i["steps"]], "started_at": datetime.fromisoformat(i["started_at"]),
-                                "ended_at": datetime.fromisoformat(i["ended_at"]) if i.get("ended_at") else None}) for i in items]
-        except (OSError, ValueError, KeyError, TypeError):
-            log.warning("chaines.json illisible : les enchaînements passés ne sont pas repris")
-            return []
+        return read_items(self.state_file, lambda i: DagChain(**{
+            **i, "steps": [Step(**s) for s in i["steps"]], "started_at": datetime.fromisoformat(i["started_at"]),
+            "ended_at": datetime.fromisoformat(i["ended_at"]) if i.get("ended_at") else None}))
 
     def _save(self) -> None:
         write_json(self.state_file, [asdict(c) for c in self.chains], default=datetime.isoformat)

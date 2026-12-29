@@ -312,9 +312,10 @@ def _auto_sync() -> None:
     if due is None or due > datetime.now():
         return
     clients = [slug for slug in wanted if slug != bau.KEY]
-    if notion_api.load_token() and clients and _refresh_lock.locked():
+    by_api = bool(clients and notion_api.load_token())
+    if by_api and _refresh_lock.locked():
         started, message = False, "un rafraîchissement est déjà en cours"
-    elif notion_api.load_token() and clients:  # les demandes BAU ne se lisent que par la routine (notion_api ne les connaît pas)
+    elif by_api:  # les demandes BAU ne se lisent que par la routine (notion_api ne les connaît pas)
         threading.Thread(target=_refresh, args=(clients, True), name="jarvis-sync-auto", daemon=True).start()
         started, message = True, "lancée par l'API"
         if bau.KEY in wanted:
@@ -1046,7 +1047,7 @@ async def client_links_save(request: Request, slug: str):
 async def client_save(request: Request, background: BackgroundTasks):
     form = dict(await request.form())
     existing = (form.get("existing_slug") or "").strip() or None
-    previous = None
+    moved = False
     try:
         cfg = client_config.from_form(form, existing)
         if not existing and _just_added(cfg):  # double clic sur « Ajouter » : le client vient d'être ajouté, on y va
@@ -1054,12 +1055,12 @@ async def client_save(request: Request, background: BackgroundTasks):
         if existing and (previous := client_config.load(existing)):  # ce que le formulaire ne porte pas est gardé
             cfg = dataclasses.replace(cfg, archived=previous.archived, archived_at=previous.archived_at, auto_sync=previous.auto_sync,
                                       notion_label=previous.notion_label)  # libellé : page « Liens » seulement
-            if previous.db_name and (previous.db_name, previous.db_port) != (cfg.db_name, cfg.db_port) and _dag_runs(existing):
+            if (moved := client_config.base_moves(previous, cfg.db_name, cfg.db_port)) and _dag_runs(existing):
                 raise client_config.ConfigError(BASE_IN_USE.format(client=previous.client))
         client_config.save(cfg, new=existing is None)
     except client_config.ConfigError as e:
         return _client_form(request, _config_or_fiche(existing)[0] if existing else None, str(e), new=existing is None, form=form)
-    if previous and previous.db_name and (previous.db_name, previous.db_port) != (cfg.db_name, cfg.db_port):
+    if moved:
         await asyncio.to_thread(databases.close, previous)  # comme la fenêtre du bouton « Base » : l'ancien tunnel passerait pour la nouvelle base
     if existing:
         return RedirectResponse(f"/clients?enregistre={cfg.slug}", status_code=303)
@@ -1071,8 +1072,8 @@ BASE_IN_USE = "Un DAG de {client} tourne encore et lit sa base : attends sa fin,
 
 
 def _dag_runs(slug: str) -> bool:
-    """Un DAG de ce client tourne, ou un de ses enchaînements est en cours : couper son tunnel le ferait échouer."""
-    return any(w.running and w.slug == slug for w in dag_watch.watches) or any(c.running and c.slug == slug for c in dag_chains.chains)
+    """Un DAG de ce client tourne ou part, ou un de ses enchaînements est en cours : couper son tunnel le ferait échouer."""
+    return any(x.slug == slug for x in _departures) or any(w.running and w.slug == slug for w in dag_watch.watches) or any(c.running and c.slug == slug for c in dag_chains.chains)
 
 
 def _just_added(cfg) -> bool:
@@ -1147,12 +1148,12 @@ def client_db_action(request: Request, slug: str, action: str = Form(""), db_nam
         return _client_db(request, slug, databases.close(config))
     if db_name.strip() or action == "enregistrer" or not config.db_name:
         try:
-            if config.db_name and (db_name.strip(), db_port.strip()) != (config.db_name, str(config.db_port)) and _dag_runs(slug):
+            if (moved := client_config.base_moves(config, db_name, db_port)) and _dag_runs(slug):
                 raise client_config.ConfigError(BASE_IN_USE.format(client=config.client))
             saved = client_config.set_database(slug, db_name, db_port)
         except client_config.ConfigError as e:
             return _client_db(request, slug, ask={"db_name": db_name.strip(), "db_port": db_port.strip(), "error": str(e)})
-        if config.db_name and (config.db_name, config.db_port) != (saved.db_name, saved.db_port):
+        if moved:
             databases.close(config)  # l'ancien tunnel ne correspond plus à ce qui est affiché
         config = saved
     if action == "enregistrer":
@@ -2113,7 +2114,7 @@ def _dags_creation_card(d: Deployment, ref: str) -> dict | None:
     source = dag_source.status(dag_catalogue.CATALOGUE)
     missing = _missing_dags(d)
     group = cockpit.milestone_group(d, ref)
-    wanted = {r for line, _ in group.todo for r in line["resources"]} if group else set()
+    wanted = set(group.to_inject) if group else set()
     missing = [r for r in missing if r in wanted] + [r for r in missing if r not in wanted]
     return {"missing": missing, "checked": wanted & set(missing), "milestone": group, "source": source, "proposed_branch": dag_creation.proposed_branch(d),
             "default_branch": dag_creation.default_branch(d, "", source.get("label", "")),
@@ -2769,7 +2770,7 @@ def _branch_busy() -> str:
     ce clone tel qu'il est : on ne le déplace pas sous leurs pieds."""
     if any(c.running for c in dag_chains.chains):
         return "un enchaînement est en cours"
-    if any(w.running for w in dag_watch.watches):
+    if _departures or any(w.running for w in dag_watch.watches):
         return "un DAG suivi tourne encore"
     if _agent_in_clone():
         return "un agent travaille dans le clone"
@@ -3193,12 +3194,12 @@ def _overlap(dag_id: str, padoa_env: str, d: Deployment | None) -> str:
         return f"{dag_id} est déjà en train de partir."
     if not d or not (treated := _dag_resources(d, dag_id)):
         return ""
-    for w in [*_departures, *dag_watch.watches]:
-        if w.slug != d.slug or w.padoa_env != padoa_env or w.dag_id == dag_id or not getattr(w, "running", True):
+    going = [(x, "attends sa fin") for x in _departures] + [(w, f"attends sa fin (suivi #{w.id})") for w in dag_watch.watches if w.running]
+    for x, wait in going:
+        if x.slug != d.slug or x.padoa_env != padoa_env or x.dag_id == dag_id:
             continue
-        if shared := sorted(treated & _dag_resources(d, w.dag_id)):
-            wait = f"attends sa fin (suivi #{w.id})" if hasattr(w, "id") else "attends sa fin"
-            return f"{w.dag_id} tourne déjà sur {padoa_env} et traite aussi {', '.join(shared)} : {wait} avant de lancer celui-ci."
+        if shared := sorted(treated & _dag_resources(d, x.dag_id)):
+            return f"{x.dag_id} tourne déjà sur {padoa_env} et traite aussi {', '.join(shared)} : {wait} avant de lancer celui-ci."
     return ""
 
 
@@ -4190,11 +4191,17 @@ def _reminder_notes(deployments: list[Deployment], today: date) -> list[dict]:
 
 # ============================================================ Notifications
 def _set_aside_notes() -> list[dict]:
-    """data/perso.json illisible, mis de côté (safe_write.read_json) : le dire, sinon les notes semblent effacées."""
+    """Un fichier de Jarvis illisible, mis de côté (safe_write.aside) : le dire, sinon les notes ou l'historique semblent effacés."""
+    histories = {"Historique des agents": claude.state_file, "Enchaînements passés": dag_chains.state_file,
+                 "Rapport des réparations": repair_log.state_file, "PR des branches": branch_prs.state_file}
     return [{"key": f"perso:{p.name}", "kind": "rappel", "level": "urgent", "title": "Notes et rappels illisibles, mis de côté",
              "detail": f"Jarvis repart de notes vides. L'ancien fichier est intact : {p.name}, dans {p.parent}. Une fois réparé, "
                        "renomme-le perso.json.", "link": "/notifications", "client": ""}
-            for p in sorted(personal.path.parent.glob("perso.illisible-*"))]
+            for p in sorted(personal.path.parent.glob("perso.illisible-*"))] + [
+            {"key": f"illisible:{p.name}", "kind": "agent", "level": "warning", "title": f"{what} : fichier illisible, mis de côté",
+             "detail": f"Ce qui n'a pas pu être relu n'est plus affiché. L'original est intact : {p.name}, dans {p.parent}.",
+             "link": "/notifications", "client": ""}
+            for what, file in histories.items() for p in sorted(file.parent.glob(f"{file.stem}.illisible-*"))]
 
 
 def _deadline_notes() -> None:

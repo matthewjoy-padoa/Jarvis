@@ -14,7 +14,7 @@
 {% set q_vue = "&vue=kanban" if kanban else "" %}
 {% set q_tous = "tous=true" if show_all else "tous=ouvertes" if only_open else "" %}
 {% set out_label = "hors des ouvertes" if only_open else "hors des actives" %}
-{% macro out(a) %}{% if not show_all and not ((a.group != "done" and not a.injection) if only_open else a.is_active) %} hidden data-out{% endif %}{% endmacro %}
+{% macro out(a) %}{% if not show_all and not (a.counts_as_open if only_open else a.is_active) %} hidden data-out{% endif %}{% endmacro %}
 <div class="view-bar">
   <div class="segmented" role="group" aria-label="Actions affichées">
     <a href="{{ base }}{{ '?vue=kanban' if kanban }}" class="{{ 'active' if not q_tous }}" title="Non terminées : vigilance, dates clés, en cours, en retard ou à échéance sous 30 jours" data-view="actions.tous:false">Actives</a><a href="{{ base }}?tous=ouvertes{{ q_vue }}" class="{{ 'active' if only_open }}" data-view="actions.tous:ouvertes" title="Toutes les actions non terminées, même sans date, sans les cartes d'injection">Ouvertes</a><a href="{{ base }}?tous=true{{ q_vue }}" class="{{ 'active' if show_all }}" data-view="actions.tous:true">Toutes</a>

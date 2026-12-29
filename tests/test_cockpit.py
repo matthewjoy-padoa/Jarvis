@@ -711,7 +711,7 @@ def test_several_missing_dags_are_created_at_once_in_one_discussion(demo_today, 
     many = card(c, "creer-dags", "tous").text
     assert re.findall(r'name="ressource" value="([a-z_]+)"( checked)?>', many) == [("amt_task", ""), ("vaccine_injection", "")]  # rien de coché d'office
     assert "Coche celles dont tu veux le DAG" in many and "Tout cocher ou décocher" in many
-    jalon = SimpleNamespace(label="Jalon 1 : Essai", todo=[({"resources": ["vaccine_injection"]}, [])])  # un jalon choisi : ses ressources à faire, cochées et d'abord
+    jalon = SimpleNamespace(label="Jalon 1 : Essai", to_inject=["vaccine_injection"])  # un jalon choisi : ses ressources à faire, cochées et d'abord
     monkeypatch.setattr(main.cockpit, "milestone_group", lambda d, ref: jalon if ref == "1" else None)
     picked = card(c, "creer-dags", "1").text
     assert re.findall(r'name="ressource" value="([a-z_]+)"( checked)?>', picked) == [("vaccine_injection", " checked"), ("amt_task", "")]
@@ -839,7 +839,7 @@ def test_a_chain_is_offered_the_order_that_follows_the_resource_dependencies(dem
     page = in_cockpit().get(f"{FICHE}/dags").text
     shown = dict(re.findall(r'data-dag="([a-z_]+)" data-rank="(\d+)"', page))  # la liste reste par nom ; chaque ligne porte son rang conseillé
     assert shown == {"demo_etl_firm": "0", "demo_etl_employee": "1", "demo_etl_visit_histo": "2"}
-    assert "data-dg-advice hidden" in page and "data-dg-advised hidden>Remettre dans l'ordre conseillé</button>" in page and "dags.js?v=4" in page
+    assert "data-dg-advice hidden" in page and "data-dg-advised hidden>Remettre dans l'ordre conseillé</button>" in page and "dags.js?v=5" in page
     assert "Dès deux DAGs cochés, Jarvis dit l'ordre conseillé." in page
 
     # les dépendances viennent du catalogue généré depuis le clone ; un catalogue qui ne les a pas n'en conseille aucun
@@ -1523,7 +1523,7 @@ def test_the_chain_panel_can_tell_a_dag_already_covered_by_a_checked_group(demo_
     page = in_cockpit().get(f"{FICHE}/dags").text
     # chaque ligne dit ses ressources : dags.js y voit qu'un groupe coché traite déjà celles d'un autre DAG coché
     assert 'data-dag="demo_etl_firm"' in page and 'data-resources="firm"' in page and 'data-resources="firm firm_status"' in page
-    assert "data-dg-dups hidden" in page and "Retirer les doublons" in page and "dags.js?v=4" in page
+    assert "data-dg-dups hidden" in page and "Retirer les doublons" in page and "dags.js?v=5" in page
     script = (main.settings.static_dir if hasattr(main.settings, "static_dir") else __import__("pathlib").Path(main.__file__).parent / "static") / "dags.js"
     code = script.read_text(encoding="utf-8")
     assert 'kind === "etl_group" ? ["etl", "transform_and_load"]' in code and "data-dg-undup" in code

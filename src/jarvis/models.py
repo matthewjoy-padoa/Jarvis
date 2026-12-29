@@ -205,6 +205,11 @@ class Action:
         return list(dict.fromkeys(filter(None, [self.owner, *self.owners])))
 
     @property
+    def counts_as_open(self) -> bool:
+        """Non terminée, hors carte d'injection (comptée à part) : le compteur « Actions ouvertes » et la liste qu'il ouvre."""
+        return self.group != DONE and not self.injection
+
+    @property
     def is_active(self) -> bool:
         """Action à suivre, jamais une action terminée : vigilance, date clé, échéance passée ou dans les 30 jours, ou travail en
         cours."""
@@ -552,7 +557,7 @@ class Deployment:
     @property
     def open_actions(self) -> int:
         """Actions non terminées, hors cartes d'injection (comptées à part)."""
-        return sum(a.group != DONE for a in self.actions if not a.injection)
+        return sum(a.counts_as_open for a in self.actions)
 
     @property
     def open_retours(self) -> list[RetourRecette]:

@@ -101,7 +101,7 @@ def _in_pieces(line: str) -> list[tuple[int, int]]:
     une année, un nombre à zéro en tête, trois nombres de suite ou plus, ceux qui touchent une année ou un nom de mois,
     ceux d'un objet qui a une année ou des clés de date. Deux nombres ordinaires passent : « (1204, 12) »."""
     files = {m.end() + 1 for m in PY_FILE.finditer(line)}  # « .py » ne suffit pas : le nom qui le précède peut être une donnée
-    lines_of_code = {m.span() for m in CODE_LINE.finditer(line) if m.start() in files or line[:m.start()].endswith("line ")}
+    lines_of_code = {m.span() for m in CODE_LINE.finditer(line) if m.start() in files or line.endswith("line ", 0, m.start())}
     found = [m for m in NUMBER.finditer(line) if m.span() not in lines_of_code]
     hidden: set[tuple[int, int]] = set()
 
@@ -118,8 +118,8 @@ def _in_pieces(line: str) -> list[tuple[int, int]]:
         return any(YEAR.fullmatch(m.group()) for m in group)
 
     for group in groups(lambda gap: re.fullmatch(_GAP, gap)):
-        before, after = line[max(0, group[0].start() - 30):group[0].start()], line[group[-1].end():]
-        if len(group) > 2 or has_year(group) or MONTH_BEFORE.search(before) or MONTH_AFTER.match(after):
+        before = line[max(0, group[0].start() - 30):group[0].start()]
+        if len(group) > 2 or has_year(group) or MONTH_BEFORE.search(before) or MONTH_AFTER.match(line, group[-1].end()):
             hidden.update(m.span() for m in group)
         hidden.update(m.span() for m in group if re.fullmatch(r"0\d+", m.group()))
     for group in groups(lambda gap: re.fullmatch(_GAP, gap) or KEYED.fullmatch(gap)):
@@ -187,8 +187,11 @@ class Masker:
         stamp = STAMP.match(line) if top else None  # jamais dans une chaîne entre guillemets : là, une date-heure est une donnée
         head, rest = (stamp.group(0), line[stamp.end():]) if stamp else ("", line)
         if top and not self.keep_numbers:  # sur la ligne entière : une date en morceaux peut être répartie sur plusieurs chaînes
-            for start, end in reversed(_in_pieces(rest)):
-                rest = f"{rest[:start]}{_OPEN}{rest[start:end]}{_CLOSE}{rest[end:]}"
+            parts, at = [], 0
+            for start, end in _in_pieces(rest):  # triés et disjoints ; en une passe : une ligne de log peut être très longue
+                parts += (rest[at:start], _OPEN, rest[start:end], _CLOSE)
+                at = end
+            rest = "".join(parts) + rest[at:]
         out, at = [head], 0
         # Les fichiers Python et les chaînes entre guillemets connues du code passent tels quels ; le reste, mot à mot.
         for m in re.finditer(f"{PY_FILE.pattern}|{QUOTED.pattern}", rest):

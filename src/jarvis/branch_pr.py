@@ -20,7 +20,7 @@ from pathlib import Path
 
 from jarvis.config import child_environment
 from jarvis.dag_repair import blocked, branch as branch_of, git, uncommitted
-from jarvis.safe_write import write_json
+from jarvis.safe_write import read_json, write_json
 from jarvis.sources.claude_runner import PR_URL
 
 GIT_TIMEOUT_S, NETWORK_TIMEOUT_S = 60, 120
@@ -192,11 +192,7 @@ class BranchPr:
         self._lock = threading.Lock()
 
     def _all(self) -> dict:
-        try:
-            found = json.loads(self.state_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
-        return found if isinstance(found, dict) else {}
+        return read_json(self.state_file, {})
 
     def get(self, branch: str) -> dict:
         return self._all().get(branch) or {}

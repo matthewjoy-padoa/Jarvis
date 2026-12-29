@@ -9,6 +9,7 @@
   /* Pastels : fonds de badges et de tags, texte marine */
   --pa-todo: #ffedad; --pa-progress: #dbe3ff; --pa-ko: #fbdce1; --pa-done: #cdeed8;
   --warn: var(--st-todo); --danger: var(--st-ko); --ok: var(--st-done);
+  --todo-text: light-dark(color-mix(in srgb, var(--st-todo) 70%, var(--text)), var(--st-todo));  /* « à faire » écrit en toutes lettres : l'ambre des pastilles est illisible sur blanc */
   --radius: 16px; --shadow: 0 1px 2px rgba(0, 18, 53, .04);
   --brand-grad: linear-gradient(100deg, #3333eb 0%, #2f8fe8 40%, #0b7fb5 70%, #3333eb 100%);
   color-scheme: light;
@@ -56,7 +57,8 @@
   --snow: #8ea8c4; --wire: #a9bfb3; --bulb-1: #d8323f; --bulb-2: #2e9b63; --bulb-3: #e0a92e; --bulb-4: #3f9fcf;
 }
 * { box-sizing: border-box; }
-body { margin: 0; font: 14px/1.55 'Inter', system-ui, sans-serif; font-feature-settings: "cv11"; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
+body { margin: 0; font: 14px/1.55 'Inter', system-ui, sans-serif; font-feature-settings: "cv11"; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased;
+  overflow-wrap: break-word; }  /* un chemin ou un nom sans espace passe à la ligne au lieu d'élargir la page */
 a { color: var(--accent); text-decoration: none; }
 main { max-width: 1100px; margin: 0 auto; padding: 24px 16px; }
 .topbar { display: flex; gap: 12px; align-items: center; padding: 12px 16px; background: var(--surface); border-bottom: 1px solid var(--border); }
@@ -88,6 +90,7 @@ button.secondary { background: transparent; color: var(--accent); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
 .dot.ok { background: var(--ok); } .dot.off { background: var(--muted); } .dot.warn { background: var(--warn); }
 @media (max-width: 700px) { table { display: block; overflow-x: auto; } }
+@media (max-width: 1100px) { main > table:has(.dag-form) { display: block; overflow-x: auto; } }  /* les formulaires de lancement la rendent plus large que les autres */
 .topbar { flex-wrap: wrap; }
 .nav { display: flex; gap: 4px; flex-wrap: wrap; flex: 1; }
 .nav a, .tabs a { padding: 6px 10px; border-radius: 6px; color: var(--muted); font-size: 14px; }
@@ -280,7 +283,7 @@ tbody tr:hover td { background: var(--bg); }
 .client-db-dialog .form-actions { justify-content: flex-start; flex-direction: row-reverse; margin-top: 4px; }
 @media (prefers-reduced-motion: reduce) { .client-db-dialog[open] { animation: none; } }
 .client-db-error { flex-basis: 100%; text-align: right; color: var(--danger); max-width: 46ch; margin-left: auto; }
-.auto-sync-box { display: inline-flex; align-items: center; gap: 8px; }  /* « · prochaine vers 14:15 » puis le bouton */
+.auto-sync-box { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }  /* « · prochaine vers 14:15 » puis le bouton */
 .auto-sync:not([aria-pressed="true"]) { color: var(--muted); }  /* petit bouton bascule : mêmes règles que « Vue simplifiée » */
 /* Bouton « Rafraîchir » qui se remplit : les deux libellés sont superposés (la largeur est celle du plus long, le bouton ne
    bouge pas) ; la jauge est un fond qui avance de gauche à droite (--pct) ; sans étapes connues (API), des rayures qui défilent. */
@@ -300,7 +303,7 @@ tbody tr:hover td { background: var(--bg); }
 @keyframes sync-stripes { to { background-position: 22.6px 0; } }
 @media (prefers-reduced-motion: reduce) { .sync-btn::before { transition: none; } .refresh.htmx-request .sync-btn::before { animation: none; } }
 button:disabled { opacity: .5; cursor: not-allowed; }
-@media (max-width: 700px) { .head-side, .refresh { align-items: flex-start; justify-content: flex-start; }
+@media (max-width: 700px) { .head-side, .refresh { align-items: flex-start; justify-content: flex-start; } .head-side { max-width: 100%; } .refresh { flex-wrap: wrap; }
   .refresh .refresh-out, .refresh .request-error { left: 0; right: auto; } }
 
 /* Contenu d'un retour de recette */
@@ -411,6 +414,7 @@ code.res, code.req { border-radius: 6px; border-width: 1px; }
 .bell-count { position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: var(--st-progress); color: var(--on-status); font-size: 11px; line-height: 18px; text-align: center; }
 .bell-count.urgent { background: var(--st-ko); }
 .notif-panel { position: absolute; right: 0; top: calc(100% + 8px); width: min(420px, 92vw); max-height: 70vh; overflow: auto; z-index: 20; background: var(--surface); border: 2px solid var(--border); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(0, 18, 53, .12); padding: 12px 14px; }
+@media (max-width: 700px) { .notif-panel { position: fixed; top: calc(var(--topbar-h, 61px) + 4px); left: 12px; right: 12px; width: auto; } }  /* la cloche n'est pas au bord : accroché à elle, il sortait de l'écran à gauche */
 .notif-head, .notif-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .notif-foot { margin-top: 8px; font-size: 13px; }
 .notif-list { list-style: none; padding: 0; margin: 8px 0 0; }
@@ -615,7 +619,8 @@ a.wn-title:hover { color: var(--accent); }
   box-shadow: 0 1px 4px rgba(51, 51, 235, .12); transition: transform .15s, box-shadow .15s;
 }
 .client-chip.strong:hover { border-color: transparent; transform: translateY(-1px); box-shadow: 0 4px 12px rgba(51, 51, 235, .22); }
-.client-chip.strong .client-name { letter-spacing: -.01em; }
+.client-chip.strong .client-name { min-width: 0; max-width: 28em; overflow: hidden; text-overflow: ellipsis; letter-spacing: -.01em; }  /* nom long : abrégé, en entier dans la bulle */
+.client-chip > :not(.client-name) { flex: none; }
 .client-chip.strong .dot { width: 10px; height: 10px; }
 .client-chip.strong .jx.soon { background: var(--pa-ko); color: var(--text); }
 
@@ -653,7 +658,7 @@ a.wn-title:hover { color: var(--accent); }
   --line: 1.5px;
   --shadow-card: 0 1px 2px rgba(0, 18, 53, .05), 0 1px 1px rgba(0, 18, 53, .03);
   --shadow-lift: 0 6px 18px -6px rgba(0, 18, 53, .18), 0 2px 4px rgba(0, 18, 53, .06);
-  --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
+  --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); --ring-line: 3px solid color-mix(in srgb, var(--accent) 35%, transparent);
   --ease: cubic-bezier(.2, .7, .3, 1);
 }
 :root[data-theme="dark"], :root[data-theme="noel"] { --shadow-card: none; --shadow-lift: 0 8px 22px -8px rgba(0, 0, 0, .55); }
@@ -677,8 +682,9 @@ button.secondary:hover:not(:disabled), .theme-toggle:hover, .btn-link:hover {
   color: var(--text); transform: translateY(-1px); box-shadow: var(--shadow-card); }
 .btn-link { min-height: 28px; padding: 3px 12px; font-size: 12.5px; }
 button .ic, .btn-primary .ic, .btn-link .ic { width: 15px; height: 15px; }
-button:focus-visible, .btn-primary:focus-visible, .btn-link:focus-visible, .segmented a:focus-visible, .theme-toggle:focus-visible,
-.card-linked:focus-within, a.kpi-link:focus-visible { outline: none; box-shadow: var(--ring); }
+/* En contour, pas en ombre : bien des boutons retirent ou changent leur ombre, et l'anneau partait avec elle. */
+button:focus-visible, .btn-primary:focus-visible, .btn-link:focus-visible, .segmented a:focus-visible, .theme-toggle:focus-visible, a.kpi-link:focus-visible { outline: var(--ring-line); }
+.card-linked:focus-within { outline: none; box-shadow: var(--ring); }
 button:disabled { opacity: .45; box-shadow: none; transform: none; }
 .dag-form.is-prod button { background: var(--st-ko); border-color: var(--st-ko); color: var(--on-accent); }
 .dag-form.is-prod button:hover:not(:disabled) { color: var(--on-accent); background: color-mix(in srgb, var(--st-ko) 85%, #000); border-color: color-mix(in srgb, var(--st-ko) 85%, #000); }
@@ -691,6 +697,7 @@ button:disabled { opacity: .45; box-shadow: none; transform: none; }
 .segmented a:hover { color: var(--text); background: color-mix(in srgb, var(--surface) 55%, transparent); }
 .segmented a.active { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 18, 53, .14); }
 .segmented > .muted:not(a), .segmented .note { padding: 0 8px; }
+.segmented > .muted:not(a) { color: color-mix(in srgb, var(--muted) 90%, var(--text)); }  /* sur la piste, plus foncée que la page */
 .view-bar { gap: 8px 12px; margin: 8px 0 4px; }
 .view-bar .segmented { margin: 0; }
 .view-bar .note { font-size: 12.5px; }
@@ -800,7 +807,7 @@ tr[data-ticket-card]:hover td { background: color-mix(in srgb, var(--accent-soft
 .retour details.agent > summary:hover, .ticket details.agent > summary:hover {
   transform: translateY(-1px); filter: brightness(1.06); box-shadow: 0 8px 18px -6px color-mix(in srgb, var(--accent) 60%, transparent); }
 .retour details.agent > summary:hover::after, .ticket details.agent > summary:hover::after { transform: translateX(3px); }
-.retour details.agent > summary:focus-visible, .ticket details.agent > summary:focus-visible { outline: none; box-shadow: var(--ring); }
+.retour details.agent > summary:focus-visible, .ticket details.agent > summary:focus-visible { outline: var(--ring-line); }
 .retour details.agent[open] > summary, .ticket details.agent[open] > summary {
   background: var(--surface); color: var(--text); border-color: var(--border); box-shadow: var(--shadow-card); filter: none; }
 .retour details.agent[open] > summary::after, .ticket details.agent[open] > summary::after { content: "▴"; }
@@ -1016,7 +1023,7 @@ a.blocking-row:hover { background: color-mix(in srgb, var(--accent) 7%, var(--su
 
 /* ============================================================ Client en cours (2026-11-12) : un client à la fois dans la barre,
    les autres dans le menu du sélecteur. Les styles .client-chip.strong reprennent ceux des anciennes puces du menu. */
-.client-switch { position: relative; flex: none; }
+.client-switch { position: relative; flex: 0 1 auto; min-width: 0; max-width: 100%; }  /* dans une barre pleine, c'est le nom du client qui s'abrège */
 .client-switch > summary { list-style: none; cursor: pointer; }
 .client-switch > summary::-webkit-details-marker { display: none; }
 .switch-caret { width: 16px; height: 16px; margin-left: -2px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
@@ -1113,8 +1120,8 @@ img.client-icon { width: 1em; height: 1em; object-fit: contain; vertical-align: 
 /* « Vue cockpit » : en vue dans la barre (libellé toujours affiché) et sur la fiche d'un client. */
 .tool-launch.to-cockpit button, .tool-launch.to-cockpit button:hover:not(:disabled) { border-color: var(--accent); background: var(--accent); color: var(--on-accent, #fff); font-weight: 600; white-space: nowrap; }
 .tool-launch.to-cockpit button:hover:not(:disabled) { filter: brightness(1.1); }
-/* La barre est pleine : sous 1 560 px, le bouton garde sa couleur et son icône, sans libellé (celui de la fiche le porte). */
-@media (max-width: 1560px) { .tool-launch.to-cockpit span { display: none; } .tool-launch.to-cockpit button { padding: 6px 10px; } }
+/* La barre est pleine : sous 1 580 px, le bouton garde sa couleur et son icône, sans libellé (celui de la fiche le porte). */
+@media (max-width: 1580px) { .tool-launch.to-cockpit span { display: none; } .tool-launch.to-cockpit button { padding: 6px 10px; } }
 .to-cockpit-home { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; margin: 0 0 16px; padding: 14px 18px;
   border: 1px solid var(--accent); border-radius: 14px; background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
 .to-cockpit-home-text { flex: 1 1 320px; display: flex; flex-direction: column; gap: 2px; }
@@ -1124,7 +1131,7 @@ img.client-icon { width: 1em; height: 1em; object-fit: contain; vertical-align: 
 .to-cockpit-home button, .to-cockpit-home a.btn-primary { flex: none; padding: 9px 18px; font-weight: 600; white-space: nowrap; }
 .to-cockpit-fiche { display: inline-flex; margin: 0; }
 .to-cockpit-fiche button { padding: 6px 14px; font-weight: 600; white-space: nowrap; }
-@media (max-width: 1440px) { .tool-launch-label { display: none; } }
+@media (max-width: 1500px) { .tool-launch-label { display: none; } }
 /* Booster gagné dans InteCG (static/booster.js) : le sachet du jeu tombe au milieu de l'écran, tremble dans un éclair,
    puis flotte ; un reflet le traverse. Sachet, éclair et mouvements reprennent ceux d'InteCG (src/styles/app.css). */
 .booster-won { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; padding: 16px; background: color-mix(in srgb, var(--bg) 55%, transparent); }
@@ -1199,14 +1206,22 @@ button.pal-open.search-wide { flex: 1 1 220px; max-width: 460px; min-width: 0; j
 .bell.bar-icon #bell-count { position: absolute; top: 0; right: 0; width: 0; height: 0; }
 /* Sélecteur du client : pas d'espace de ligne sous la pastille, elle se centre comme le reste de la barre */
 .topbar .client-switch { display: flex; align-items: center; }
-.topbar .client-switch > summary.client-chip { display: flex; margin: 0; }  /* annule « details summary { margin-top: 8px } » (ligne 101) */
-/* Recherche au centre de la barre : trois colonnes (gauche | recherche | droite), les deux côtés de même largeur.
+.topbar .client-switch > summary.client-chip { display: flex; min-width: 0; margin: 0; }  /* annule « details summary { margin-top: 8px } » (ligne 101) */
+/* Recherche au centre de la barre : gauche | recherche | droite. Quand la place manque, la recherche se resserre d'abord,
+   puis le nom du client s'abrège ; sur un écran très large, les deux côtés ont la même largeur et elle est au milieu.
    Sous 1100 px, les deux groupes sont transparents (display: contents) : la barre garde ses règles flex habituelles. */
 .bar-left, .bar-right { display: contents; }
 @media (min-width: 1101px) {
-  .topbar { display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(220px, 460px) minmax(max-content, 1fr); column-gap: 16px; }
-  .bar-left, .bar-right { display: flex; align-items: center; gap: 14px; min-width: 0; }
-  .bar-right { justify-content: flex-end; }
+  .topbar { column-gap: 16px; }
+  .bar-left, .bar-right { display: flex; align-items: center; gap: 14px; }
+  .bar-left { flex: 0 1 auto; min-width: 0; }
+  .bar-left .nav { flex: none; }
+  .bar-left .client-switch { min-width: 120px; }
+  .bar-right { flex: 1 0 auto; justify-content: flex-end; }
+  button.pal-open.search-wide { flex: 0 99999 460px; min-width: 160px; }  /* 99999 : elle cède tout avant que le nom ne perde une fraction de pixel, donc une lettre */
+}
+@media (min-width: 1980px) {
+  .topbar:not(.ck-bar) { display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(220px, 460px) minmax(max-content, 1fr); }
   button.pal-open.search-wide { max-width: none; width: 100%; }
 }
 @media (max-width: 1100px) { .search-wide kbd { display: none; } }  /* la loupe seule : les onglets gardent leur place */
@@ -1283,8 +1298,9 @@ a.stat-link:hover .stat-go, a.stat-link:focus-visible .stat-go { opacity: 1; }
 .deadline-bar { align-items: center; }
 .deadline-bar .deadline-client { order: 2; margin-left: auto; }
 .deadline-bar .segmented:last-child { order: 3; }
+.deadline-bar .deadline-client, .deadline-client-pick { max-width: 100%; }
 .deadline-client-pick { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 12px; border: 1px solid var(--border); border-radius: 99px; background: var(--surface); font-size: 13px; color: var(--muted); margin: 8px 0 4px; }
-.deadline-client-pick select { font: inherit; font-weight: 600; color: var(--text); border: 0; background: transparent; padding: 3px 4px; cursor: pointer; }
+.deadline-client-pick select { min-width: 0; font: inherit; font-weight: 600; color: var(--text); border: 0; background: transparent; padding: 3px 4px; cursor: pointer; }
 .deadline-client-pick:focus-within { border-color: var(--accent); }
 .deadline-client-pick select:focus { outline: none; }
 
@@ -1294,7 +1310,7 @@ a.stat-link:hover .stat-go, a.stat-link:focus-visible .stat-go { opacity: 1; }
 .client-menu a.client-menu-fiche { flex: none; font-size: 12px; font-weight: 600; color: var(--muted); padding: 4px 10px; border: 1px solid var(--border); border-radius: 99px; }
 .client-menu a.client-menu-fiche:hover { color: var(--accent); border-color: var(--accent); }
 /* Barre resserrée (901–1180 px) : onglets inactifs en icône seule, l'onglet actif garde son libellé */
-@media (min-width: 901px) and (max-width: 1180px) { .nav-item:not(.active) > span { display: none; } .nav-item:not(.active) { padding-left: 10px; padding-right: 10px; } }
+@media (min-width: 901px) and (max-width: 1400px) { .nav-item:not(.active) > span { display: none; } .nav-item:not(.active) { padding-left: 10px; padding-right: 10px; } }
 
 /* Raccourcis du client en cours : dock de boutons ronds au bord droit, centré en hauteur ; nom en bulle au survol.
    Pas de rebond de défilement (Mac) : sinon la page rebondit et le dock, fixe, a l'air décroché. */
@@ -1459,6 +1475,7 @@ html.palette-open .notes, html.drawer-open .notes, html.term-open .notes { displ
 .gauge-head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
 .gauge-head strong { font-size: 18px; color: var(--text); font-variant-numeric: tabular-nums; }
 .gauge-gap { margin-left: auto; padding: 1px 8px; border-radius: 99px; background: var(--pa-done); font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.gauge-gap .muted { color: color-mix(in srgb, var(--muted) 75%, var(--text)); }  /* « / attendu 79 % », sur un pastel */
 .gauge-track { position: relative; height: 10px; border-radius: 99px; background: color-mix(in srgb, var(--border) 70%, var(--surface)); }
 .gauge-fill { height: 100%; border-radius: 99px; background: var(--st-progress); min-width: 4px; }
 .gauge-expected { position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1.5px; border-radius: 2px; background: var(--text); box-shadow: 0 0 0 2px var(--surface); }
@@ -1739,6 +1756,7 @@ p.small-note { margin: 10px 2px 0; }
 .topbar .client-chip.client-add:hover { border-color: var(--accent); }
 /* Dernière synchro Notion d'un client : à côté du bouton Rafraîchir (fiche) et sur sa carte (Clients) */
 .last-sync { font-size: 12.5px; white-space: nowrap; }
+@media (max-width: 700px) { .last-sync, .to-cockpit-fiche button { white-space: normal; } }
 p.last-sync { margin: 4px 0 6px; }
 /* Texte lu par les lecteurs d'écran seulement */
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
@@ -1785,7 +1803,7 @@ p.last-sync { margin: 4px 0 6px; }
 .cl-group > summary::before { content: "›"; display: inline-block; transition: transform .15s ease; }
 .cl-group[open] > summary::before { transform: rotate(90deg); }
 .cl-group-dossier > summary { font-weight: 600; }
-.cl-count { margin-left: auto; font-variant-numeric: tabular-nums; opacity: .7; }
+.cl-count { margin-left: auto; font-variant-numeric: tabular-nums; }
 .cl-row { position: relative; display: flex; align-items: center; margin-top: 2px; border-radius: 8px; }
 .cl-row .cl-session { flex: 1; min-width: 0; }
 .cl-row.is-unread .cl-session-name { font-weight: 600; }
@@ -1888,7 +1906,7 @@ button.claude-ask .claude-mark { width: var(--ask-mark); height: var(--ask-mark)
 /* pastille : nombre de réponses de Claude pas encore ouvertes (à la place d'une notification par réponse) */
 .claude-ask-mark { position: relative; flex: none; display: grid; line-height: 0; }
 .claude-badge { position: absolute; top: -7px; right: -9px; min-width: 17px; height: 17px; box-sizing: border-box; padding: 0 4px; border: 2px solid var(--surface);
-  border-radius: 9px; background: var(--claude); color: #fff; font: 600 10px/13px system-ui, sans-serif; text-align: center; }
+  border-radius: 9px; background: color-mix(in srgb, var(--claude) 80%, #000); color: #fff; font: 600 10px/13px system-ui, sans-serif; text-align: center; }
 /* Texte et touche toujours en place, sans saut de mise en page : la largeur du bouton les découvre, ils n'ont qu'à apparaître. */
 .claude-ask-text { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   opacity: 0; transform: translateX(-8px); transition: opacity .14s ease, transform .3s ease; }
@@ -1903,7 +1921,8 @@ button.claude-ask:is(:hover:not(:disabled), :focus-visible, .is-running, .is-wai
 button.claude-ask:hover:not(:disabled), button.claude-ask:focus-visible { background: var(--surface); color: var(--text); border-color: var(--claude); transform: translateY(-2px);
   box-shadow: 0 18px 38px -14px color-mix(in srgb, var(--claude) 85%, transparent), 0 4px 12px rgba(0, 18, 53, .14); }
 button.claude-ask.is-waiting { border-color: var(--st-todo); }
-main:has(~ .claude-ask) { padding-bottom: 104px; }  /* la fin de la page se lit au-dessus du bouton */
+.claude-ask ~ .footer { padding-bottom: 104px; }  /* tout en bas, le pied de page se lit au-dessus du bouton */
+@media (max-width: 640px) { .notes-fab ~ .footer { padding-bottom: 136px; } }  /* téléphone : le bouton Notes, posé au-dessus de Console, monte plus haut */
 html.claude-open .claude-ask, html.term-open .claude-ask, html.palette-open .claude-ask, html.drawer-open .claude-ask { display: none; }
 @media (prefers-reduced-motion: reduce) { button.claude-ask, .claude-ask-text, button.claude-ask kbd { transition: none !important; } }
 :root[data-motion="off"] :is(button.claude-ask, .claude-ask-text, button.claude-ask kbd) { transition: none !important; }
@@ -1948,7 +1967,7 @@ html.palette-open .claude-panel, html.drawer-open .claude-panel, html.term-open 
    la dernière réponse et pendant qu'il travaille. Mêmes gabarits, mêmes classes : ce bloc ne fait que les rhabiller. Les variables
    --c-* ne valent qu'ici ; la nuit suit le thème de Jarvis (bouton de thème, ou le système en Auto). */
 :is(.cl, .claude-panel) {
-  --c-bg: #faf9f5; --c-side: #f3f1e9; --c-surface: #ffffff; --c-text: #1f1e1d; --c-muted: #73726c; --c-border: #e3e1d7;
+  --c-bg: #faf9f5; --c-side: #f3f1e9; --c-surface: #ffffff; --c-text: #1f1e1d; --c-muted: #6a6963; --c-border: #e3e1d7;
   --c-bubble: #f0eee6; --c-hover: #ebe9df; --c-send: #c96442; --c-send-hover: #b5573a; --c-shadow: 0 4px 20px rgba(31, 30, 29, .06);
   --c-font: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;  /* police d'interface du système */
   background: var(--c-bg); color: var(--c-text);
@@ -2023,8 +2042,8 @@ html.palette-open .claude-panel, html.drawer-open .claude-panel, html.term-open 
   .cl-ask-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
   .cl-ask-actions button, .cl-ask-actions button:hover:not(:disabled), .cl-ask-actions button:focus-visible { min-height: 34px; padding: 0 14px; border: 1px solid var(--c-border); border-radius: 10px; background: transparent; color: var(--c-text); font-size: 14px; font-weight: 500; box-shadow: none; transform: none; }
   .cl-ask-actions button:hover:not(:disabled) { background: var(--c-hover); }
-  .cl-ask-actions button.cl-ask-yes, .cl-ask-actions button.cl-ask-yes:focus-visible { border-color: var(--c-send); background: var(--c-send); color: #fff; }
-  .cl-ask-actions button.cl-ask-yes:hover:not(:disabled) { border-color: var(--c-send-hover); background: var(--c-send-hover); color: #fff; }
+  .cl-ask-actions button.cl-ask-yes, .cl-ask-actions button.cl-ask-yes:focus-visible { border-color: #b9573a; background: #b9573a; color: #fff; }  /* l'orange de l'envoi, un peu plus foncé : il porte un texte blanc */
+  .cl-ask-actions button.cl-ask-yes:hover:not(:disabled) { border-color: #a94d32; background: #a94d32; color: #fff; }
   .cl-sign .claude-mark { width: 22px; height: 22px; }
   .cl-working { gap: 10px; font-size: 15px; }
   .cl-spark { display: grid; line-height: 0; }
@@ -2084,7 +2103,7 @@ html.palette-open .claude-panel, html.drawer-open .claude-panel, html.term-open 
 .agent-option-why { display: block; color: var(--muted); font-size: 13px; }
 .agent-reco-why { margin: 2px 0 0; font-size: 13px; }
 .agent-question-num { display: inline-grid; place-items: center; width: 1.6em; height: 1.6em; margin-right: 4px; border-radius: 50%;
-  background: var(--warn); color: var(--bg); font-size: .85em; }
+  background: var(--warn); color: #001235; font-size: .85em; }
 .agent-question-detail { font-size: 13.5px; }
 .agent-context { padding: 10px 12px; border-radius: 8px; background: var(--bg); margin-bottom: 12px; }
 .agent-context h3 { margin: 0 0 6px; font-size: 13px; color: var(--muted); font-weight: 600; }

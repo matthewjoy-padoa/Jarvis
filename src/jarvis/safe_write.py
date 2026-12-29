@@ -6,11 +6,12 @@ l'ancien d'un bloc (os.replace) : un arrêt brutal pendant l'écriture (Jarvis t
 au lieu d'un fichier à moitié écrit, que Jarvis relirait comme vide ; un lecteur voit l'ancien contenu ou le nouveau, jamais
 un mélange. Le fichier écrit n'est lisible que par son propriétaire (600), comme le reste des données.
 
-À la lecture (read_json), un fichier d'état abîmé (retouché à la main, disque en faute) est mis de côté.
+À la lecture (read_json, read_items), un fichier d'état abîmé (retouché à la main, disque en faute) est mis de côté.
 """
 import json
 import logging
 import os
+import shutil
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -39,6 +40,11 @@ def write_json(path: Path, data, *, indent: int | None = None, sort_keys: bool =
     write_text(path, json.dumps(data, ensure_ascii=False, indent=indent, sort_keys=sort_keys, default=default))
 
 
+def aside(path: Path) -> Path:
+    """Où mettre de côté un fichier abîmé : « <nom>.illisible-<date> », à réparer à la main (cherché par main._set_aside_notes)."""
+    return path.with_suffix(f".illisible-{datetime.now():%Y%m%d-%H%M%S}")
+
+
 def read_json(path: Path, default):
     """Contenu JSON de path ; default s'il manque. Abîmé, ou d'une autre forme que default (liste, objet) : mis de côté
     (« <nom>.illisible-<date> », à réparer à la main), comme l'historique des agents, et Jarvis repart de default."""
@@ -50,10 +56,30 @@ def read_json(path: Path, default):
         return default
     except ValueError:  # JSON ou UTF-8 invalide
         pass
-    aside = path.with_suffix(f".illisible-{datetime.now():%Y%m%d-%H%M%S}")
+    kept = aside(path)
     try:
-        path.replace(aside)
+        path.replace(kept)
     except FileNotFoundError:  # une autre page l'a mis de côté au même moment
         return default
-    log.warning(f"{path.name} illisible : mis de côté sous {aside.name}, Jarvis repart d'un fichier vide.")
+    log.warning(f"{path.name} illisible : mis de côté sous {kept.name}, Jarvis repart d'un fichier vide.")
     return default
+
+
+def read_items(path: Path, parse) -> list:
+    """Liste JSON de path, chaque élément passé à parse : l'historique que Jarvis relit au démarrage, puis réécrit. Un élément
+    abîmé ne fait pas perdre les autres ; le fichier d'origine est alors gardé à côté, sinon la réécriture l'effacerait."""
+    found, broken = [], 0
+    try:
+        items = read_json(path, [])
+    except OSError as e:  # droits, disque : Jarvis démarre quand même
+        log.warning(f"{path.name} ne peut pas être lu : {e}")
+        return []
+    for item in items:
+        try:
+            found.append(parse(item))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            broken += 1
+    if broken:
+        shutil.copy2(path, kept := aside(path))
+        log.warning(f"{path.name} : {broken} élément(s) illisible(s), laissé(s) de côté. L'original est gardé sous {kept.name}.")
+    return found

@@ -931,9 +931,6 @@ def advance(root: Path = PROJECT_ROOT) -> dict:
     return {"termine": True, "compte_rendu": _report(slugs, plan_errors, merged) + bau_line, "utilisateurs": unknown_users(root)}
 
 
-BAU_ERRORS = FAILURES  # un échec des demandes BAU n'arrête pas les clients
-
-
 def _bau_planned(state: dict, root: Path) -> list[dict]:
     """Requêtes des demandes BAU d'après leur empreinte, si elles sont du passage. Un plan en échec est gardé pour le
     compte rendu (state["bau_erreur"]) : les clients, eux, continuent."""
@@ -942,7 +939,7 @@ def _bau_planned(state: dict, root: Path) -> list[dict]:
     from jarvis import bau
     try:
         return bau.planned(root)
-    except BAU_ERRORS as e:
+    except FAILURES as e:
         state["bau_erreur"] = f"plan : {e}"
         return []
 
@@ -957,7 +954,7 @@ def _bau_merged(state: dict, root: Path, errors: dict) -> list[str]:
     if not error:
         try:
             return [bau.report(bau.merge(root))]
-        except BAU_ERRORS as e:
+        except FAILURES as e:
             error = f"fusion : {e}"
     errors[bau.LABEL] = error
     return [f"ÉCHEC {bau.LABEL} : {error}"]

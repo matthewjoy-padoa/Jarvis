@@ -19,7 +19,7 @@ html:root[data-style="sobre"] {
   --pa-ko: light-dark(#fae3e0, rgba(229, 139, 130, .18)); --pa-done: light-dark(#dbefe2, rgba(119, 192, 147, .18));
   --ctl-seg: 24px; --radius: 6px; --line: 1px; --shadow: none; --shadow-card: none;
   --shadow-lift: 0 6px 16px -8px light-dark(rgba(16, 24, 40, .25), rgba(0, 0, 0, .5));
-  --ring: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent);
+  --ring: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent); --ring-line: 2px solid color-mix(in srgb, var(--accent) 40%, transparent);
 
   body { font-size: 13.5px; }
   .footer { font-size: 12.5px; }
@@ -104,6 +104,7 @@ html:root[data-style="sobre"] {
   .segmented { padding: 2px; border-radius: 6px; }
   .segmented a, .segmented button { padding-inline: 11px; border-radius: 4px; box-shadow: none; }
   .segmented a.active, .segmented button.active, .nav-item.active { box-shadow: 0 0 0 1px var(--border); }
+  .agent-question-num { color: light-dark(#fff, #001235); }  /* l'ambre de cette vue est plus foncé en clair */
   .retour details.agent > summary, .ticket details.agent > summary, .ticket-agent-btn { border-radius: 6px; background: var(--accent); box-shadow: none; }
   .retour details.agent > summary:hover, .ticket details.agent > summary:hover { filter: none; box-shadow: none; }
   /* Ouvert, ou replié dans une ligne de la liste (bouton discret, texte sombre) : fond clair, pas le bleu plein */
