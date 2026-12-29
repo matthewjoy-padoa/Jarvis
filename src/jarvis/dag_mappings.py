@@ -296,6 +296,11 @@ def _ruff(repo: Path, files: list[Path]) -> bool:
     return all(r.returncode == 0 for r in runs)
 
 
+def preselected(line, found: Sheets | None) -> bool:
+    """Ce mapping s'écrit d'office : prêt, ou sans onglet rempli dans une feuille qui, elle, existe."""
+    return line.state == READY or line.state == NO_TAB and found is not None
+
+
 def write(repo: Path, report: dict, found: Sheets | None, plans: list[ResourcePlan], chosen: set[str] | None = None) -> tuple[str, str]:
     """Écrit les mappings READY et NO_TAB de ces ressources (chosen : seulement ceux-là ; None : tous) dans le dossier du
     client. (ce qui a été écrit, "") ou ("", ce qui l'empêche) : tout est préparé et relu avant la première écriture, donc

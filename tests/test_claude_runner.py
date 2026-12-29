@@ -1085,7 +1085,7 @@ def test_the_launch_card_shows_what_unblocking_agents_may_do(monkeypatch, tmp_pa
 
     monkeypatch.setattr(main.claude, "kept_labels", lambda category, forbid=(): ["Bash(uv lock *)"] if category == "déblocage DAG" else [])
     page = main.templates.env.get_template("_cockpit_launch.html").render(
-        d=D, ref="1", group=SimpleNamespace(to_inject=[]), by_groups=False, stack="snap", added=[], plan=SimpleNamespace(ordered=True), checks=SimpleNamespace(counts={}, problem="", lines=[], launchable=False),
+        d=D, ref="1", group=SimpleNamespace(to_inject=[]), by_groups=False, stack="snap", added=[], plan=SimpleNamespace(ordered=True), checks=SimpleNamespace(counts={}, problem="", lines=[], launchable=False, new=[], stuck={}),
         colors={}, at=datetime.now(), kept=main._kept("déblocage DAG"), kept_for="déblocage DAG")
     assert "Bash(uv lock *)" in page and 'hx-post="/deploiements/acme/autorisations/oublier"' in page
 
