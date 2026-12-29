@@ -19,7 +19,7 @@ from pathlib import Path
 import httpx
 
 from jarvis.safe_write import write_json
-from jarvis.config import PROJECT_ROOT, data_dir, plain
+from jarvis.config import PROJECT_ROOT, data_dir, parse_env_line, plain
 from jarvis.queries import ConfigError, page_id_of
 from jarvis.sync_notion import (ICON_FILE, RECETTE_COLUMNS, RECETTE_CONTENT, SyncError, _page_id, add_users, load_config, mark_checked,
                                     publish, summary, unknown_users, versions)
@@ -108,9 +108,8 @@ def load_token(root: Path = PROJECT_ROOT) -> str | None:
     env = root / ".env"
     if not raw and env.is_file():
         for line in env.read_text(encoding="utf-8").splitlines():
-            key, _, value = line.partition("=")
-            if key.strip() == "NOTION_TOKEN" and value.strip():
-                raw = value.split(" #")[0].strip().strip('"').strip("'")
+            if (parsed := parse_env_line(line)) and parsed[0] == "NOTION_TOKEN" and parsed[1]:
+                raw = parsed[1]
     return plain(raw) or None
 
 

@@ -1054,6 +1054,8 @@ async def client_save(request: Request, background: BackgroundTasks):
         if existing and (previous := client_config.load(existing)):  # ce que le formulaire ne porte pas est gardé
             cfg = dataclasses.replace(cfg, archived=previous.archived, archived_at=previous.archived_at, auto_sync=previous.auto_sync,
                                       notion_label=previous.notion_label)  # libellé : page « Liens » seulement
+            if previous.db_name and (previous.db_name, previous.db_port) != (cfg.db_name, cfg.db_port) and _dag_runs(existing):
+                raise client_config.ConfigError(BASE_IN_USE.format(client=previous.client))
         client_config.save(cfg, new=existing is None)
     except client_config.ConfigError as e:
         return _client_form(request, _config_or_fiche(existing)[0] if existing else None, str(e), new=existing is None, form=form)
@@ -1063,6 +1065,14 @@ async def client_save(request: Request, background: BackgroundTasks):
         return RedirectResponse(f"/clients?enregistre={cfg.slug}", status_code=303)
     _sync_new_client(cfg.slug, background)  # nouveau client : ses données arrivent sans attendre la routine ni « Rafraîchir »
     return RedirectResponse(_fiche_url(request, cfg.slug), status_code=303)
+
+
+BASE_IN_USE = "Un DAG de {client} tourne encore et lit sa base : attends sa fin, ou arrête son suivi, avant de changer la base ou le port."
+
+
+def _dag_runs(slug: str) -> bool:
+    """Un DAG de ce client tourne, ou un de ses enchaînements est en cours : couper son tunnel le ferait échouer."""
+    return any(w.running and w.slug == slug for w in dag_watch.watches) or any(c.running and c.slug == slug for c in dag_chains.chains)
 
 
 def _just_added(cfg) -> bool:
@@ -1128,7 +1138,8 @@ def client_db_state(request: Request, slug: str):
 def client_db_action(request: Request, slug: str, action: str = Form(""), db_name: str = Form(""), db_port: str = Form("")):
     """Ouvre (ou relance) le tunnel vers la base du client avec le script de connexion de l'équipe, ou le coupe.
     La fenêtre du bouton envoie aussi la base et le port : au premier clic (« ouvrir » : enregistrés, puis le tunnel
-    s'ouvre) ou pour les modifier (« enregistrer » : le tunnel ouvert sur l'ancien réglage est coupé)."""
+    s'ouvre) ou pour les modifier (« enregistrer » : le tunnel ouvert sur l'ancien réglage est coupé ; refusé tant qu'un
+    DAG du client tourne)."""
     config = client_config.load(slug)
     if not config:
         raise HTTPException(404, f"Client inconnu : {slug}")
@@ -1136,6 +1147,8 @@ def client_db_action(request: Request, slug: str, action: str = Form(""), db_nam
         return _client_db(request, slug, databases.close(config))
     if db_name.strip() or action == "enregistrer" or not config.db_name:
         try:
+            if config.db_name and (db_name.strip(), db_port.strip()) != (config.db_name, str(config.db_port)) and _dag_runs(slug):
+                raise client_config.ConfigError(BASE_IN_USE.format(client=config.client))
             saved = client_config.set_database(slug, db_name, db_port)
         except client_config.ConfigError as e:
             return _client_db(request, slug, ask={"db_name": db_name.strip(), "db_port": db_port.strip(), "error": str(e)})
@@ -1228,7 +1241,7 @@ def client_retire(request: Request, slug: str):
         config = client_config.load(slug)
     except client_config.UnreadableConfig:  # il se retire quand même ; la base de son tunnel n'est plus connue
         config = None
-    if any(w.running and w.slug == slug for w in dag_watch.watches) or any(c.running and c.slug == slug for c in dag_chains.chains):
+    if _dag_runs(slug):
         cfg = config or client_config.ClientConfig.from_deployment(_get(slug))
         return _client_form(request, cfg, f"Un DAG de {cfg.client} tourne encore : attends sa fin, ou arrête son suivi, puis retire-le.", new=False)
     try:

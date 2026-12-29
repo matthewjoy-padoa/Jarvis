@@ -387,7 +387,7 @@ CHAT_FRAME = (
     "code, un commit ou une PR. Réponds en français, court, en citant les fichiers (fichier:ligne).")
 ASK_TIMEOUT = permission_hook.WAIT + 300  # secondes laissées par Claude Code au hook d'autorisation, qui attend ta réponse un peu moins
 PERMISSION_HOOK = Path(permission_hook.__file__).resolve()
-# Les logs des DAGs Airflow ne se lisent dans aucune discussion : le cadre (CHAT_FRAME) le demande, ces règles l'imposent (log_rules).
+# Aucun agent ne lit les logs des DAGs Airflow : le cadre des discussions (CHAT_FRAME) le demande, ces règles l'imposent à tous (log_rules).
 LOGS_DENIED = ("Read(logs/**)", "Read(**/logs/**)")
 SESSION_GONE = "No conversation found"  # réponse de Claude Code à --resume quand il n'a plus la session (il efface les anciennes)
 SESSION_LOST = ("Claude Code n'a plus la session de cet agent : ton message n'est pas arrivé. Relance-le, ou écris-lui de nouveau : "
@@ -1080,12 +1080,12 @@ class ClaudeRunner:
                 cmd += [option, str(value)]
         for d in self.add_dirs:
             cmd += ["--add-dir", str(d)]
-        if chat:
-            cmd += ["--disallowedTools", *dict.fromkeys([*self.log_rules(self.workplace(chat)), *chat.denied])]
+        denied = [*self.log_rules(self.workplace(chat)), *chat.denied] if chat else self.log_rules(self.worktrees_dir)
+        cmd += ["--disallowedTools", *dict.fromkeys(denied)]
         return cmd + ["--allowedTools", *tools] if tools else cmd  # en dernier : l'option prend tous les arguments qui suivent
 
     def log_rules(self, place: Path) -> tuple[str, ...]:
-        """Lectures interdites à une discussion ouverte dans place : les logs d'Airflow, que le clone de l'orchestrator garde
+        """Lectures interdites à un agent qui travaille dans place : les logs d'Airflow, que le clone de l'orchestrator garde
         dans logs/. Ailleurs, un sous-dossier « logs » est du code comme un autre : seuls logs/ et celui de l'orchestrator le sont."""
         home = self.orchestrator_dir.resolve()
         return LOGS_DENIED if place.resolve() == home else (LOGS_DENIED[0], f"Read(/{home}/logs/**)")

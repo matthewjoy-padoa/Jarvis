@@ -1090,7 +1090,7 @@ def test_the_launch_card_shows_what_unblocking_agents_may_do(monkeypatch, tmp_pa
     assert "Bash(uv lock *)" in page and 'hx-post="/deploiements/acme/autorisations/oublier"' in page
 
 
-def test_no_discussion_may_read_the_airflow_logs(repo, tmp_path):
+def test_no_agent_may_read_the_airflow_logs(repo, tmp_path):
     """Dans le clone de l'orchestrator : tout dossier logs. Ailleurs : logs/ et celui de l'orchestrator, mais pas un
     sous-dossier « logs » du code."""
     runner = ClaudeRunner(repo, tmp_path / "agents")
@@ -1103,7 +1103,11 @@ def test_no_discussion_may_read_the_airflow_logs(repo, tmp_path):
     for category in ("discussion", "rapport DAG", "création DAG", "déblocage DAG"):
         assert denied(category=category) == ["Read(logs/**)", "Read(**/logs/**)"]
     assert denied(denied=["Read(logs/**)", "Bash(curl *)"], grants=["Bash(ls *)"]) == ["Read(logs/**)", "Read(**/logs/**)", "Bash(curl *)"]
-    assert denied(workdir=str(tmp_path)) == ["Read(logs/**)", f"Read(/{repo.resolve()}/logs/**)"]
+    elsewhere = ["Read(logs/**)", f"Read(/{repo.resolve()}/logs/**)"]
+    assert denied(workdir=str(tmp_path)) == elsewhere
+    command = runner.build_command()  # agent sur une branche, dans son worktree
+    at = command.index("--disallowedTools")
+    assert command[at + 1:at + 3] == elsewhere and command[at + 3] == "--allowedTools"
 
 
 def test_a_discussion_whose_session_is_gone_starts_again_from_its_story(repo, tmp_path):

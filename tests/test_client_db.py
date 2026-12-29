@@ -234,6 +234,25 @@ def test_changing_the_base_in_the_configuration_cuts_the_old_tunnel_only_then(ap
     assert cut == [("acme", "base-acme", 15440), ("acme", "base-neuve", 15440), ("acme", "base-neuve", 15441)]
 
 
+def test_the_base_does_not_change_while_a_dag_of_the_client_runs(app, cut, monkeypatch):
+    """Couper le tunnel sous un DAG le ferait échouer : ni « Configurer » ni la fenêtre du bouton « Base » ne le font."""
+    from types import SimpleNamespace
+    _saved(app, db_name="base-acme", db_port="15440")
+    window = {"action": "enregistrer", "db_name": "base-acme", "db_port": "15441"}
+    running = SimpleNamespace(running=True, slug="acme")
+    for watches, chains in (([running], []), ([], [running])):  # entre deux DAGs d'un enchaînement, aucun run ne tourne
+        with monkeypatch.context() as during:
+            during.setattr(main, "dag_watch", SimpleNamespace(watches=watches))
+            during.setattr(main.dag_chains, "chains", chains)
+            refused = _saved(app, existing_slug="acme", db_name="base-acme", db_port="15441")
+            assert refused.status_code == 200 and "Un DAG de Acme tourne encore" in refused.text
+            assert "Un DAG de Acme tourne encore" in app.post("/clients/acme/base", data=window).text
+            assert _saved(app, existing_slug="acme", db_name="base-acme", db_port="15440", software="Pulse").status_code == 303  # base inchangée
+    assert cut == [] and client_config.load("acme").db_port == 15440
+    app.post("/clients/acme/base", data=window)
+    assert cut == [("acme", "base-acme", 15440)] and client_config.load("acme").db_port == 15441
+
+
 def test_the_proposed_port_is_not_one_that_already_answers(app, monkeypatch, tunnel):
     monkeypatch.setattr(client_config, "DB_FIRST_PORT", tunnel)
     _saved(app)

@@ -499,7 +499,7 @@ def test_a_raw_log_line_kept_by_a_broken_watch_never_reaches_the_agent():
     """Un suivi sorti en erreur garde sa dernière notification, qui cite une ligne de log : elle se lit à l'écran, pas dans un brief."""
     from jarvis import dag_report
     raw = "❌ etl-firm · load : erreur de code/données, pas de relance. Va voir : ValueError: doublon Marchand Elodie née le 12/03/1984"
-    watch = SimpleNamespace(id=1, summary=raw, group="ko", clears=2, running=False)
+    watch = SimpleNamespace(id=1, summary=raw, status="en échec ou incomplet", group="ko", clears=2, running=False)
     notes, incoherent = dag_report.notes(watch, "")
     line = dag_report.Line(SimpleNamespace(dag_id=DAGS[0], name="firm"), watch, tuple(notes), incoherent)
     text = dag_report.brief(Deployment(slug="acme", client="Acme", software="Uegar"), "snap", [line], lambda w: None)

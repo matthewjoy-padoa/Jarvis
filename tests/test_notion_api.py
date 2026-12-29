@@ -288,6 +288,8 @@ def test_token_comes_from_env_file(tmp_path, monkeypatch):
     assert notion_api.load_token(tmp_path) is None
     (tmp_path / ".env").write_text('NOTION_TOKEN="ntn_test"\n')
     assert notion_api.load_token(tmp_path) == "ntn_test"
+    (tmp_path / ".env").write_text("NOTION_TOKEN='ntn_\"x'  # jeton\n", encoding="utf-8")  # lu comme la page Réglages l'a écrit
+    assert notion_api.load_token(tmp_path) == 'ntn_"x'
 
 
 def test_people_column_keeps_notion_ids():
