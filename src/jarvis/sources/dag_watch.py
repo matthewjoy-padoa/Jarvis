@@ -27,9 +27,10 @@ from jarvis.sources.airflow import AIR_COMMAND
 
 WATCH_STATUSES = {"suivi en cours": IN_PROGRESS, "vert": DONE, "en échec ou incomplet": KO, "Airflow injoignable": KO,
                   "arrêté": KO, "interrompu": KO}
-EXIT_STATUS = {0: "vert", 1: "en échec ou incomplet", 2: "Airflow injoignable"}  # codes de sortie de air.py watch
+EXIT_STATUS = {0: "vert", 1: "en échec ou incomplet", 2: "Airflow injoignable", 3: "interrompu"}  # codes de sortie de air.py watch ; 3 : on ne sait pas comment le run a fini
 CLEAR = "Clear "  # début des lignes qu'air.py imprime à chaque relance d'une tâche ou d'un batch
 NOTIF = "[notif] "  # préfixe des lignes JSON imprimées par air.notify sous Jarvis (AIR_NOTIFY=print)
+CUT = "🔌"  # début des messages d'air.py quand Airflow ne répond plus, ou répond en erreur
 ETAT = "[etat] "  # préfixe des lignes JSON d'avancement imprimées par air.watch sous Jarvis (air.progress)
 
 
@@ -176,6 +177,8 @@ class DagWatcher:
                     if line.startswith(ETAT):  # avancement : gardé avec le suivi, pas dans son journal (une ligne par minute)
                         if (state := payload(line, ETAT)) is not None:
                             w.progress = state
+                            if w.summary.startswith(CUT):  # le run vient d'être relu : Airflow répond à nouveau
+                                w.summary = ""
                             self._save()
                         continue
                     out.write(line)

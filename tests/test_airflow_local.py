@@ -84,6 +84,22 @@ def test_a_start_runs_the_command_in_the_clone_and_says_how_it_ended(tmp_path, m
     assert "introuvable (commande-qui-n-existe-pas)" in settle(airflow, url).error
 
 
+def test_a_badly_written_command_is_told_not_a_broken_page(tmp_path, monkeypatch):
+    url = f"http://localhost:{free_port()}"
+    monkeypatch.setenv("AIRFLOW_START", "docker compose -f 'local.yaml up")
+    assert "mal écrite" in LocalAirflow().start(tmp_path, url).error
+    monkeypatch.setattr(main, "airflow", SimpleNamespace(base_url=url))
+    page = TestClient(main.app).get("/airflow/local")
+    assert page.status_code == 200 and "corrige AIRFLOW_START" in page.text
+
+
+def test_a_start_always_ends_whatever_the_command_prints(tmp_path, monkeypatch):
+    url, airflow = f"http://localhost:{free_port()}", LocalAirflow()
+    monkeypatch.setenv("AIRFLOW_START", f"{sys.executable} -c \"import os; os.write(2, bytes([233, 10])); os._exit(1)\"")  # pas de l'UTF-8
+    airflow.start(tmp_path, url)
+    assert settle(airflow, url).status == "erreur"
+
+
 def test_the_airflow_button_on_the_client_screen(monkeypatch, served):
     c = TestClient(main.app, cookies={main.INTERFACE_COOKIE: "cockpit"})
     assert 'hx-get="/airflow/local"' in c.get("/deploiements/client-demo").text  # dans la barre de l'étape, sur l'écran du client

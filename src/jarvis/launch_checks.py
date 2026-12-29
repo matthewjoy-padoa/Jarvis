@@ -144,7 +144,7 @@ def _airflow_says(line: Line, result, loading) -> None:
         return
     if result.kind == ALREADY_RUNNING and line.entry not in line.after:  # Jarvis ne sait pas lequel : il ne peut pas l'attendre
         line.held = True
-        line.notes.append(Note("un run de ce DAG est déjà en cours dans Airflow, et Jarvis ne peut pas le suivre : coche-le pour lancer quand même"))
+        line.notes.append(Note("un run de ce DAG est déjà en cours dans Airflow, et Jarvis ne peut pas le suivre : attends sa fin, sinon l'enchaînement s'arrêtera sur ce DAG"))
 
 
 def _unready(line: Line, d: Deployment, settled: set[str], states: dict, needs: dict) -> dict[str, list]:

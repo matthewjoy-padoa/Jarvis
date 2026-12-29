@@ -126,7 +126,7 @@ def test_watch_runs_air_and_turns_its_notifications_into_jarvis_ones(tmp_path):
     assert "Clear firm_load (1/3)" in watcher.log(w) and watcher.report(w) == "## rapport de test"
 
 
-@pytest.mark.parametrize(("code", "status"), [(1, "en échec ou incomplet"), (2, "Airflow injoignable")])
+@pytest.mark.parametrize(("code", "status"), [(1, "en échec ou incomplet"), (2, "Airflow injoignable"), (3, "interrompu")])
 def test_watch_exit_codes_and_last_line_as_cause(tmp_path, code, status):
     watcher = DagWatcher(tmp_path, None, AIRFLOW_ENV, command=fake_air(tmp_path, ["401: identifiants refusés ou absents."], code=code))
     w = start(watcher)

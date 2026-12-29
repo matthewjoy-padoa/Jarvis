@@ -19,8 +19,8 @@ from jarvis.cockpit import MAPPING_LINE
 from jarvis.models import DONE, IN_PROGRESS, KO, TODO, Deployment
 
 CATEGORY = "rapport DAG"  # AgentRun.category des discussions lancées d'ici : les retrouve pour un client (AgentRun.about)
-GROUPS = {"ko": KO, "warn": KO, "run": IN_PROGRESS, "ok": DONE, "none": TODO}  # couleur de la pastille d'un état (dag_page.STATES)
-ORDER = ("ko", "warn", "ok", "run", "none")  # ce qui coince d'abord ; un run vert avec une remarque passe avant les autres verts
+GROUPS = {"ko": KO, "warn": KO, "run": IN_PROGRESS, "ok": DONE, "lost": TODO, "none": TODO}  # couleur de la pastille d'un état (dag_page.STATES)
+ORDER = ("ko", "warn", "lost", "ok", "run", "none")  # ce qui coince d'abord ; un run vert avec une remarque passe avant les autres verts
 # Ce que le rapport de fin d'un run (air.build_report) dit de ses problèmes.
 FAILED_TASKS = re.compile(r"^⚠️ Tâches en échec : (?P<tasks>.+)$", re.M)
 LOST_LOGS = "Logs introuvables"
@@ -60,7 +60,7 @@ def notes(watch, text: str) -> tuple[list[str], bool]:
     if (m := FAILED_TASKS.search(text)):
         n = len(re.findall(r"`[^`]+`", m["tasks"]))
         found.append(f"{n} tâche{_s(n)} en échec")
-    elif dag_page.watch_state(watch) in ("ko", "warn") and watch.summary:
+    elif dag_page.watch_state(watch) in ("ko", "warn", "lost") and watch.summary:
         found.append(watch.summary)
     mappings = [int(m["values"]) for m in MAPPING_LINE.finditer(text)]
     if mappings:

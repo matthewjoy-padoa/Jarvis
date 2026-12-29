@@ -141,8 +141,10 @@ def group_changes(changes: list[Change]) -> list[tuple[str, list[ChangedItem]]]:
             same.after, same.when = c.after, c.when
         else:
             items[key].changes.append(Change(c.when, c.deployment, c.kind, c.label, c.link, c.notion_url, c.type, c.field, c.before, c.after))
+    for item in items.values():  # revenu à son état de départ : rien n'a changé
+        item.changes = [c for c in item.changes if c.type != "modifie" or c.before != c.after]
     days: dict[str, list[ChangedItem]] = {}
-    for item in sorted(items.values(), key=lambda i: i.when, reverse=True):
+    for item in sorted((i for i in items.values() if i.changes), key=lambda i: i.when, reverse=True):
         days.setdefault(_day_label(item.when), []).append(item)
     return list(days.items())
 

@@ -34,7 +34,7 @@ rien à régler en plus de ces trois variables ; aucun fichier de logs, pas de d
 Airflow 3 (2026-12-23) : API v2 (la v1 n'existe plus), jeton demandé à /auth/token, logs structurés remis au format
 texte que ce script lit (render_log), lots relancés un par un par l'API (plus de session dans l'interface).
 """
-import argparse, ast, http.client, json, os, re, shutil, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
+import argparse, ast, http.client, json, os, re, shutil, subprocess, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -63,6 +63,13 @@ KILLED = re.compile(r"Task exited with return code -9|return code -9|SIGKILL|Kil
 LOGS_LOST = re.compile(r"Could not read served logs.*(Invalid URL|No host supplied)", re.S)
 ACTIVE = (None, "none", "scheduled", "queued", "running", "up_for_retry", "up_for_reschedule", "restarting", "deferred", "awaiting_input")
 LOG_PREFIX = re.compile(r"^\[[^\]]+\] \{[^}]+\} [A-Z]+ - ")
+NO_LOG = "<log indisponible"  # start of what ti_log gives when the API could not give the log
+# Jarvis : fin d'un suivi qui ne sait pas comment le run a fini (dag_watch.EXIT_STATUS), et combien de passages y mènent
+LOST = 3
+GONE_PASSES = 2      # run introuvable (404) à tant de passages de suite : il a été supprimé, ou la base d'Airflow recréée
+REFUSED_CLEARS = 2   # relance refusée (4xx) tant de fois : la tâche est « à regarder », les autres passent
+UNREAD_LOGS = 5      # log illisible à tant de passages : l'erreur reste inconnue
+ERROR_PASSES = 5     # Airflow répond en erreur à tant de passages de suite : on le dit une fois, et on continue d'essayer
 TL_RESOURCE = re.compile(r"transform_and_load_([^.]+)\.")  # task group -> resource
 
 
@@ -85,6 +92,18 @@ BASE = env("AIRFLOW_URL", "http://localhost:8080").rstrip("/")
 
 class Down(Exception):
     """The tunnel (or Airflow's webserver) doesn't answer."""
+
+
+class ApiError(RuntimeError):
+    """Airflow answered with an HTTP error. Jarvis : son code, pour distinguer un refus (4xx) d'une panne passagère (5xx)."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+    @property
+    def refused(self):
+        return 400 <= self.code < 500 and self.code not in (408, 429)
 
 
 _token, _token_lock = None, threading.Lock()  # Airflow 3 : jeton d'accès (24 h), partagé par les lectures de logs en parallèle
@@ -110,7 +129,7 @@ def request(method, path, body=None, headers=None, timeout=60):
 def http_error(e, method, path):
     if e.code == 401:
         sys.exit("401: identifiants refusés ou absents. Renseigne AIRFLOW_USER / AIRFLOW_PASSWORD dans .claude/air.env")
-    return RuntimeError(f"HTTP {e.code} {method} {path}: {e.read().decode('utf-8', 'replace')[:300]}")
+    return ApiError(e.code, f"HTTP {e.code} {method} {path}: {e.read().decode('utf-8', 'replace')[:300]}")
 
 
 def token(stale=None):
@@ -142,7 +161,10 @@ def call(method, path, body=None, text=False, timeout=60):
                 current = token(stale=current)
                 continue
             raise http_error(e, method, path)
-    return raw if text else (json.loads(raw) if raw else {})
+    try:
+        return raw if text else (json.loads(raw) if raw else {})
+    except ValueError:  # Jarvis : une page HTML d'un relais, par exemple ; le suivi réessaie au passage suivant
+        raise RuntimeError(f"réponse illisible {method} {path}")
 
 
 def q(s):
@@ -351,7 +373,7 @@ def ti_log(dag_id, run_id, ti, try_number=None):
     try:
         return render_log(call("GET", path, text=True, timeout=120))
     except (RuntimeError, Down) as e:
-        return f"<log indisponible: {e}>"
+        return f"{NO_LOG}: {e}>"
 
 
 def error_part(log):
@@ -630,6 +652,7 @@ def watch(dag_id, run_id, max_clears, interval, client, clear_killed=True):
     title = f"Airflow · {client}"
     short = dag_id[len(client) + 1:] if dag_id.startswith(client + "-") else dag_id
     down_since, last_tick = None, time.time()
+    gone = errors = 0  # passages de suite : run introuvable, Airflow en erreur
     print(f"Suivi de {dag_id} / {run_id} (relances max {max_clears} par tâche, toutes les {interval} s)", flush=True)
     while True:
         now = time.time()
@@ -637,7 +660,15 @@ def watch(dag_id, run_id, max_clears, interval, client, clear_killed=True):
             print(f"Reprise après une pause de {fmt_dur(now - last_tick)} (veille ?)", flush=True)
         last_tick = now
         try:
-            run = call("GET", f"/api/v2/dags/{q(dag_id)}/dagRuns/{q(run_id)}")
+            try:
+                run = call("GET", f"/api/v2/dags/{q(dag_id)}/dagRuns/{q(run_id)}")
+                gone = 0
+            except (Down, RuntimeError) as e:  # une coupure ou une panne ne dit rien du run : seul un 404 répété le dit supprimé
+                gone = gone + 1 if getattr(e, "code", 0) == 404 else 0
+                if gone < GONE_PASSES:
+                    raise
+                notify(title, f"⛔ {short} : ce run n'existe plus dans Airflow (supprimé, ou base d'Airflow recréée). Fin du suivi")
+                return LOST
             if down_since:
                 print(f"Tunnel rétabli après {fmt_dur(now - down_since)}", flush=True)
                 down_since = None
@@ -660,7 +691,7 @@ def watch(dag_id, run_id, max_clears, interval, client, clear_killed=True):
                     adapt_after_wave(st, wave, cur)
                     st["wave"] = wave = None
             # ---- failed tasks: classify (cached per try), notify what must not be cleared ----
-            eligible = []
+            eligible, unread = [], 0
             for t in (t for t in all_tis if t.get("state") == "failed"):
                 lab = ti_label(t)
                 key = f"{lab}#{t.get('try_number')}"
@@ -674,6 +705,12 @@ def watch(dag_id, run_id, max_clears, interval, client, clear_killed=True):
                     fresh = ti_now(dag_id, run_id, t)
                     if fresh.get("state") != "failed" or fresh.get("try_number") != t.get("try_number"):
                         continue  # cleared or retried meanwhile (e.g. from the UI): not a failure any more
+                    if log.startswith(NO_LOG):  # nothing to classify yet: asked again at the next passes
+                        tries = st.setdefault("unread", {})
+                        tries[key] = tries.get(key, 0) + 1
+                        if tries[key] < UNREAD_LOGS:
+                            unread += 1
+                            continue
                     kind, part = classify(log)
                     st["kinds"][key] = [kind, last_error_line(part)]
                 kind, err = st["kinds"][key]
@@ -691,6 +728,23 @@ def watch(dag_id, run_id, max_clears, interval, client, clear_killed=True):
                     st["notified"][key] = kind
             # ---- launch the next wave: one task, or up to `par` batches of one mapped task ----
             cleared = False
+
+            def try_clear(t, lab):
+                """False when Airflow refuses it (4xx: no right, DAG gone…) ; refused again: told once, the others go on."""
+                try:
+                    clear(dag_id, run_id, t["task_id"], t.get("map_index", -1))
+                    return True
+                except ApiError as e:
+                    if not e.refused:
+                        raise
+                    key, refused = f"{lab}#{t.get('try_number')}", st.setdefault("refused", {})
+                    refused[key] = refused.get(key, 0) + 1
+                    print(f"Relance de {lab} refusée ({refused[key]}/{REFUSED_CLEARS}) : {e}", flush=True)
+                    if refused[key] >= REFUSED_CLEARS:
+                        notify(title, f"❌ {short} · {lab} : Airflow refuse de la relancer (HTTP {e.code}). Va voir")
+                        st["notified"][key] = "refused"
+                    return False
+
             if eligible and not busy:
                 first = eligible[0][0]
                 tid = first["task_id"]
@@ -700,26 +754,30 @@ def watch(dag_id, run_id, max_clears, interval, client, clear_killed=True):
                 elif mapped:
                     ad = st.setdefault("adapt", {}).setdefault(tid, {"par": 1, "base": None, "cap": None})
                     picked = [e for e in eligible if e[0]["task_id"] == tid][:ad["par"]]
+                    sent = []
                     for t, err, counted in picked:
-                        clear(dag_id, run_id, tid, t["map_index"])   # this batch only (+ its failed downstream)
                         lab = ti_label(t)
+                        if not try_clear(t, lab):   # this batch only (+ its failed downstream)
+                            continue
+                        sent.append(t["map_index"])
                         if counted:
                             st["clears"][lab] = st["clears"].get(lab, 0) + 1
                         else:
                             st["requeue"].remove(lab)
                         print(f"Clear {lab} ({st['clears'].get(lab, 0)}/{max_clears}) : {err}", flush=True)
-                    st["wave"] = {"task_id": tid, "batches": [t["map_index"] for t, _, _ in picked], "par": len(picked)}
-                    if len(picked) > 1:
-                        print(f"Vague de {len(picked)} batchs en parallèle", flush=True)
-                    cleared = True
+                    if sent:
+                        st["wave"] = {"task_id": tid, "batches": sent, "par": len(sent)}
+                        cleared = True
+                    if len(sent) > 1:
+                        print(f"Vague de {len(sent)} batchs en parallèle", flush=True)
                 else:
                     t, err, counted = eligible[0]
-                    clear(dag_id, run_id, tid)
-                    st["clears"][tid] = st["clears"].get(tid, 0) + 1
-                    st["wave"] = {"task_id": tid, "batches": [-1], "par": 1, "single": True}
-                    cleared = True
-                    print(f"Clear {tid} ({st['clears'][tid]}/{max_clears}) : {err}", flush=True)
-            waiting = len(eligible) - (len(st["wave"]["batches"]) if cleared else 0)
+                    if try_clear(t, tid):
+                        st["clears"][tid] = st["clears"].get(tid, 0) + 1
+                        st["wave"] = {"task_id": tid, "batches": [-1], "par": 1, "single": True}
+                        cleared = True
+                        print(f"Clear {tid} ({st['clears'][tid]}/{max_clears}) : {err}", flush=True)
+            waiting = unread + len(eligible) - (len(st["wave"]["batches"]) if cleared else 0)
             if waiting and waiting != st.get("waiting"):
                 print(f"{waiting} tâche(s)/batch(s) en échec attendent leur tour", flush=True)
             st["waiting"] = waiting
@@ -749,6 +807,7 @@ def watch(dag_id, run_id, max_clears, interval, client, clear_killed=True):
                 elif dag.get("is_paused"):
                     notify(title, f"⏸ {short} est en pause : le run attend")
                     st["notified"]["queued"] = True
+            errors = 0
         except Down:
             if not down_since:
                 down_since = now
@@ -758,6 +817,9 @@ def watch(dag_id, run_id, max_clears, interval, client, clear_killed=True):
                 return 2
         except RuntimeError as e:
             print(f"Erreur API : {e}", flush=True)
+            errors += 1
+            if errors == ERROR_PASSES:
+                notify(title, f"🔌 Airflow répond en erreur depuis {errors} vérifications : le suivi continue d'essayer. {str(e)[:120]}")
         time.sleep(interval)
 
 
@@ -882,7 +944,15 @@ def main():
             print(f"Lancé : run_id {r['dag_run_id']}")
         elif a.cmd == "watch":
             run_id = a.run_id or latest_run(a.dag_id)["dag_run_id"]
-            sys.exit(watch(a.dag_id, run_id, a.max_clears, a.interval, a.client or load_conf().get("client", ""), a.clear_killed))
+            try:
+                code = watch(a.dag_id, run_id, a.max_clears, a.interval, a.client or load_conf().get("client", ""), a.clear_killed)
+            except SystemExit as e:  # Jarvis : identifiants refusés ; le run, lui, n'a pas échoué
+                print(e.code, flush=True)
+                code = LOST
+            except Exception:  # noqa: BLE001 : Jarvis : un suivi qui plante ne dit rien du run
+                traceback.print_exc()
+                code = LOST
+            sys.exit(code)
         elif a.cmd == "report":
             run_id = a.run_id or latest_run(a.dag_id)["dag_run_id"]
             text, s = build_report(a.dag_id, run_id, journal=a.journal)

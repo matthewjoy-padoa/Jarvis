@@ -6,7 +6,8 @@ import os
 import random
 import re
 import secrets
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass
 import signal
 import threading
 import time
@@ -1852,7 +1853,7 @@ def _running(d: Deployment) -> dict:
 
 HISTORY_ROWS = 6  # derniers runs et enchaînements finis montrés sous « En cours »
 PAUSED_SHOWN = timedelta(hours=24)  # un enchaînement arrêté sur un DAG vert incomplet reste proposé à la reprise ce temps-là dans « En cours »
-HISTORY_STATES = {"ok": ("done", "vert"), "warn": ("todo", "vert, incomplet"), "ko": ("ko", "en échec")}  # état → (pastille, mot)
+HISTORY_STATES = {"ok": ("done", "vert"), "warn": ("todo", "vert, incomplet"), "ko": ("ko", "en échec"), "lost": ("other", "suivi interrompu")}  # état → (pastille, mot)
 
 
 def _run_history(d: Deployment) -> list[dict]:
@@ -2021,7 +2022,7 @@ def _with_waits(d: Deployment, stack: str, dag_ids: list[str]) -> list[Step]:
         for entry in line.after if line else ():
             if (watch := _follow(d, entry, stack)) and not any(s.watch_id == watch for s in steps):
                 steps.append(Step(entry.dag_id, watch_id=watch, adopted=True, needed=entry.dag_id in needed))
-        if not (line and line.runs_here and any(s.dag_id == dag_id and s.adopted for s in steps)):  # un run impossible à suivre : lancé, pas oublié
+        if not (line and line.runs_here and any(s.dag_id == dag_id and s.adopted for s in steps)):  # un run impossible à suivre : pas oublié, son lancement le refusera s'il tourne encore
             steps.append(Step(dag_id))
     return steps
 
@@ -2504,7 +2505,8 @@ def repair_verify(request: Request, sent: Sent, slug: str, agent: int, base: str
         return waiting
     if not base and (ask := _base_first(request, d, base, sent)):
         return _repair_section(request, d, agent, base_ask=ask)
-    result = _runs_already(repair.dag_id, repair.padoa_env) or ActionResult(*_verify_repair(repair, without_base=base == WITHOUT_BASE), simulated=False)
+    refusal = _runs_already(repair.dag_id, repair.padoa_env)  # dit à qui a cliqué, sans rien noter sur la réparation
+    result = ActionResult(*((False, refusal) if refusal else _verify_repair(repair, without_base=base == WITHOUT_BASE)), simulated=False)
     # venu du bloc, le résultat prend sa place seul : la partie, elle, garde la requête ou le commentaire en cours de frappe
     return _result(request, result) if base else _repair_section(request, d, agent, result)
 
@@ -3096,7 +3098,17 @@ def _launch(dag_id: str, padoa_env: str, d: Deployment | None = None, card: str 
 
 def _launch_watched(dag_id: str, padoa_env: str, d: Deployment | None = None, card: str = "", prod_authorized: bool = False):
     """Lance le DAG ; si le lancement est réel, air.py suit le run (relances, notifications, rapport).
-    prod_authorized : seulement quand la personne a tapé PROD. Renvoie le résultat et le suivi (None si rien n'est suivi)."""
+    prod_authorized : seulement quand la personne a tapé PROD. Renvoie le résultat et le suivi (None si rien n'est suivi).
+    Tout lancement passe ici, étape d'enchaînement et relance d'une réparation comprises : c'est ici que se refuse un DAG qui
+    tourne, part déjà, ou partage une ressource avec un DAG en cours."""
+    with _departure(dag_id, padoa_env, d) as refusal:
+        if refusal := refusal or _runs_already(dag_id, padoa_env):
+            return ActionResult(False, refusal, simulated=False), None
+        return _launch_now(dag_id, padoa_env, d, card, prod_authorized)
+
+
+def _launch_now(dag_id: str, padoa_env: str, d: Deployment | None, card: str, prod_authorized: bool):
+    """Le lancement lui-même, une fois son départ noté (_launch_watched)."""
     result = airflow.trigger_dag(dag_id, padoa_env, d.client if d else "", card, prod_authorized)
     w = None
     if result.ok and result.run_id:
@@ -3109,11 +3121,83 @@ def _launch_watched(dag_id: str, padoa_env: str, d: Deployment | None = None, ca
     return result, w
 
 
-def _runs_already(dag_id: str, padoa_env: str) -> ActionResult | None:
-    """Refus de lancer un DAG dont un run est en cours : air.py en lancerait un second. La prod, elle, l'a vu dans l'aperçu."""
+@dataclass(frozen=True)
+class _Departure:
+    """Un DAG en train de partir : demandé, mais son run n'a pas encore de suivi."""
+    slug: str
+    dag_id: str
+    padoa_env: str
+
+
+_departures: list[_Departure] = []
+_chain_departures: list[tuple[frozenset[str], str]] = []  # (DAGs, environnement) des enchaînements en train de partir
+# Tenu le temps de lire et de noter un départ, jamais pendant un appel à Airflow ni en attendant un autre verrou : un
+# enchaînement lance ses étapes en tenant le sien (ChainRunner), et aucune page n'attend un lancement lent.
+_departures_lock = threading.Lock()
+
+
+def _overlap(dag_id: str, padoa_env: str, d: Deployment | None) -> str:
+    """Pourquoi ce DAG ne peut pas partir à côté de ce que Jarvis lance ou suit ("" : rien). Deux DAGs ne chargent pas la même
+    ressource en même temps sur le même environnement : un DAG de groupe et l'ETL d'une de ses ressources, ou deux groupes
+    qui se recouvrent."""
+    if any(x.dag_id == dag_id for x in _departures):
+        return f"{dag_id} est déjà en train de partir."
+    if not d or not (treated := _dag_resources(d, dag_id)):
+        return ""
+    for w in [*_departures, *dag_watch.watches]:
+        if w.slug != d.slug or w.padoa_env != padoa_env or w.dag_id == dag_id or not getattr(w, "running", True):
+            continue
+        if shared := sorted(treated & _dag_resources(d, w.dag_id)):
+            wait = f"attends sa fin (suivi #{w.id})" if hasattr(w, "id") else "attends sa fin"
+            return f"{w.dag_id} tourne déjà sur {padoa_env} et traite aussi {', '.join(shared)} : {wait} avant de lancer celui-ci."
+    return ""
+
+
+@contextmanager
+def _departure(dag_id: str, padoa_env: str, d: Deployment | None):
+    """Note que ce DAG part, le temps que son run ait un suivi : une seconde demande faite entre-temps est refusée. Donne ce
+    qui l'interdit ("" : rien)."""
+    mine = _Departure(d.slug if d else "", dag_id, padoa_env)
+    with _departures_lock:
+        if not (refusal := _overlap(dag_id, padoa_env, d)):
+            _departures.append(mine)
+    try:
+        yield refusal
+    finally:
+        if not refusal:
+            with _departures_lock:
+                _departures.remove(mine)
+
+
+def _runs_already(dag_id: str, padoa_env: str) -> str:
+    """Ce qui interdit de lancer un DAG dont un run est en cours dans Airflow : air.py en lancerait un second ("" : rien).
+    La prod, elle, l'a vu dans l'aperçu."""
     if padoa_env == "prod" or airflow.preview(dag_id, padoa_env).kind != ALREADY_RUNNING:
-        return None
-    return ActionResult(False, f"{dag_id} tourne déjà : attends la fin de son run avant de le relancer.", simulated=False)
+        return ""
+    return f"{dag_id} tourne déjà : attends la fin de son run avant de le relancer."
+
+
+@contextmanager
+def _chain_departure(dag_ids: list[str], padoa_env: str, d: Deployment | None, first: str = ""):
+    """Le départ ou la reprise d'un enchaînement qui lance ces DAGs ; donne ce qui l'interdit ("" : rien). Deux enchaînements ne
+    lancent pas le même DAG sur le même environnement. first : le DAG qui part tout de suite ; s'il est refusé, autant le
+    dire sans toucher à l'enchaînement."""
+    mine = (frozenset(dag_ids), padoa_env)
+    coming = (dag_chain.WAITING, dag_chain.RUNNING, REPAIRING)
+    with _departures_lock:
+        taken = {s.dag_id: f"l'enchaînement #{c.id}, en cours" for c in list(dag_chains.chains) if c.running and c.padoa_env == padoa_env
+                 for s in c.steps if not s.adopted and s.status in coming}
+        taken |= {x: "un enchaînement en train de partir" for dags, env in _chain_departures if env == padoa_env for x in dags}
+        clash = next((x for x in dag_ids if x in taken), "")
+        if not clash:
+            _chain_departures.append(mine)
+    try:
+        yield (f"{clash} est déjà dans {taken[clash]} sur {padoa_env} : attends sa fin, ou arrête-le." if clash
+               else first and (_overlap(first, padoa_env, d) or _runs_already(first, padoa_env)))
+    finally:
+        if not clash:
+            with _departures_lock:
+                _chain_departures.remove(mine)
 
 
 def _launched(request: Request, result: ActionResult, padoa_env: str, on_button: bool = False) -> HTMLResponse:
@@ -3129,9 +3213,10 @@ def _launched(request: Request, result: ActionResult, padoa_env: str, on_button:
 @app.post("/actions/dag/{dag_id}", response_class=HTMLResponse)
 def trigger_dag(request: Request, sent: Sent, dag_id: str, padoa_env: str = Form(...), slug: str = Form(""), base: str = Form("")):
     """DAG d'une ressource de la fiche (slug : son client), sur la stack choisie : jamais de stack par défaut (Airflow prendrait la sienne)."""
-    if waiting := _base_answer(request, fiches.get_deployment(slug) if slug else None, base, sent, prod=padoa_env == "prod"):
+    d = fiches.get_deployment(slug) if slug else None
+    if waiting := _base_answer(request, d, base, sent, prod=padoa_env == "prod"):
         return waiting
-    return _launched(request, _runs_already(dag_id, padoa_env) or _launch(dag_id, padoa_env), padoa_env)
+    return _launched(request, _launch(dag_id, padoa_env, d), padoa_env)
 
 
 @app.get("/dags/source", response_class=HTMLResponse)
@@ -3176,17 +3261,11 @@ def trigger_injection(request: Request, sent: Sent, slug: str, dag_id: str = For
     typed_prod = request.headers.get("HX-Prompt", "").strip() == CONFIRM_PROD
     if padoa_env == "prod" and "prod" in PADOA_ENVS and not typed_prod:
         return _result(request, ActionResult(False, f"Lancement en prod annulé : tape {CONFIRM_PROD} pour confirmer.", simulated=False))
-    # Deux DAGs ne chargent pas la même ressource en même temps sur le même environnement : un DAG de groupe et l'ETL d'une
-    # de ses ressources, ou deux groupes qui se recouvrent.
-    treated = _dag_resources(d, dag_id)
-    for w in dag_watch.watches:
-        shared = sorted(treated & _dag_resources(d, w.dag_id)) if w.running and w.slug == d.slug and w.padoa_env == padoa_env and w.dag_id != dag_id else []
-        if shared:
-            return _result(request, ActionResult(False, f"{w.dag_id} tourne déjà sur {padoa_env} et traite aussi {', '.join(shared)} : attends sa fin (suivi #{w.id}) "
-                                                        "avant de lancer celui-ci.", simulated=False))
+    if refusal := _overlap(dag_id, padoa_env, d):  # avant de proposer d'ouvrir la base ; revu au lancement
+        return _result(request, ActionResult(False, refusal, simulated=False))
     if waiting := _base_answer(request, d, base, sent, prod=padoa_env == "prod"):
         return waiting
-    result = _runs_already(dag_id, padoa_env) or _launch(dag_id, padoa_env, d, card, prod_authorized=padoa_env == "prod" and typed_prod)
+    result = _launch(dag_id, padoa_env, d, card, prod_authorized=padoa_env == "prod" and typed_prod)
     return _launched(request, result, padoa_env, sur_le_bouton)
 
 
@@ -3214,7 +3293,10 @@ def chain_start(request: Request, sent: Sent, slug: str, padoa_env: str = Form(.
     steps = _with_waits(d, padoa_env, dag_ids) if jalon else [Step(x) for x in dag_ids]
     if len(steps) > MAX_STEPS:
         return _result(request, ActionResult(False, f"Pas plus de {MAX_STEPS} DAG par enchaînement, avec ceux dont il attend la fin.", simulated=False))
-    chain = dag_chains.start(d.slug, d.client, padoa_env, steps, repair=reparer, without_base=base == WITHOUT_BASE)
+    with _chain_departure([s.dag_id for s in steps if not s.adopted], padoa_env, d, "" if steps[0].adopted else steps[0].dag_id) as refusal:
+        if refusal:
+            return _result(request, ActionResult(False, refusal, simulated=False))
+        chain = dag_chains.start(d.slug, d.client, padoa_env, steps, repair=reparer, without_base=base == WITHOUT_BASE)
     first = chain.steps[0]
     if chain.group == "ko":
         return _result(request, ActionResult(False, f"Enchaînement #{chain.id} {chain.status} · {first.dag_id} : {first.message}", simulated=False))
@@ -3232,8 +3314,17 @@ def chain_resume(request: Request, sent: Sent, chain_id: int, base: str = Form("
         raise HTTPException(404, f"Enchaînement #{chain_id} inconnu")
     if waiting := _chain_base_answer(request, chain, base, sent):
         return waiting
-    ok, message = dag_chains.resume(chain_id, without_base=base == WITHOUT_BASE)
+    d, left = fiches.get_deployment(chain.slug), chain.left if chain.resumable else []
+    with _chain_departure(left, chain.padoa_env, d, next(iter(left), "")) as refusal:
+        ok, message = (False, refusal) if refusal else dag_chains.resume(chain_id, without_base=base == WITHOUT_BASE)
     return _result(request, ActionResult(ok, message, simulated=False))
+
+
+def _rerun_chain(chain, without_base: bool) -> tuple[bool, str]:
+    """Relance le DAG sur lequel un enchaînement s'est arrêté, puis sa suite. Refusé, l'enchaînement reste comme il est."""
+    again = chain.stopped_step.dag_id if chain.rerunnable else ""
+    with _chain_departure([again, *chain.left] if again else [], chain.padoa_env, fiches.get_deployment(chain.slug), again) as refusal:
+        return (False, refusal) if refusal else dag_chains.rerun(chain.id, without_base=without_base)
 
 
 @app.post("/agents/chaines/{chain_id}/relancer", response_class=HTMLResponse)
@@ -3243,7 +3334,7 @@ def chain_rerun(request: Request, sent: Sent, chain_id: int, base: str = Form(""
         raise HTTPException(404, f"Enchaînement #{chain_id} inconnu")
     if waiting := _chain_base_answer(request, chain, base, sent):
         return waiting
-    ok, message = dag_chains.rerun(chain_id, without_base=base == WITHOUT_BASE)
+    ok, message = _rerun_chain(chain, base == WITHOUT_BASE)
     return _result(request, ActionResult(ok, message, simulated=False))
 
 
@@ -3450,7 +3541,7 @@ def _verify_repair(repair, without_base: bool = False) -> tuple[bool, str]:
     elif not without_base and (closed := _base_check(fiches.get_deployment(repair.slug))[0]):
         ok, message = False, closed  # personne à qui demander ici : « Lancer le DAG » le proposera
     elif chain:
-        ok, message = dag_chains.rerun(chain.id, without_base)
+        ok, message = _rerun_chain(chain, without_base)
     else:
         result, _ = _launch_watched(repair.dag_id, repair.padoa_env, fiches.get_deployment(repair.slug), f"Vérification de la réparation #{repair.agent}")
         ok, message = result.ok, result.message

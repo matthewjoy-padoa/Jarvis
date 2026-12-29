@@ -116,7 +116,7 @@ def _others(d: Deployment, states: dict, live: dict[str, Live], shown: set[str],
     return [Step(e.name, " · ".join((dag_page.STATES[e.state], stack, e.kind_label)), "Voir le suivi" if e.last else "", group=dag_report.GROUPS[e.state],
                  at=e.last.started_at if e.last else None, run=e.dag_id, **_run_link(d, e.last))
             for e in sorted(states.values(), key=lambda e: (e.name, e.dag_id))
-            if e.state in ("ok", "warn", "ko") and e.dag_id not in shown and (e.dag_id not in live or live[e.dag_id].stopped_on)]
+            if e.state in ("ok", "warn", "ko", "lost") and e.dag_id not in shown and (e.dag_id not in live or live[e.dag_id].stopped_on)]
 
 
 def _due(items, today: date) -> dict:
@@ -229,7 +229,7 @@ def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours
             following.append(follow(followed.dag_id, resource, what, card, again.dag_id))
         elif resource in told or any(e.state in ("ko", "warn") and not e.is_group for e in of):
             continue  # plus haut avec son erreur
-        elif newest and newest.state in ("ko", "warn"):  # son groupe : l'échec est peut-être celui d'une autre ressource, la ligne le nomme
+        elif newest and newest.state in ("ko", "warn", "lost"):  # son groupe : l'échec est peut-être celui d'une autre ressource, la ligne le nomme
             failures.append(Step(resource, f"{newest.name} : {dag_page.STATES[newest.state].lower()} · {stack}", "Voir l'erreur" if newest.watch else "Voir",
                                  group=dag_report.GROUPS[newest.state], at=newest.at, run=first.dag_id, **_run_link(d, newest.watch)))
         elif newest:  # vert : le sien qui l'est, sinon celui qu'elle lance d'habitude
