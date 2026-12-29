@@ -57,7 +57,7 @@ La page **État des systèmes** (lien en bas de page) dit ce qui marche et ce qu
 
 ## Mises à jour
 
-Rien à faire à la main. Quand une nouvelle version sort, un bandeau l'annonce en haut de chaque page.
+Rien à faire à la main. Quand une nouvelle version sort, un bandeau l'annonce en haut de chaque page, même déjà ouverte.
 Le bouton **Mettre à jour et redémarrer** fait le reste : `git pull`, dépendances, redémarrage, puis la page se recharge.
 
 Le bouton attend qu'aucun agent, aucune synchro ni aucune lecture de l'annuaire ne tourne. Ce qui change d'une version à l'autre : [CHANGELOG.md](CHANGELOG.md).

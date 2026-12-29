@@ -1,6 +1,7 @@
 """« Jarvis est à relancer » : le dossier a été mis à jour par git pull, le serveur tourne encore sur l'ancien code.
 « Nouvelle version disponible » : publiée sur la branche suivie, vue par git fetch ; bouton « Mettre à jour et redémarrer »."""
 import inspect
+import re
 import json
 import os
 import socket
@@ -183,6 +184,50 @@ def test_every_page_offers_the_published_version(published_state):
     published_state[0] = running_code.Published()
     main._look_published()
     assert "Nouvelle version de Jarvis" not in app.get("/").text
+
+
+def test_a_page_already_open_sees_the_banner_arrive_and_leave(published_state):
+    note = lambda html: re.search(r'<(\w+) id="update-note" hx-get="([^"]+)"[^>]*>', html)
+    before = note(app.get("/").text)
+    assert before[1] == "div" and " hidden>" in before[0] and app.get(before[2]).status_code == 204  # rien de neuf : la page n'y touche pas
+    main._look_published()
+    arrived = app.get(before[2])
+    assert arrived.status_code == 200 and "<strong>Nouvelle version de Jarvis disponible.</strong>" in arrived.text and "<html" not in arrived.text
+    assert note(arrived.text)[1] == "section" and app.get(note(arrived.text)[2]).status_code == 204  # déjà affiché : ni clignotement, ni message effacé
+    published_state[0] = running_code.Published(commit="3333333cccc", version="0.9.1")  # une autre version, bandeau déjà là
+    main._look_published()
+    assert "v0.9.1" in app.get(note(arrived.text)[2]).text
+    published_state[0] = running_code.Published()
+    main._look_published()
+    assert note(app.get(note(arrived.text)[2]).text)[1] == "div"  # à jour : il s'en va
+
+
+def test_github_out_of_reach_is_retried_soon_and_said(published_state, monkeypatch):
+    """Au démarrage, le tunnel du Mac n'est pas encore revenu : sans nouvel essai, pas de bandeau pendant dix minutes."""
+    started = []
+    monkeypatch.setattr(main.threading, "Thread", lambda target, args, **k: type("T", (), {"start": lambda self: started.append(args[1]())})())
+    monkeypatch.setattr(main, "_published_failures", 0)
+    ago = lambda seconds: monkeypatch.setattr(main, "_published_checked", time.monotonic() - seconds)
+    found, published_state[0] = published_state[0], running_code.Published(error="git fetch a échoué : non")
+    ago(main.PUBLISHED_EVERY_S)
+    main._check_published()
+    text = app.get("/sources").text
+    assert "non vérifié</td>" in text and "git fetch a échoué : non" in text
+    for wait in (60, 120, 240, 480, 600, 600):  # de plus en plus rarement, jamais au-delà de dix minutes
+        done = len(started)
+        ago(wait - 5)
+        main._check_published()
+        assert len(started) == done
+        ago(wait)
+        main._check_published()
+        assert len(started) == done + 1
+    published_state[0] = found
+    ago(main.PUBLISHED_EVERY_S)
+    main._check_published()
+    assert "v0.9.0" in app.get("/").text and main._published_failures == 0
+    published_state[0] = running_code.Published(error="git fetch a échoué : non")
+    main._look_published()
+    assert "Nouvelle version de Jarvis disponible" in app.get("/").text  # déjà vue : elle reste annoncée
 
 
 def test_after_a_git_pull_the_button_only_restarts(published_state, monkeypatch):

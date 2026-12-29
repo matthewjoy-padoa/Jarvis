@@ -203,7 +203,9 @@ def _check_restart() -> None:
 
 
 PUBLISHED_EVERY_S = 600  # git fetch toutes les 10 minutes : une nouvelle version publiée se voit sans git pull
-_published = running_code.Published()  # dernière version publiée vue (rien : à jour, ou pas encore regardé)
+PUBLISHED_RETRY_S = 60  # GitHub pas joint (au démarrage, le tunnel du Mac se reconnecte) : nouvel essai après 1, 2, 4… minutes
+_published = running_code.Published()  # dernière version publiée vue (rien : à jour, ou pas encore regardé) ; error : le dernier regard a échoué
+_published_failures = 0  # échecs de suite
 _published_checked = time.monotonic() - PUBLISHED_EVERY_S  # premier regard au premier tour de la boucle de fond
 _boot = secrets.token_hex(4)  # change à chaque démarrage : la page qui attend le redémarrage sait quand recharger
 _updating = threading.Lock()  # un seul « Mettre à jour et redémarrer » à la fois
@@ -218,21 +220,27 @@ def _labels(version: str, commit: str) -> tuple[str, str]:
 
 
 def _check_published() -> None:
-    """Toutes les 10 minutes : la branche suivie (main sur GitHub) a-t-elle du code que le dossier n'a pas ? Regardé à
+    """Toutes les 10 minutes, plus tôt après un échec : la branche suivie (main sur GitHub) a-t-elle du code que le dossier n'a pas ? Regardé à
     part (git fetch, réseau), pour ne pas retarder la boucle de fond ; puis _look_published."""
     global _published_checked
-    if time.monotonic() - _published_checked >= PUBLISHED_EVERY_S:
+    wait = min(PUBLISHED_RETRY_S * 2 ** (_published_failures - 1), PUBLISHED_EVERY_S) if _published_failures else PUBLISHED_EVERY_S
+    if time.monotonic() - _published_checked >= wait:
         _published_checked = time.monotonic()
         threading.Thread(target=_guarded, args=("Nouvelle version publiée", _look_published), name="jarvis-version",
                          daemon=True).start()
 
 
 def _look_published() -> None:
-    """Bandeau « Nouvelle version disponible » sur toutes les pages et notification, une fois par commit publié."""
-    global _published
-    _published = found = running_code.published()
+    """Bandeau « Nouvelle version disponible » sur toutes les pages et notification, une fois par commit publié. GitHub pas
+    joint : la version déjà vue reste annoncée."""
+    global _published, _published_failures
+    found = running_code.published()
+    _published_failures = _published_failures + 1 if found.error else 0
     if found.error:
+        _published = dataclasses.replace(_published, error=found.error)
         log.info(f"Nouvelle version de Jarvis : pas pu regarder ({found.error}).")
+        return
+    _published = found
     new, running = _labels(found.version, found.commit)
     if found.commit and notifications.add(f"publiee:{found.commit}", "sync", "info", "Nouvelle version de Jarvis disponible",
                                           f"La version {new} est publiée, c'est encore la {running} qui tourne : "
@@ -241,13 +249,13 @@ def _look_published() -> None:
 
 
 def update_for() -> dict:
-    """Code de Jarvis, pour le bandeau du haut de page (base.html) et État des systèmes : à relancer après un git pull,
-    sinon nouvelle version publiée ; vide s'il est à jour."""
+    """Code de Jarvis, pour le bandeau du haut de page (_update_note.html) et État des systèmes : à relancer après un git pull,
+    sinon nouvelle version publiée ; vide s'il est à jour. key : ce qu'annonce le bandeau, pour savoir s'il a changé."""
     if _restart:
-        return {"kind": "restart", "new": _restart[0], "running": _restart[1]}
+        return {"kind": "restart", "new": _restart[0], "running": _restart[1], "key": f"restart:{_restart[0]}"}
     if _published.commit:
         new, running = _labels(_published.version, _published.commit)
-        return {"kind": "published", "new": new, "running": running}
+        return {"kind": "published", "new": new, "running": running, "key": f"published:{new}"}
     return {}
 
 
@@ -547,7 +555,8 @@ templates.env.globals["intecg_url"] = intecg.url  # lien InteCG du pied de page 
 templates.env.globals["intecg_waiting"] = boosters.waiting  # boosters gagnés ici, pas encore portés au jeu
 templates.env.globals["jarvis_version"] = _version_started  # pied de page ; historique dans CHANGELOG.md
 templates.env.globals["jarvis_commit"] = _code_started[:7]
-templates.env.globals["update_for"] = update_for  # bandeau « à relancer » ou « nouvelle version » (base.html)
+templates.env.globals["update_for"] = update_for  # bandeau « à relancer » ou « nouvelle version » (_update_note.html)
+templates.env.globals["update_problem"] = lambda: _published.error  # GitHub pas joint : dit dans « État des systèmes »
 templates.env.globals["ACTION_STATUSES"] = ACTION_STATUSES
 templates.env.globals["RETOUR_STATUSES"] = RETOUR_STATUSES
 templates.env.globals["possible_duplicates"] = duplicates.possible_duplicates  # bloc « Doublons possibles » (onglet Recette d'une fiche)
@@ -3022,6 +3031,15 @@ def jarvis_update(request: Request):
         return answer()
     finally:
         _updating.release()
+
+
+@app.get("/jarvis/bandeau", response_class=HTMLResponse)
+def update_note(request: Request, vu: str = ""):
+    """Le bandeau de mise à jour, relu par toutes les pages ouvertes. vu : ce qu'il annonce déjà (update_for) ; rien de
+    changé : 204, la page n'y touche pas."""
+    if vu == update_for().get("key", ""):
+        return Response(status_code=204)
+    return templates.TemplateResponse(request, "_update_note.html", {})
 
 
 @app.get("/jarvis/demarrage")
