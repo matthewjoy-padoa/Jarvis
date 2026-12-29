@@ -69,6 +69,14 @@ def instant_agents(runner):
 
 
 @pytest.fixture(autouse=True)
+def _old_interface_unless_asked(monkeypatch):
+    """Un client de test sans cookie voit l'interface d'avant : la plupart des tests de pages portent sur elle. Le cockpit se
+    demande par son cookie (test_cockpit.in_cockpit) ; le vrai défaut, le cockpit, a ses tests dans test_cockpit.py."""
+    from jarvis import main
+    monkeypatch.setattr(main, "DEFAULT_INTERFACE", "classique")
+
+
+@pytest.fixture(autouse=True)
 def _agents_finish_at_once(monkeypatch):
     from jarvis import main
     monkeypatch.setattr(main.claude, "problem", lambda: None)

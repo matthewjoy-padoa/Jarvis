@@ -10,6 +10,12 @@
 .ck-bar-side { flex: 1 0 auto; display: flex; align-items: center; gap: 12px; }  /* les côtés gardent leur largeur : c'est la recherche qui cède la place */
 .ck-bar-end { justify-content: flex-end; gap: 4px; }
 .ck-bar .brand { flex: none; }
+/* « Cockpit » : plein sur les autres pages (c'est là qu'on revient), discret quand on y est déjà. */
+a.ck-home { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 13px; border: 1px solid var(--accent); border-radius: 8px;
+            background: var(--accent); color: var(--on-accent, #fff); font-size: 13.5px; font-weight: 600; text-decoration: none; }
+a.ck-home:hover { filter: brightness(1.1); }
+a.ck-home[aria-current] { background: var(--accent-soft); border-color: transparent; color: var(--text); }
+.ck-home .ic { width: 17px; height: 17px; margin: 0; }
 button.ck-search { flex: 0 1 590px; min-width: 36px; display: flex; align-items: center; gap: 8px; height: 36px; min-height: 0; padding: 0 10px; border: 1px solid var(--border);
                    border-radius: 8px; background: var(--bg); color: var(--muted); font-size: 13px; font-weight: 400; box-shadow: none; }
 button.ck-search:hover:not(:disabled) { border-color: var(--accent); background: var(--bg); color: var(--text); box-shadow: none; transform: none; }
@@ -364,7 +370,8 @@ form.ck-launch .ck-launch-fixed code { padding: 6px 0; color: var(--text); font-
   [data-interface="cockpit"] { --ck-gutter: 16px; }
   .ck-bar { flex-wrap: wrap; padding: 8px 12px; }
   .ck-bar-side { flex: 1 1 auto; min-width: 0; }
-  .ck-search-label, .ck-search kbd { display: none; }
+  .ck-search-label, .ck-search kbd, .ck-home span { display: none; }
+  a.ck-home { width: 36px; justify-content: center; padding: 0; }
   button.ck-search { flex: none; width: 36px; justify-content: center; padding: 0; }
   .ck-timeline strong { font-size: 11px; }
   .ck-timeline small { white-space: normal; }  /* jalons serrés : la date du prochain passe à la ligne plutôt que sur ses voisines */
