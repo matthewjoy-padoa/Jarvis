@@ -95,6 +95,8 @@ Sur l'écran d'un client (cockpit), dans la barre de l'étape, **« Lancer Airfl
 
 Synchro incrémentale : une requête d'empreinte pour tous les clients, puis seulement ce qui a changé. **Clients synchronisés : ceux configurés dans ton Jarvis** (`config/clients/`, ou `JARVIS_CONFIG_DIR`) ; un client ajouté est pris au passage suivant, un client archivé ou retiré ne l'est plus. **Archiver** un client (sa carte de la page Clients, ou Configurer) quand on ne travaille plus dessus : il sort du menu, de l'accueil, des notifications et de la synchro ; sa fiche reste consultable dans « Archivés », en bas de la page Clients, et « Désarchiver » le remet dans le suivi (clé `archived` de son yaml).
 
+Un fichier illisible (fiche ou configuration abîmée, ou mal retouchée à la main) ne touche que son client : « À réparer », en haut de la page Clients, dit lequel et pourquoi. « Rafraîchir depuis Notion » réécrit une fiche ; une configuration se corrige dans `config/clients/`.
+
 Deux façons de lire Notion, au choix :
 
 | | Sans jeton : routine Claude Code (recommandé) | Avec jeton : API Notion |

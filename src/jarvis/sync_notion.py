@@ -53,6 +53,10 @@ class SyncError(Exception):
     pass
 
 
+# Ce qui peut faire échouer un client sans arrêter les autres. yaml.YAMLError (une fiche qui se relit mal) n'est pas une ValueError.
+FAILURES = (SyncError, ConfigError, OSError, KeyError, ValueError, yaml.YAMLError)
+
+
 def _pages(path: Path) -> list[Path]:
     return [path] + sorted(path.parent.glob(f"{path.stem}-*.json"), key=lambda p: int(p.stem.rsplit("-", 1)[1]))
 
@@ -337,14 +341,23 @@ def saved_icon(folder: Path) -> dict:
         return icon_fields({})
 
 
-def _fiche_icon(fiche: Path) -> dict:
-    """Emoji et image de la fiche déjà écrite ; vides si elle manque ou est illisible (décoratif : ne bloque jamais la synchro)."""
+def _written(fiche: Path) -> dict:
+    """Données de la fiche déjà écrite ; vide si elle manque ou est illisible."""
     from jarvis.sources.fiches import _split_frontmatter
     try:
         data = _split_frontmatter(fiche.read_text(encoding="utf-8"))
     except (OSError, ValueError, yaml.YAMLError):
-        data = {}
-    return icon_fields(data)
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _fiche_icon(fiche: Path) -> dict:
+    """Emoji et image de la fiche déjà écrite (décoratif : une fiche illisible ne bloque jamais la synchro)."""
+    return icon_fields(_written(fiche))
+
+
+def _fiche_path(slug: str, root: Path) -> Path:
+    return data_dir(root) / "deploiements" / f"{slug}.md"
 
 
 def write_fiche(deployment: dict, out: Path) -> None:
@@ -395,11 +408,19 @@ def _state(raw: Path) -> dict:
     return state
 
 
+def _moved(raw: Path, config: dict) -> bool:
+    """La fiche Notion du client a changé dans « Configurer » depuis sa dernière synchro : ses caches sont ceux d'une autre
+    page. Un état d'avant le 2026-12-29 ne note pas la page : rien ne le dit, on ne relit pas tout pour autant."""
+    known = _load_json(raw / "etat-synchro.json", {}).get("page_id")
+    return bool(known) and known != _page_id(config.get("page_id") or "")
+
+
 def plan_client(slug: str, row: dict, root: Path = PROJECT_ROOT) -> dict:
     """Requêtes à exécuter pour un client d'après sa ligne d'empreinte : [(requête, sortie, params)] et raisons."""
     raw = data_dir(root) / "notion" / slug
     state, v = _state(raw), versions()
     cols, todo, why = state.get("colonnes") or {}, [], {}
+    moved, periodic = _moved(raw, load_config(slug, root)), False
     ids = bool(state.get("ids_requis"))
     for base in BASES:
         cache = _load_json(raw / f"cache-{base}.json", None)
@@ -407,12 +428,14 @@ def plan_client(slug: str, row: dict, root: Path = PROJECT_ROOT) -> dict:
         last_full = state.get("complet_le")
         if cache is None:
             reason = "pas de cache"
+        elif moved:
+            reason = "autre fiche Notion dans la configuration"
         elif base in (state.get("complet_requis") or []):
             reason = "lignes manquantes au passage précédent"
         elif base == "actions" and cols.get("actions") != v["actions"]:
             reason = "colonnes modifiées"
         elif base == "actions" and (not last_full or (date.today() - date.fromisoformat(last_full)).days >= FULL_SYNC_DAYS):
-            reason = f"relecture complète périodique (dernière : {last_full or 'jamais'})"
+            reason, periodic = f"relecture complète périodique (dernière : {last_full or 'jamais'})", True
         elif base == "recette" and cols.get("contenu") != v["contenu"]:
             reason = "colonnes de texte modifiées"
         else:
@@ -438,9 +461,14 @@ def plan_client(slug: str, row: dict, root: Path = PROJECT_ROOT) -> dict:
     signatures = state.get("signatures") or {}
     if todo or row.get("fiche") != signatures.get("fiche") or not (raw / "client.json").is_file():
         todo.insert(0, ("client", "client", []))
-    if row.get("regles") != signatures.get("regles") or not (raw / "regles.json").is_file():
+    elif not _written(_fiche_path(slug, root)):  # client retiré puis ré-ajouté, fiche abîmée : Notion n'a pas bougé, elle manque quand même
+        todo.insert(0, ("client", "client", []))
+        why["fiche"] = "fiche absente ou illisible, réécrite depuis les caches"
+    # L'empreinte des règles (leur nombre, la longueur de leurs textes) ne voit pas un statut remplacé par un autre de même
+    # longueur : elles sont donc relues aussi avec la relecture périodique des actions.
+    if moved or periodic or row.get("regles") != signatures.get("regles") or not (raw / "regles.json").is_file():
         todo.insert(1, ("regles", "regles", []))
-        why["regles"] = "règles modifiées"
+        why["regles"] = "relecture périodique" if periodic else "règles modifiées"
     if todo == [("client", "client", [])] and row.get("fiche") != signatures.get("fiche"):
         why["fiche"] = "dates de la fiche modifiées"
     return {"requetes": todo, "raisons": why}
@@ -454,18 +482,31 @@ def _clean(raw: Path, names) -> None:
             page.unlink()
 
 
+SYNC_LIMIT = timedelta(minutes=30)  # durée au-delà de laquelle une synchro est arrêtée (sync_routine) ou tenue pour abandonnée
+
+
+def routine_alive(state: dict) -> bool:
+    """La synchro décrite par routine.json tourne-t-elle encore ? Son processus existe, et elle n'a pas dépassé SYNC_LIMIT :
+    après un redémarrage de la machine, le même numéro sert à un autre programme, et la synchro restait « en cours » sans fin."""
+    if not state.get("running") or not state.get("pid"):
+        return False
+    try:
+        if datetime.now() - datetime.fromisoformat(str(state.get("started"))) > SYNC_LIMIT:
+            return False
+    except (ValueError, TypeError):
+        pass  # heure de lancement illisible : son processus décide seul
+    try:
+        os.kill(int(state["pid"]), 0)  # signal 0 : le processus existe-t-il encore ?
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def running_elsewhere(root: Path = PROJECT_ROOT) -> dict | None:
     """Synchro lancée par Jarvis qui tourne encore dans un autre processus (data/notion/routine.json : session et pid de
     claude vivant), ou None. Sa propre session (JARVIS_SYNC_SESSION) ne compte pas."""
     state = _load_json(data_dir(root) / "notion" / "routine.json", {})
-    pid, session = state.get("pid"), state.get("session")
-    if not state.get("running") or not pid or session == os.environ.get(SESSION_ENV):
-        return None
-    try:
-        os.kill(int(pid), 0)  # signal 0 : le processus existe-t-il encore ?
-    except (OSError, ValueError):
-        return None
-    return state
+    return state if routine_alive(state) and state.get("session") != os.environ.get(SESSION_ENV) else None
 
 
 PASSAGE = "passage.json"  # data/notion/passage.json : le passage en cours (début, clients, étape, requêtes attendues)
@@ -476,6 +517,25 @@ def _passage(root: Path) -> Path:
     return data_dir(root) / "notion" / PASSAGE
 
 
+ENDED = ("fini", "arrêté")  # étapes d'un passage que « suite » ne reprend plus : fusionné, ou abandonné faute de réponses
+
+
+def _passage_until(root: Path, session: str) -> datetime | None:
+    """Heure jusqu'à laquelle le passage d'une autre session (tâche planifiée, /jarvis-sync) est à attendre, ou None. Il ne
+    compte plus s'il est terminé, si la routine de Jarvis qui le menait est morte, ou s'il n'a pas avancé depuis SYNC_LIMIT :
+    un passage abandonné ne bloque jamais plus longtemps."""
+    path = _passage(root)
+    state = _load_json(path, {})
+    owner = state.get("session")
+    if not owner or owner == session or state.get("etape") in ENDED:
+        return None
+    routine = _load_json(data_dir(root) / "notion" / "routine.json", {})
+    if routine.get("session") == owner and not routine_alive(routine):
+        return None
+    until = datetime.fromtimestamp(path.stat().st_mtime) + SYNC_LIMIT
+    return until if until > datetime.now() else None
+
+
 def _followed(root: Path, slugs: list[str] | None = None) -> list[str]:
     """Clients suivis (non archivés) ; slugs : seulement ceux-là (les clients d'un passage)."""
     from jarvis import client_config
@@ -483,14 +543,19 @@ def _followed(root: Path, slugs: list[str] | None = None) -> list[str]:
     return active if slugs is None else [slug for slug in active if slug in slugs]
 
 
-def prepare(root: Path = PROJECT_ROOT, only: str | None = None) -> dict:
+def prepare(root: Path = PROJECT_ROOT, only: str | None = None, session: str = "") -> dict:
     """Ouvre un passage : écrit les requêtes de chaque client et l'empreinte (une seule requête, une ligne par client).
     only (ou JARVIS_SYNC_CLIENT) : ce client seulement, ou ceux-là (slugs séparés par des virgules). Refuse si une autre synchro lancée par Jarvis tourne : deux
-    passages écriraient les mêmes fichiers (vu le 2026-11-18).
+    passages écriraient les mêmes fichiers (vu le 2026-11-18). Même refus pour le passage en cours d'une autre session
+    Claude Code (_passage_until). session : celle qui mènera ce passage ; par défaut celle qui lance la commande.
     Les demandes BAU (réglage JARVIS_NOTION_BAU, voir bau.py) sont du passage quand tout est synchronisé, ou quand
     « only » les nomme (bau.KEY) : elles ont leur propre requête d'empreinte, donnée avec celle des clients."""
     if (other := running_elsewhere(root)):
         raise SyncError(f"Une autre synchro tourne déjà (lancée à {other.get('started', '?')}) : attends sa fin, puis relance")
+    session = session or current_session()
+    if (until := _passage_until(root, session)):
+        raise SyncError("Une autre synchro est en cours dans Claude Code (tâche planifiée ou /jarvis-sync) : attends sa fin. "
+                        f"Si elle s'est arrêtée en route, relance après {until:%H:%M}")
     from jarvis import bau, client_config
     configs = [asdict(c) for c in client_config.active_configs(root)]  # un client archivé n'est plus synchronisé
     with_bau = bau.enabled()
@@ -525,7 +590,7 @@ def prepare(root: Path = PROJECT_ROOT, only: str | None = None) -> dict:
         asked.append(_query(folder / f"{name}.sql", folder / f"{name}.json", []))
     if with_bau:
         asked.append(bau.empreinte(root))
-    write_json(_passage(root), {"debut": datetime.now(timezone.utc).isoformat(timespec="seconds"), "etape": "empreinte",
+    write_json(_passage(root), {"debut": datetime.now(timezone.utc).isoformat(timespec="seconds"), "etape": "empreinte", "session": session,
                                 "clients": [c["slug"] for c in configs], "bau": with_bau, "demandes": 0,
                                 "attendues": [_expected(None, query) for query in asked]})
     return asked[0]
@@ -811,9 +876,9 @@ def _report(slugs: list[str], plan_errors: dict, merged: dict) -> list[str]:
     return lines
 
 
-def first_queries(root: Path = PROJECT_ROOT, only: str | None = None) -> dict:
+def first_queries(root: Path = PROJECT_ROOT, only: str | None = None, session: str = "") -> dict:
     """Commande « preparer » : ouvre un passage et donne sa première requête (l'empreinte), au format de « suite »."""
-    prepare(root, only)
+    prepare(root, only, session)
     state = _load_json(_passage(root), {})
     batch = _hand(state)
     write_json(_passage(root), state)
@@ -826,13 +891,18 @@ def advance(root: Path = PROJECT_ROOT) -> dict:
     identifiants de responsables encore sans nom."""
     path = _passage(root)
     state = _load_json(path, None)
-    if not state or state.get("etape") == "fini":
+    if not state or state.get("etape") in ENDED:
         raise SyncError("Aucun passage en cours : lance d'abord « preparer »")
+    owner, session = state.get("session"), current_session()
+    if owner and session and owner != session:  # le nôtre, trop vieux, a été remplacé : ne pas avancer celui d'un autre
+        raise SyncError("Une autre synchro a commencé depuis : ce passage-ci s'arrête là, rien n'est fusionné")
     slugs = _followed(root, state["clients"])  # un client archivé en cours de passage n'est plus traité
     if (missing := _collect(state)):
         state["demandes"] += 1
+        if (stopped := state["demandes"] >= MAX_ASKS):
+            state["etape"] = "arrêté"  # une autre synchro n'a pas à attendre celle-ci
         write_json(path, state)
-        if state["demandes"] >= MAX_ASKS:
+        if stopped:
             names = ", ".join(sorted({f"{q['client'] or 'tous'}/{q['nom']}" for q in missing}))
             raise SyncError(f"réponses de Notion introuvables après {MAX_ASKS} demandes ({names}) : rien n'est fusionné")
         return _ask(missing, lost=state["demandes"] > 1)  # une première fois telle quelle (erreur passagère de Notion)
@@ -861,7 +931,7 @@ def advance(root: Path = PROJECT_ROOT) -> dict:
     return {"termine": True, "compte_rendu": _report(slugs, plan_errors, merged) + bau_line, "utilisateurs": unknown_users(root)}
 
 
-BAU_ERRORS = (SyncError, ConfigError, OSError, KeyError, ValueError)  # un échec des demandes BAU n'arrête pas les clients
+BAU_ERRORS = FAILURES  # un échec des demandes BAU n'arrête pas les clients
 
 
 def _bau_planned(state: dict, root: Path) -> list[dict]:
@@ -945,7 +1015,8 @@ def plan_all(root: Path = PROJECT_ROOT, slugs: list[str] | None = None) -> dict:
             out["inchanges"].append(slug)
             continue
         _clean(raw, [name for _, name, _ in p["requetes"]])
-        write_json(raw / "plan.json", {"sorties": [name for _, name, _ in p["requetes"]], "empreinte": rows[slug]})
+        write_json(raw / "plan.json", {"sorties": [name for _, name, _ in p["requetes"]], "empreinte": rows[slug],
+                                       "page_id": _page_id(load_config(slug, root).get("page_id") or "")})  # la page que ces requêtes lisent
         out["requetes"] += [{"client": slug, **_query(raw / "requetes" / f"{q}.sql", raw / f"{name}.json", params)}
                             for q, name, params in p["requetes"]]
         out["raisons"][slug] = p["raisons"]
@@ -963,7 +1034,7 @@ def merge_all(root: Path = PROJECT_ROOT, slugs: list[str] | None = None) -> dict
             continue
         try:
             results[slug] = sync(slug, root)
-        except (SyncError, ConfigError, OSError, KeyError, ValueError) as e:
+        except FAILURES as e:
             results[slug] = {"erreur": str(e)}
     mark_checked([slug for slug, r in results.items() if "erreur" not in r], root)
     return results
@@ -987,6 +1058,10 @@ JOURNAL_DAYS = 60  # au-delà, les événements sont oubliés
 
 
 def _norm(value):
+    """Valeur comparable d'un passage à l'autre : une case à cocher vaut « __YES__ » / « __NO__ » par la routine (SQL),
+    True / False par l'API ; vide et décoché reviennent au même."""
+    if value in ("__YES__", True):
+        return True
     return None if value in (None, "", "__NO__", False, 0) else value
 
 
@@ -1054,7 +1129,8 @@ def sync_notes(slug: str, client: str, events: list[dict], caches: dict[str, dic
         elif field == "deadline" and after and is_open and _soon(after):
             reason = f"deadline amenée au {_date(after).strftime('%d/%m')}"
         if reason:
-            notes.append({"key": f"sync:{e['url']}:{field or e['type']}:{after}", "kind": "sync", "level": "urgent",
+            # when : le même changement qui revient (retour KO, corrigé, de nouveau KO) est une nouvelle alerte
+            notes.append({"key": f"sync:{e['url']}:{field or e['type']}:{after}:{when}", "kind": "sync", "level": "urgent",
                           "title": f"{client} · {label}", "detail": reason, "link": link, "client": client})
         else:
             others += 1
@@ -1064,15 +1140,29 @@ def sync_notes(slug: str, client: str, events: list[dict], caches: dict[str, dic
     return notes
 
 
+def _current_config(slug: str, root: Path, read: dict) -> dict:
+    """Configuration du client au moment d'écrire. SyncError s'il a été retiré pendant la lecture de Notion (sa fiche
+    reviendrait dans l'app), ou si sa fiche Notion a changé (les lignes lues sont celles de l'ancienne)."""
+    from jarvis import client_config
+    if not client_config.exists(slug, root):
+        raise SyncError(f"{read['client']} n'est plus suivi : retiré pendant la synchro, rien n'est écrit")
+    now = load_config(slug, root)
+    if _page_id(now["page_id"]) != _page_id(read.get("page_id") or ""):
+        raise SyncError(f"la fiche Notion de {now['client']} a changé pendant la synchro : relance-la")
+    return now
+
+
 def publish(slug: str, root: Path, config: dict, client: dict, regles_rows: list[dict], caches: dict[str, dict]) -> dict:
     """Écrit la fiche, les caches, le journal des changements et la liste des pages bloquées ;
     commun à la routine et à la synchro directe."""
+    config = _current_config(slug, root, config)
     raw = data_dir(root) / "notion" / slug
     raw.mkdir(parents=True, exist_ok=True)
     _check_recette(list(caches["recette"].values()))
     when = datetime.now().isoformat(timespec="seconds")
-    events = [e for base in BASES for e in diff_caches(_load_cache(raw, base), caches[base], base, when)]
-    fiche = data_dir(root) / "deploiements" / f"{slug}.md"
+    moved = _moved(raw, config)  # cache d'une autre page : comme un premier passage, rien n'est « nouveau » ni « supprimé »
+    events = [e for base in BASES for e in diff_caches(None if moved else _load_cache(raw, base), caches[base], base, when)]
+    fiche = _fiche_path(slug, root)
     if "emoji" not in client:  # la routine SQL ne voit pas les icônes : celle lue par l'annuaire, sinon celle déjà dans la fiche
         icon = saved_icon(raw)
         client = {**client, **(icon if any(icon.values()) else _fiche_icon(fiche))}
@@ -1106,6 +1196,8 @@ def sync(slug: str, root: Path = PROJECT_ROOT) -> dict:
     raw = data_dir(root) / "notion" / slug
     planned = _load_json(raw / "plan.json", None)
     if planned:
+        if planned.get("page_id", page := _page_id(config["page_id"])) != page:
+            raise SyncError(f"la fiche Notion de {config['client']} a changé pendant la synchro : relance-la")
         missing = [n for n in planned["sorties"] if not (raw / f"{n}.json").is_file()]
         if missing:
             raise SyncError(f"Résultat manquant : {', '.join(n + '.json' for n in missing)}")
@@ -1126,6 +1218,7 @@ def sync(slug: str, root: Path = PROJECT_ROOT) -> dict:
                 state["complet_le"] = date.today().isoformat()
         elif "meta" in how:
             cols["recette"] = v["recette"]
+    state["page_id"] = _page_id(config["page_id"])
     state.pop("ids_requis", None)
     state.pop("complet_requis", None)
     if planned:
@@ -1181,6 +1274,6 @@ if __name__ == "__main__":
             show(unknown_users())
         else:
             show(sync(command))
-    except (SyncError, ConfigError, OSError, KeyError, ValueError, IndexError) as e:
+    except (*FAILURES, IndexError) as e:
         print(f"ÉCHEC synchro : {e}", file=sys.stderr)
         sys.exit(1)

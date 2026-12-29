@@ -239,7 +239,7 @@
   {{ archive.unarchive_form(d.slug) }}
 </section>
 {% endif %}
-{% if d.pending and not d.archived %}<p class="result ok pending-note ck-note">Pas encore synchronisé : les données Notion de {{ d.client }} arriveront à la première synchro.</p>{% endif %}
+{% if d.unreadable %}<p class="result ko ck-note">{{ d.unreadable }}</p>{% elif d.pending and not d.archived %}<p class="result ok pending-note ck-note">Pas encore synchronisé : les données Notion de {{ d.client }} arriveront à la première synchro.</p>{% endif %}
 
 <section class="ck-stage" aria-label="Étape du projet">
   <a data-ticket class="ck-stage-badge" href="{{ card_url(d.slug, 'etape', stage.key) }}" title="Résumé et historique de l'étape">Étape {{ shown + 1 }} sur {{ stages | length }}</a>

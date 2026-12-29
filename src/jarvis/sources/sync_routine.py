@@ -18,8 +18,7 @@ from pathlib import Path
 from jarvis.safe_write import write_json
 from jarvis.config import ENV_FILE_KEYS, PROJECT_ROOT, data_dir
 from jarvis.sources import ActionResult
-from jarvis.queries import ConfigError
-from jarvis.sync_notion import CLIENT_ENV, PASSAGE, SESSION_ENV, SyncError, first_queries, passage_progress
+from jarvis.sync_notion import CLIENT_ENV, FAILURES, PASSAGE, SESSION_ENV, SYNC_LIMIT, first_queries, passage_progress, routine_alive
 
 ROUTINE = PROJECT_ROOT / "sync" / "routine.md"
 INSTRUCTION = "Suis la consigne reçue sur l'entrée standard (routine de synchro Notion de Jarvis)."
@@ -63,7 +62,7 @@ class SyncRoutine:
     """Lance la routine et garde son dernier état (data/notion/routine.json) et son journal (routine.log)."""
 
     def __init__(self, notifications=None, folder: Path | None = None, claude_bin: str | None = None,
-                 allowed_tools: tuple[str, ...] = (), timeout_min: int = 30):
+                 allowed_tools: tuple[str, ...] = (), timeout_min: float = SYNC_LIMIT.total_seconds() / 60):
         self.notifications = notifications
         self.folder = folder or data_dir() / "notion"
         self._claude_bin = claude_bin
@@ -71,6 +70,7 @@ class SyncRoutine:
         self.timeout = timeout_min * 60
         self._lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
+        self._waiter: threading.Thread | None = None  # suit le processus jusqu'à l'écriture de son résultat (_wait)
 
     # Relus à chaque lancement : un changement dans Réglages s'applique sans redémarrer l'app.
     @property
@@ -111,17 +111,13 @@ class SyncRoutine:
     def _other(self) -> dict | None:
         """Synchro lancée par un autre processus (autre Jarvis, test) et toujours vivante, d'après routine.json."""
         state = self.state()
-        if not state.get("running") or not state.get("pid"):
-            return None
-        try:
-            os.kill(int(state["pid"]), 0)
-        except (OSError, ValueError):
-            return None
-        return state
+        return state if routine_alive(state) else None
 
     @property
     def running(self) -> bool:
-        return self._proc is not None and self._proc.poll() is None
+        """En cours jusqu'à ce que son résultat soit écrit, pas seulement jusqu'à la fin de claude : entre les deux, la page
+        lisait un état sans processus et annonçait une synchro interrompue."""
+        return (self._waiter is not None and self._waiter.is_alive()) or (self._proc is not None and self._proc.poll() is None)
 
     def problem(self) -> str | None:
         """Ce qui empêche de lancer la routine (None : rien)."""
@@ -157,30 +153,39 @@ class SyncRoutine:
                 return ActionResult(False, f"Une synchro tourne déjà, lancée à {other.get('started', '?')} par un autre Jarvis : "
                                            "attends sa fin.", False)
             self.folder.mkdir(parents=True, exist_ok=True)
+            session = str(uuid.uuid4())
             try:
-                first = self._prepare(slug)
-            except (SyncError, ConfigError, OSError, KeyError, ValueError, IndexError) as e:  # comme la ligne de commande
+                first = self._prepare(slug, session)
+            except (*FAILURES, IndexError) as e:  # comme la ligne de commande
                 return ActionResult(False, f"Synchro impossible : {e}", False)
             log = self.log_path.open("w", encoding="utf-8")
-            session = str(uuid.uuid4())
             env = {**self._env(), SESSION_ENV: session, CLIENT_ENV: slug, "MAX_MCP_OUTPUT_TOKENS": MCP_OUTPUT_TOKENS}
             self._proc = subprocess.Popen(self.command(session), cwd=PROJECT_ROOT, env=env,
                                           stdin=subprocess.PIPE,
                                           stdout=log, stderr=subprocess.STDOUT, text=True)
             self._save(running=True, started=datetime.now().isoformat(timespec="seconds"), pid=self._proc.pid, session=session,
                        client=slug)
+            self._waiter = threading.Thread(target=self._wait, args=(self._proc, log, session, bool(first), auto), name="jarvis-sync", daemon=True)
+            self._waiter.start()
         self._proc.stdin.write(routine_text() + (PREPARED + json.dumps(first, ensure_ascii=False) if first else ""))
         self._proc.stdin.close()
-        threading.Thread(target=self._wait, args=(self._proc, log, auto), name="jarvis-sync", daemon=True).start()
         scope = f"pour {client or ', '.join(slugs)}" if slugs else "pour tous les clients de l'app"
         return ActionResult(True, f"Synchro Notion lancée : Claude lit Notion {scope}. La page se mettra à jour à la fin.", False)
 
-    def _prepare(self, slug: str) -> dict | None:
+    def _prepare(self, slug: str, session: str) -> dict | None:
         """Première requête du passage, préparée ici quand la routine écrit dans le dossier de données de l'app (le cas
         du bouton) ; None sinon : la routine fait alors son étape 1 elle-même."""
-        return first_queries(only=slug) if self.folder == data_dir() / "notion" else None
+        return first_queries(only=slug, session=session) if self.folder == data_dir() / "notion" else None
 
-    def _wait(self, proc: subprocess.Popen, log, auto: bool = False) -> None:
+    def _merged(self) -> bool:
+        """Le passage ouvert pour cette synchro est-il allé jusqu'à la fusion ? Dit par Python (passage.json), pas par Claude."""
+        try:
+            return json.loads((self.folder / PASSAGE).read_text(encoding="utf-8")).get("etape") == "fini"
+        except (OSError, ValueError):
+            return False
+
+    def _wait(self, proc: subprocess.Popen, log, session: str = "", prepared: bool = False, auto: bool = False) -> None:
+        """prepared : Jarvis a ouvert lui-même le passage ; Claude doit alors l'avoir mené au bout, même s'il sort sans erreur."""
         try:
             code = proc.wait(timeout=self.timeout)
         except subprocess.TimeoutExpired:
@@ -188,15 +193,19 @@ class SyncRoutine:
             code = None
         log.close()
         failures = self.failures()
-        ok = code == 0 and not failures
+        halfway = code == 0 and not failures and prepared and not self._merged()
+        ok = code == 0 and not failures and not halfway
         if code is None:
             reason = "délai dépassé"
         elif failures:
             reason = " · ".join(failures)
+        elif halfway:
+            reason = "la synchro n'est pas allée au bout, les données affichées sont les anciennes. " + (
+                f"Claude a répondu : {said}" if (said := self.summary()) else "Claude n'a rien répondu.")
         else:
             reason = self.summary() or f"code de sortie {code}"
         self._save(running=False, started=self.state().get("started"), finished=datetime.now().isoformat(timespec="seconds"),
-                   ok=ok, summary=self.summary() if ok else reason)
+                   session=session, ok=ok, summary=self.summary() if ok else reason)
         if not ok and self.notifications is not None:
             when = f"auto:{datetime.now():%Y-%m-%d}" if auto else datetime.now().isoformat(timespec="minutes")
             self.notifications.add(f"sync-routine-fail:{when}", "sync", "urgent",
