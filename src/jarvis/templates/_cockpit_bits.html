@@ -102,7 +102,7 @@
   {% if nested %}<span class="ck-sub-mark" aria-hidden="true">↳</span>{% endif %}
   <span class="ck-row-text">
     {% if x.ref %}<a data-ticket href="{{ ticket_url(slug, 'action', x.ref) }}">{{ x.title }}</a>{% else %}<span>{{ x.title }}</span>{% endif %}
-    <small>{{ kind(x.retour_type) }} {{ sub }}</small>
+    <small>{% if x.retour_type %}{{ kind(x.retour_type) }} {% endif %}{{ sub }}</small>
   </span>
   <span class="ck-row-side">{{ who(x.owners, mine) }}</span>
 </li>

@@ -7,11 +7,11 @@
    une ligne, un jalon ou l'étape ouvrent leur carte dans la fenêtre de drawer.js (lien [data-ticket] : le ticket d'un retour
    ou d'une action, sinon une carte de main.cockpit_card) ; « Tout voir » ouvre la vue en grand (les onglets de la fiche
    d'avant), où se lancent les DAGs. Un retour inté ↔ delivery s'affiche sous son ticket (cockpit.tickets, injection_lines) ;
-   « Moi » ne garde que ce qui m'attend (mine_only, keep) : un choix de vue gardé comme les autres (data-view, filters.js).
+   « Moi » ne garde des actions que les miennes (mine_only, keep) : un choix de vue gardé comme les autres (data-view, filters.js).
    Attend : d, stages, shown (étape affichée), real (étape du projet), marks (report.milestones), setup, open_first, agents,
-   agent_prs, watches, me (mon nom dans Notion), me_unknown (personne ne porte ce nom dans ce qui est lu de Notion),
+   agent_prs, watches, me (mon nom dans Notion), nobody (« Moi » choisi, sans que Jarvis sache qui je suis),
    mine_only, steps (les lignes triées par colonne, next_steps ; None : l'affichage d'avant), launchable (le jalon
-   à lancer), tickets (cockpit.tickets), exchanges_of (retours ouverts par référence de ticket), exchange_count (ceux des
+   à lancer), tickets (cockpit.tickets), exchanges_of (ce qui va sous chaque ticket, par référence : cockpit.subtasks_by_ticket), exchange_count (ceux des
    tickets), lines ((ligne d'injection, ses retours ouverts)), asked_elsewhere (tickets avec retour à montrer dans « En
    cours »), is_mine, keep (liste réduite à ce qui est à moi quand mine_only). #}
 {% block title %}{{ d.client }} · Jarvis{% endblock %}
@@ -273,11 +273,11 @@
   {% if not d.archived %}<div hx-get="/airflow/local" hx-trigger="load" hx-swap="outerHTML"></div>{% endif %}
   {% set jalon_query = "&jalon=" ~ jalon if milestone or steps is not none else "" %}{# affichage d'avant : sans jalon, c'est déjà « tous » #}
   <span class="segmented ck-seg" role="group" aria-label="Ce que montre l'écran">
-    {% if me %}<a href="{{ fiche }}?{{ stage_query }}qui=moi{{ jalon_query }}" class="{{ 'active' if mine_only }}" data-view="cockpit.qui:moi" title="{{ "Aucune personne lue dans Notion ne s'appelle « " ~ me ~ " » : vérifie ton nom dans Réglages" if me_unknown else "Ce qui m'est attribué, et les retours inté ↔ delivery que personne n'a pris" }}">Moi</a>
-    {% else %}<a href="/reglages#JARVIS_NOTION_ME" title="Dis d'abord à Jarvis ton nom dans Notion (Réglages)">Moi</a>{% endif %}
+    <a href="{{ fiche }}?{{ stage_query }}qui=moi{{ jalon_query }}" class="{{ 'active' if mine_only }}" data-view="cockpit.qui:moi" title="« Actions à faire » : seulement ce qui est à moi, avec toutes les sous-tâches de mes cartes">Moi</a>
     <a href="{{ fiche }}?{{ stage_query }}qui=tous{{ jalon_query }}" class="{{ 'active' if not mine_only }}" data-view="cockpit.qui:tous">Tous</a>
   </span>
 </section>
+{% if nobody %}<p class="ck-view-switch muted" role="status">« Moi » ne montre aucune action : Jarvis ne te reconnaît pas parmi les personnes lues dans Notion. <a href="/reglages#JARVIS_NOTION_ME">Renseigner mon nom</a></p>{% endif %}
 
 {# Ce que Claude demande au sujet de ce client (création d'un DAG, rapport des DAGs) : on y répond ici, pas sur la page Claude. #}
 {% include "_cockpit_asks.html" %}

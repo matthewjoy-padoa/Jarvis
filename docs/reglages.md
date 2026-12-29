@@ -17,7 +17,7 @@ Dans `.env`, une valeur peut être entourée de guillemets (`"…"` ou `'…'`) 
 | `JARVIS_NOTION_WORKSPACE` | Espace de travail Notion des liens complets que l'annuaire pré-remplit (`https://app.notion.com/p/<espace>/<Titre>-<id>`, vide : `padoa`) |
 | `JARVIS_NOTION_DASHBOARDS` | Page Notion qui liste les dashboards des clients, lue chaque jour pour l'annuaire de « Ajouter un client » (vide : « Liste des dashboards pour le déploiement des nouveaux clients ») |
 | `JARVIS_BAU_SQUADS` | Vues Notion des squads de la page BAU, « nom | lien de la vue » séparées par « ; » (vide : SPSTA et Plateform) |
-| `JARVIS_NOTION_ME` | Ton nom tel que Notion l'affiche dans « Responsable » : sert à **Ma todo** et au filtre **Moi** du cockpit (vide : seuls les retours inté ↔ delivery sans responsable) |
+| `JARVIS_NOTION_ME` | Ton nom tel que Notion l'affiche dans « Responsable » : sert à **Ma todo** et au filtre **Moi** du cockpit (vide : retrouvé d'après l'adresse git de la machine) |
 | `JARVIS_NOTION_BAU` | Lien (ou id) de la page projet ou BAU dont Jarvis suit les demandes, page **BAU** (vide : « BAU équipe intégration - TECHNIQUE ») |
 | `AIRFLOW_BASE_URL`, `AIRFLOW_USER`, `AIRFLOW_PASSWORD` | Lancement réel des DAGs |
 | `AIRFLOW_START` | Commande du bouton « Lancer Airflow » (vide : celle de l'équipe, voir [Lancer Airflow](guide.md#lancer-airflow)) |

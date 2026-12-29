@@ -166,7 +166,7 @@ def _with_replies(d: Deployment, exchanges_of, loose, card_step, opens, today: d
     """Les cartes Notion qui portent un retour inté ↔ delivery ouvert (action, injection, d'une autre équipe…), chacune avec
     ses retours dessous, les retards en tête ; puis les retours dont la carte n'est pas connue (loose : sans carte)."""
     def reply(x, where: str = "") -> Step:
-        return Step(x.title, " · ".join(filter(None, (x.status.lower(), ", ".join(x.owners) or "à prendre", where))), "Répondre", group=x.group,
+        return Step(x.title, " · ".join(filter(None, (x.status.lower(), ", ".join(x.owners) or "à prendre", where))), "Répondre" if x.is_exchange else "Ouvrir", group=x.group,
                     kind=x.retour_type, **opens(x), **_due(x, today))
 
     known: dict[str, object] = {}
@@ -187,12 +187,12 @@ def sections(d: Deployment, *, tickets, exchanges_of, loose, milestones, retours
              today: date | None = None) -> list[Section]:
     """Les lignes des deux colonnes, sorte par sorte, dans l'ordre où les traiter ; une sorte sans ligne n'y est pas.
 
-    tickets, exchanges_of (retours inté ↔ delivery par carte), loose (ceux sans carte), milestones (jalons inté) et retours (de recette) : déjà
-    réduits à ce qui m'attend quand le filtre « Moi » est actif. states : dag_states. report_lines : dag_report.lines.
+    tickets, exchanges_of (par carte, ce qui va dessous : cockpit.subtasks_by_ticket), loose (ceux sans carte) et retours (de recette) : déjà
+    réduits à ce qui est à moi quand le filtre « Moi » est actif. states : dag_states. report_lines : dag_report.lines.
     busy : DAGs dont un enchaînement s'occupe. live : où en sont les DAGs lancés, qui gardent leur ligne. can_create : Jarvis peut créer un DAG sur la branche du clone.
     outcomes : ce que son groupe a donné pour une ressource, quand c'est son dernier run (resource_runs.by_name).
     ticket_url(client, sorte, référence) : l'adresse d'un ticket (main.ticket_url). narrowed : milestones est réduit
-    (un seul jalon, ou filtre « Moi ») ; seuls les DAGs de ses ressources restent, échecs compris."""
+    à un seul jalon ; seuls les DAGs de ses ressources restent, échecs compris."""
     today = today or date.today()
     late, later = [], []
     # une carte sans référence Notion n'a pas de fenêtre à ouvrir : la page des actions

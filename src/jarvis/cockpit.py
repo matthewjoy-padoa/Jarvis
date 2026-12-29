@@ -6,6 +6,7 @@ Ce découpage est une proposition : tout ce qui le décide est dans STAGES (dans
 
 import hashlib
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from urllib.parse import quote
@@ -142,6 +143,27 @@ def open_first(items):
 
 # --- « À moi » : filtre du cockpit et volet « Ma todo » ----------------------------------------------------------------------
 
+# Dans les fonctions ci-dessous, me est mon nom quand le filtre « Moi » est actif (vide : je ne suis pas reconnu, rien n'est à
+# moi), et None sans filtre.
+
+def _words(text: str) -> list[str]:
+    """Les mots d'un nom ou d'une adresse, sans accents ; un prénom composé reste un seul mot."""
+    plain = "".join(c for c in unicodedata.normalize("NFKD", text.casefold()) if c.isalnum() or c in " .")
+    return plain.replace(".", " ").split()
+
+
+def person_of(email: str, names) -> str:
+    """La personne de Notion que désigne une adresse de travail : « prenom.nom@… » ou « prenom.n@… ». Vide si aucune, ou
+    plusieurs, y répondent : mieux vaut ne pas savoir que montrer les tâches d'un collègue."""
+    said = _words(email.partition("@")[0])
+    if len(said) < 2:
+        return ""
+    *first, last = said
+    same = lambda word: word == last or (len(last) == 1 and word.startswith(last))  # le nom entier, ou son initiale
+    found = {name for name in names if (words := _words(name))[:len(first)] == first and any(map(same, words[len(first):len(said)]))}
+    return found.pop() if len(found) == 1 else ""
+
+
 def _named(me: str, names) -> bool:
     """Mon nom est parmi ces noms de Notion (sans tenir compte de la casse). Sans nom réglé, je ne suis personne."""
     return bool(me) and me.casefold() in (name.casefold() for name in names)
@@ -157,18 +179,23 @@ def to_take(item, me: str) -> bool:
     return not item.owners or is_mine(item, me)
 
 
-def mine(items, me: str) -> list:
-    """La liste, réduite à ce qui m'est attribué quand le filtre « Moi » est actif (me : mon nom ; vide : tout)."""
-    return [i for i in items if not me or is_mine(i, me)]
+def mine(items, me: str | None) -> list:
+    """La liste, réduite à ce qui m'est attribué quand le filtre « Moi » est actif."""
+    return [i for i in items if me is None or is_mine(i, me)]
 
 
-def open_exchanges(d: Deployment, me: str = "") -> list:
-    """Retours inté ↔ delivery ouverts ; me : seulement ceux qui m'attendent."""
-    return [x for x in d.exchanges if x.group != DONE and (not me or to_take(x, me))]
+def _my_cards(d: Deployment, me: str | None) -> set[str]:
+    return {a.ref for a in d.actions if a.ref and me and is_mine(a, me)}
 
 
-def exchanges_by_ticket(d: Deployment, me: str = "") -> dict[str, list]:
-    """Retours inté ↔ delivery ouverts, rangés sous la référence de leur ticket ; me : seulement ceux qui m'attendent."""
+def open_exchanges(d: Deployment, me: str | None = None) -> list:
+    """Retours inté ↔ delivery ouverts ; me : les miens, et tous ceux de mes cartes, à qui qu'ils soient."""
+    cards = _my_cards(d, me)
+    return [x for x in d.exchanges if x.group != DONE and (me is None or is_mine(x, me) or x.parent_ref in cards)]
+
+
+def exchanges_by_ticket(d: Deployment, me: str | None = None) -> dict[str, list]:
+    """Retours inté ↔ delivery ouverts, rangés sous la référence de leur ticket ; me : voir open_exchanges."""
     found: dict[str, list] = {}
     for x in open_exchanges(d, me):
         if x.parent_ref:
@@ -176,20 +203,34 @@ def exchanges_by_ticket(d: Deployment, me: str = "") -> dict[str, list]:
     return found
 
 
-def loose_exchanges(d: Deployment, me: str = "") -> list:
-    """Retours inté ↔ delivery ouverts que Notion ne rattache à aucune carte (« Parent item » vide) ; me : ceux qui m'attendent."""
+def subtasks_by_ticket(d: Deployment, by_ticket: dict[str, list], me: str | None = None) -> dict[str, list]:
+    """Ce que l'écran range sous chaque carte : ses retours (by_ticket) et, avec le filtre « Moi », les autres sous-tâches
+    ouvertes de mes cartes, de n'importe quelle équipe. Sauf les injections, qui ont leur colonne, et celles qui portent
+    elles-mêmes un retour : elles sont une carte à part."""
+    cards, found = _my_cards(d, me), {ref: list(items) for ref, items in by_ticket.items()}
+    for a in d.actions:
+        if a.parent_ref in cards and a.group != DONE and not a.is_exchange and not a.injection and a.ref not in by_ticket:
+            found.setdefault(a.parent_ref, []).append(a)
+    return found
+
+
+def loose_exchanges(d: Deployment, me: str | None = None) -> list:
+    """Retours inté ↔ delivery ouverts que Notion ne rattache à aucune carte (« Parent item » vide) ; me : les miens."""
     return [x for x in open_exchanges(d, me) if not x.parent_ref]
 
 
 OUR_TEAM = "INTE"  # équipe (Action.teams, d'après les types d'action de la carte) dont le cockpit montre les cartes à traiter
 
 
-def tickets(d: Deployment, by_ticket: dict[str, list], me: str = "") -> list:
+def tickets(d: Deployment, nested: dict[str, list], me: str | None = None) -> list:
     """Tickets à traiter : les actions à suivre de l'équipe inté, et toute action qui porte un retour inté ↔ delivery ouvert
     (il s'affiche dessous, et il nous concerne quelle que soit l'équipe du ticket). Ni cartes d'injection (leur colonne), ni
-    les retours eux-mêmes, ni les cartes des autres équipes (OPS, formation…). me : seulement ce qui m'attend."""
+    les retours eux-mêmes, ni les cartes des autres équipes (OPS, formation…). me : seulement les
+    miennes, et la carte d'un retour qui est à moi ; une sous-tâche déjà rangée sous sa carte
+    (nested : subtasks_by_ticket) n'est pas répétée."""
+    under = {id(x) for found in nested.values() for x in found}
     return open_first(a for a in d.actions if not a.injection and not a.is_exchange
-                      and (a.ref in by_ticket or (a.is_active and OUR_TEAM in a.teams and (not me or is_mine(a, me)))))
+                      and (a.ref in nested or (a.is_active and OUR_TEAM in a.teams and (me is None or is_mine(a, me)) and id(a) not in under)))
 
 
 def asked_elsewhere(stage: Stage, found: list, by_ticket: dict[str, list]) -> list:
@@ -200,12 +241,10 @@ def asked_elsewhere(stage: Stage, found: list, by_ticket: dict[str, list]) -> li
     return [a for a in found if a.ref in by_ticket and not ("bloquants" in stage.columns and a.vigilance)]
 
 
-def injection_lines(d: Deployment, by_ticket: dict[str, list], me: str = "", lines: list[dict] | None = None) -> list[tuple]:
+def injection_lines(d: Deployment, by_ticket: dict[str, list], lines: list[dict] | None = None) -> list[tuple]:
     """Colonne « Injections » : (ligne de Deployment.injection_lines, retours inté ↔ delivery ouverts sur ses cartes).
-    me : seulement les lignes dont une carte est à moi ou qui portent un retour qui m'attend. lines : ces lignes-là
-    seulement (celles d'un jalon) au lieu de toutes."""
-    found = [(b, [x for a in b["cards"] for x in by_ticket.get(a.ref, ())]) for b in (d.injection_lines if lines is None else lines)]
-    return [(b, exchanges) for b, exchanges in found if not me or exchanges or any(is_mine(a, me) for a in b["cards"])]
+    lines : ces lignes-là seulement (celles d'un jalon) au lieu de toutes."""
+    return [(b, [x for a in b["cards"] for x in by_ticket.get(a.ref, ())]) for b in (d.injection_lines if lines is None else lines)]
 
 
 NO_MILESTONE = "sans"  # référence, dans une adresse de carte, des cartes d'injection sans jalon
@@ -357,21 +396,20 @@ def resource_groups(pairs: list, groups: list[dict]) -> list[GroupLines]:
     return sorted(found, key=lambda g: (GROUP_RANK[g.group], g.name))
 
 
-def injection_milestones(d: Deployment, by_ticket: dict[str, list], me: str = "") -> list[MilestoneGroup]:
+def injection_milestones(d: Deployment, by_ticket: dict[str, list]) -> list[MilestoneGroup]:
     """Les cartes d'injection rangées par jalon inté, dans l'ordre des numéros ; les cartes sans jalon à la fin. Chaque jalon
-    porte ses lignes d'injection (une par ressource), réduites à ses cartes. me : seulement les lignes qui m'attendent, et les
-    cartes sans ressource liée qui sont à moi ou portent un retour qui m'attend."""
+    porte ses lignes d'injection (une par ressource), réduites à ses cartes."""
     by_name: dict[str, list] = {}
     for a in d.injection_cards:
         by_name.setdefault(a.milestone, []).append(a)
     rank = lambda a: (GROUP_RANK[a.group], a.due or date.max, a.title)
     groups, numbers = [], set()
-    for name in sorted(by_name, key=_milestone_order):  # avant le filtre « Moi » : l'adresse d'un jalon n'en dépend pas
+    for name in sorted(by_name, key=_milestone_order):
         cards, number = sorted(by_name[name], key=rank), milestone_number(name)
-        unlinked = [a for a in cards if not a.resources and a.group != DONE and (not me or is_mine(a, me) or by_ticket.get(a.ref))]
-        groups.append(MilestoneGroup(name, cards, injection_lines(d, by_ticket, me, d.lines_of(cards)), unlinked, number is not None and number in numbers))
+        unlinked = [a for a in cards if not a.resources and a.group != DONE]
+        groups.append(MilestoneGroup(name, cards, injection_lines(d, by_ticket, d.lines_of(cards)), unlinked, number is not None and number in numbers))
         numbers.add(number)
-    return [g for g in groups if g.lines or not me]
+    return groups
 
 
 def milestone_group(d: Deployment, ref: str) -> MilestoneGroup | None:

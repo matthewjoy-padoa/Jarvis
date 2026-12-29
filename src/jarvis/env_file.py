@@ -59,8 +59,8 @@ FIELDS = (
           "Id de la page Notion qui liste les dashboards des clients (annuaire de « Ajouter un client »). Vide : « Liste des dashboards "
           "pour le déploiement des nouveaux clients »", section=NOTION),
     Field("JARVIS_NOTION_ME", "Mon nom dans Notion", "text",
-          "Tel que Notion l'affiche dans « Responsable ». Il sert à « Ma todo » et au filtre « Moi » du cockpit : ce qui m'est "
-          "attribué, et les retours inté ↔ delivery que personne n'a pris. Vide : seuls ces retours sans responsable", section=NOTION),
+          "Tel que Notion l'affiche dans « Responsable ». Il sert à « Ma todo » et au filtre « Moi » du cockpit. Vide : retrouvé "
+          "d'après l'adresse git de cette machine", section=NOTION),
     Field("JARVIS_NOTION_BAU", "Page des demandes BAU", "text",
           "Lien (ou id) d'une page projet ou BAU de la base Notion « Equipes OPS - Projets et BAU » : ses actions deviennent la "
           "page « BAU » de Jarvis. Vide : « BAU équipe intégration - TECHNIQUE », la page de toute l'équipe", section=NOTION),
