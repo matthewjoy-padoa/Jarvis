@@ -13,6 +13,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 ## [0.30.0] · 2026-12-30
 
+- **Jalons gardés quand Notion est en panne** : si la base des jalons ne répond pas pendant une synchro, la synchro s'arrête et le dit, au lieu de réécrire la fiche avec toutes ses cartes « sans jalon »
 - **Relancer sans rien recréer** : un DAG ou un enchaînement en échec se relance dans sa propre ligne. Dans Airflow, c'est le même run qui repart ; dans Jarvis, le même suivi et le même enchaînement, qui lance ensuite ses DAGs restants. « Relancer » refait tout le DAG, « Reprendre » seulement ses tâches en échec. Un nouveau run ne part que si Airflow n'a plus l'ancien, ou si le DAG n'était jamais parti
 - **« En erreur »**, dans la colonne « En cours » : ce qui s'est arrêté sur un échec, à relancer ici même, sept jours au plus. Une ligne en sort dès que son DAG est relancé, d'ici ou d'ailleurs dans Jarvis. La carte d'un suivi a les mêmes boutons, et « Nouveau run » pour en lancer un autre
 

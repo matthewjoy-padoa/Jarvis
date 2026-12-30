@@ -267,6 +267,22 @@ def test_missing_property_or_access_stops_before_writing(root):
     assert not (root / "data" / "deploiements" / "acme.md").exists()
 
 
+def test_milestones_that_do_not_answer_stop_the_sync_and_keep_the_fiche(root):
+    fake, fiche = FakeNotion(5), root / "data" / "deploiements" / "acme.md"
+    refresh("acme", client_for(fake), root)
+    before = fiche.read_text(encoding="utf-8")
+    assert "Jalon 12 : Prépa recette" in before
+
+    def milestones(status):
+        return lambda request: httpx.Response(status, json={}) if notion_api.JALONS_DS in request.url.path else fake(request)
+    with pytest.raises(SyncError, match="indisponible"):  # en panne : ses jalons ne sont pas effacés
+        refresh("acme", client_for(milestones(503)), root)
+    assert fiche.read_text(encoding="utf-8") == before
+    for status in (403, 404):  # base non partagée avec l'intégration : le reste de la fiche se lit quand même
+        refresh("acme", client_for(milestones(status)), root)
+        assert "Jalon 12" not in fiche.read_text(encoding="utf-8")
+
+
 def test_both_ways_of_reading_the_actions_give_the_same_columns():
     aliases = lambda name: set(re.findall(r"\bAS ([a-z_]+),?$", (ROOT / "sync" / "requetes" / name).read_text(), re.M))
     by_sql = aliases("actions.sql")
