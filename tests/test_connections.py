@@ -66,6 +66,24 @@ def test_notion_refused_or_missing():
     assert "pas de NOTION_TOKEN" in connections.notion_status(None)[1]
 
 
+def test_a_badly_pasted_notion_token_is_said_and_jarvis_still_starts(monkeypatch, caplog):
+    """Un « … » collé avec le jeton : un en-tête HTTP ne peut pas le porter."""
+    from jarvis import main
+    ok, message = connections.notion_status("ntn_x…", transport=notion_answering(200))
+    assert not ok and "NOTION_TOKEN" in message and "ntn_x" not in message
+    monkeypatch.setattr(main.notion_api, "load_token", lambda: "ntn_x…")
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        with TestClient(main.app):  # démarrage (lifespan) puis arrêt
+            pass
+    assert f"Jarvis · Notion : ✗ {message}" in caplog.messages
+
+
+@pytest.mark.parametrize("body", ["<html>Connexion au réseau</html>", "[]"])
+def test_an_answer_that_is_not_notions_is_said(body):
+    portal = httpx.MockTransport(lambda request: httpx.Response(200, text=body))  # portail réseau, proxy…
+    assert connections.notion_status("ntn_x", transport=portal) == (False, "réponse illisible : ce n'est pas celle de Notion")
+
+
 def test_lines_are_short_and_marked():
     assert connections.lines((True, "connecté à http://localhost:8080"), (False, "pas de NOTION_TOKEN")) == [
         "Jarvis · Airflow : ✓ connecté à http://localhost:8080", "Jarvis · Notion : ✗ pas de NOTION_TOKEN"]
