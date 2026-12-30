@@ -29,6 +29,7 @@ GONE = (404, 410)  # abonnement expiré ou révoqué côté navigateur : on l'ou
 
 log = logging.getLogger("uvicorn.error")
 _lock = threading.Lock()
+_round = threading.Lock()  # un seul tour d'envoi à la fois : deux enverraient la même notification
 
 
 class WebPush:
@@ -80,7 +81,7 @@ class WebPush:
         for sub in self.subscriptions():
             try:
                 self._send(subscription_info=sub, data=payload, vapid_private_key=vapid,
-                           vapid_claims={"sub": CONTACT}, ttl=TTL, timeout=10)
+                           vapid_claims={"sub": CONTACT}, ttl=TTL, timeout=10, headers={"Urgency": "high"})  # remise tout de suite, même appareil en veille
                 ok += 1
             except WebPushException as e:
                 status = getattr(e.response, "status_code", None)
@@ -94,19 +95,27 @@ class WebPush:
             self.unsubscribe(endpoint)
         return ok, unreachable
 
-    def pump(self, store: NotificationStore) -> list[Notification]:
-        """Pousse les notifications arrivées depuis le dernier tour. Au tout premier tour, mémorise sans rien pousser.
+    def pump(self, store: NotificationStore, quiet: bool = False) -> list[Notification]:
+        """Pousse les notifications arrivées depuis le dernier tour. Au tout premier tour, mémorise sans rien pousser ; de même
+        avec « quiet » : Jarvis est à l'écran, elles y sont déjà.
         Réseau coupé (reçue par personne) : celle-là et les suivantes repartent au tour suivant."""
-        latest = max((n.id for n in store.all()), default=0)
+        with _round:
+            return self._pump(store, quiet)
+
+    def _pump(self, store: NotificationStore, quiet: bool) -> list[Notification]:
+        notes = store.all()
+        latest = max((n.id for n in notes), default=0)
         state = read_json(self.state_path, {})
-        if "last_id" not in state or not self.subscriptions():
-            write_json(self.state_path, {"last_id": latest})  # sans abonné, rien à rattraper plus tard
+        if state.get("last_id") == latest:
             return []
-        fresh = sorted(store.after(state["last_id"]), key=lambda n: n.id)[-MAX_PER_ROUND:]
+        if quiet or "last_id" not in state or not self.subscriptions():
+            write_json(self.state_path, {"last_id": latest})  # sans abonné ou déjà à l'écran, rien à rattraper plus tard
+            return []
+        fresh = sorted((n for n in notes if n.id > state["last_id"]), key=lambda n: n.id)[-MAX_PER_ROUND:]
         for i, note in enumerate(fresh):
             ok, unreachable = self._deliver(note)
             if unreachable and not ok:
                 write_json(self.state_path, {"last_id": note.id - 1})
                 return fresh[:i]
-        write_json(self.state_path, {"last_id": max([latest, *(n.id for n in fresh)])})  # une notification arrivée pendant le tour ne repart pas
+        write_json(self.state_path, {"last_id": latest})
         return fresh

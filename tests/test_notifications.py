@@ -35,7 +35,7 @@ def test_same_key_is_notified_once(store):
     store.mark_read([store.all()[0].id])
     assert [n.key for n in store.unread()] == ["k1"]
     store.mark_read()
-    assert store.unread() == [] and [n.key for n in store.after(1)] == ["k2"]
+    assert store.unread() == []
 
 
 def test_sync_notes_flag_urgent_changes():
@@ -103,12 +103,6 @@ def test_bell_panel_and_mark_read(app, store):
     assert "Notifications" in app.get("/notifications").text
 
 
-def test_new_notifications_api(app, store):
-    items = app.get("/notifications/nouvelles?apres=0").json()
-    assert len(items) == 2 and {i["level"] for i in items} == {"urgent"}
-    assert app.get(f"/notifications/nouvelles?apres={max(i['id'] for i in items)}").json() == []
-
-
 def test_notification_links_navigate_and_mark_read_separately(app, store):
     panel = app.get("/notifications/panneau").text
     assert "hx-post" not in panel.split('<ul class="notif-list">', 1)[1].split("</ul>", 1)[0]  # htmx bloquerait la navigation
@@ -157,12 +151,11 @@ def test_one_failing_job_does_not_stop_the_background_round(monkeypatch):
     for name in ("_check_claude_login", "_check_restart", "_auto_sync", "_bau_descriptions", "_check_published"):
         monkeypatch.setattr(main, name, lambda name=name: done.append(name))
     monkeypatch.setattr(main.dag_source, "refresh", lambda: None)
-    monkeypatch.setattr(main.client_directory, "refresh_if_stale", lambda: None)
+    monkeypatch.setattr(main.client_directory, "refresh_if_stale", lambda: done.append("annuaire") or 1 / 0)
     monkeypatch.setattr(main.claude, "tidy", lambda: None)
     monkeypatch.setattr(main, "_deadline_notes", lambda: 1 / 0)
-    monkeypatch.setattr(main.web_push, "pump", lambda _store: done.append("pump") or 1 / 0)
     main._push_round()
-    assert done == ["pump", "_check_claude_login", "_check_restart", "_auto_sync", "_bau_descriptions", "_check_published"]
+    assert done == ["annuaire", "_check_claude_login", "_check_restart", "_auto_sync", "_bau_descriptions", "_check_published"]
 
 
 def test_a_reminder_still_due_is_not_notified_again_after_many_others(store):

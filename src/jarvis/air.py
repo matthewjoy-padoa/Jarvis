@@ -68,6 +68,8 @@ NO_LOG = "<log indisponible"  # start of what ti_log gives when the API could no
 LOST = 3
 GONE_PASSES = 2      # run introuvable (404) à tant de passages de suite : il a été supprimé, ou la base d'Airflow recréée
 REFUSED_CLEARS = 2   # relance refusée (4xx) tant de fois : la tâche est « à regarder », les autres passent
+GLANCE_S = 3         # entre deux vérifications complètes, coup d'œil au run toutes les 3 s : fini ou en échec, on le dit aussitôt
+FAILURES_S = 15      # après un passage avancé, les échecs suivants attendent 15 s : en cascade, ils sont lus ensemble
 UNREAD_LOGS = 5      # log illisible à tant de passages : l'erreur reste inconnue
 ERROR_PASSES = 5     # Airflow répond en erreur à tant de passages de suite : on le dit une fois, et on continue d'essayer
 TL_RESOURCE = re.compile(r"transform_and_load_([^.]+)\.")  # task group -> resource
@@ -308,6 +310,31 @@ def clear(dag_id, run_id, task_id, map_index=-1):
 
 def tis(dag_id, run_id):
     return paged(f"/api/v2/dags/{q(dag_id)}/dagRuns/{q(run_id)}/taskInstances", "task_instances")
+
+
+def wait_for_news(dag_id, run_id, interval, known, early):
+    """Waits `interval` seconds, or less: True as soon as the run changes state or has more failed tasks than the last pass
+    saw (`known`; None when Airflow did not answer: the whole wait, as its errors are counted by passes).
+    `early`: the last pass came from here, so new failures wait FAILURES_S (each pass lists every task of the run)."""
+    if known is None:
+        time.sleep(interval)
+        return False
+    state, failed = known
+    start = time.monotonic()
+    end = start + interval
+    while (left := end - time.monotonic()) > 0:
+        time.sleep(min(left, GLANCE_S))
+        try:
+            path = f"/api/v2/dags/{q(dag_id)}/dagRuns/{q(run_id)}"
+            if call("GET", path, timeout=GLANCE_S)["state"] != state:
+                return True
+            if early and time.monotonic() - start < FAILURES_S:
+                continue
+            if call("GET", f"{path}/taskInstances?state=failed&limit=1", timeout=GLANCE_S)["total_entries"] > failed:
+                return True
+        except (Down, RuntimeError, KeyError):  # told by the next full pass, which counts them
+            pass
+    return False
 
 
 def ti_now(dag_id, run_id, ti):
@@ -653,12 +680,14 @@ def watch(dag_id, run_id, max_clears, interval, client, clear_killed=True):
     short = dag_id[len(client) + 1:] if dag_id.startswith(client + "-") else dag_id
     down_since, last_tick = None, time.time()
     gone = errors = 0  # passages de suite : run introuvable, Airflow en erreur
+    early = False  # ce passage a été avancé par wait_for_news
     print(f"Suivi de {dag_id} / {run_id} (relances max {max_clears} par tâche, toutes les {interval} s)", flush=True)
     while True:
         now = time.time()
         if now - last_tick > 3 * interval + 60:
             print(f"Reprise après une pause de {fmt_dur(now - last_tick)} (veille ?)", flush=True)
         last_tick = now
+        known = None  # état du run et tâches en échec vus à ce passage ; None : Airflow n'a pas répondu
         try:
             try:
                 run = call("GET", f"/api/v2/dags/{q(dag_id)}/dagRuns/{q(run_id)}")
@@ -674,6 +703,7 @@ def watch(dag_id, run_id, max_clears, interval, client, clear_killed=True):
                 down_since = None
             state = run["state"]
             all_tis = tis(dag_id, run_id)
+            known = state, sum(t.get("state") == "failed" for t in all_tis)
             by_key = {(t["task_id"], t.get("map_index", -1)): t for t in all_tis}
             # ---- the wave in flight (batches cleared together), see adapt_after_wave ----
             wave = st.get("wave")
@@ -707,11 +737,14 @@ def watch(dag_id, run_id, max_clears, interval, client, clear_killed=True):
                         continue  # cleared or retried meanwhile (e.g. from the UI): not a failure any more
                     if log.startswith(NO_LOG):  # nothing to classify yet: asked again at the next passes
                         tries = st.setdefault("unread", {})
-                        tries[key] = tries.get(key, 0) + 1
+                        tries[key] = tries.get(key, 0) + (not early)  # un passage avancé ne prend pas la place d'une attente
                         if tries[key] < UNREAD_LOGS:
                             unread += 1
                             continue
                     kind, part = classify(log)
+                    if early and kind == "unknown":  # échec tout frais : la fin de son log n'y est peut-être pas encore
+                        unread += 1
+                        continue
                     st["kinds"][key] = [kind, last_error_line(part)]
                 kind, err = st["kinds"][key]
                 retry = kind == "transient" or (kind == "killed" and clear_killed)
@@ -820,7 +853,7 @@ def watch(dag_id, run_id, max_clears, interval, client, clear_killed=True):
             errors += 1
             if errors == ERROR_PASSES:
                 notify(title, f"🔌 Airflow répond en erreur depuis {errors} vérifications : le suivi continue d'essayer. {str(e)[:120]}")
-        time.sleep(interval)
+        early = wait_for_news(dag_id, run_id, interval, known, early)
 
 
 # ---------- CLI ----------

@@ -156,3 +156,50 @@ def test_a_status_back_to_where_it_was_is_not_news():
     left = group_changes([*there_and_back, change(2, None, "2026-12-24", "deadline")])[0][1][0].changes
     assert [c.field for c in left] == ["deadline"]
     assert dag_page.watch_state(SimpleNamespace(group=dag_page.DONE, status="vert", summary="")) == "ok"
+
+
+@pytest.fixture
+def slow(follow, monkeypatch):
+    """Le même suivi, avec un passage par minute : seul un coup d'œil entre deux passages peut le finir à temps."""
+    real = subprocess.Popen
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: real([*cmd[:-1], "60"], **kw))
+    return follow
+
+
+def test_the_end_of_a_run_is_told_within_seconds(slow):
+    path = "/api/v2/dags/acme-etl-firm/dagRuns/manual__1"
+    running = {"dag_run_id": "manual__1", "state": "running", "conf": {"padoa_env": "snap"}, "start_date": "2026-12-01T10:00:00Z"}
+    code, out = slow(Run("success", answers=lambda p, n: (200, running) if p == path and n < 2 else None), seconds=20)
+    assert code == 0 and told(out)[-1].startswith("✅")
+
+
+def test_a_failed_task_is_told_within_seconds(slow):
+    """Le run tourne encore : seul le nombre de tâches en échec a changé."""
+    tasks = "/api/v2/dags/acme-etl-firm/dagRuns/manual__1/taskInstances"
+    run = Run("running", answers=lambda p, n: (200, {"task_instances": [], "total_entries": 0}) if p == tasks and n < 2 else
+              (200, json.dumps({"level": "error", "event": "KeyError: 'x'"})) if "/logs/" in p else None)
+    run.tasks["extract"]["state"] = "failed"
+    code, out = slow(run, seconds=12)
+    assert code is None and any("extract" in m for m in told(out))
+
+
+def test_a_log_read_too_early_is_read_again(monkeypatch, tmp_path):
+    """Passage avancé, log sans sa dernière ligne : l'échec n'est pas « non reconnu » pour de bon, la relance a lieu ensuite."""
+    run, logs, waits = Run("failed"), iter(["rien d'utile", LOST_LINE]), iter([True, False, False, False])
+    seen = []
+    monkeypatch.setattr(air, "RUNS", str(tmp_path))
+    monkeypatch.setattr(air, "notify", lambda title, msg: seen.append(msg))
+    monkeypatch.setattr(air, "ti_log", lambda *a: next(logs))
+    monkeypatch.setattr(air, "ti_now", lambda dag, r, t: t)
+    monkeypatch.setattr(air, "tis", lambda *a: list(run.tasks.values()) if started else [])
+    monkeypatch.setattr(air, "call", lambda *a, **k: {"state": run.state if started else "running", "start_date": "x"})
+    monkeypatch.setattr(air, "build_report", lambda *a, **k: ("", {"duration": "1 s", "create": 0, "update": 0, "mapping_values": 0}))
+
+    def clear(dag, r, task, index):
+        run.tasks[task]["state"] = run.state = "success"
+        run.cleared.append(task)
+    started = []
+    monkeypatch.setattr(air, "clear", clear)
+    monkeypatch.setattr(air, "wait_for_news", lambda *a: started.append(1) or next(waits))
+    assert air.watch("acme-etl-firm", "manual__1", 3, 0, "acme") == 0
+    assert run.cleared == ["extract"] and not any("non reconnue" in m for m in seen)
