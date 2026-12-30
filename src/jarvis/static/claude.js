@@ -49,6 +49,16 @@
     if (!l || !read || read.list !== l || !e.detail.requestConfig.path.includes("/agents/")) return;
     if (verb === "post" ? e.detail.target === l : read.low && /\/direct/.test(e.detail.requestConfig.path)) settle(l);
   });
+  // Sa carte ouverte seule en page : elle prend toute la hauteur restante, sous les barres et le bandeau, au-dessus des onglets du téléphone.
+  const alone = document.querySelector(".ticket-page > .is-chat");
+  if (alone) {
+    const fill = () => {
+      const tabs = document.querySelector(".ck-tabbar"), below = tabs ? tabs.offsetHeight : 0;
+      alone.style.height = Math.max(520, innerHeight - alone.getBoundingClientRect().top - scrollY - below - 16) + "px";
+    };
+    addEventListener("resize", fill);
+    fill();
+  }
   opened();
 
   // Dossier de travail d'une nouvelle discussion : le dernier choisi est repris (par navigateur), s'il est encore proposé.
