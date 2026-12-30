@@ -49,17 +49,25 @@ def is_local_name(host: str) -> bool:
         return False
 
 
+def not_from_jarvis(ws: WebSocket) -> str:
+    """Raison du refus, ou "" si la connexion part d'une page de Jarvis. À vérifier par chaque WebSocket : les contrôles des
+    requêtes HTTP (main.LocalNamesOnly, SameOriginOnly) ne les voient pas."""
+    origin, host = ws.headers.get("origin", ""), ws.headers.get("host", "")
+    if not is_local_name(host):
+        return "Connexion refusée : Jarvis doit être ouvert par localhost (transfert de port)."
+    if not origin or urlsplit(origin).netloc != host:
+        return "Connexion refusée : la page ne vient pas de Jarvis."
+    return ""
+
+
 def refusal(ws: WebSocket) -> str:
     """Raison du refus, ou "" si la connexion est acceptable."""
     if not enabled():
         return "Shell désactivé : JARVIS_SHELL=1 dans la configuration du service, sur la VM seulement."
     if not ws.client or ws.client.host not in LOCAL_HOSTS:
         return "Connexion refusée : le shell n'accepte que les connexions locales (transfert de port)."
-    origin, host = ws.headers.get("origin", ""), ws.headers.get("host", "")
-    if not is_local_name(host):
-        return "Connexion refusée : Jarvis doit être ouvert par localhost (transfert de port)."
-    if not origin or urlsplit(origin).netloc != host:
-        return "Connexion refusée : la page ne vient pas de Jarvis."
+    if reason := not_from_jarvis(ws):
+        return reason
     if not secrets.compare_digest(ws.query_params.get("token", ""), TOKEN):
         return "Connexion refusée : jeton absent ou périmé (recharge la page)."
     return ""

@@ -117,8 +117,13 @@ class NotificationStore:
     def unread(self) -> list[Notification]:
         return [n for n in self.all() if not n.read]
 
-    def after(self, last_id: int) -> list[Notification]:
-        return [n for n in self.all() if n.id > last_id]
+    def stamp(self) -> tuple[int, int] | None:
+        """Change à chaque écriture, d'ici ou d'un autre processus (le fichier est remplacé). Coûte une lecture de sa fiche."""
+        try:
+            info = self.path.stat()
+        except OSError:
+            return None
+        return info.st_ino, info.st_mtime_ns
 
     @property
     def state_path(self) -> Path:

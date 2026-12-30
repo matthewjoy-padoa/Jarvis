@@ -9,7 +9,7 @@ import re
 import secrets
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import lru_cache, partial
 import signal
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -32,7 +32,7 @@ from jarvis.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ens
 from jarvis.models import (ACTION_STATUSES, DONE, GROUP_LABELS, IN_PROGRESS, INJECTION_STATUSES, KO, TODO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
                                actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
 from jarvis import history_trash
-from jarvis import who_asks, bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, dag_solution, code_diff, sql_proposals, duplicates, env_file, first_launch, group_view, history, launch_checks, log_mask, next_steps, rail, repairs, resource_runs, run_follow, report, shell, sync_notion
+from jarvis import who_asks, bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, dag_solution, code_diff, sql_proposals, duplicates, env_file, first_launch, group_view, history, launch_checks, live_notes, log_mask, next_steps, rail, repairs, resource_runs, run_follow, report, shell, sync_notion
 from jarvis.search import Index, christmas
 from jarvis.sources import ALREADY_RUNNING, MISSING, ActionResult
 from jarvis.sources import brochures
@@ -111,6 +111,7 @@ boosters = intecg.Boosters(notifications)
 databases = client_db.ClientDatabases()  # tunnels vers les bases des clients, ouverts depuis leur fiche
 claude.on_launch = lambda run: boosters.earned("agent", run.id, run.started_at, "Agent lancé", run.client)
 web_push = WebPush(data_dir() / "push")  # notifications du Mac même onglet fermé (voir sources/web_push.py)
+live = live_notes.LiveNotes()  # pages ouvertes : notifications en direct, et laquelle est à l'écran
 personal = PersonalStore(data_dir() / "perso.json")  # épingles, notes et rappels : à moi seul, jamais dans Notion
 _refresh_lock = threading.Lock()  # un seul rafraîchissement Notion à la fois
 
@@ -143,9 +144,11 @@ async def lifespan(_app):
                             lambda step: _still_wrong(w) if (w := dag_watch.get(step.watch_id) if step.watch_id else None) else "")
     await asyncio.to_thread(dag_source.refresh)  # catalogue de la branche à jour (génération en tâche de fond)
     pusher = asyncio.create_task(_push_loop())
+    telling = asyncio.create_task(_notes_loop())
     preparing = asyncio.create_task(asyncio.to_thread(_prepare_missing_checks))  # lit le clone : la page n'attend pas
     yield
     pusher.cancel()
+    telling.cancel()
     preparing.cancel()
     databases.shutdown()  # une ouverture de base qui attend Vault : son script survivrait à Jarvis
     claude.shutdown()  # les agents ont leur propre groupe de process : sans ça, ils survivraient à Jarvis
@@ -153,7 +156,8 @@ async def lifespan(_app):
     running_code.exec_if_requested()  # bouton « Redémarrer » : le processus se relance lui-même, ici, une fois tout arrêté
 
 
-PUSH_EVERY = 60  # secondes, comme le panneau des notifications
+PUSH_EVERY = 60  # secondes, comme le compte de la cloche
+NOTES_EVERY = 0.5  # secondes entre deux regards sur le fichier des notifications
 
 
 def _guarded(label: str, job) -> None:
@@ -369,13 +373,12 @@ def _complete_orchestrator_keys(slugs=None) -> None:
 
 
 def _push_round() -> None:
-    """Un tour : échéances du jour (créées d'habitude à l'ouverture d'une page), puis envoi des nouvelles notifications ;
+    """Un tour : échéances du jour (créées d'habitude à l'ouverture d'une page) ;
     au passage, le catalogue des DAGs est régénéré si le clone orchestrator local a changé, et l'annuaire des clients est
     relu s'il a plus d'un jour (au démarrage, puis chaque jour) : « Ajouter un client » l'a déjà, sans attente ; enfin la
     synchro Notion part toute seule quand son intervalle est écoulé (une heure par défaut)."""
     _guarded("Catalogue des DAGs : relevé du clone", dag_source.refresh)
     _guarded("Notifications : échéances et rappels", _deadline_notes)
-    _guarded("Web Push", lambda: web_push.pump(notifications))
     _guarded("Annuaire des clients : relecture", client_directory.refresh_if_stale)
     _guarded("Connexion de Claude Code", _check_claude_login)
     _guarded("Code à jour", _check_restart)
@@ -394,14 +397,35 @@ def _bau_descriptions() -> None:
 
 
 async def _push_loop() -> None:
-    """Toutes les minutes, même sans onglet ouvert : couvre aussi les notifications écrites par la synchro Notion (autre processus),
-    et relit l'annuaire des clients quand il a plus d'un jour."""
+    """Toutes les minutes, même sans onglet ouvert : les veilles, et l'annuaire des clients quand il a plus d'un jour."""
     while True:
         try:
             await asyncio.to_thread(_push_round)
         except Exception:
-            log.exception("Tour de Web Push en échec")
+            log.exception("Tour de fond en échec")
         await asyncio.sleep(PUSH_EVERY)
+
+
+async def _notes_loop() -> None:
+    """Envoie chaque notification dès qu'elle est écrite, par ce processus ou par la synchro Notion (un autre) : aux pages
+    ouvertes, et au Mac si aucune n'est à l'écran. Revu aussi chaque minute : un envoi que le réseau a manqué repart."""
+    seen, again = None, 0.0
+    sending = set()  # envois en cours : le réseau ne retarde pas la notification suivante
+    await asyncio.sleep(live_notes.GRACE_S)  # Jarvis vient de démarrer : les pages restées ouvertes se relient d'abord
+    while True:
+        try:
+            stamp = notifications.stamp()
+            if stamp != seen or time.monotonic() >= again:
+                seen, again = stamp, time.monotonic() + PUSH_EVERY  # noté d'abord : un échec attend la minute, pas le tour suivant
+                await live.settle()
+                quiet = live.on_screen()  # décidé une fois, pour les pages et pour le Mac
+                await live.tell(notifications, quiet)
+                task = asyncio.create_task(asyncio.to_thread(_guarded, "Web Push", partial(web_push.pump, notifications, quiet)))
+                sending.add(task)
+                task.add_done_callback(sending.discard)
+        except Exception:
+            log.exception("Envoi des notifications en échec")
+        await asyncio.sleep(NOTES_EVERY)
 
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}  # lectures : jamais refusées
@@ -422,8 +446,8 @@ def _from_another_site(headers) -> bool:
 class LocalNamesOnly:
     """Refuse toute requête, lecture comprise, qui demande Jarvis sous un autre nom que localhost ou 127.0.0.1. Un site hostile
     peut faire pointer son propre nom vers cette machine (DNS rebinding) : pour le navigateur, ses pages et Jarvis auraient
-    alors la même origine, et il pourrait tout lire et tout lancer. Le Shell (websocket) fait le même contrôle, avec sa
-    propre réponse (shell.refusal)."""
+    alors la même origine, et il pourrait tout lire et tout lancer. Les WebSockets font le même contrôle eux-mêmes
+    (shell.not_from_jarvis)."""
 
     def __init__(self, app):
         self.app = app
@@ -4940,12 +4964,10 @@ def notifications_panel(request: Request):
     return templates.TemplateResponse(request, "_notif_panel.html", {**ctx, "notes": ctx["notes"][:15]})
 
 
-@app.get("/notifications/nouvelles")
-def notifications_new(apres: int = 0):
-    """Notifications plus récentes que l'id donné, pour les notifications du navigateur."""
-    _deadline_notes()
-    return JSONResponse([{"id": n.id, "key": n.key, "title": n.title, "detail": n.detail, "link": n.link, "level": n.level}
-                         for n in notifications.after(apres)])
+@app.websocket("/notifications/direct")
+async def notifications_live(websocket: WebSocket):
+    """Une page ouverte : reçoit les notifications dès qu'elles arrivent, et dit si elle est à l'écran (live_notes.py)."""
+    await live.follow(websocket, notifications)
 
 
 @app.get("/sw.js")

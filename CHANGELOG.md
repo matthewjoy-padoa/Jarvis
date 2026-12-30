@@ -16,6 +16,11 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 - « En cours » : un agent fini n'en disparaît plus aussitôt. Il y reste un jour (« à lire », avec son état et sa PR), puis descend dans l'historique, qui montre maintenant les agents avec les DAGs et les enchaînements (les 10 derniers).
 - Historique : une petite croix au bout de chaque ligne (et sur les agents finis de « En cours ») la met dans la corbeille du client. Rien n'est effacé : la corbeille (lien « Corbeille (n) » au-dessus de l'historique) rouvre chaque élément et le remet d'un clic.
 
+## [0.31.1] · 2026-12-30
+
+- **Notifications immédiates** : chaque page ouverte et le Mac reçoivent une notification dès qu'elle est écrite, au lieu d'attendre jusqu'à une minute. La fin d'un DAG et une tâche en échec se voient en quelques secondes, sans attendre la vérification suivante du suivi
+- **Rien sur le Mac quand Jarvis est à l'écran** : page visible et fenêtre active, la cloche suffit. Dès que tu passes à une autre application, à un autre onglet, ou que tu fermes Jarvis, les notifications reviennent
+
 ## [0.31.0] · 2026-12-30
 
 - **La carte d'un agent est une conversation**, comme dans Claude : tout l'échange défile, du premier message au dernier, avec ses actions, et le champ d'écriture reste en bas

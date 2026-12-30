@@ -211,7 +211,7 @@ L'onglet **PR** d'une fiche liste les PR ouvertes de l'orchestrator qui concerne
 
 ## Notifications
 
-agent terminé, changements urgents, échéances, avancement qui se dégrade, rappels arrivés à échéance. Une fois « Activer les notifications du Mac » cliqué (**Réglages → Notifications du Mac**), elles arrivent sur le Mac même onglet fermé (Web Push, [`sources/web_push.py`](../src/jarvis/sources/web_push.py)) : le navigateur doit rester lancé ; le contenu part chiffré de bout en bout vers le service de push du navigateur ; clé et abonnements dans `data/push/`. « Désactiver sur ce navigateur », au même endroit, retire l'abonnement de ce navigateur et y coupe les notifications.
+agent terminé, changements urgents, échéances, avancement qui se dégrade, rappels arrivés à échéance. Une fois « Activer les notifications du Mac » cliqué (**Réglages → Notifications du Mac**), elles arrivent sur le Mac même onglet fermé (Web Push, [`sources/web_push.py`](../src/jarvis/sources/web_push.py)) : le navigateur doit rester lancé ; le contenu part chiffré de bout en bout vers le service de push du navigateur ; clé et abonnements dans `data/push/`. Elles partent dès qu'elles sont écrites, et **seulement si Jarvis n'est pas à l'écran** : page visible et fenêtre active, la cloche suffit ([`live_notes.py`](../src/jarvis/live_notes.py)). « Désactiver sur ce navigateur », au même endroit, retire l'abonnement de ce navigateur et y coupe les notifications.
 
 ## Perso
 

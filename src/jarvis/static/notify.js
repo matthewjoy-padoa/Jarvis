@@ -2,7 +2,7 @@
 // - Web Push (static/sw.js) : Jarvis pousse lui-même chaque notification, reçue même onglet fermé. Le navigateur
 //   s'abonne dès que la permission est donnée ; l'abonnement est renvoyé au serveur à chaque chargement.
 // - Sinon (navigateur sans push) : API Notification tant qu'un onglet est ouvert.
-// Interroge /notifications/nouvelles toutes les 60 s pour la cloche ; la première fois, ne notifie rien.
+// Rien n'arrive sur le Mac tant que Jarvis est à l'écran (onglet visible, fenêtre active) : la cloche suffit.
 (function () {
   const KEY = "deploy-hub-last-notif";
   let pushActive = false; // vrai : le service worker affiche les notifications, l'onglet ne le fait pas en double
@@ -121,21 +121,36 @@
   document.addEventListener("htmx:afterSwap", (e) => { if (e.target.querySelectorAll) showState(e.target); });
   document.addEventListener("jarvis:permission", () => showState(document)); // Jarvis.app : permission changée dans macOS
 
-  async function poll() {
-    const last = get();
-    let items = [];
-    try { items = await (await fetch("/notifications/nouvelles?apres=" + (last || 0))).json(); } catch (e) { return; }
-    if (!items.length) return;
-    set(Math.max(...items.map((n) => n.id)));
-    if (last === null) return; // premier passage : on mémorise sans notifier
+  // Liaison avec Jarvis (live_notes.py) : il envoie chaque notification dès qu'elle est écrite ; la page lui dit si elle est à
+  // l'écran, et rien n'est affiché sur le Mac tant qu'une page l'est. Coupée (Jarvis relancé, réseau), elle reprend seule.
+  const atFront = () => document.visibilityState === "visible" && document.hasFocus();
+  let link = null, seen = get();
+  function tellFront() {
+    if (link && link.readyState === WebSocket.OPEN) link.send(atFront() ? "1" : "0");
+  }
+  function connect() {
+    const query = new URLSearchParams({ devant: atFront() ? "1" : "0" });
+    if (seen !== null) query.set("vu", seen); // sans : première visite, on part de la plus récente sans rien notifier
+    link = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/notifications/direct?${query}`);
+    link.onopen = tellFront; // changé pendant la connexion
+    link.onmessage = (e) => receive(JSON.parse(e.data));
+    link.onclose = () => { link = null; setTimeout(connect, 2000); };
+  }
+  function receive({ vu, montrer, notes }) {
+    const shown = Number(get() || 0); // commun aux onglets : le premier qui affiche une notification le fait pour tous
+    seen = vu;
+    set(vu);
+    if (!notes.length) return;
     htmx.trigger(document.body, "notifs-changed");
-    document.dispatchEvent(new CustomEvent("jarvis:notifs", { detail: items })); // booster.js : booster InteCG gagné
-    if (pushActive || off() || !("Notification" in window) || Notification.permission !== "granted") return;
-    items.slice(-5).forEach((n) => {
+    document.dispatchEvent(new CustomEvent("jarvis:notifs", { detail: notes })); // booster.js : booster InteCG gagné
+    if (!montrer || pushActive || off() || !("Notification" in window) || Notification.permission !== "granted") return;
+    notes.filter((n) => n.id > shown).slice(-5).forEach((n) => {
       const note = new Notification(n.title, { body: n.detail, tag: n.key, requireInteraction: n.level === "urgent" });
       note.onclick = () => { window.focus(); if (n.link) location.href = n.link; note.close(); };
     });
   }
-  document.addEventListener("jarvis:poll-notifs", poll); // relevé demandé sans attendre la minute (booster.js)
-  document.addEventListener("DOMContentLoaded", () => { showState(document); subscribePush().then(() => showState(document)); poll(); setInterval(poll, 60000); });
+  window.addEventListener("focus", tellFront);
+  window.addEventListener("blur", tellFront);
+  document.addEventListener("visibilitychange", tellFront);
+  document.addEventListener("DOMContentLoaded", () => { showState(document); subscribePush().then(() => showState(document)); connect(); });
 })();
