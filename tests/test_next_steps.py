@@ -240,7 +240,8 @@ def test_a_dag_that_runs_or_waits_its_turn_is_not_launched_again(client):
     main.dag_watch.watches.insert(0, run(9, "firm", "suivi en cours"))
     main.dag_chains.chains.append(DagChain(7, "acme", "Acme", "snap", [Step("etl-firm", "en cours", 9), Step("etl-employee")], datetime.now()))
     assert set(relaunch_forms(client.get(EVERY).text)) == {"etl-contract", "etl-vaccine", "etl-visit_histo"}
-    assert "Lancer sur snap" not in client.get(f"{PAGE}/carte/suivi/9").text and "Lancer sur snap" in client.get(f"{PAGE}/carte/suivi/2").text
+    live, done = client.get(f"{PAGE}/carte/suivi/9").text, client.get(f"{PAGE}/carte/suivi/2").text
+    assert "Nouveau run sur snap" not in live and "/relancer" not in live and "Nouveau run sur snap" in done and "/agents/suivis/2/relancer" in done
 
 
 def test_a_chain_stopped_elsewhere_is_not_launched_here_by_mistake(client):

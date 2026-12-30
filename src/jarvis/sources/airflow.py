@@ -215,6 +215,12 @@ class AirflowSource:
     def _run(self, dag_id: str, run_id: str) -> str:
         return f"/dags/{quote(dag_id, safe='')}/dagRuns/{quote(run_id, safe='')}"
 
+    def _read_run(self, path: str) -> tuple[str | None, str]:
+        """(son état, son environnement ; "" : il ne le dit pas) d'un run, relu à l'instant."""
+        r = self.http.get(path)
+        r.raise_for_status()
+        return r.json().get("state"), (r.json().get("conf") or {}).get("padoa_env", "")
+
     def stop_run(self, dag_id: str, run_id: str) -> ActionResult:
         """Arrête un run en cours : Airflow le passe en échec, interrompt ses tâches en cours et ne lance pas les suivantes. Relu
         juste avant : un run fini entre-temps n'est pas touché (il passerait de vert à en échec), ni un run de prod ou dont
@@ -224,9 +230,7 @@ class AirflowSource:
             return self._refused(PADOA_ENVS[0])
         path, asked = self._run(dag_id, run_id), False
         try:
-            r = self.http.get(path)
-            r.raise_for_status()
-            state, env = r.json().get("state"), (r.json().get("conf") or {}).get("padoa_env", "")
+            state, env = self._read_run(path)
             if state not in RUN_GOING:
                 return said(False, f"{dag_id} a déjà fini dans Airflow ({state}) : rien à arrêter.")
             if env not in PADOA_ENVS:
@@ -245,8 +249,41 @@ class AirflowSource:
         self._last_runs, self._tasks = Kept(), {}  # lus avant l'arrêt
         return said(True, f"{dag_id} arrêté sur {env}. Ce qui était déjà injecté reste dans la base.")
 
+    def rerun(self, dag_id: str, run_id: str, only_failed: bool) -> ActionResult:
+        """Refait un run fini, sans en créer un autre : toutes ses tâches, ou seulement celles qui ont échoué ou ont été bloquées
+        (only_failed) ; Airflow les remet à zéro et le run repart, avec le code d'aujourd'hui. Relu juste avant : un run en cours,
+        de prod ou dont l'environnement n'est pas dit n'est pas touché. kind MISSING : Airflow n'a plus ce run."""
+        said = lambda ok, message, kind="": ActionResult(ok, message, simulated=False, kind=kind)
+        if not self.live:
+            return self._refused(PADOA_ENVS[0])
+        path, asked = self._run(dag_id, run_id), False
+        try:
+            state, env = self._read_run(path)
+            if state in RUN_GOING:
+                return said(False, f"{dag_id} tourne déjà dans Airflow : attends sa fin avant de le relancer.")
+            if env not in PADOA_ENVS:
+                return said(False, f"{dag_id} a tourné sur {env or 'un environnement que son run ne dit pas'} : Jarvis ne le relance pas.")
+            asked = True
+            r = self.http.post(f"/dags/{quote(dag_id, safe='')}/clearTaskInstances", timeout=STOP_TIMEOUT_S,
+                               json={"dry_run": False, "dag_run_id": run_id, "only_failed": only_failed, "reset_dag_runs": True})
+            r.raise_for_status()
+            if not r.json().get("total_entries", 1):
+                return said(False, f"{dag_id} n'a aucune tâche {'en échec ' if only_failed else ''}à refaire dans ce run.")
+        except httpx.HTTPStatusError as e:
+            code = e.response.status_code
+            return said(False, f"Airflow refuse de relancer {dag_id} ({code}) : " + (
+                "il faut le droit de modifier les runs." if code in (401, 403) else "il n'a plus ce run, ou ne charge plus ce DAG." if code == 404 else "réessaie, ou relance-le dans Airflow."),
+                MISSING if code == 404 and not asked else "")
+        except (httpx.HTTPError, ValueError):
+            if not asked:
+                return said(False, f"Airflow injoignable ({self.base_url}) : {dag_id} n'est pas relancé.")
+            if not self._still_going(path):
+                return said(False, f"Airflow n'a pas répondu, et {dag_id} n'est pas reparti : réessaie.")
+        self._last_runs, self._tasks = Kept(), {}  # lus avant la relance
+        return said(True, f"{dag_id} relancé sur {env}")
+
     def _still_going(self, path: str) -> bool:
-        """Après une demande d'arrêt sans réponse : vrai si le run tourne encore, ou si on ne sait pas."""
+        """Après une demande d'arrêt ou de relance sans réponse : vrai si le run tourne encore, ou si on ne sait pas."""
         try:
             r = self.http.get(path)
             r.raise_for_status()

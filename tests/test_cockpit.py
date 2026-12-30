@@ -368,7 +368,8 @@ def test_agents_and_dag_watches_have_their_row_their_card_and_their_place_in_the
                        steps=[Step("dag_9", "en échec ou incomplet", 9, incomplete), Step("dag_e", "non lancé"), Step("dag_f", "non lancé")])
     monkeypatch.setattr(main.dag_chains, "chains", [stopped, replace(stopped, id=5, ended_at=datetime.now() - timedelta(days=2))])
     monkeypatch.setattr(main.dag_watch, "watches", [replace(watch(9, 0, "en échec ou incomplet", slug="client-demo"), summary=incomplete)])
-    paused, _, older = c.get(f"{FICHE}/en-cours").text.partition('class="ck-subhead"')
+    paused, _, older = c.get(f"{FICHE}/en-cours").text.partition(">Historique")
+    assert '>En erreur <span class="muted">· 1<' in paused and 'hx-post="/agents/chaines/4/relancer"' in paused
     assert "Enchaînement #4 arrêté · dag_9" in paused and "reste : dag_e, dag_f" in paused and 'hx-post="/agents/chaines/4/continuer"' in paused
     assert ">Continuer<" in paused and "Enchaînement #5" not in paused and "Enchaînement #5" in older and "Enchaînement #4" not in older  # l'ancien : dans l'historique
     stop_card = card(c, "suivi", 9).text
@@ -1319,7 +1320,7 @@ def test_jarvis_relaunches_a_repaired_dag_only_for_a_committed_fix_in_client_fil
     assert not running.running and running.to_validate
     stopped = column(c.get(FICHE).text, "en_cours")
     assert "Enchaînement #1 · demo_etl_firm : réparation à valider" in stopped and "code partagé touché" in stopped and "reste : demo_etl_site" in stopped
-    assert 'hx-post="/agents/chaines/1/relancer"' in stopped and "Relancer et continuer" in stopped and 'hx-post="/agents/chaines/1/continuer"' in stopped and "Passer outre" in stopped
+    assert 'hx-post="/agents/chaines/1/relancer"' in stopped and ">Relancer</button>" in stopped and 'hx-post="/agents/chaines/1/continuer"' in stopped and "Passer outre" in stopped
     assert "reparti sur snap : demo_etl_firm relancé" in c.post("/agents/chaines/1/relancer").text and launched[-1] == "demo_etl_firm" and running.running
     assert c.post("/agents/chaines/99/relancer").status_code == 404
 

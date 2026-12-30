@@ -136,7 +136,7 @@ def test_a_refused_chain_answers_outside_the_rows_that_are_reread(client):  # no
         main.dag_chains.chains[:] = [DagChain(1, "acme", "Acme", "snap", [Step("etl-firm", stopped, message=message), Step("etl-vaccine", SKIPPED)], datetime.now(), "arrêtée", datetime.now())]
         running = client.get(f"{PAGE}/en-cours").text
         forms = re.findall(r'<form class="ck-paused-go"[^>]*>', running)
-        assert len(forms) == 2 and all('hx-target="#ck-running-out" hx-swap="beforeend"' in f for f in forms)
+        assert len(forms) >= 2 and all('hx-target="#ck-running-out" hx-swap="beforeend"' in f for f in forms)
         assert re.search(r'id="ck-running-out"[^>]* data-results hx-preserve', running)  # la relecture ne l'efface pas
         assert "#ck-running form.htmx-request" in re.search(r'id="ck-running"[^>]*hx-trigger="([^"]+)"', running)[1]  # ni ne retire le formulaire qui attend
 

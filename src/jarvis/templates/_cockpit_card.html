@@ -417,9 +417,10 @@
   {# Tant que le run tourne, la carte entière se relit : à la fin, ses boutons et son enchaînement suivent. Fenêtre fermée (cachée) : plus rien n'est demandé. #}
   {% if item.running %}<span hx-get="{{ fiche }}/carte/suivi/{{ item.id }}" hx-trigger="every 5s [!document.hidden && !this.closest('.drawer[hidden]')]" hx-target="closest article" hx-swap="outerHTML" hidden></span>{% endif %}
   <div class="ticket-actions"><a class="btn-primary" href="/agents/suivis/{{ item.id }}">Voir le suivi complet</a>
+    {% if can_rerun and not (stopped_here and chain.rerunnable) %}{{ bits.rerun("/agents/suivis/" ~ item.id ~ "/relancer", item.dag_id, item.padoa_env, "next .dag-out", resume=item.resumable) }}{% endif %}
     {% if can_relaunch %}<form class="dag-form" hx-post="/actions/injection/{{ d.slug }}" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]" data-dag-form>
       <input type="hidden" name="dag_id" value="{{ item.dag_id }}"><input type="hidden" name="padoa_env" value="{{ item.padoa_env }}"><input type="hidden" name="card" value="{{ item.card }}">
-      <button type="submit" class="secondary">Lancer sur {{ item.padoa_env }}</button></form>{% endif %}</div>
+      <button type="submit" class="secondary" title="Lancer un nouveau run de ce DAG">Nouveau run sur {{ item.padoa_env }}</button></form>{% endif %}</div>
   <div class="dag-out"></div>
 {% endcall %}
 {% include "_run_follow.html" %}
@@ -428,12 +429,15 @@
 <section class="ticket-section">
   <h3>Enchaînement #{{ chain.id }} <span class="muted">· {{ chain.status }}</span></h3>
   {% if stopped_here %}
-  <p class="muted">Il s'est arrêté sur ce DAG. Reste à lancer, dans l'ordre : {% for dag in chain.left %}<code>{{ dag }}</code>{{ ", " if not loop.last }}{% endfor %}.</p>
+  <p class="muted">Il s'est arrêté sur ce DAG. {% if chain.left %}Reste à lancer, dans l'ordre : {% for dag in chain.left %}<code>{{ dag }}</code>{{ ", " if not loop.last }}{% endfor %}.{% else %}C'était le dernier.{% endif %}</p>
+  {% if chain.rerunnable %}<div class="ck-paused-actions">{{ bits.rerun("/agents/chaines/" ~ chain.id ~ "/relancer", item.dag_id, chain.padoa_env, "next .dag-out", resume=item.resumable, after=", puis continuer l'enchaînement #" ~ chain.id if chain.left else "") }}</div>{% endif %}
+  {% if chain.resumable %}
   <form class="dag-form ck-launch" hx-post="/agents/chaines/{{ chain.id }}/continuer" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]"
         hx-confirm="Continuer l'enchaînement #{{ chain.id }} sur {{ chain.padoa_env }} sans relancer {{ item.dag_id }} ? Les DAGs restants partent dans l'ordre.">
     <button type="submit" class="ck-run">Continuer l'enchaînement</button>
     <small class="muted ck-launch-hint">On passe outre : <code>{{ item.dag_id }}</code> n'est pas relancé, les {{ chain.left | length }} DAG(s) suivants partent, chacun quand le précédent finit vert.</small>
   </form>
+  {% endif %}
   <div class="dag-out"></div>
   {% else %}
   <p class="muted">{% for s in chain.steps %}<code>{{ s.dag_id }}</code> <span class="badge g-{{ s.group }}">{{ s.status }}</span>{{ " → " if not loop.last }}{% endfor %}</p>
