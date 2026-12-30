@@ -1,15 +1,27 @@
 """Texte Markdown écrit par un agent (compte rendu, questions) mis en forme dans les pages.
 
 CommonMark sans HTML brut : une balise écrite par l'agent est affichée telle quelle, jamais interprétée, et les liens
-« javascript: » sont refusés par markdown-it. Les retours à la ligne simples sont gardés, comme dans le texte de l'agent.
+« javascript: » sont refusés par markdown-it. Un bloc ```diff est montré comme sur GitHub (code_diff). Les retours à la ligne simples sont gardés, comme dans le texte de l'agent.
 """
 
 from functools import lru_cache
 
 from markdown_it import MarkdownIt
+from markdown_it.renderer import RendererHTML
 from markupsafe import Markup
 
+from jarvis import code_diff
+
 _md = MarkdownIt("commonmark", {"html": False, "breaks": True}).enable("table")
+
+
+def _fence(self, tokens, idx, options, env) -> str:
+    token = tokens[idx]
+    shown = code_diff.html(code_diff.parse(token.content)) if token.info.strip().lower() in ("diff", "patch") else ""
+    return str(shown) or RendererHTML.fence(self, tokens, idx, options, env)
+
+
+_md.add_render_rule("fence", _fence)
 
 
 def compte(n: int, one: str, many: str = "") -> str:

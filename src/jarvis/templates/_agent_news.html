@@ -1,0 +1,5 @@
+{# Ce qui s'ajoute à la conversation d'un agent (main._agent_news) : ses nouveaux messages, puis ce qui change autour. #}
+{% import "_agent_state.html" as state with context %}
+{% include "_agent_turns.html" %}
+{{ state.about(oob=true) }}
+{% if own %}{{ state.bar(oob=true) }}{% if sent %}{{ state.field(oob=true) }}<div id="ck-chat-out-{{ item.id }}" class="dag-out" hx-swap-oob="true"></div>{% endif %}{% endif %}

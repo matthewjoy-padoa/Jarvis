@@ -1,7 +1,7 @@
 """Relecture guidée d'un agent : ce qu'il a changé, les tests qu'il a lancés, ce qui n'a pas pu être vérifié.
 
-Tout vient du journal de l'agent (data/agents/<id>.jsonl) et de son worktree (noms de fichiers et nombres de lignes
-seulement). Rien n'est lancé à part `git diff --numstat` et `git status` dans le worktree.
+Tout vient du journal de l'agent (data/agents/<id>.jsonl) et de son worktree. Rien n'est lancé à part `git diff` et
+`git status` dans le worktree. Le code changé lui-même (changes) se montre comme sur GitHub (code_diff).
 """
 
 import re
@@ -9,6 +9,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from jarvis import code_diff
 from jarvis.models import DONE
 from jarvis.sources.claude_runner import AgentRun, _events, _tool_line, message_of
 
@@ -48,6 +49,40 @@ def _git(worktree: Path, *args: str) -> str | None:
         return subprocess.run(["git", "-C", str(worktree), *args], capture_output=True, text=True, timeout=20, check=True).stdout
     except (OSError, subprocess.SubprocessError):
         return None
+
+
+def changes(run: AgentRun, log: Path) -> list[code_diff.FileDiff]:
+    """Le code que cet agent a changé. Sur sa branche : ses commits, comparés à origin/main. Une discussion travaille dans le clone,
+    avec les changements de la personne : seules ses propres modifications comptent, relues dans son journal. Ce qu'il a changé
+    par une commande (sed…) n'y est pas."""
+    worktree = Path(run.worktree) if run.worktree and not run.chat else None
+    if worktree and worktree.is_dir() and (text := _git(worktree, "diff", "origin/main...HEAD")) is not None:  # comme build : ce qui est commité
+        return code_diff.parse(text)
+    asked, found = {}, []
+    for e in _events(log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""):
+        for block in message_of(e).get("content") or []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use" and block.get("name") in EDIT_TOOLS:
+                asked[block.get("id")] = block.get("input") or {}
+            elif block.get("type") == "tool_result" and not block.get("is_error") and (args := asked.pop(block.get("tool_use_id"), None)):
+                found += _edited(run, args, e.get("tool_use_result"))
+    return code_diff.merged([d for d in found if d.rows])
+
+
+def _edited(run: AgentRun, args: dict, result) -> list[code_diff.FileDiff]:
+    """Une modification réussie : d'après ce que Claude Code en a noté (numéros de ligne compris), sinon d'après la demande."""
+    path = str(args.get("file_path") or args.get("notebook_path") or "")
+    path = path.removeprefix(run.worktree.rstrip("/") + "/") if run.worktree else path
+    try:
+        if isinstance(result, dict) and result.get("structuredPatch"):
+            return [code_diff.patched(path, result["structuredPatch"])]
+    except (KeyError, TypeError, ValueError):
+        pass  # format d'une autre version de Claude Code : la demande suffit
+    if "content" in args:
+        return [code_diff.between(path, "", str(args["content"]), "nouveau fichier")]
+    edits = args["edits"] if isinstance(args.get("edits"), list) else [args]
+    return [code_diff.between(path, str(x.get("old_string") or ""), str(x.get("new_string") or x.get("new_source") or "")) for x in edits if isinstance(x, dict)]
 
 
 def build(run: AgentRun, log: Path) -> Review:

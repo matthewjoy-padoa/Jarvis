@@ -387,7 +387,7 @@ def test_agents_and_dag_watches_have_their_row_their_card_and_their_place_in_the
     monkeypatch.setattr(main.dag_watch, "watches", [watch(7, 0, "suivi en cours", slug="client-demo", clears=2)])
     waiting, answered, watched = card(c, "agent", 1).text, card(c, "agent", 3).text, card(c, "suivi", 7).text
     assert 'href="/agents/1#repondre">Répondre' in waiting and "Je garde les examens sans date" in waiting
-    assert 'href="/agents/3">Ouvrir' in answered and "#repondre" not in answered
+    assert 'href="/agents/3">Page complète' in answered and "#repondre" not in answered
     assert "dag_7" in watched and 'href="/agents/suivis/7"' in watched and "Étapes" in watched
     history = card(c, "etape", "recette").text
     assert "Agent #1 · retour R-01" in history and "DAG dag_7" in history and "DAG lancés" in history and "Agents lancés" in history
@@ -611,7 +611,7 @@ def test_dag_report_is_built_from_the_runs_jarvis_followed_and_offers_an_agent(d
     assert f'href="{FICHE}/carte/agent/9">Analyse des DAGs · Client Démo · recette' in card(c, "rapport-dags", "nouveau").text
     shown = card(c, "agent", 9).text  # sa carte : le compte rendu et de quoi lui écrire, sans passer par la page Claude
     assert "<table" in shown and "/claude/" not in shown and "2 DAGs analysés." in shown
-    assert f'hx-post="{FICHE}/agents/9/message"' in shown and "Lui écrire" in shown and "Te pose une question" not in shown
+    assert f'hx-post="{FICHE}/agents/9/message"' in shown and "Répondre à l'agent…" in shown and "Te pose une question" not in shown
     assert main._agent_card(replace(d, slug="autre-client"), "9") is None  # l'agent n'est celui que de son client
 
     # Un agent qui attend quelque chose est mis en avant dans « En cours » : une question posée dans son compte rendu…
@@ -621,10 +621,11 @@ def test_dag_report_is_built_from_the_runs_jarvis_followed_and_offers_an_agent(d
     assert 'class="ck-row ck-needs"' in running and "Te pose une question" in running and '<span class="ck-row-side">Répondre</span>' in running
     assert "1 agent (1 t&#39;attend)" in c.get(f"{FICHE}/en-cours").text or "1 agent (1 t'attend)" in c.get(f"{FICHE}/en-cours").text
     shown = card(c, "agent", 9).text
-    assert "Lui répondre" in shown and 'class="badge g-todo">Te pose une question' in shown and "Ta réponse à sa question" in shown
+    assert 'class="badge g-todo">Te pose une question' in shown and "Il attend ta réponse." in shown and 'class="cl-send"' in shown
     said = []
     monkeypatch.setattr(main.claude, "say", lambda run_id, message: said.append((run_id, message)) or ActionResult(True, "Agent #9 reparti avec ton message.", False, "9"))
-    assert "reparti avec ton message" in c.post(f"{FICHE}/agents/9/message", data={"message": "Oui, les vides aussi."}).text
+    answer = c.post(f"{FICHE}/agents/9/message", data={"message": "Oui, les vides aussi."})  # la carte entière revient, sans fermer la fenêtre
+    assert "HX-Retarget" not in answer.headers and "cl-msg" in answer.text and answer.headers["HX-Trigger"] == "ck-discussion"
     assert said == [(9, "Oui, les vides aussi.")] and c.post(f"{FICHE}/agents/99/message", data={"message": "x"}).status_code == 404 and len(said) == 1
     old = replace(asking, ended_at=datetime.now() - timedelta(days=2))  # une question vieille de deux jours : plus signalée
     monkeypatch.setattr(main.claude, "runs", [old])
@@ -638,7 +639,8 @@ def test_dag_report_is_built_from_the_runs_jarvis_followed_and_offers_an_agent(d
     running = column(c.get(FICHE).text, "en_cours")
     assert 'class="ck-row ck-needs"' in running and "Demande une autorisation pour continuer" in running and '<span class="ck-row-side">Autoriser</span>' in running
     shown = card(c, "agent", 9).text
-    assert "Demande une autorisation" in shown and "Il travaille : 3 actions · Lit dags/config_deployment.py" in shown and "Lui écrire" not in shown
+    assert "Demande une autorisation" in shown and "<strong>Claude veut " in shown and "&besoin=autorisation" in shown and f"{FICHE}/agents/9/direct?tour=" in shown and "/autorisations?carte=1&agent=9" in shown.replace("&amp;", "&")
+    assert c.get(f"{FICHE}/agents/9/direct?tour=1&besoin=autorisation").status_code == 204  # en train d'être lue : rien ne bouge
 
 
 def test_a_resource_without_dag_offers_to_create_it_on_the_branch_of_the_clone(demo_today, monkeypatch):

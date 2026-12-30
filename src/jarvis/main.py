@@ -31,7 +31,7 @@ from jarvis import client_config
 from jarvis.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
 from jarvis.models import (ACTION_STATUSES, DONE, GROUP_LABELS, IN_PROGRESS, INJECTION_STATUSES, KO, TODO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
                                actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
-from jarvis import bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, dag_solution, duplicates, env_file, first_launch, group_view, history, launch_checks, log_mask, next_steps, rail, repairs, resource_runs, run_follow, report, shell, sync_notion
+from jarvis import who_asks, bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, dag_solution, code_diff, sql_proposals, duplicates, env_file, first_launch, group_view, history, launch_checks, log_mask, next_steps, rail, repairs, resource_runs, run_follow, report, shell, sync_notion
 from jarvis.search import Index, christmas
 from jarvis.sources import ALREADY_RUNNING, MISSING, ActionResult
 from jarvis.sources import brochures
@@ -543,6 +543,8 @@ def when_iso(iso: str) -> str:
 templates.env.filters["quand_iso"] = when_iso
 templates.env.filters["md"] = md
 templates.env.filters["md_inline"] = md_inline
+templates.env.filters["diff"] = lambda text: code_diff.html(code_diff.parse(text or ""))  # un diff comme sur GitHub
+templates.env.globals["code_diff"] = code_diff
 templates.env.globals["status_group"] = lambda s: status_group(s, INJECTION_STATUSES)
 # « Proposer une solution » (_cockpit_bits.solve) : parmi ces suivis, ceux d'un run fini en erreur
 templates.env.globals["failed_runs"] = lambda ids: [i for i in dict.fromkeys(ids) if i and dag_solution.failed(dag_watch.get(int(i)))]
@@ -1515,7 +1517,7 @@ def _agent_context(run) -> dict:
     if review and run.slug == FREE_KEY and not (review.files or review.tests or review.refused):
         review = None  # demande libre restée une question ou une analyse : pas de correctif à relire, donc pas d'alerte « pas de PR »
     return {"relaunch": relaunch, "relaunchable": run.group == KO and (relaunch is None or relaunch.group == KO),  # relance en échec : on peut réessayer
-            "run": run, "log": read_log(path), "review": review,
+            "run": run, "log": read_log(path), "review": review, "files": agent_review.changes(run, path) if not run.running else [],
             "follow_up": follow_up, "waiting": waiting, "intro": intro, "questions": questions, "archivable": claude.archivable(run),
             "sayable": claude.can_say(run)}
 
@@ -2348,12 +2350,24 @@ def _listed_card(items):
 
 
 def _agent_card(d: Deployment, ref: str) -> dict | None:
+    """Carte d'un agent : toute sa conversation (_agent_chat.html)."""
     run = claude.find(int(ref)) if ref.isdecimal() else None
     if not run or d.slug not in (run.slug, run.about):
         return None
-    own = bool(run.chat) and run.category in CLIENT_CATEGORIES  # lancé depuis cet écran : tout se fait dans sa carte
-    return {"item": run, "can_reply": claude.can_reply(run, claude.follow_up(run.id)), "own": own, "need": _agent_need(run),
-            "progress": _progress(run) if own and run.running else None, "kept": _kept(run.category) if own else [], "kept_for": run.category}
+    chat = _agent_chat(d, run)
+    return {**chat, "kept": _kept(run.category) if chat["own"] else [], "kept_for": run.category}
+
+
+def _agent_chat(d: Deployment, run, first: int = 0) -> dict:
+    """La conversation avec un agent, à partir du message n° first : chacun avec les requêtes qu'il propose mises à part, et le
+    code changé, une fois l'agent arrêté."""
+    turns = list(enumerate(thread(run, claude.log(run))))
+    own = bool(run.chat) and run.category in CLIENT_CATEGORIES  # lancé depuis cet écran : on lui répond dans sa carte
+    split = lambda t: sql_proposals.split(t.text) if t.role == "claude" and not t.running else (t.text, [])
+    messages = [{"n": n, "turn": t, "text": text, "queries": queries} for n, t in turns[first:] for text, queries in [split(t)]]
+    return {"item": run, "own": own, "need": _agent_need(run), "can_reply": claude.can_reply(run, claude.follow_up(run.id)), "messages": messages, "shown": len(turns),
+            "files": [] if run.running else agent_review.changes(run, claude.log_path(run)),
+            "ask_query": sql_proposals.ASK if own and not run.running and run.category != dag_repair.CATEGORY and not (messages and messages[-1]["queries"]) else ""}
 
 
 def _kept(category: str) -> list[str]:
@@ -2471,24 +2485,23 @@ ASKS_DONE_SHOWN = 45  # secondes pendant lesquelles une discussion finie reste a
 
 def _progress(run) -> tuple[int, str]:
     """Où en est une discussion qui travaille : (nombre d'actions faites, la dernière), lus dans son journal."""
-    turns = thread(run, read_log(claude.log_path(run)))
-    steps = turns[-1].steps if turns and turns[-1].role != "toi" else []
+    steps = thread(run, claude.log(run))[-1].steps
     return len(steps), (steps[-1][1] if steps else "")
 
 
-def _client_asks(d: Deployment, inline: bool = False) -> dict:
+def _client_asks(d: Deployment, inline: bool = False, only: int = 0) -> dict:
     """Ce que montre le bandeau des autorisations d'un client (_cockpit_asks.html) : les demandes en attente dans les
     discussions que Jarvis a ouvertes à son sujet (rapport des DAGs, création d'un DAG), et celles qui travaillent encore.
     Une création de DAG n'y montre que ses demandes : son avancement est la barre de son bouton (_dag_build).
-    inline : dans une carte plutôt qu'en haut de l'écran."""
-    about = [r for r in claude.runs if r.about == d.slug and r.chat]
+    inline : dans une carte plutôt qu'en haut de l'écran. only : celles d'un seul agent, dans sa conversation."""
+    about = [r for r in claude.runs if r.about == d.slug and r.chat and only in (0, r.id)]
     chats = [r for r in about if r.running]
     waiting = [(r, asks) for r in chats if (asks := claude.pending(r))]
     asked = {r.id for r, _ in waiting}
     # Celles qui viennent de finir restent annoncées un instant (ASKS_DONE_SHOWN), puis le bandeau s'efface de lui-même.
     just_done = [r for r in about if not r.running and r.category != dag_creation.CATEGORY and r.ended_at and (datetime.now() - r.ended_at).total_seconds() < ASKS_DONE_SHOWN]
     return {"asks_waiting": waiting, "asks_working": [(r, _progress(r)) for r in chats if r.id not in asked and r.category != dag_creation.CATEGORY],
-            "asks_done": just_done, "asks_inline": inline, "asks_live": bool(chats or just_done)}
+            "asks_done": just_done, "asks_inline": inline, "asks_of": only, "asks_live": bool(chats or just_done)}
 
 
 def _discussion_opened(response: HTMLResponse, result: ActionResult) -> HTMLResponse:
@@ -2499,21 +2512,21 @@ def _discussion_opened(response: HTMLResponse, result: ActionResult) -> HTMLResp
 
 
 @app.get("/deploiements/{slug}/autorisations", response_class=HTMLResponse)
-def client_asks(request: Request, slug: str, carte: bool = False):
+def client_asks(request: Request, slug: str, carte: bool = False, agent: int = 0):
     """Bandeau des autorisations que Claude attend au sujet de ce client, relu seul par la page tant qu'une discussion travaille."""
     d = _get(slug)
-    return templates.TemplateResponse(request, "_cockpit_asks.html", {"d": d, **_client_asks(d, carte)})
+    return templates.TemplateResponse(request, "_cockpit_asks.html", {"d": d, **_client_asks(d, carte, agent)})
 
 
 @app.post("/deploiements/{slug}/autorisations/{run_id}/{ask_id}", response_class=HTMLResponse)
-def client_ask_answer(request: Request, slug: str, run_id: int, ask_id: str, choix: str = Form("non"), carte: bool = False):
+def client_ask_answer(request: Request, slug: str, run_id: int, ask_id: str, choix: str = Form("non"), carte: bool = False, agent: int = 0):
     """Ta réponse à une autorisation, donnée sur la page du client : « oui » (retenu pour la suite, ces discussions ne
     redemandent pas la même chose) ou « non ». Le bandeau revient à jour ; une demande déjà partie ne change rien."""
     d, run = _get(slug), claude.get(run_id)
     if not run or run.about != d.slug:
         raise HTTPException(404, f"Aucune discussion #{run_id} au sujet de {d.client}.")
     claude.answer(run_id, ask_id, choix)
-    return templates.TemplateResponse(request, "_cockpit_asks.html", {"d": d, **_client_asks(d, carte)})
+    return templates.TemplateResponse(request, "_cockpit_asks.html", {"d": d, **_client_asks(d, carte, agent)})
 
 
 def _own_dag_id(d: Deployment, resource: str) -> str:
@@ -2614,9 +2627,7 @@ def dag_build_button(request: Request, slug: str, nom: list[str] = Query(), lieu
             return Response(status_code=204)
     kind, ref = ("creer-dags", jalon or "tous") if len(nom) > 1 else ("groupe", nom[0].removeprefix(dag_creation.GROUP)) if nom[0].startswith(dag_creation.GROUP) else ("ressource", nom[0])
     if lieu == "carte" and not (build and build.going) and not (created and len(nom) > 1):
-        response = _card(request, d, kind, ref, born=created)
-        response.headers.update({"HX-Retarget": "closest .ck-card", "HX-Reswap": "outerHTML"})
-        return response
+        return _whole_card(_card(request, d, kind, ref, born=created))
     born = _dag_born(d, nom[0])
     return templates.TemplateResponse(request, "_dag_build.html", {
         "d": d, "names": nom, "name": nom[0], "where": lieu, "build": build, "created": created, "card": cockpit.card_url(d.slug, kind, ref), "jalon": jalon,
@@ -2967,16 +2978,70 @@ def _start_dag_report(d: Deployment, padoa_env: str, problems: list) -> ActionRe
     return result
 
 
+def _whole_card(response: HTMLResponse) -> HTMLResponse:
+    """La réponse remplace toute la carte d'où vient la demande."""
+    response.headers.update({"HX-Retarget": "closest .ck-card", "HX-Reswap": "outerHTML"})
+    return response
+
+
 @app.post("/deploiements/{slug}/agents/{run_id}/message", response_class=HTMLResponse)
-def client_agent_message(request: Request, slug: str, run_id: int, message: str = Form("")):
+def client_agent_message(request: Request, slug: str, run_id: int, message: str = Form(""), tour: int = Form(0)):
     """Ce que tu écris à un agent lancé depuis l'écran de ce client (carte de l'agent) : la réponse à sa question, ou une
-    précision. Il repart avec, dans la même session ; la page Claude n'y est pour rien."""
+    précision. Il repart avec, dans la même session ; ton message et sa réponse en cours s'ajoutent
+    à la conversation, après les messages que la page montre déjà (tour), même si l'échange a avancé ailleurs."""
     d = _get(slug)
     run = claude.find(run_id)
     if not run or run.about != d.slug or not run.chat or run.category not in CLIENT_CATEGORIES:
         raise HTTPException(404, f"Agent inconnu pour {d.client} : {run_id}")
     result = claude.say(run_id, message)
-    return _discussion_opened(_result(request, result), result)
+    if not result.ok:  # le refus se lit sous le champ, où ton message est resté
+        response = _result(request, result)
+        response.headers.update({"HX-Retarget": f"#ck-chat-out-{run_id}", "HX-Reswap": "innerHTML"})
+        return response
+    return _discussion_opened(_agent_news(request, d, run, max(tour, 0), sent=message != sql_proposals.ASK), result)
+
+
+def _agent_news(request: Request, d: Deployment, run, first: int, sent: bool = False) -> HTMLResponse:
+    """Les messages d'un agent à partir de first, et ce qu'ils changent autour. sent : ce que tu avais écrit vient de partir, le champ se vide."""
+    return templates.TemplateResponse(request, "_agent_news.html", {"fiche": f"/deploiements/{d.slug}", "d": d, "sent": sent, **_agent_chat(d, run, first),
+                                                                    **_client_asks(d, inline=True, only=run.id)})
+
+
+@app.get("/deploiements/{slug}/agents/{run_id}/direct", response_class=HTMLResponse)
+def client_agent_live(request: Request, slug: str, run_id: int, tour: int = 0, besoin: str = ""):
+    """Le message d'un agent au travail (tour), relu toutes les deux secondes par sa carte, jusqu'à sa réponse. Tant qu'il attend
+    la même autorisation, rien ne bouge : on est peut-être en train de la lire."""
+    d, run = _agent_of(slug, run_id)
+    if besoin == "autorisation" == _agent_need(run):
+        return Response(status_code=204)
+    return _agent_news(request, d, run, max(tour, 0))
+
+
+def _agent_of(slug: str, run_id: int) -> tuple:
+    """(client, agent) : un de ses agents, ou une discussion à son sujet, archivé ou non."""
+    d, run = _get(slug), claude.find(run_id)
+    if not run or d.slug not in (run.slug, run.about):
+        raise HTTPException(404, f"Agent inconnu pour {d.client} : {run_id}")
+    return d, run
+
+
+@app.post("/deploiements/{slug}/agents/{run_id}/requete", response_class=HTMLResponse)
+def agent_query(request: Request, slug: str, run_id: int, sql: str = Form("")):
+    """« Lancer en base » : une requête proposée par un agent, relue et lancée par la personne (_person_query)."""
+    if not _from_jarvis(request):
+        raise HTTPException(403, "Une requête se lance d'un clic, dans la page de Jarvis.")
+    d, _ = _agent_of(slug, run_id)
+    return _person_query(request, d, sql)
+
+
+def _person_query(request: Request, d: Deployment, sql: str) -> HTMLResponse:
+    """Une lecture de la base source du client, montrée à la seule personne qui a cliqué : la page de Jarvis est exigée par
+    l'appelant, une demande qui vient d'un agent est refusée quoi qu'elle annonce (who_asks), et le résultat n'est ni gardé, ni journalisé, ni mis en cache."""
+    if request.client and who_asks.an_agent(request.client.port, request.scope["server"][1], {r.pid for r in claude.runs if r.running and r.pid}):
+        raise HTTPException(403, "Un agent ne lance pas de requête en base : elle se lance d'un clic, dans la page de Jarvis.")
+    config = client_config.load(d.slug)
+    answer = databases.ask(config, lambda: airflow.source_database(_customer(d)), sql) if config else client_db.Answer("Client sans configuration.")
+    return templates.TemplateResponse(request, "_repair_check.html", {"answer": answer}, headers={"Cache-Control": "no-store"})
 
 
 def _watch_card(d: Deployment, ref: str) -> dict | None:
@@ -3073,12 +3138,9 @@ def _said(request: Request, ok: bool, message: str) -> HTMLResponse:
 
 @app.post("/deploiements/{slug}/reparations/{agent}/verifier", response_class=HTMLResponse)
 def repair_check(request: Request, slug: str, agent: int, sql: str = Form("")):
-    """Une vérification SQL, lancée par la personne et montrée à elle seule : la page de Jarvis d'où part le clic est exigée (un
-    script ou un agent n'en a pas), et le résultat n'est ni gardé, ni journalisé, ni mis en cache."""
+    """Une vérification SQL du rapport des réparations, lancée par la personne (_person_query)."""
     d, _ = _clicked_repair(request, slug, agent)
-    config = client_config.load(d.slug)
-    answer = databases.ask(config, lambda: airflow.source_database(_customer(d)), sql) if config else client_db.Answer("Client sans configuration.")
-    return templates.TemplateResponse(request, "_repair_check.html", {"answer": answer}, headers={"Cache-Control": "no-store"})
+    return _person_query(request, d, sql)
 
 
 @app.post("/deploiements/{slug}/reparations/{agent}/requetes", response_class=HTMLResponse)
@@ -3161,7 +3223,7 @@ def _card(request: Request, d: Deployment, kind: str, ref: str, born: bool = Fal
     context = CARDS[kind](d, ref) if kind in CARDS else None
     if not context:
         raise HTTPException(404, f"Carte inconnue : {kind} {ref}")
-    context |= {"born": born, "d": d, "kind": kind, "ref": ref, "stages": cockpit.STAGES, **_client_asks(d, inline=True)}
+    context |= {"born": born, "d": d, "kind": kind, "ref": ref, "stages": cockpit.STAGES, **_client_asks(d, inline=True, only=int(ref) if kind == "agent" else 0)}
     # La stack choisie la dernière fois (liste déroulante d'une carte, pastilles de « Tous les DAGs ») est reproposée, si
     # cette carte la propose ; sinon celle de l'étape du projet.
     kept_stack = _views(request, "dags", "stack")["stack"]

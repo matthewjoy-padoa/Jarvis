@@ -1,6 +1,6 @@
 {# Une réparation du rapport (repairs.py), dans la carte ou seule (main._repair_section) : elle se relit tant que son agent
    travaille. Attend : d, fiche, row, before, et le contexte de main._repairs_card ; result après une action. #}
-{% from "_cockpit_bits.html" import line %}
+{% from "_cockpit_bits.html" import line, query_forms %}
 {% set r = row.repair %}
 <section class="ticket-section ck-repair" id="reparation-{{ r.agent }}">
   <h3><code>{{ r.dag_id }}</code> <span class="badge g-{{ row.group }}">{{ row.label }}</span></h3>
@@ -21,19 +21,11 @@
     {{- "L'agent écrit les requêtes de vérification : elles s'affichent ici dès qu'il a fini." if r.agent in asking else "L'agent travaille : la suite s'affiche ici dès qu'il a fini." }}</p>{% endif %}
   {% if row.undecided and not busy %}
   {% set diff = patch_of(r) %}
-  {% if diff %}<details class="fold"><summary>Modifications de l'agent <span class="muted">· {{ r.commits | length }} commit{{ "s" if r.commits | length > 1 }}</span></summary><pre class="watch-scroll">{{ diff[:20000] }}</pre></details>{% endif %}
+  {% if diff %}<details class="fold"><summary>Modifications de l'agent <span class="muted">· {{ r.commits | length }} commit{{ "s" if r.commits | length > 1 }}</span></summary>{{ diff | diff }}</details>{% endif %}
   <h4>1. Vérifier</h4>
   <p class="muted">Toi seul lances ces requêtes et vois leur résultat : rien n'est enregistré ni montré à un agent.</p>
   {% if r.unneeded %}<p>Aucune requête nécessaire : {{ r.unneeded | md_inline }}.</p>{% endif %}
-  {% for c in r.checks + [{"title": "Ta propre requête", "sql": ""}] %}
-  <details class="fold ck-check"{% if c.sql %} open{% endif %}><summary>{{ c.title }}</summary>
-    <form hx-post="{{ fiche }}/reparations/{{ r.agent }}/verifier" hx-target="next .ck-check-out" hx-disabled-elt="find button">
-      <textarea name="sql" rows="{{ [c.sql.count("\n") + 1, 14] | min if c.sql else 4 }}" required spellcheck="false" aria-label="Requête SQL : {{ c.title }}">{{ c.sql }}</textarea>
-      <button type="submit" class="secondary">Lancer la requête</button>
-    </form>
-    <div class="ck-check-out"></div>
-  </details>
-  {% endfor %}
+  {{ query_forms(r.checks, fiche ~ "/reparations/" ~ r.agent ~ "/verifier") }}
   {% if not (r.checks or r.unneeded) %}
   <form class="dag-form" hx-post="{{ fiche }}/reparations/{{ r.agent }}/requetes" hx-target="closest section" hx-swap="outerHTML" hx-disabled-elt="find button"><button type="submit" class="secondary">Demander les requêtes à l'agent</button></form>
   {% endif %}

@@ -7,7 +7,7 @@
   // Champ d'écriture : Entrée envoie, Maj Entrée va à la ligne (pas pendant une saisie composée) ; il grandit avec le texte.
   document.addEventListener("keydown", (e) => {
     const area = e.target.closest && e.target.closest("[data-composer] textarea");
-    if (area && e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!e.repeat) area.form.requestSubmit(); }
+    if (area && e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!e.repeat && !area.form.querySelector("[type=submit]:disabled")) area.form.requestSubmit(); }
   });
   const grow = (area) => { area.style.height = "auto"; area.style.height = Math.min(area.scrollHeight, innerHeight * .4) + "px"; };
   document.addEventListener("input", (e) => { if (e.target.matches && e.target.matches("[data-composer] textarea")) grow(e.target); });
@@ -31,6 +31,35 @@
   document.addEventListener("htmx:beforeSwap", () => { before = where(); });
   document.addEventListener("htmx:afterSwap", (e) => { if (e.target.closest && e.target.closest(".cl, .claude-panel")) place(before); });
   document.addEventListener("submit", (e) => { if (e.target.matches("[data-composer]")) place(); });  // message envoyé : on le voit partir, en bas
+
+  // Conversation d'un agent dans sa carte (_agent_chat.html) : ouverte sur le début de son dernier message. Tant qu'il travaille, elle
+  // reste calée en bas, sauf si on est remonté lire ; ton message parti, on le voit partir ; sa réponse arrivée, on la lit du début.
+  const chat = () => [...document.querySelectorAll(".ck-chat-list")].pop();
+  const low = (l) => l.scrollHeight - l.scrollTop - l.clientHeight < 80;
+  const settle = (l) => {
+    const last = l.lastElementChild, y = last ? last.getBoundingClientRect().top - l.getBoundingClientRect().top + l.scrollTop - 16 : 0;
+    l.scrollTop = last && !last.matches("[data-working]") ? y : l.scrollHeight;
+  };
+  let read = null;  // la conversation avant le remplacement : était-on en bas ?
+  const opened = () => { const l = chat(); if (l && !l.dataset.placed) { l.dataset.placed = "1"; settle(l); } };
+  document.addEventListener("htmx:beforeSwap", () => { const l = chat(); read = l && { list: l, low: low(l) }; });
+  document.addEventListener("htmx:afterSwap", (e) => {
+    opened();
+    const l = chat(), verb = e.detail.requestConfig && e.detail.requestConfig.verb;
+    if (!l || !read || read.list !== l || !e.detail.requestConfig.path.includes("/agents/")) return;
+    if (verb === "post" ? e.detail.target === l : read.low && /\/direct/.test(e.detail.requestConfig.path)) settle(l);
+  });
+  // Sa carte ouverte seule en page : elle prend toute la hauteur restante, sous les barres et le bandeau, au-dessus des onglets du téléphone.
+  const alone = document.querySelector(".ticket-page > .is-chat");
+  if (alone) {
+    const fill = () => {
+      const tabs = document.querySelector(".ck-tabbar"), below = tabs ? tabs.offsetHeight : 0;
+      alone.style.height = Math.max(520, innerHeight - alone.getBoundingClientRect().top - scrollY - below - 16) + "px";
+    };
+    addEventListener("resize", fill);
+    fill();
+  }
+  opened();
 
   // Dossier de travail d'une nouvelle discussion : le dernier choisi est repris (par navigateur), s'il est encore proposé.
   const FOLDER = "jarvis-claude-dossier";

@@ -35,7 +35,7 @@ from jarvis.bau import KEY as BAU_KEY, LABEL as BAU_LABEL, Demande
 from jarvis.safe_write import aside, write_json
 from jarvis.config import ORCHESTRATOR_REPO, child_environment, git_origin, git_repos
 from jarvis.models import DONE, IN_PROGRESS, KO, TODO, Deployment, RetourRecette, status_group
-from jarvis import permission_hook
+from jarvis import code_diff, permission_hook, sql_proposals, who_asks
 from jarvis.sources import ActionResult
 
 
@@ -389,6 +389,9 @@ ASK_TIMEOUT = permission_hook.WAIT + 300  # secondes laissées par Claude Code a
 PERMISSION_HOOK = Path(permission_hook.__file__).resolve()
 # Aucun agent ne lit les logs des DAGs Airflow : le cadre des discussions (CHAT_FRAME) le demande, ces règles l'imposent à tous (log_rules).
 LOGS_DENIED = ("Read(logs/**)", "Read(**/logs/**)")
+# Interdit à tout agent qui travaille sur un client, même si on le lui autorise : joindre sa base, ou Jarvis qui l'interroge pour la
+# personne. Une requête, il la propose ; elle se lance d'un clic, et son résultat ne lui revient pas (sql_proposals).
+BASE_DENIED = tuple(f"Bash({program} *)" for program in sql_proposals.PROGRAMS)
 SESSION_GONE = "No conversation found"  # réponse de Claude Code à --resume quand il n'a plus la session (il efface les anciennes)
 SESSION_LOST = ("Claude Code n'a plus la session de cet agent : ton message n'est pas arrivé. Relance-le, ou écris-lui de nouveau : "
                 "il repartira de la demande de départ, avec son dernier compte rendu.")
@@ -485,20 +488,29 @@ class Ask:
 
     @property
     def detail(self) -> str:
-        """Ce qui serait fait : la commande, la modification (lignes retirées et ajoutées), le début du fichier à écrire."""
+        """Ce qui serait fait : la commande, ou ce qui part vers un connecteur ; vide pour une modification de fichier (diff)."""
         args = self.input
+        if self.diff:
+            return ""
         if self.tool == "Bash":
             return str(args.get("command") or "")
-        if "old_string" in args or "new_string" in args:
-            lines = [f"- {line}" for line in str(args.get("old_string") or "").splitlines()] + [f"+ {line}" for line in str(args.get("new_string") or "").splitlines()]
-            lines += ["(toutes les occurrences du fichier)"] if args.get("replace_all") else []
-        elif self.tool == "Write" and "content" in args:
-            lines = str(args["content"]).splitlines()
-        else:  # outil d'un connecteur : tout ce qui part (destinataire, canal…), sauf ce que montre déjà target
-            lines = json.dumps({k: v for k, v in args.items() if k != self._target_key}, ensure_ascii=False, indent=1).splitlines()
-            lines = [] if lines == ["{}"] else lines
+        # outil d'un connecteur : tout ce qui part (destinataire, canal…), sauf ce que montre déjà target
+        lines = json.dumps({k: v for k, v in args.items() if k != self._target_key}, ensure_ascii=False, indent=1).splitlines()
+        lines = [] if lines == ["{}"] else lines
         more = len(lines) - ASK_LINES
         return "\n".join(lines[:ASK_LINES] + ([f"… {more} ligne{'s' if more > 1 else ''} de plus"] if more > 0 else []))
+
+    @property
+    def diff(self) -> list[code_diff.FileDiff]:
+        """La même, pour une modification de fichier : le code retiré et ajouté, comme sur GitHub ; vide pour le reste."""
+        args = self.input
+        if "old_string" in args or "new_string" in args:
+            found = code_diff.between(self.target, str(args.get("old_string") or ""), str(args.get("new_string") or ""), "toutes les occurrences" if args.get("replace_all") else "")
+        elif self.tool == "Write" and "content" in args:
+            found = code_diff.between(self.target, "", str(args["content"]), "fichier entier")
+        else:
+            return []
+        return [found] if found.rows else []
 
     @property
     def edits(self) -> bool:
@@ -1079,7 +1091,7 @@ class ClaudeRunner:
                 cmd += [option, str(value)]
         for d in self.add_dirs:
             cmd += ["--add-dir", str(d)]
-        denied = [*self.log_rules(self.workplace(chat)), *chat.denied] if chat else self.log_rules(self.worktrees_dir)
+        denied = [*self.log_rules(self.workplace(chat)), *chat.denied, *(BASE_DENIED if chat.about else ())] if chat else [*self.log_rules(self.worktrees_dir), *BASE_DENIED]
         cmd += ["--disallowedTools", *dict.fromkeys(denied)]
         return cmd + ["--allowedTools", *tools] if tools else cmd  # en dernier : l'option prend tous les arguments qui suivent
 
@@ -1205,7 +1217,7 @@ class ClaudeRunner:
         timed_out = early = False
         try:
             with log.open("a" if run.passages else "w", encoding="utf-8") as out:
-                env = {**self._env(), permission_hook.FOLDER_ENV: str(self.asks_dir(run))} if run.chat else self._env()
+                env = {**self._env(), who_asks.MARK: str(run.id), **({permission_hook.FOLDER_ENV: str(self.asks_dir(run))} if run.chat else {})}
                 with self._lock:  # « Arrêter » ou l'arrêt de Jarvis pendant la préparation : vu ici, ou il trouve le process
                     if self._closing is not None:
                         return  # reste « en cours » dans le fichier : le Jarvis suivant le dit interrompu

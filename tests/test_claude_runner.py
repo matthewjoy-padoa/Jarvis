@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from jarvis.sources.claude_runner import (Ask, FREE_KEY, INSTRUCTION, RESUME_INSTRUCTION, WAITING, AgentRun, ClaudeRunner, agent_branch,
+from jarvis.sources.claude_runner import (Ask, BASE_DENIED, FREE_KEY, INSTRUCTION, RESUME_INSTRUCTION, WAITING, AgentRun, ClaudeRunner, agent_branch,
                                                agent_questions, answer_text, chosen_answer, find_pr, final_status, session_folders, session_grants, session_groups,
                                                free_subject, read_log, read_tokens, report_of, split_questions, thread)
 from jarvis.safe_write import write_json
@@ -625,9 +625,9 @@ def test_what_can_be_granted_for_the_rest_of_a_discussion():
                               "behavior": "allow", "destination": "session"}]
     assert session_grants(None) == [] and session_grants("x") == []
     ask = Ask("a", "Edit", {"file_path": "src/a.py", "old_string": "x = 1\ny = 2", "new_string": "x = 3"}, grants)
-    assert (ask.title, ask.target, ask.detail) == ("modifier un fichier", "src/a.py", "- x = 1\n- y = 2\n+ x = 3")
+    assert (ask.title, ask.target, ask.detail) == ("modifier un fichier", "src/a.py", "") and [(r.kind, r.text) for r in ask.diff[0].rows] == [("del", "x = 1"), ("del", "y = 2"), ("add", "x = 3")]
     assert ask.always == "Toujours autoriser toutes les modifications de fichiers, WebFetch, Bash(uv run *)"
-    assert Ask("b", "Write", {"file_path": "a.txt", "content": "\n".join(str(n) for n in range(50))}).detail.endswith("39\n… 10 lignes de plus")
+    assert Ask("b", "mcp__x__envoyer", {"lignes": list(range(50))}).detail.endswith("… 14 lignes de plus")
     other = Ask("c", "Autre", {"url": "https://exemple.test", "x": 1})
     assert (other.title, other.target, other.always) == ("utiliser l'outil Autre", "https://exemple.test", "") and '"x": 1' in other.detail
 
@@ -1107,7 +1107,8 @@ def test_no_agent_may_read_the_airflow_logs(repo, tmp_path):
     assert denied(workdir=str(tmp_path)) == elsewhere
     command = runner.build_command()  # agent sur une branche, dans son worktree
     at = command.index("--disallowedTools")
-    assert command[at + 1:at + 3] == elsewhere and command[at + 3] == "--allowedTools"
+    end = command.index("--allowedTools")
+    assert command[at + 1:end] == [*elsewhere, *BASE_DENIED]  # ni la base du client, ni Jarvis qui l'interroge
 
 
 def test_a_discussion_whose_session_is_gone_starts_again_from_its_story(repo, tmp_path):
@@ -1286,8 +1287,8 @@ def test_an_authorisation_shows_everything_a_connector_would_send():
     ask = Ask("1", "mcp__messagerie__envoyer", {"content": "Bonjour", "channel": "equipe", "description": "Prévenir"})
     assert ask.target == "Prévenir" and '"channel": "equipe"' in ask.detail and "Bonjour" in ask.detail
     assert '"description": "Efface tout"' in Ask("1", "mcp__web", {"url": "https://exemple.test", "description": "Efface tout"}).detail
-    assert "toutes les occurrences" in Ask("1", "Edit", {"file_path": "a.py", "old_string": "x", "new_string": "y", "replace_all": True}).detail
-    assert Ask("1", "Write", {"file_path": "a.py", "content": "une\ndeux"}).detail == "une\ndeux"
+    assert "toutes les occurrences" in Ask("1", "Edit", {"file_path": "a.py", "old_string": "x", "new_string": "y", "replace_all": True}).diff[0].note
+    assert [row.text for row in Ask("1", "Write", {"file_path": "a.py", "content": "une\ndeux"}).diff[0].rows] == ["une", "deux"]
 
 
 def test_an_interrupted_agent_counts_its_work_not_the_night(tmp_path):

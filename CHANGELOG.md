@@ -11,6 +11,13 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.31.0] · 2026-12-30
+
+- **La carte d'un agent est une conversation**, comme dans Claude : tout l'échange défile, du premier message au dernier, avec ses actions, et le champ d'écriture reste en bas
+- **Réponse en direct** : ton message s'ajoute à la suite, puis ce que l'agent fait et écrit, et sa réponse. Plus besoin de fermer la carte et de la rouvrir
+- **Requêtes à lancer en base** : celles qu'un agent propose se relisent, se corrigent et se lancent d'un clic sur la base source du client, en lecture seule. Le résultat n'est affiché qu'à toi : ni enregistré, ni journalisé, ni donné à un agent. « Demander une requête » en fait écrire une. Tous les agents qui travaillent sur un client ont désormais l'interdiction de lancer `psql`, `vault`, `curl` et `wget`, même si on les y autorise
+- **Code comme sur GitHub** : les modifications d'un agent, les changements qu'il propose et ceux qu'il demande à faire se lisent par fichier, lignes en vert et en rouge, avec leurs numéros
+
 ## [0.30.0] · 2026-12-30
 
 - **Relancer sans rien recréer** : un DAG ou un enchaînement en échec se relance dans sa propre ligne. Dans Airflow, c'est le même run qui repart ; dans Jarvis, le même suivi et le même enchaînement, qui lance ensuite ses DAGs restants. « Relancer » refait tout le DAG, « Reprendre » seulement ses tâches en échec. Un nouveau run ne part que si Airflow n'a plus l'ancien, ou si le DAG n'était jamais parti

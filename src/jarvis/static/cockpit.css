@@ -443,7 +443,7 @@ form.ck-launch .ck-launch-fixed code { padding: 6px 0; color: var(--text); font-
 /* Rapport des réparations : vérifier, puis trancher */
 .ck-repair h4 { margin: 18px 0 4px; font-size: 14px; }
 .ck-repair textarea { width: 100%; box-sizing: border-box; }
-.ck-check textarea { font-family: ui-monospace, monospace; font-size: 12.5px; white-space: pre; overflow-x: auto; }
+.ck-check textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font-family: ui-monospace, monospace; font-size: 12.5px; white-space: pre; overflow-x: auto; }
 .ck-check form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; justify-items: start; margin-top: 8px; }
 .ck-check-out { margin: 8px 0; overflow-x: auto; }
 .ck-check-result table { width: auto; }
@@ -454,3 +454,25 @@ form.ck-launch .ck-launch-fixed code { padding: 6px 0; color: var(--text); font-
 .ck-raise .field { width: 100%; }
 .ck-raise select { max-width: 100%; }
 .ck-revert { min-width: 0; display: grid; gap: 4px; border: 1px solid var(--border); border-radius: 8px; }
+/* Carte d'un agent (_agent_chat.html) : une conversation, habillée comme la page Claude (style.css). La carte tient dans sa fenêtre ; seul
+   l'échange défile, et le champ d'écriture reste en bas. */
+/* page seule : sans le cadre de la page, à la hauteur que claude.js mesure */
+.ck-card.is-chat { display: flex; flex-direction: column; height: calc(100vh - 128px); min-height: 460px; }
+.ticket-page:has(> .ck-card.is-chat) { margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+.drawer.modal:has(.ck-card.is-chat) { padding: 2vh 16px; }
+.drawer.modal .drawer-panel:has(.ck-card.is-chat) { width: min(1280px, 100%); max-height: 96vh; padding: 16px 18px 14px; overflow: hidden; }
+.drawer.modal .ck-card.is-chat { height: calc(96vh - 36px); min-height: 0; }
+.drawer.modal .drawer-panel:has(.ck-card.is-chat) .drawer-close { position: absolute; top: 14px; right: 16px; float: none; }  /* sinon la conversation lui laisse toute une colonne */
+.ck-card.is-chat .ticket-title { font-size: 18px; }
+.ck-chat-about { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; font-size: 12.5px; }
+.ck-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding: 0 14px 12px; border: 1px solid var(--c-border); border-radius: 14px; }
+.ck-chat-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 22px; margin-right: -8px; padding: 16px 14px 8px 6px; outline-offset: -2px; }
+.ck-chat-list > * { flex: none; }
+.ck-chat-part { margin-top: 18px; }
+.ck-chat-part h3 { margin: 0 0 6px; font-size: 13.5px; font-weight: 600; letter-spacing: 0; text-transform: none; color: inherit; }
+.ck-chat .cl-composer-bar > .muted { flex: 1; min-width: 0; }
+.ck-chat .cl-send { margin-left: 0; }
+.ck-chat button.cl-chip, .ck-chat button.cl-chip:hover:not(:disabled) { min-height: 30px; background: transparent; box-shadow: none; transform: none; font-weight: 500; }
+.ck-chat button.cl-chip:hover:not(:disabled) { background: var(--c-hover); color: var(--c-text); }
+.ck-chat > .dag-out:empty { display: none; }
+@media (max-width: 700px) { .drawer.modal:has(.ck-card.is-chat) { padding: 0; } .drawer.modal .drawer-panel:has(.ck-card.is-chat) { max-height: 100dvh; } .drawer.modal .ck-card.is-chat { height: calc(100dvh - 34px); } .ck-chat { padding: 0 8px 10px; } .ck-chat .cl-composer-bar > .is-tip { visibility: hidden; height: 0; } }

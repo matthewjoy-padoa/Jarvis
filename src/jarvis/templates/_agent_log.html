@@ -108,6 +108,7 @@
     </ol>
   </details>
   {% endif %}
+  {% if files and not review %}<section class="panel"><h2>Modifications du code <span class="muted">· {{ code_diff.summary(files) }}</span></h2>{{ code_diff.html(files) }}</section>{% endif %}
   {% if review %}
   <section class="panel review" id="relecture">
     <h2>Relecture guidée</h2>
@@ -120,6 +121,7 @@
       <tbody>{% for path, added, removed in review.files %}<tr><td><code>{{ path }}</code></td><td class="muted">{% if review.from_git %}+{{ added }} −{{ removed }}{% endif %}</td></tr>{% endfor %}</tbody>
     </table>
     <p class="muted">{{ "Diff de la branche par rapport à origin/main, dans le worktree." if review.from_git else "Worktree absent : fichiers relevés dans le journal de l'agent." }}</p>
+    {{ code_diff.html(files) }}
     {% else %}<p class="muted">Rien.</p>{% endif %}
     <h3>Tests lancés</h3>
     {% if review.tests %}

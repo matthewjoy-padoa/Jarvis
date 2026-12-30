@@ -3,19 +3,19 @@
    qu'une de ces discussions travaille (data-live), et dès qu'une vient d'être ouverte (évènement ck-discussion).
    Une création de DAG n'y montre que ses demandes : son avancement est la barre de son bouton (_dag_build.html).
    Contexte : d, asks_waiting [(discussion, [demandes])], asks_working [(discussion, (actions faites, la dernière))],
-   asks_done [discussions finies à l'instant], asks_inline (dans une carte). #}
+   asks_done [discussions finies à l'instant], asks_inline (dans une carte), asks_of (celles d'un seul agent). #}
 {% import "_icons.html" as ic %}
 <div class="ck-asks{{ ' is-inline' if asks_inline }}" data-live="{{ '1' if asks_live }}"
-     hx-get="/deploiements/{{ d.slug }}/autorisations{{ '?carte=1' if asks_inline }}" hx-trigger="every 3s [this.dataset.live=='1'], ck-discussion from:body" hx-swap="outerHTML">
+     hx-get="/deploiements/{{ d.slug }}/autorisations{{ '?carte=1' if asks_inline }}{{ '&agent=' ~ asks_of if asks_of }}" hx-trigger="every 3s [this.dataset.live=='1'], ck-discussion from:body" hx-swap="outerHTML">
   {%- for run, asks in asks_waiting %}{% for ask in asks %}
   <section class="ck-ask" role="group" aria-label="Autorisation demandée par Claude">
     <div class="ck-ask-what">
       <p><strong>Claude veut {{ ask.title }}</strong>{% if ask.target %} <span class="ck-ask-target">{{ ask.target }}</span>{% endif %}</p>
       <small class="muted">{{ run.name }}</small>
       {% if ask.lasting %}<p class="muted"><small>« Autoriser » vaut aussi pour la suite, sans redemander : <code>{{ ask.lasting }}</code></small></p>{% endif %}
-      {% if ask.detail %}<details data-keep-open="autorisation-{{ 'carte-' if asks_inline }}{{ run.id }}-{{ ask.id }}"><summary>Voir ce qui sera fait</summary><pre>{{ ask.detail }}</pre></details>{% endif %}
+      {% if ask.diff or ask.detail %}<details data-keep-open="autorisation-{{ 'carte-' if asks_inline }}{{ run.id }}-{{ ask.id }}"><summary>Voir ce qui sera fait</summary>{% if ask.diff %}{{ code_diff.html(ask.diff) }}{% else %}<pre>{{ ask.detail }}</pre>{% endif %}</details>{% endif %}
     </div>
-    <form class="ck-ask-actions" hx-post="/deploiements/{{ d.slug }}/autorisations/{{ run.id }}/{{ ask.id }}{{ '?carte=1' if asks_inline }}" hx-target="closest .ck-asks" hx-swap="outerHTML">
+    <form class="ck-ask-actions" hx-post="/deploiements/{{ d.slug }}/autorisations/{{ run.id }}/{{ ask.id }}{{ '?carte=1' if asks_inline }}{{ '&agent=' ~ asks_of if asks_of }}" hx-target="closest .ck-asks" hx-swap="outerHTML">
       <button type="submit" name="choix" value="oui" class="ck-run"{% if ask.lasting %} title="Retenu pour la suite : {{ ask.lasting }} ne sera plus redemandé"{% endif %}>Autoriser</button>
       <button type="submit" name="choix" value="non" class="secondary">Refuser</button>
     </form>

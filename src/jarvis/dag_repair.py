@@ -21,7 +21,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from jarvis import dag_errors
+from jarvis import dag_errors, sql_proposals
 from jarvis.config import child_environment
 from jarvis.dag_creation import PROTECTED
 from jarvis.models import Deployment
@@ -38,7 +38,7 @@ GIT_GRANTS = ("Bash(git status *)", "Bash(git diff *)", "Bash(git add *)", "Bash
 # Interdit à l'agent, même si on le lui autorise dans la discussion : les logs d'Airflow, sortir du clone par git
 # (« git diff --no-index » lit n'importe quel fichier, « --output » écrit n'importe où), envoyer au dépôt distant, changer de branche.
 # Ni la base du client, ni Jarvis qui l'interroge pour la personne, ni les conteneurs et leurs logs.
-FORBIDDEN = ("docker", "airflow", "psql", "vault", "curl", "wget")
+FORBIDDEN = ("docker", "airflow", *sql_proposals.PROGRAMS)
 DENIED = ("Read(logs/**)", "Read(**/logs/**)", "Bash(git diff --no-index *)", "Bash(git diff * --no-index *)", "Bash(git * --output*)",
           "Bash(git push *)", "Bash(git checkout *)", "Bash(git switch *)", "Bash(git reset *)", "Bash(git rebase *)", "Bash(git merge *)",
           *(f"Bash({program} *)" for program in FORBIDDEN))
@@ -47,7 +47,6 @@ NOT_KEPT = ("push", "checkout", "switch", "reset", "rebase", "merge", "branch", 
 MAX_HASHED = 5_000_000  # au-delà, un fichier modifié est comparé par sa taille et sa date
 
 
-CHECK = re.compile(r"^\W*VÉRIFICATION\W*:\s*(?P<title>[^\n]+?)[\s*]*\n\s*```sql[^\n]*\n(?P<sql>.*?)\n?[ \t]*```", re.I | re.M | re.S)
 NO_CHECK = re.compile(r"^\W*VÉRIFICATION\W*:\W*inutile\b\W*(?P<why>[^\n]*)", re.I | re.M)
 CHECKS = """des vérifications SQL (trois au plus) qui prouvent ou écartent ta cause sur la base source du client. La personne les lance elle-même : tu ne les lances pas et tu n'en verras pas le résultat. Chacune sous cette forme :
 VÉRIFICATION : <ce qu'elle prouve, et le résultat attendu si tu as raison>
@@ -65,7 +64,7 @@ Termine par la même ligne de conclusion que la première fois."""
 
 def checks(summary: str | None) -> list[dict[str, str]]:
     """Les vérifications SQL d'un compte rendu : [{"title", "sql"}]."""
-    return [{"title": m["title"].strip(), "sql": m["sql"].strip()} for m in CHECK.finditer(summary or "")]
+    return sql_proposals.split(summary)[1]
 
 
 def no_check(summary: str | None) -> str:
