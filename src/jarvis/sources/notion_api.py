@@ -157,6 +157,10 @@ def value(prop: dict):
     return None  # files… : non lus
 
 
+class NotShared(SyncError):
+    """Notion refuse l'accès (403) ou ne trouve pas (404) : page ou base non partagée avec l'intégration."""
+
+
 class NotionClient:
     def __init__(self, token: str, transport: httpx.BaseTransport | None = None, pause: float = 0.35):
         self.http = httpx.Client(
@@ -178,7 +182,7 @@ class NotionClient:
             if r.status_code == 401:
                 raise SyncError("Notion refuse le jeton (401) : vérifie NOTION_TOKEN.")
             if r.status_code in (403, 404):
-                raise SyncError(f"Notion : accès refusé ou base introuvable ({r.status_code}) sur {path}. La base est-elle partagée avec l'intégration ?")
+                raise NotShared(f"Notion : accès refusé ou base introuvable ({r.status_code}) sur {path}. La base est-elle partagée avec l'intégration ?")
             r.raise_for_status()
             return r.json()
         raise SyncError(f"Notion indisponible sur {path} après 4 essais.")
@@ -336,10 +340,11 @@ def recette_row(row: dict) -> dict:
 
 def _milestone_names(notion: NotionClient) -> dict[str, str]:
     """Nom de chaque jalon inté, par id de page. Base non partagée avec l'intégration : aucun jalon, le reste de la fiche se
-    lit quand même (les cartes restent « sans jalon »)."""
+    lit quand même (les cartes restent « sans jalon »). Notion en panne, propriété renommée : l'erreur remonte, la fiche garde
+    les jalons qu'elle a."""
     try:
         return {r["url"].rsplit("/", 1)[-1]: r["nom"] for r in notion.query(JALONS_DS, {"nom": "Nom du sprint"}, None) if r.get("nom")}
-    except SyncError:
+    except NotShared:
         return {}
 
 
