@@ -370,6 +370,27 @@
   <p><a href="{{ fiche }}/accompagnement">Toutes les remontées</a></p>
 </section>
 
+{% elif kind == "corbeille" %}
+{% call head("Historique", "Corbeille") %}
+  <p class="muted">Ce que la croix a retiré de l'historique « En cours » de {{ d.client }}. Rien n'est effacé : « Remettre » le fait revenir.</p>
+{% endcall %}
+<section class="ticket-section">
+  {% if items %}
+  <ul class="ck-trash-list">
+    {% for i in items %}
+    <li class="ck-row">
+      <span class="ck-row-text">{% if i.href %}<a data-ticket href="{{ i.href }}">{{ i.title or (i.kind ~ " " ~ i.ref) }}</a>{% else %}<span>{{ i.title or (i.kind ~ " " ~ i.ref) }}</span>{% endif %}
+        <small>retiré {{ i.at | quand }}</small></span>
+      <form hx-post="{{ fiche }}/historique/remettre" hx-target="closest article" hx-swap="outerHTML" hx-disabled-elt="find button">
+        <input type="hidden" name="sorte" value="{{ i.kind }}"><input type="hidden" name="ref" value="{{ i.ref }}">
+        <button type="submit" class="ck-go">Remettre</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="muted">La corbeille est vide.</p>{% endif %}
+</section>
+
 {% elif kind == "agent" %}
 {% import "_agent_state.html" as state with context %}
 {% call head("Agent #" ~ item.id, item.name) %}{{ state.about() }}{% endcall %}

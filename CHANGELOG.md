@@ -11,6 +11,11 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.32.0] · 2026-12-30
+
+- « En cours » : un agent fini n'en disparaît plus aussitôt. Il y reste un jour (« à lire », avec son état et sa PR), puis descend dans l'historique, qui montre maintenant les agents avec les DAGs et les enchaînements (les 10 derniers).
+- Historique : une petite croix au bout de chaque ligne (et sur les agents finis de « En cours ») la met dans la corbeille du client. Rien n'est effacé : la corbeille (lien « Corbeille (n) » au-dessus de l'historique) rouvre chaque élément et le remet d'un clic.
+
 ## [0.31.0] · 2026-12-30
 
 - **La carte d'un agent est une conversation**, comme dans Claude : tout l'échange défile, du premier message au dernier, avec ses actions, et le champ d'écriture reste en bas

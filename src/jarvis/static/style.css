@@ -2519,3 +2519,15 @@ main > #update-note + h1 { margin-top: 0; }
 .gh-code mark { border-radius: 3px; color: inherit; }
 .gh-word-add { background: color-mix(in srgb, var(--st-done) 34%, transparent); } .gh-word-del { background: color-mix(in srgb, var(--st-ko) 32%, transparent); }
 .gh-hunk td { padding: 3px 12px; background: color-mix(in srgb, var(--accent) 9%, transparent); color: var(--muted); white-space: pre; }
+
+/* Historique « En cours » : petite croix vers la corbeille, discrète jusqu'au survol de la ligne */
+.ck-history-row, .ck-done-agent { position: relative; }
+.ck-trash { margin-left: auto; flex: none; }
+.ck-trash-x { min-height: 0; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: none; box-shadow: none;
+  color: var(--muted); font-size: 16px; line-height: 1; opacity: .35; transition: opacity .15s, background .15s; }
+.ck-history-row:hover .ck-trash-x, .ck-done-agent:hover .ck-trash-x, .ck-trash-x:focus-visible { opacity: 1; }
+.ck-trash-x:hover { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
+.ck-trash-link { margin-left: 8px; font-size: 12px; font-weight: 400; }
+.ck-trash-list .ck-row { align-items: center; }
+.ck-trash-list form { margin-left: auto; }
+.htmx-swapping.ck-history-row, .htmx-swapping.ck-done-agent { opacity: 0; transition: opacity .12s; }
