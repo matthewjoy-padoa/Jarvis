@@ -87,7 +87,11 @@ def test_every_group_is_listed_those_of_the_milestone_first(grouped):
     assert html.index(J1) < html.index(">administratif<") < html.index("Autres groupes") < html.index(">base<") < html.index(">planning<")
     assert "jamais lancé sur snap" in group(html, "administratif") and "aucun DAG" in group(html, "planning") and "<form" not in group(html, "planning")
     everything = grouped.get(VIEW.replace("jalon=1", "jalon=toutes")).text
-    assert "Autres groupes" not in everything and everything.count('class="ck-grp-open"') == 3
+    others = re.search(r'<details data-keep-open="autres-groupes">(.*)</details>', html, re.S)[1]  # repliés d'office
+    assert ">base<" in others and ">planning<" in others and ">administratif<" not in others and '· 2</span></summary>' in others
+    grouped.runs = {"etl-employee": seen("running", "r1", .1)}
+    assert "· 2 · 1 en cours</span>" in grouped.get(VIEW).text  # lisible sans déplier
+    assert "autres-groupes" not in everything and "Autres groupes" not in everything and everything.count('class="ck-grp-open"') == 3
 
 
 def test_an_open_group_tells_where_each_resource_is_in_its_run(grouped):

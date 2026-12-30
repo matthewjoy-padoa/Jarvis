@@ -43,7 +43,12 @@
 <ul>{% for g in v.here %}{{ group_row(g) }}{% endfor %}</ul>
 {% endif %}
 {% if v.others %}
-{% if v.here %}<p class="ck-subhead">Autres groupes <span class="muted">· {{ v.others | length }}</span></p>{% endif %}
-<ul>{% for g in v.others %}{{ group_row(g) }}{% endfor %}</ul>
+{% set list %}<ul>{% for g in v.others %}{{ group_row(g) }}{% endfor %}</ul>{% endset %}
+{% if v.here %}
+{# Repliés d'office, ils prennent la place du jalon affiché ; ce qui tourne ou a échoué dedans se lit sans les déplier. #}
+{% set busy, failed = v.others | selectattr("busy") | list | length, v.others | rejectattr("busy") | selectattr("color", "equalto", "ko") | list | length %}
+<details data-keep-open="autres-groupes"><summary class="ck-subhead unfold">Autres groupes <span class="muted">· {{ v.others | length }}{{ " · " ~ busy ~ " en cours" if busy }}{{ " · " ~ failed ~ " en échec" if failed }}</span></summary>
+{{ list }}</details>
+{% else %}{{ list }}{% endif %}
 {% endif %}
 {% if not (v.here or v.others) %}<p class="ck-empty muted">L'orchestrator ne définit aucun groupe pour {{ d.client }}.</p>{% endif %}

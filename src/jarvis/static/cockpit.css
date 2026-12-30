@@ -210,6 +210,9 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 .ck-paused-go .ck-paused-skip { border-color: var(--border); background: transparent; color: var(--text); font-weight: 500; }
 /* Sous-titre dans une colonne (« Historique » sous « En cours ») ; ses lignes sont un peu en retrait de ton. */
 .ck-subhead { margin: 0; padding: 10px 20px 6px; border-top: 1px solid var(--border); background: var(--bg); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+summary.ck-subhead { padding: 10px 40px 10px 20px; cursor: pointer; }
+summary.ck-subhead:hover { color: var(--accent); }
+summary.ck-subhead::after { top: 13px; right: 22px; }
 .ck-subhead .muted { font-weight: 400; letter-spacing: 0; text-transform: none; }
 .ck-history .ck-row-text > a, .ck-history .ck-row-text > span { font-weight: 500; }
 .ck-all { display: block; margin-top: auto; padding: 10px 20px; border-top: 1px solid var(--border); font-size: 12px; font-weight: 500; }
