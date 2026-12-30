@@ -11,6 +11,11 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.31.1] · 2026-12-30
+
+- **Notifications immédiates** : chaque page ouverte et le Mac reçoivent une notification dès qu'elle est écrite, au lieu d'attendre jusqu'à une minute. La fin d'un DAG et une tâche en échec se voient en quelques secondes, sans attendre la vérification suivante du suivi
+- **Rien sur le Mac quand Jarvis est à l'écran** : page visible et fenêtre active, la cloche suffit. Dès que tu passes à une autre application, à un autre onglet, ou que tu fermes Jarvis, les notifications reviennent
+
 ## [0.31.0] · 2026-12-30
 
 - **La carte d'un agent est une conversation**, comme dans Claude : tout l'échange défile, du premier message au dernier, avec ses actions, et le champ d'écriture reste en bas

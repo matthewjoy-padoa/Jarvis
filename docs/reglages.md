@@ -21,7 +21,7 @@ Dans `.env`, une valeur peut être entourée de guillemets (`"…"` ou `'…'`) 
 | `JARVIS_NOTION_BAU` | Lien (ou id) de la page projet ou BAU dont Jarvis suit les demandes, page **BAU** (vide : « BAU équipe intégration - TECHNIQUE ») |
 | `AIRFLOW_BASE_URL`, `AIRFLOW_USER`, `AIRFLOW_PASSWORD` | Lancement réel des DAGs |
 | `AIRFLOW_START` | Commande du bouton « Lancer Airflow » (vide : celle de l'équipe, voir [Lancer Airflow](guide.md#lancer-airflow)) |
-| `JARVIS_DAG_MAX_CLEARS`, `JARVIS_DAG_INTERVAL_S` | Suivi des runs : relances automatiques au plus (0 : aucune), secondes entre deux vérifications |
+| `JARVIS_DAG_MAX_CLEARS`, `JARVIS_DAG_INTERVAL_S` | Suivi des runs : relances automatiques au plus (0 : aucune), secondes entre deux vérifications complètes (la fin du run et une tâche en échec sont vues en quelques secondes) |
 | `ORCHESTRATOR_DIR` | Clone local de l'orchestrator : DAGs proposés, agents Claude, PR (vide au premier lancement : cherché sous le dossier personnel, puis noté dans `.env`) |
 | `CLAUDE_BIN`, `JARVIS_AGENT_*` | Agents Claude |
 | `DB_BUILDER_DIR` | Clone local de `integration-db-builder` : son script de connexion ouvre la base d'un client depuis sa fiche (vide au premier lancement : cherché sur la machine, puis noté dans `.env`). Voir [Ouvrir la base d'un client](guide.md#ouvrir-la-base-dun-client) |

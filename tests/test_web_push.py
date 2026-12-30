@@ -92,6 +92,17 @@ def test_a_burst_is_capped_to_the_latest(tmp_path, store):
     assert [n.key for n in push.pump(store)] == [f"k{i}" for i in range(3, MAX_PER_ROUND + 3)]
 
 
+def test_nothing_is_pushed_while_jarvis_is_on_screen_nor_later(tmp_path, store):
+    sent = Recorder()
+    push = WebPush(tmp_path / "push", send=sent)
+    push.subscribe(SUB)
+    push.pump(store)
+    store.add("k1", "agent", "info", "Vue dans Jarvis")
+    assert push.pump(store, quiet=True) == [] and push.pump(store) == [] and sent.calls == []
+    store.add("k2", "agent", "info", "Jarvis quitté")
+    assert [n.key for n in push.pump(store)] == ["k2"] and sent.calls[0]["headers"] == {"Urgency": "high"}
+
+
 def test_expired_subscription_is_forgotten(tmp_path, store):
     push = WebPush(tmp_path / "push", send=Recorder(status=410))
     push.subscribe(SUB)

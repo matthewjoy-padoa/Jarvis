@@ -1,5 +1,5 @@
 // Booster gagné dans InteCG (jeu de cartes de l'équipe) : quand un DAG ou un agent lancé ici en rapporte un, sa
-// notification (clé « intecg:… », relevée par notify.js) fait tomber un sachet au milieu de l'écran, avec un bouton
+// notification (clé « intecg:… », reçue par notify.js) fait tomber un sachet au milieu de l'écran, avec un bouton
 // qui ouvre le jeu, où le booster est encaissé (/outils/intecg y porte la clé du lancement). Se ferme seul, au clic à côté ou avec Échap. Sans mouvement si le Mac en demande moins (style.css).
 // Le sachet est celui du jeu, repris tel quel (intecg : src/components/BoosterPack.tsx) : film métallisé violet → orange,
 // contour encre, soudures crantées, formes pop, logo InteCG en autocollant. Le garder accordé au jeu s'il y change.
@@ -60,12 +60,5 @@
     if (won.length) show(won[won.length - 1]);
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
-  // Après un lancement (DAG, agent), on n'attend pas la minute du relevé : le tirage est fait dès le lancement.
-  document.addEventListener("htmx:afterRequest", (e) => {
-    const sent = e.detail && e.detail.requestConfig;
-    if (sent && sent.verb === "post" && /^\/(actions|agents)\//.test(sent.path)) {
-      [1500, 6000, 20000].forEach((ms) => setTimeout(() => document.dispatchEvent(new Event("jarvis:poll-notifs")), ms));
-    }
-  });
   window.jarvisBoosterWon = show;  // aperçu à la main : jarvisBoosterWon({title: "…", detail: "…"})
 })();
