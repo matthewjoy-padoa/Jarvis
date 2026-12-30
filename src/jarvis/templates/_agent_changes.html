@@ -1,8 +1,0 @@
-{# Le code qu'un agent a changé (review.changes), comme sur GitHub. Attend : run, files. #}
-{% if files %}
-<section class="ticket-section">
-  <h3>Modifications du code <span class="muted">· {{ code_diff.summary(files) }}</span></h3>
-  {{ code_diff.html(files) }}
-  <p class="muted">{{ "Ce qu'il a modifié dans ton clone, dans l'ordre. Une modification a pu être commitée ou reprise depuis." if run.chat else "Sa branche, comparée à origin/main." }}</p>
-</section>
-{% endif %}

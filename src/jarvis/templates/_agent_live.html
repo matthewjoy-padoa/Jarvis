@@ -1,7 +1,0 @@
-{# Un agent au travail, dans sa carte : relu toutes les deux secondes (main.client_agent_live), puis remplacé par la carte entière
-   quand il a fini. Fenêtre fermée : plus rien n'est demandé. Attend : fiche, item, need, sent, steps, writing. #}
-<section class="ticket-section ck-live" role="status" hx-get="{{ fiche }}/agents/{{ item.id }}/direct?besoin={{ need }}" hx-trigger="every 2s [!document.hidden && !this.closest('.drawer[hidden]')]" hx-swap="outerHTML">
-  {% if sent %}<p class="ck-live-sent"><strong>Ton message</strong> {{ sent | truncate(300) }}</p>{% endif %}
-  <p class="ck-live-now"><span class="ck-live-dot" aria-hidden="true"></span>{{ "Il attend ton autorisation" if need == "autorisation" else "Il travaille…" }}{% if steps %} <span class="muted">{{ steps | length }} action{{ "s" if steps | length > 1 }} · {{ steps[-1][1] | truncate(140) }}</span>{% endif %}</p>
-  {% if writing %}<div class="md">{{ writing | md }}</div>{% endif %}
-</section>

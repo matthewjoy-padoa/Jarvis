@@ -1,0 +1,15 @@
+{# La carte d'un agent est une conversation : tout l'échange défile, du premier message au dernier (ouverte sur le dernier, claude.js), et
+   le champ d'écriture reste en bas. Un agent lancé d'ailleurs que cet écran (own faux) se lit ici, et se poursuit sur sa page. #}
+{% import "_agent_state.html" as state with context %}
+<div class="ck-chat">
+  <div class="ck-chat-list" id="ck-chat-list-{{ item.id }}" tabindex="0" role="log" aria-label="Échange avec l'agent">
+    {% include "_agent_turns.html" %}
+  </div>
+  {% if own %}
+  <form class="cl-composer" hx-post="{{ fiche }}/agents/{{ item.id }}/message" hx-target="#ck-chat-list-{{ item.id }}" hx-swap="beforeend" hx-disabled-elt="find .cl-send" hx-sync="this:drop" data-composer>
+    {{ state.field() }}
+    {{ state.bar() }}
+  </form>
+  <div id="ck-chat-out-{{ item.id }}" class="dag-out"></div>
+  {% endif %}
+</div>

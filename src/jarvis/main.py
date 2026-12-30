@@ -2350,13 +2350,24 @@ def _listed_card(items):
 
 
 def _agent_card(d: Deployment, ref: str) -> dict | None:
+    """Carte d'un agent : toute sa conversation (_agent_chat.html)."""
     run = claude.find(int(ref)) if ref.isdecimal() else None
     if not run or d.slug not in (run.slug, run.about):
         return None
-    own = bool(run.chat) and run.category in CLIENT_CATEGORIES  # lancé depuis cet écran : tout se fait dans sa carte
-    report, queries = sql_proposals.split(run.report)
-    return {"item": run, "report": report, "queries": queries, "ask_query": sql_proposals.ASK if own and not run.running and run.category != dag_repair.CATEGORY else "", "can_reply": claude.can_reply(run, claude.follow_up(run.id)), "own": own, "need": _agent_need(run),
-            "live": _live(run) if run.running else None, "kept": _kept(run.category) if own else [], "kept_for": run.category}
+    chat = _agent_chat(d, run)
+    return {**chat, "kept": _kept(run.category) if chat["own"] else [], "kept_for": run.category}
+
+
+def _agent_chat(d: Deployment, run, first: int = 0) -> dict:
+    """La conversation avec un agent, à partir du message n° first : chacun avec les requêtes qu'il propose mises à part, et le
+    code changé, une fois l'agent arrêté."""
+    turns = list(enumerate(thread(run, claude.log(run))))
+    own = bool(run.chat) and run.category in CLIENT_CATEGORIES  # lancé depuis cet écran : on lui répond dans sa carte
+    split = lambda t: sql_proposals.split(t.text) if t.role == "claude" and not t.running else (t.text, [])
+    messages = [{"n": n, "turn": t, "text": text, "queries": queries} for n, t in turns[first:] for text, queries in [split(t)]]
+    return {"item": run, "own": own, "need": _agent_need(run), "can_reply": claude.can_reply(run, claude.follow_up(run.id)), "messages": messages, "shown": len(turns),
+            "files": [] if run.running else agent_review.changes(run, claude.log_path(run)),
+            "ask_query": sql_proposals.ASK if own and not run.running and run.category != dag_repair.CATEGORY and not (messages and messages[-1]["queries"]) else ""}
 
 
 def _kept(category: str) -> list[str]:
@@ -2478,19 +2489,19 @@ def _progress(run) -> tuple[int, str]:
     return len(steps), (steps[-1][1] if steps else "")
 
 
-def _client_asks(d: Deployment, inline: bool = False) -> dict:
+def _client_asks(d: Deployment, inline: bool = False, only: int = 0) -> dict:
     """Ce que montre le bandeau des autorisations d'un client (_cockpit_asks.html) : les demandes en attente dans les
     discussions que Jarvis a ouvertes à son sujet (rapport des DAGs, création d'un DAG), et celles qui travaillent encore.
     Une création de DAG n'y montre que ses demandes : son avancement est la barre de son bouton (_dag_build).
-    inline : dans une carte plutôt qu'en haut de l'écran."""
-    about = [r for r in claude.runs if r.about == d.slug and r.chat]
+    inline : dans une carte plutôt qu'en haut de l'écran. only : celles d'un seul agent, dans sa conversation."""
+    about = [r for r in claude.runs if r.about == d.slug and r.chat and only in (0, r.id)]
     chats = [r for r in about if r.running]
     waiting = [(r, asks) for r in chats if (asks := claude.pending(r))]
     asked = {r.id for r, _ in waiting}
     # Celles qui viennent de finir restent annoncées un instant (ASKS_DONE_SHOWN), puis le bandeau s'efface de lui-même.
     just_done = [r for r in about if not r.running and r.category != dag_creation.CATEGORY and r.ended_at and (datetime.now() - r.ended_at).total_seconds() < ASKS_DONE_SHOWN]
     return {"asks_waiting": waiting, "asks_working": [(r, _progress(r)) for r in chats if r.id not in asked and r.category != dag_creation.CATEGORY],
-            "asks_done": just_done, "asks_inline": inline, "asks_live": bool(chats or just_done)}
+            "asks_done": just_done, "asks_inline": inline, "asks_of": only, "asks_live": bool(chats or just_done)}
 
 
 def _discussion_opened(response: HTMLResponse, result: ActionResult) -> HTMLResponse:
@@ -2501,21 +2512,21 @@ def _discussion_opened(response: HTMLResponse, result: ActionResult) -> HTMLResp
 
 
 @app.get("/deploiements/{slug}/autorisations", response_class=HTMLResponse)
-def client_asks(request: Request, slug: str, carte: bool = False):
+def client_asks(request: Request, slug: str, carte: bool = False, agent: int = 0):
     """Bandeau des autorisations que Claude attend au sujet de ce client, relu seul par la page tant qu'une discussion travaille."""
     d = _get(slug)
-    return templates.TemplateResponse(request, "_cockpit_asks.html", {"d": d, **_client_asks(d, carte)})
+    return templates.TemplateResponse(request, "_cockpit_asks.html", {"d": d, **_client_asks(d, carte, agent)})
 
 
 @app.post("/deploiements/{slug}/autorisations/{run_id}/{ask_id}", response_class=HTMLResponse)
-def client_ask_answer(request: Request, slug: str, run_id: int, ask_id: str, choix: str = Form("non"), carte: bool = False):
+def client_ask_answer(request: Request, slug: str, run_id: int, ask_id: str, choix: str = Form("non"), carte: bool = False, agent: int = 0):
     """Ta réponse à une autorisation, donnée sur la page du client : « oui » (retenu pour la suite, ces discussions ne
     redemandent pas la même chose) ou « non ». Le bandeau revient à jour ; une demande déjà partie ne change rien."""
     d, run = _get(slug), claude.get(run_id)
     if not run or run.about != d.slug:
         raise HTTPException(404, f"Aucune discussion #{run_id} au sujet de {d.client}.")
     claude.answer(run_id, ask_id, choix)
-    return templates.TemplateResponse(request, "_cockpit_asks.html", {"d": d, **_client_asks(d, carte)})
+    return templates.TemplateResponse(request, "_cockpit_asks.html", {"d": d, **_client_asks(d, carte, agent)})
 
 
 def _own_dag_id(d: Deployment, resource: str) -> str:
@@ -2967,41 +2978,43 @@ def _start_dag_report(d: Deployment, padoa_env: str, problems: list) -> ActionRe
     return result
 
 
+def _whole_card(response: HTMLResponse) -> HTMLResponse:
+    """La réponse remplace toute la carte d'où vient la demande."""
+    response.headers.update({"HX-Retarget": "closest .ck-card", "HX-Reswap": "outerHTML"})
+    return response
+
+
 @app.post("/deploiements/{slug}/agents/{run_id}/message", response_class=HTMLResponse)
-def client_agent_message(request: Request, slug: str, run_id: int, message: str = Form("")):
+def client_agent_message(request: Request, slug: str, run_id: int, message: str = Form(""), tour: int = Form(0)):
     """Ce que tu écris à un agent lancé depuis l'écran de ce client (carte de l'agent) : la réponse à sa question, ou une
-    précision. Il repart avec, dans la même session ; sa carte revient aussitôt et suit sa réponse en direct (_agent_live.html)."""
+    précision. Il repart avec, dans la même session ; ton message et sa réponse en cours s'ajoutent
+    à la conversation, après les messages que la page montre déjà (tour), même si l'échange a avancé ailleurs."""
     d = _get(slug)
     run = claude.find(run_id)
     if not run or run.about != d.slug or not run.chat or run.category not in CLIENT_CATEGORIES:
         raise HTTPException(404, f"Agent inconnu pour {d.client} : {run_id}")
     result = claude.say(run_id, message)
-    if not result.ok:
-        return _result(request, result)
-    return _discussion_opened(_whole_card(_card(request, d, "agent", str(run_id)), "outerHTML show:top"), result)
+    if not result.ok:  # le refus se lit sous le champ, où ton message est resté
+        response = _result(request, result)
+        response.headers.update({"HX-Retarget": f"#ck-chat-out-{run_id}", "HX-Reswap": "innerHTML"})
+        return response
+    return _discussion_opened(_agent_news(request, d, run, max(tour, 0), sent=message != sql_proposals.ASK), result)
 
 
-def _whole_card(response: HTMLResponse, swap: str = "outerHTML") -> HTMLResponse:
-    """La réponse remplace toute la carte d'où vient la demande."""
-    response.headers.update({"HX-Retarget": "closest .ck-card", "HX-Reswap": swap})
-    return response
+def _agent_news(request: Request, d: Deployment, run, first: int, sent: bool = False) -> HTMLResponse:
+    """Les messages d'un agent à partir de first, et ce qu'ils changent autour. sent : ce que tu avais écrit vient de partir, le champ se vide."""
+    return templates.TemplateResponse(request, "_agent_news.html", {"fiche": f"/deploiements/{d.slug}", "d": d, "sent": sent, **_agent_chat(d, run, first),
+                                                                    **_client_asks(d, inline=True, only=run.id)})
 
 
 @app.get("/deploiements/{slug}/agents/{run_id}/direct", response_class=HTMLResponse)
-def client_agent_live(request: Request, slug: str, run_id: int, besoin: str = ""):
-    """L'agent au travail, relu toutes les deux secondes par sa carte : ce qu'il fait et ce qu'il écrit. Il a fini, ou attend
-    autre chose de toi qu'à l'affichage (besoin) : la carte entière revient, avec sa réponse."""
+def client_agent_live(request: Request, slug: str, run_id: int, tour: int = 0, besoin: str = ""):
+    """Le message d'un agent au travail (tour), relu toutes les deux secondes par sa carte, jusqu'à sa réponse. Tant qu'il attend
+    la même autorisation, rien ne bouge : on est peut-être en train de la lire."""
     d, run = _agent_of(slug, run_id)
-    if not run.running or _agent_need(run) != besoin:
-        return _whole_card(_card(request, d, "agent", str(run_id)))
-    return templates.TemplateResponse(request, "_agent_live.html", {"fiche": f"/deploiements/{d.slug}", "item": run, **_live(run)})
-
-
-def _live(run) -> dict:
-    """Où en est un agent qui travaille : le dernier message qu'il a reçu, ses actions, ce qu'il est en train d'écrire."""
-    turns = thread(run, claude.log(run))
-    now = turns[-1]
-    return {"need": _agent_need(run), "sent": turns[-2].text if len(turns) > 2 and turns[-2].role == "toi" else "", "steps": now.steps, "writing": now.text}
+    if besoin == "autorisation" == _agent_need(run):
+        return Response(status_code=204)
+    return _agent_news(request, d, run, max(tour, 0))
 
 
 def _agent_of(slug: str, run_id: int) -> tuple:
@@ -3010,21 +3023,6 @@ def _agent_of(slug: str, run_id: int) -> tuple:
     if not run or d.slug not in (run.slug, run.about):
         raise HTTPException(404, f"Agent inconnu pour {d.client} : {run_id}")
     return d, run
-
-
-@app.get("/deploiements/{slug}/agents/{run_id}/historique", response_class=HTMLResponse)
-def client_agent_history(request: Request, slug: str, run_id: int):
-    """Tout l'échange avec cet agent, du premier message au dernier, avec ce qu'il a fait à chaque passage. Demandé quand on le
-    déplie : son journal peut être long à lire."""
-    _, run = _agent_of(slug, run_id)
-    return templates.TemplateResponse(request, "_agent_history.html", {"run": run, "turns": thread(run, claude.log(run))})
-
-
-@app.get("/deploiements/{slug}/agents/{run_id}/modifications", response_class=HTMLResponse)
-def client_agent_changes(request: Request, slug: str, run_id: int):
-    """Le code que cet agent a changé, comme sur GitHub ; vide s'il n'a rien changé."""
-    _, run = _agent_of(slug, run_id)
-    return templates.TemplateResponse(request, "_agent_changes.html", {"run": run, "files": agent_review.changes(run, claude.log_path(run))})
 
 
 @app.post("/deploiements/{slug}/agents/{run_id}/requete", response_class=HTMLResponse)
@@ -3225,7 +3223,7 @@ def _card(request: Request, d: Deployment, kind: str, ref: str, born: bool = Fal
     context = CARDS[kind](d, ref) if kind in CARDS else None
     if not context:
         raise HTTPException(404, f"Carte inconnue : {kind} {ref}")
-    context |= {"born": born, "d": d, "kind": kind, "ref": ref, "stages": cockpit.STAGES, **_client_asks(d, inline=True)}
+    context |= {"born": born, "d": d, "kind": kind, "ref": ref, "stages": cockpit.STAGES, **_client_asks(d, inline=True, only=int(ref) if kind == "agent" else 0)}
     # La stack choisie la dernière fois (liste déroulante d'une carte, pastilles de « Tous les DAGs ») est reproposée, si
     # cette carte la propose ; sinon celle de l'étape du projet.
     kept_stack = _views(request, "dags", "stack")["stack"]

@@ -1,0 +1,35 @@
+{# Des messages de la conversation avec un agent, dans sa carte (_agent_chat.html) : tous à l'ouverture ; puis ceux qui s'ajoutent quand
+   tu écris ou qu'il finit (main._agent_news). Sous chaque réponse, les requêtes qu'elle propose, à lancer par toi seul ; sous la
+   dernière, le code qu'il a changé. Tant qu'il travaille, son message se relit toutes les deux secondes, et lui seul : ce qui est
+   au-dessus (résultat d'une requête, détail déplié) ne bouge pas. Attend : fiche, d, item, messages, need, files, et les autorisations. #}
+{% import "_claude_bits.html" as talk %}
+{% import "_icons.html" as ic %}
+{% from "_cockpit_bits.html" import query_forms %}
+{% for m in messages %}
+{% set t, key = m.turn, "carte-" ~ item.id ~ "-" ~ m.n ~ ("-en-cours" if m.turn.running) %}{# en cours : ses actions, ouvertes, se replient quand la réponse arrive #}
+{% if t.role == "toi" %}{{ talk.said(t.text, key) }}
+{% elif t.role == "relance" %}<p class="cl-note muted">Relancé avec le même brief</p>
+{% else %}
+<article class="cl-msg cl-claude" aria-label="Agent"{% if t.running %} data-working hx-get="{{ fiche }}/agents/{{ item.id }}/direct?tour={{ m.n }}&besoin={{ need }}" hx-trigger="every 2s [!document.hidden && !this.closest('.drawer[hidden]')]" hx-swap="outerHTML"{% endif %}>
+  {{ talk.steps(t, key) }}
+  {% if m.text %}<div class="md{{ ' cl-live' if t.running }}">{{ m.text | md }}</div>{% elif not t.running %}<p class="muted">Pas de compte rendu pour ce passage.</p>{% endif %}
+  {% if t.running %}{% if need == "autorisation" %}{% include "_cockpit_asks.html" %}{% else %}{{ talk.working(item) }}{% endif %}{% endif %}
+  {{ talk.state(t) }}
+  {% if loop.last and not t.running and files %}
+  <section class="ck-chat-part">
+    <h3>Modifications du code <span class="muted">· {{ code_diff.summary(files) }}</span></h3>
+    {{ code_diff.html(files) }}
+    <p class="muted"><small>{{ "Ce qu'il a modifié dans ton clone depuis le début, dans l'ordre. Une modification a pu être commitée ou reprise depuis." if item.chat else "Sa branche, comparée à origin/main." }}</small></p>
+  </section>
+  {% endif %}
+  {% if not t.running and (m.queries or loop.last) %}
+  <section class="ck-chat-part">
+    {% if m.queries %}<h3>Requêtes à lancer en base</h3>
+    <p class="muted"><small>Toi seul les lances et vois leur résultat : rien n'est enregistré ni montré à un agent. Base source de {{ d.client }}, en lecture seule.</small></p>{% endif %}
+    {{ query_forms(m.queries, fiche ~ "/agents/" ~ item.id ~ "/requete", free=loop.last) }}
+  </section>
+  {% endif %}
+  {% if loop.last and not t.running %}<p class="cl-sign" aria-hidden="true">{{ ic.claude_mark() }}</p>{% endif %}
+</article>
+{% endif %}
+{% endfor %}

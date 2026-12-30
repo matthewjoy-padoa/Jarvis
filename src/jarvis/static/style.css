@@ -1966,7 +1966,7 @@ html.palette-open .claude-panel, html.drawer-open .claude-panel, html.term-open 
    nuit), réponses en caractères à empattements, bulle beige pour ce que tu écris, bouton d'envoi orange, étoile de Claude sous
    la dernière réponse et pendant qu'il travaille. Mêmes gabarits, mêmes classes : ce bloc ne fait que les rhabiller. Les variables
    --c-* ne valent qu'ici ; la nuit suit le thème de Jarvis (bouton de thème, ou le système en Auto). */
-:is(.cl, .claude-panel) {
+:is(.cl, .claude-panel, .ck-chat) {
   --c-bg: #faf9f5; --c-side: #f3f1e9; --c-surface: #ffffff; --c-text: #1f1e1d; --c-muted: #6a6963; --c-border: #e3e1d7;
   --c-bubble: #f0eee6; --c-hover: #ebe9df; --c-send: #c96442; --c-send-hover: #b5573a; --c-shadow: 0 4px 20px rgba(31, 30, 29, .06);
   --c-font: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;  /* police d'interface du système */
@@ -2021,10 +2021,10 @@ html.palette-open .claude-panel, html.drawer-open .claude-panel, html.term-open 
   pre { background: var(--c-surface); border-color: var(--c-border); color: var(--c-text); }
   .md code { background: var(--c-bubble); }  /* les couleurs de Jarvis (fond bleu nuit) n'ont pas leur place ici */
   .md pre code { background: none; }
-  .md table { background: transparent; font-family: inherit; font-size: 15px; }
+  .md table:not(.gh-table) { background: transparent; font-family: inherit; font-size: 15px; }
   .md :is(table, th, td) { border-color: var(--c-border); }
   .md th { background: var(--c-bubble); color: var(--c-muted); }
-  .md tbody tr:hover td { background: var(--c-hover); }
+  .md table:not(.gh-table) tbody tr:hover td { background: var(--c-hover); }
   .cl-steps summary { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 6px; padding: 3px 10px 3px 8px; border-radius: 8px; font-size: 13px; color: var(--c-muted); list-style: none; cursor: pointer; }
   .cl-steps summary::-webkit-details-marker { display: none; }
   .cl-steps summary::before { content: "›"; display: inline-block; font-size: 15px; line-height: 1; transition: transform .15s ease; }
@@ -2070,10 +2070,10 @@ html.palette-open .claude-panel, html.drawer-open .claude-panel, html.term-open 
 @keyframes cl-spark { 0%, 100% { transform: rotate(0) scale(1); } 45% { transform: rotate(180deg) scale(.82); } 55% { transform: rotate(180deg) scale(.82); } }
 @keyframes cl-shimmer { from { background-position: 100% 0; } to { background-position: -120% 0; } }
 :root[data-motion="off"] :is(.cl-spark .claude-mark, .cl-shimmer) { animation: none; }
-:root[data-motion="off"] :is(.cl, .claude-panel) .cl-shimmer { color: var(--c-muted); background: none; }
+:root[data-motion="off"] :is(.cl, .claude-panel, .ck-chat) .cl-shimmer { color: var(--c-muted); background: none; }
 @media (prefers-reduced-motion: reduce) { .cl-spark .claude-mark, .cl-shimmer { animation: none !important; } }
-:root:is([data-theme="dark"], [data-theme="noel"]) :is(.cl, .claude-panel) { --c-bg: #262624; --c-side: #1f1e1d; --c-surface: #30302e; --c-text: #f3f1ea; --c-muted: #a6a39a; --c-border: #45443f; --c-bubble: #3a3936; --c-hover: #34332f; --c-send: #d97757; --c-send-hover: #e08a6d; --c-shadow: none; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme]) :is(.cl, .claude-panel) { --c-bg: #262624; --c-side: #1f1e1d; --c-surface: #30302e; --c-text: #f3f1ea; --c-muted: #a6a39a; --c-border: #45443f; --c-bubble: #3a3936; --c-hover: #34332f; --c-send: #d97757; --c-send-hover: #e08a6d; --c-shadow: none; } }
+:root:is([data-theme="dark"], [data-theme="noel"]) :is(.cl, .claude-panel, .ck-chat) { --c-bg: #262624; --c-side: #1f1e1d; --c-surface: #30302e; --c-text: #f3f1ea; --c-muted: #a6a39a; --c-border: #45443f; --c-bubble: #3a3936; --c-hover: #34332f; --c-send: #d97757; --c-send-hover: #e08a6d; --c-shadow: none; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) :is(.cl, .claude-panel, .ck-chat) { --c-bg: #262624; --c-side: #1f1e1d; --c-surface: #30302e; --c-text: #f3f1ea; --c-muted: #a6a39a; --c-border: #45443f; --c-bubble: #3a3936; --c-hover: #34332f; --c-send: #d97757; --c-send-hover: #e08a6d; --c-shadow: none; } }
 /* page /claude : une seule feuille crème, les sessions dans un bandeau un peu plus sombre */
 .cl { gap: 0; border: 1px solid var(--c-border); border-radius: 18px; overflow: hidden; }
 .cl-side { background: var(--c-side); padding: 14px 10px; border-right: 1px solid var(--c-border); }

@@ -1,0 +1,19 @@
+{# Une conversation avec un agent : ce que la page Claude (_claude_thread.html) et la carte d'un agent (_agent_turns.html) écrivent pareil. #}
+{% import "_icons.html" as ic %}
+{# Ce que tu as écrit ; un long message (un brief) est replié. #}
+{% macro said(text, key) %}
+  <article class="cl-msg cl-user" aria-label="Toi">
+    {% if text | length > 1200 %}<details class="cl-bubble" data-keep-open="{{ key }}"><summary>Brief envoyé à l'agent ({{ text.splitlines() | length }} lignes)</summary><pre>{{ text }}</pre></details>
+    {% else %}<div class="cl-bubble">{{ text }}</div>{% endif %}
+  </article>
+{% endmacro %}
+{# Ce que l'agent a fait pendant un passage ; ses dernières actions seulement tant qu'il travaille. #}
+{% macro steps(t, key) %}
+    {% if t.steps %}
+    <details class="cl-steps" data-keep-open="{{ key }}"{{ " open" if t.running }}><summary>{{ t.steps | length }} action{{ "s" if t.steps | length > 1 }}</summary>
+      <ol>{% for kind, text in (t.steps[-8:] if t.running else t.steps) %}<li class="cl-step-{{ kind }}">{{ text }}</li>{% endfor %}</ol>
+    </details>
+    {% endif %}
+{% endmacro %}
+{% macro working(run) %}<p class="cl-working" role="status"><span class="cl-spark" aria-hidden="true">{{ ic.claude_mark() }}</span><span class="cl-shimmer">Claude travaille…</span> <span class="muted">depuis {{ run.duration | duree }}</span></p>{% endmacro %}
+{% macro state(t) %}{% if not t.running and t.status != "terminé" %}<p class="cl-state"><span class="badge g-{{ t.status | agent_group }}">{{ t.status }}</span></p>{% endif %}{% endmacro %}

@@ -13,8 +13,8 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 ## [0.31.0] · 2026-12-30
 
-- **Carte d'un agent, réponse en direct** : ton message envoyé, la carte montre aussitôt ce que fait l'agent et ce qu'il écrit, puis sa réponse et de quoi continuer. Plus besoin de la fermer et de la rouvrir
-- **Historique** : la carte donne tout l'échange avec l'agent, du premier message au dernier, avec ses actions à chaque passage
+- **La carte d'un agent est une conversation**, comme dans Claude : tout l'échange défile, du premier message au dernier, avec ses actions, et le champ d'écriture reste en bas
+- **Réponse en direct** : ton message s'ajoute à la suite, puis ce que l'agent fait et écrit, et sa réponse. Plus besoin de fermer la carte et de la rouvrir
 - **Requêtes à lancer en base** : celles qu'un agent propose se relisent, se corrigent et se lancent d'un clic sur la base source du client, en lecture seule. Le résultat n'est affiché qu'à toi : ni enregistré, ni journalisé, ni donné à un agent. « Demander une requête » en fait écrire une. Tous les agents qui travaillent sur un client ont désormais l'interdiction de lancer `psql`, `vault`, `curl` et `wget`, même si on les y autorise
 - **Code comme sur GitHub** : les modifications d'un agent, les changements qu'il propose et ceux qu'il demande à faire se lisent par fichier, lignes en vert et en rouge, avec leurs numéros
 

@@ -1,7 +1,7 @@
 {# Carte de détail d'une ligne du cockpit (main.cockpit_card), dans la fenêtre de drawer.js ou en page (cockpit_card.html).
    Même habillage que la fenêtre d'un ticket (_ticket.html : .ticket, .ticket-section, .meta-list, .ticket-history).
    Attend : d, kind, ref, stages, et selon kind : report (etape), mark et due (jalon), block, resource, choices et retours
-   (ressource), item (regle, remontee, agent, suivi) et can_reply (agent : il attend encore une réponse). Un lien
+   (ressource), item (regle, remontee, agent, suivi), et pour un agent sa conversation (main._agent_card, _agent_chat.html). Un lien
    [data-ticket] ouvre une autre carte, ou un ticket, à la place. #}
 {% import "_icons.html" as ic %}
 {% set fiche = "/deploiements/" ~ d.slug %}
@@ -24,7 +24,7 @@
 <button type="submit" class="ck-run{{ ' is-born' if born }}">{{ ic.icon("play") }}{{ label }}</button>
 {% endmacro %}
 {% macro kept_line() %}{% include "_kept_grants.html" %}{% endmacro %}
-<article class="ticket ck-card">
+<article class="ticket ck-card{{ ' is-chat' if kind == "agent" }}">
 
 {# La dernière création a fini sans DAG : pourquoi, et de quoi la lire ou lui répondre. #}
 {% macro not_created() %}{% if build and not build.going %}<p class="result ko">{{ build.why }} <a data-ticket href="{{ card_url(d.slug, 'agent', build.agent) }}">Voir ce que Claude a répondu</a></p>{% endif %}{% endmacro %}
@@ -371,53 +371,10 @@
 </section>
 
 {% elif kind == "agent" %}
-{% call head("Agent #" ~ item.id, item.name) %}
-  <div class="ticket-badges"><span class="badge g-{{ item.group }}">{{ item.status }}</span>{% if item.simulated %}<span class="badge">simulé</span>{% endif %}
-    {%- if need %}<span class="badge g-todo">{{ "Demande une autorisation" if need == "autorisation" else "Te pose une question" }}</span>{% endif %}</div>
-  {# Un agent lancé depuis cet écran (own) se suit ici : autorisations et réponse dans sa carte, pas sur la page Claude. #}
-  {% if own and need == "autorisation" %}{% include "_cockpit_asks.html" %}{% endif %}
-  <div class="ticket-actions">
-    {% if own %}
-    {% elif item.chat %}<a class="btn-primary" href="/claude/{{ item.id }}">Ouvrir la discussion : lui répondre, lui demander un détail</a>
-    {% else %}<a class="btn-primary" href="/agents/{{ item.id }}{{ '#repondre' if can_reply }}">{{ "Répondre à l'agent" if can_reply else "Ouvrir l'agent : journal, relance, archive" }}</a>{% endif %}
-    {% if own %}<a class="btn-link" href="/agents/{{ item.id }}">Page complète : journal, passages</a>{% endif %}
-    {% if item.pr_url %}<a class="btn-link" href="{{ item.pr_url }}" target="_blank" rel="noopener">PR sur GitHub ↗</a>{% endif %}
-  </div>
-{% endcall %}
-{% if live %}{% with need = live.need, sent = live.sent, steps = live.steps, writing = live.writing %}{% include "_agent_live.html" %}{% endwith %}{% endif %}
-<section class="ticket-section">
-  <h3>Informations</h3>
-  <dl class="meta-list">
-    <dt>Lancé</dt><dd>{{ item.started_at | quand }}</dd>
-    <dt>Temps de travail</dt><dd>{{ item.duration | duree }}</dd>
-    {% if item.tokens is not none %}<dt>Tokens</dt><dd>{{ item.tokens | tokens }}{% if item.context_pct is not none %} · contexte {{ item.context_pct }} %{% endif %}</dd>{% endif %}
-    {% if item.branch %}<dt>Branche</dt><dd><code>{{ item.branch }}</code></dd>{% endif %}
-  </dl>
-</section>
-{% if item.report and not live %}
-<section class="ticket-section">
-  <h3>Compte rendu</h3>
-  <div class="md">{{ report | md }}</div>
-</section>
-{% endif %}
-<div hx-get="{{ fiche }}/agents/{{ item.id }}/modifications" hx-trigger="load" hx-swap="outerHTML"></div>
-{% if not item.running %}{% include "_agent_queries.html" %}{% endif %}
-<section class="ticket-section">
-  <details class="fold"><summary>Historique de l'échange{% if item.passages %} <span class="muted">· {{ item.passages | length + 1 }} passages</span>{% endif %}</summary>
-    <div hx-get="{{ fiche }}/agents/{{ item.id }}/historique" hx-trigger="toggle from:closest details once" hx-swap="innerHTML"><p class="muted">Lecture de l'échange…</p></div></details>
-</section>
+{% import "_agent_state.html" as state with context %}
+{% call head("Agent #" ~ item.id, item.name) %}{{ state.about() }}{% endcall %}
+{% include "_agent_chat.html" %}
 {{ kept_line() }}
-{% if own and not item.running %}
-<section class="ticket-section{{ ' ck-needs' if need == 'question' }}">
-  <h3>{{ "Lui répondre" if need == "question" else "Lui écrire" }}</h3>
-  <form class="dag-form ck-launch ck-reply" hx-post="{{ fiche }}/agents/{{ item.id }}/message" hx-target="next .dag-out" hx-disabled-elt="find button[type=submit]">
-    <textarea name="message" rows="3" required aria-label="Ton message à l'agent" placeholder="{{ 'Ta réponse à sa question' if need == 'question' else 'Une précision, une suite à lui donner' }}"></textarea>
-    <button type="submit">Envoyer</button>
-    <p class="ck-launch-hint muted">Il repart avec ton message ; sa réponse s'écrit ici.</p>
-  </form>
-  <div class="dag-out"></div>
-</section>
-{% endif %}
 
 {% elif kind == "suivi" %}
 {% call head("Suivi de DAG #" ~ item.id, item.dag_id) %}

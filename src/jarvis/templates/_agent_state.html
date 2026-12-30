@@ -1,0 +1,26 @@
+{# Ce qui change autour de la conversation d'un agent quand il part, attend ou finit : son état en haut de la carte, et sous le champ
+   d'écriture de quoi envoyer. Avec les nouveaux messages (oob), ces deux morceaux se remplacent là où ils sont ; pas le champ, où tu as pu
+   commencer à écrire, sauf quand ton message vient de partir (sent). shown : combien de messages la page montre. Attend : fiche, item, own, need, ask_query, shown, oob, sent. #}
+{% macro about(oob=false) %}
+<div class="ck-chat-about" id="ck-chat-about-{{ item.id }}"{% if oob %} hx-swap-oob="true"{% endif %}>
+  <span class="badge g-{{ item.group }}">{{ item.status }}</span>{% if item.simulated %}<span class="badge">simulé</span>{% endif %}
+  {%- if need %}<span class="badge g-todo">{{ "Demande une autorisation" if need == "autorisation" else "Te pose une question" }}</span>{% endif %}
+  <span class="muted">Lancé {{ item.started_at | quand }} · {{ item.duration | duree }} de travail
+    {%- if item.tokens is not none %} · {{ item.tokens | tokens }} tokens{% if item.context_pct is not none %}, contexte {{ item.context_pct }} %{% endif %}{% endif %}
+    {%- if item.branch %} · <code>{{ item.branch }}</code>{% endif %}</span>
+  {% if item.pr_url %}<a href="{{ item.pr_url }}" target="_blank" rel="noopener">PR sur GitHub ↗</a>{% endif %}
+  {% if item.chat and not own %}<a href="/claude/{{ item.id }}">Ouvrir la discussion pour lui répondre</a>{% endif %}
+  <a href="/agents/{{ item.id }}{{ '#repondre' if can_reply and not own }}">{{ "Répondre à l'agent" if can_reply and not own else "Page complète" }}</a>
+</div>
+{% endmacro %}
+{% macro bar(oob=false) %}
+<div class="cl-composer-bar" id="ck-chat-bar-{{ item.id }}"{% if oob %} hx-swap-oob="true"{% endif %}>
+  <input type="hidden" name="tour" value="{{ shown }}">
+  <span class="muted{{ ' is-tip' if not item.running and need != "question" }}"><small>{{ "Réponds à sa demande d'autorisation, au-dessus." if need == "autorisation" else "Il travaille : tu pourras envoyer quand il aura fini." if item.running else "Il attend ta réponse." if need == "question" else "Entrée envoie, Maj Entrée va à la ligne." }}</small></span>
+  {% if ask_query %}<button type="button" class="cl-chip" hx-post="{{ fiche }}/agents/{{ item.id }}/message" hx-vals='{{ {"message": ask_query} | tojson }}' hx-params="message,tour" hx-target="#ck-chat-list-{{ item.id }}" hx-swap="beforeend" hx-disabled-elt="this" title="Il écrit les requêtes ; il ne les lance pas et n'en voit pas le résultat">Demander une requête</button>{% endif %}
+  <button type="submit" class="cl-send" aria-label="Envoyer" title="Envoyer (Entrée)"{% if item.running %} disabled{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+</div>
+{% endmacro %}
+{% macro field(oob=false) %}
+<textarea name="message" id="ck-chat-text-{{ item.id }}" rows="1" required aria-label="Ton message à l'agent" placeholder="Répondre à l'agent…"{{ " hx-swap-oob=true" | safe if oob else " autofocus" }}></textarea>
+{% endmacro %}

@@ -2,6 +2,7 @@
 changé montré comme sur GitHub (code_diff, sql_proposals, review.changes)."""
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -113,13 +114,14 @@ def used(i, name, result=None, error=False, **args):
             {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": i, "is_error": error, "content": "ok"}]}, "tool_use_result": result}]
 
 
-def test_the_card_gives_access_to_the_whole_exchange(agent):
+def test_the_card_is_the_whole_conversation(agent):
+    said = ("Trouve la cause", "Première réponse.", "Et les vides ?", "Deuxième réponse.")
     card = agent.card()
-    assert "Historique de l'échange" in card and "· 2 passages" in card and f'hx-get="{FICHE}/agents/9/historique"' in card and "Première réponse" not in card
-    talk = agent.c.get(f"{FICHE}/agents/9/historique").text
-    assert [talk.index(x) for x in ("Trouve la cause", "Première réponse.", "Et les vides ?", "Deuxième réponse.")] == sorted(talk.index(x) for x in ("Trouve la cause", "Première réponse.", "Et les vides ?", "Deuxième réponse."))
-    for path in ("historique", "modifications", "direct"):
-        assert agent.c.get(f"/deploiements/client-exemple/agents/9/{path}").status_code == 404  # l'agent d'un autre client
+    assert [card.index(x) for x in said] == sorted(card.index(x) for x in said) and card.index("Deuxième réponse.") < card.index('name="message"')
+    assert "data-working" not in card and "hx-swap-oob" not in card and card.count("Ta propre requête</summary>") == 1  # sous la dernière réponse seulement
+    agent.run.slug = "client-demo"  # un agent sur sa branche : on le lit ici, on lui répond sur sa page
+    assert "Première réponse." in agent.card() and 'name="message"' not in agent.card()
+    assert agent.c.get("/deploiements/client-exemple/agents/9/direct").status_code == 404  # l'agent d'un autre client
 
 
 def test_only_a_click_in_jarvis_runs_a_query_and_nothing_keeps_its_result(agent, monkeypatch, tmp_path):
@@ -133,7 +135,7 @@ def test_only_a_click_in_jarvis_runs_a_query_and_nothing_keeps_its_result(agent,
     assert agent.c.post(url, data={"sql": "SELECT 1"}).status_code == 403 and not asked  # un script, un agent
     shown = agent.c.post(url, data={"sql": "SELECT 1"}, headers=PAGE)
     assert "91827364" in shown.text and shown.headers["cache-control"] == "no-store" and asked == [("demo_2026", "SELECT 1")]
-    assert "91827364" not in agent.card() + agent.c.get(f"{FICHE}/agents/9/historique").text + agent.path.read_text()
+    assert "91827364" not in agent.card() + agent.path.read_text()
 
 
 def test_no_agent_about_a_client_may_reach_the_base_or_jarvis(agent):
@@ -180,10 +182,10 @@ def test_the_code_it_changed_comes_from_its_own_edits_only(agent, tmp_path):
     files = changes(agent.run, agent.path)
     assert [(f.path, f.note) for f in files] == [("src/x.py", ""), ("neuf.py", "nouveau fichier")]
     assert rows(files[0]) == [("same", 3, 3, "a"), ("del", 4, None, "b"), ("add", None, 4, "c"), ("del", None, None, "d"), ("add", None, None, "e")]
-    shown = agent.c.get(f"{FICHE}/agents/9/modifications").text
-    assert "Modifications du code" in shown and "2 fichiers, +4 −2" in shown and "refuse.py" not in shown
+    shown = agent.card()
+    assert "Modifications du code" in shown and "2 fichiers, +4 −2" in shown and "refuse.py</span>" not in shown
     agent.log()
-    assert not agent.c.get(f"{FICHE}/agents/9/modifications").text.strip()  # rien changé : rien d'affiché
+    assert "Modifications du code" not in agent.card()  # rien changé : rien d'affiché
     asked = Ask("a", "Edit", {"file_path": "x.py", "old_string": "a = 1", "new_string": "a = 2"})
     assert rows(asked.diff[0]) == [("del", None, None, "a = 1"), ("add", None, None, "a = 2")] and Ask("b", "Bash", {"command": "ls"}).diff == []
 
@@ -194,21 +196,33 @@ def test_an_answer_is_followed_in_the_card_without_closing_it(agent, monkeypatch
         agent.run.status, agent.run.summary, agent.run.ended_at = "en cours", "", None
         return ActionResult(True, "reparti", simulated=False, run_id="9")
     monkeypatch.setattr(main.claude, "say", say)
-    sent = agent.c.post(f"{FICHE}/agents/9/message", data={"message": "Et pour 2025 ?"}, headers=HX)
-    assert sent.headers["HX-Retarget"] == "closest .ck-card" and sent.headers["HX-Reswap"] == "outerHTML show:top"
-    assert "Il travaille…" in sent.text and "Et pour 2025 ?" in sent.text and f'hx-get="{FICHE}/agents/9/direct?besoin="' in sent.text and "Lui écrire" not in sent.text
+    assert 'name="tour" value="4"' in agent.card()
+    sent = agent.c.post(f"{FICHE}/agents/9/message", data={"message": "Et pour 2025 ?", "tour": 4}, headers=HX)
+    assert "HX-Retarget" not in sent.headers and "Première réponse" not in sent.text and "Deuxième réponse" not in sent.text  # s'ajoute, ne refait rien
+    assert "Et pour 2025 ?" in sent.text and "Claude travaille…" in sent.text and f"{FICHE}/agents/9/direct?tour=5" in sent.text
+    parts = lambda html: re.findall(r'id="(ck-chat-\w+)-9"[^>]* hx-swap-oob', html)
+    assert parts(sent.text) == ["ck-chat-about", "ck-chat-bar", "ck-chat-text", "ck-chat-out"]  # état, envoi, champ vidé, refus effacé
     agent.log({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "1", "name": "Read", "input": {"file_path": "/clone/a.py"}}, {"type": "text", "text": "Je regarde 2025."}]}})
-    live = agent.c.get(f"{FICHE}/agents/9/direct", headers=HX)
-    assert "Je regarde 2025." in live.text and "1 action" in live.text and "HX-Retarget" not in live.headers
-    monkeypatch.setattr(main.claude, "pending", lambda r: [Ask("a", "Edit", {"file_path": "x"})])  # il a besoin de toi : la carte entière revient
-    assert agent.c.get(f"{FICHE}/agents/9/direct", headers=HX).headers["HX-Retarget"] == "closest .ck-card"
+    live = agent.c.get(f"{FICHE}/agents/9/direct?tour=5", headers=HX).text
+    assert "Je regarde 2025." in live and "1 action" in live and "data-working" in live and "Et pour 2025 ?" not in live
+    assert parts(live) == ["ck-chat-about", "ck-chat-bar"]  # le champ, où l'on a pu commencer à écrire, reste tel quel
+    monkeypatch.setattr(main.claude, "pending", lambda r: [Ask("a", "Edit", {"file_path": "x"})])
+    assert "Demande une autorisation" in agent.c.get(f"{FICHE}/agents/9/direct?tour=5", headers=HX).text
     monkeypatch.setattr(main.claude, "pending", lambda r: [])
     agent.run.status, agent.run.summary, agent.run.ended_at = "terminé", "En 2025 aussi.", datetime.now()
-    done = agent.c.get(f"{FICHE}/agents/9/direct", headers=HX)
-    assert done.headers["HX-Retarget"] == "closest .ck-card" and "En 2025 aussi." in done.text and "Lui écrire" in done.text and "ck-live" not in done.text
+    done = agent.c.get(f"{FICHE}/agents/9/direct?tour=5", headers=HX).text
+    assert 'data-keep-open="carte-9-5-en-cours" open' in live and 'data-keep-open="carte-9-5"' in done  # la réponse n'arrive pas sous toutes ses actions dépliées
+    assert "En 2025 aussi." in done and "data-working" not in done and "hx-trigger=\"every" not in done and "disabled" not in done.split("cl-send")[1][:90]
+
+
+def test_an_exchange_made_elsewhere_and_a_draft_are_not_lost(agent, monkeypatch):
+    monkeypatch.setattr(main.claude, "say", lambda *a: ActionResult(True, "reparti", simulated=False, run_id="9"))
+    send = lambda text: agent.c.post(f"{FICHE}/agents/9/message", data={"message": text, "tour": 2}, headers=HX).text
+    assert "Première réponse." not in send("Ok") and "Et les vides ?" in send("Ok") and "Deuxième réponse." in send("Ok")  # tout ce que la page ne montrait pas
+    assert 'id="ck-chat-text-9"' in send("Ok") and 'id="ck-chat-text-9"' not in send(sql_proposals.ASK)  # « Demander une requête » garde le brouillon
 
 
 def test_a_refused_message_stays_next_to_the_field(agent, monkeypatch):
     monkeypatch.setattr(main.claude, "say", lambda *a: ActionResult(False, "Écris ton message avant de l'envoyer.", simulated=False))
     answer = agent.c.post(f"{FICHE}/agents/9/message", data={"message": " "}, headers=HX)
-    assert "HX-Retarget" not in answer.headers and "Écris ton message" in answer.text
+    assert answer.headers["HX-Retarget"] == "#ck-chat-out-9" and "Écris ton message" in answer.text and "hx-swap-oob" not in answer.text

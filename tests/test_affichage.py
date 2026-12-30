@@ -69,7 +69,7 @@ def test_white_on_the_orange_of_claude_is_readable():
 
 
 def test_the_session_list_of_claude_is_readable():
-    colors = dict(re.findall(r"--c-([\w-]+): (#[0-9a-f]{6})", STYLE[STYLE.index(":is(.cl, .claude-panel) {"):][:900]))
+    colors = dict(re.findall(r"--c-([\w-]+): (#[0-9a-f]{6})", STYLE[STYLE.index(":is(.cl, .claude-panel, .ck-chat) {"):][:900]))
     assert all(contrast(rgb(colors["muted"]), rgb(colors[back])) >= 4.5 for back in ("bg", "side", "surface", "bubble"))
     assert "opacity" not in rule(STYLE, ".cl-count")  # une opacité le ferait repasser sous le seuil
 
