@@ -42,13 +42,18 @@ def notion_status(token: str | None, transport: httpx.BaseTransport | None = Non
     try:
         with httpx.Client(timeout=TIMEOUT, transport=transport) as http:
             r = http.get(f"{NOTION_API}/users/me", headers={"Authorization": f"Bearer {token}", "Notion-Version": NOTION_VERSION})
+    except UnicodeEncodeError:  # « … » ou espace insécable collés avec le jeton : un en-tête HTTP ne les porte pas
+        return False, "jeton illisible, un caractère en trop a été collé avec : vérifie NOTION_TOKEN"
     except httpx.HTTPError as e:
         return False, f"injoignable ({type(e).__name__})"
     if r.status_code == 401:
         return False, "jeton refusé par Notion (401) : vérifie NOTION_TOKEN"
     if r.status_code != 200:
         return False, f"réponse inattendue de Notion ({r.status_code})"
-    name = (r.json().get("name") or "").strip()
+    try:
+        name = str(r.json().get("name") or "").strip()
+    except (ValueError, AttributeError):  # pas du JSON, ou pas un objet : un portail réseau ou un proxy a répondu à sa place
+        return False, "réponse illisible : ce n'est pas celle de Notion"
     return True, f"connecté (intégration « {name} »)" if name else "connecté"
 
 
