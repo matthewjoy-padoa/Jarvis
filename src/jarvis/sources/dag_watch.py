@@ -75,6 +75,12 @@ class DagWatch:
         return self.group == IN_PROGRESS
 
     @property
+    def resumable(self) -> bool:
+        """Ses seules tâches en échec peuvent être refaites. Pas pour un run arrêté par la personne : Airflow a noté « sautées » celles
+        qui n'étaient pas parties, elles ne seraient pas refaites et le run finirait vert sans elles."""
+        return self.status == EXIT_STATUS[1]
+
+    @property
     def run_over(self) -> bool:
         """Le run est fini. Faux aussi pour un suivi arrêté, interrompu ou sans Airflow : le run continue peut-être sans lui."""
         return self.status in (EXIT_STATUS[0], EXIT_STATUS[1], RUN_STOPPED)
@@ -108,6 +114,7 @@ class DagWatcher:
         self._procs: dict[int, subprocess.Popen] = {}
         self._stopped: dict[int, str] = {}  # arrêtés par la personne (bouton) : le suivi seul (« arrêté »), ou le run avec (RUN_STOPPED)
         self._stopping: set[int] = set()  # runs dont l'arrêt est demandé à Airflow, en ce moment
+        self._rerunning: set[int] = set()  # runs finis dont la relance est demandée à Airflow, en ce moment
         self._closing = False  # Jarvis s'arrête : les suivis gardent leur état, le Jarvis suivant les reprend
         self.watches: list[DagWatch] = self._load()
         for w in self.watches:
@@ -279,6 +286,36 @@ class DagWatcher:
             self._stopping.discard(watch_id)
             if ended:
                 threading.Thread(target=self._end, args=(proc,), daemon=True).start()
+
+    def rerun(self, watch_id: int, rerun, ready=None) -> ActionResult:
+        """Refait le run de ce suivi, qui reprend du début : même run dans Airflow, même suivi ici. rerun(dag_id, run_id) : la
+        demande faite à Airflow (AirflowSource.rerun). ready(suivi) : appelé une fois acceptée, avant que le suivi reparte (un
+        enchaînement s'y prépare : sinon, un run très court finirait sans qu'il le voie)."""
+        with self._lock:
+            w = self.get(watch_id)
+            if not w or w.running or watch_id in self._procs or watch_id in self._rerunning:
+                return ActionResult(False, "Ce DAG tourne déjà, ou sa relance est déjà demandée.", simulated=False)
+            self._rerunning.add(watch_id)
+        try:
+            result = rerun(w.dag_id, w.run_id)
+            if not result.ok:
+                return result
+            # Ce qu'air.py avait retenu de ce run (relances faites, messages dits) et son rapport ne valent plus ; il les écrit de nouveau.
+            self.report_path(w).unlink(missing_ok=True)
+            (self.state_dir / "air" / report_name(f"watch__{w.dag_id}", w.run_id)).with_suffix(".json").unlink(missing_ok=True)
+            with self._lock:
+                self._stopped.pop(watch_id, None)
+                w.status, w.started_at, w.ended_at, w.summary = "suivi en cours", datetime.now(), None, ""
+                w.clears, w.alerts, w.progress = 0, 0, {}
+                self.watches.remove(w)
+                self.watches.insert(0, w)  # le plus récent d'abord
+                self._save()
+            if ready:
+                ready(w)
+            self._spawn(w)
+            return result
+        finally:
+            self._rerunning.discard(watch_id)
 
     def shutdown(self) -> None:
         """Arrêt de Jarvis : coupe les process (sinon ils survivraient) sans changer l'état ; le Jarvis suivant reprend."""

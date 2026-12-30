@@ -19,62 +19,6 @@
     {{ bits.row("todo", "Agent #" ~ r.id ~ " · " ~ r.name, "Demande une autorisation pour continuer" if need == "autorisation" else "Te pose une question",
            "Autoriser" if need == "autorisation" else "Répondre", card_url(d.slug, "agent", r.id), ticket=true, cls="ck-needs") }}
     {% endfor %}
-    {# Enchaînement arrêté sur un DAG qu'Airflow dit vert mais dont des tâches ont échoué : on peut passer outre. « Continuer »
-       lance les DAGs restants, sans relancer celui-là (POST /agents/chaines/<n>/continuer) ; « Ne pas continuer » y renonce
-       (…/abandonner) : la suite ne part pas, l'enchaînement passe dans l'historique. La réponse s'affiche au-dessus de la
-       liste, puis la relecture suivante montre l'enchaînement reparti, ou dans l'historique. #}
-    {# Enchaînement lancé avec « Réparer seul », arrêté sur une réparation que Jarvis n'a pas pu conclure seul (code partagé
-       touché, question, rien de commité) : ce qu'il faut regarder, puis « Relancer et continuer » (…/relancer : le DAG
-       arrêté repart, la suite après lui) ou passer outre. #}
-    {% for c in to_validate %}
-    {% set stopped = c.stopped_step %}
-    {% set uncreated = stopped.creates %}{# des DAGs n'ont pas pu être créés : rien n'est parti, le reste peut se lancer sans eux #}
-    {% set why = "pas un problème de code" if stopped.repair_run in outside_code and not c.base_closed else stopped.status %}
-    <li class="ck-row ck-paused">
-      <span class="ck-dot key g-todo" aria-hidden="true"></span>
-      <span class="ck-row-text">
-        {% if stopped.repair_run %}<a data-ticket href="{{ card_url(d.slug, 'agent', stopped.repair_run) }}">Enchaînement #{{ c.id }} · {{ stopped.dag_id }} : {{ why }}</a>
-        {% else %}<span>Enchaînement #{{ c.id }} · {{ stopped.dag_id }} : {{ why }}</span>{% endif %}
-        <small>{{ stopped.message }}{% if c.left %} · reste : {{ c.left | join(", ") }}{% endif %}</small>
-      </span>
-      <div class="ck-paused-actions">
-        {% if c.left and not c.base_closed %}
-        <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/continuer" hx-target="#ck-running-out" hx-swap="beforeend" hx-disabled-elt="find button"
-              hx-confirm="{% if uncreated %}Lancer quand même sur {{ c.padoa_env }} ce qui existe ? Dans l'ordre : {{ c.left | join(', ') }}.{% else %}Continuer l'enchaînement #{{ c.id }} sur {{ c.padoa_env }} sans relancer {{ stopped.dag_id }} ? Les DAGs restants partent dans l'ordre : {{ c.left | join(', ') }}.{% endif %}">
-          <button type="submit" class="{{ "ck-run" if uncreated else "ck-paused-skip" }}" title="{{ "Lancer les DAGs qui existent" if uncreated else "Passer outre : lancer la suite sans relancer " ~ stopped.dag_id }}">{{ "Lancer le reste" if uncreated else "Passer outre" }}</button>
-        </form>
-        {% endif %}
-        {% if c.rerunnable %}
-        <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/relancer" hx-target="#ck-running-out" hx-swap="beforeend" hx-disabled-elt="find button"
-              hx-confirm="Relancer {{ stopped.dag_id }} sur {{ c.padoa_env }}, puis continuer l'enchaînement #{{ c.id }} ? Le clone de l'orchestrator est exécuté tel qu'il est.">
-          <button type="submit" class="ck-run" title="Relancer {{ stopped.dag_id }}, puis la suite">Relancer et continuer</button>
-        </form>
-        {% endif %}
-      </div>
-      {{ bits.solve(d.slug, c.steps | map(attribute="watch_id") | list, "l'enchaînement #" ~ c.id) }}
-    </li>
-    {% endfor %}
-    {% for c in paused %}
-    {% set stopped = c.stopped_step %}
-    <li class="ck-row ck-paused">
-      <span class="ck-dot key g-todo" aria-hidden="true"></span>
-      <span class="ck-row-text">
-        {% if stopped.watch_id %}<a data-ticket href="{{ card_url(d.slug, 'suivi', stopped.watch_id) }}">Enchaînement #{{ c.id }} arrêté · {{ stopped.dag_id }}</a>
-        {% else %}<span>Enchaînement #{{ c.id }} arrêté · {{ stopped.dag_id }}</span>{% endif %}
-        <small>Vert dans Airflow, mais des tâches ont échoué · reste : {{ c.left | join(", ") }}</small>
-      </span>
-      <div class="ck-paused-actions">
-        <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/abandonner" hx-target="#ck-running-out" hx-swap="beforeend" hx-disabled-elt="find button">
-          <button type="submit" class="ck-paused-skip" title="Ne pas lancer {{ c.left | join(', ') }} : l'enchaînement s'arrête là et passe dans l'historique">Ne pas continuer</button>
-        </form>
-        <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/continuer" hx-target="#ck-running-out" hx-swap="beforeend" hx-disabled-elt="find button"
-              hx-confirm="Continuer l'enchaînement #{{ c.id }} sur {{ c.padoa_env }} malgré les tâches en échec de {{ stopped.dag_id }} ? Les DAGs restants partent dans l'ordre : {{ c.left | join(', ') }}.">
-          <button type="submit" class="ck-run" title="Passer outre : lancer les {{ c.left | length }} DAG(s) restants, sans relancer {{ stopped.dag_id }}">Continuer</button>
-        </form>
-      </div>
-      {{ bits.solve(d.slug, c.steps | map(attribute="watch_id") | list, "l'enchaînement #" ~ c.id) }}
-    </li>
-    {% endfor %}
     {# Un enchaînement : l'avancement de son étape en cours sous son titre ; au clic, il se déplie sur toutes ses étapes
        (état, lien vers leur suivi). Ouvert, il le reste malgré la relecture toutes les 5 s (data-keep-open, base.html). #}
     {% for c in chains %}
@@ -138,7 +82,76 @@
     {{ bits.row("done", "PR ouverte · " ~ r.name, "Agent #" ~ r.id ~ ", à relire sur GitHub", "↗", r.pr_url, new_tab=true) }}
     {% endfor %}
   </ul>
-  {% if not (agents or agent_prs or branch_pr or dag_count or running_extra or paused or repair_summary) %}<p class="ck-empty muted">Ni agent ni DAG en cours pour {{ d.client }}.</p>{% endif %}
+  {% if not (agents or agent_prs or branch_pr or dag_count or running_extra or repair_summary) %}<p class="ck-empty muted">Ni agent ni DAG en cours pour {{ d.client }}.</p>{% endif %}
+  {# « En erreur » : ce qui s'est arrêté sur un échec et que rien n'a relancé depuis (main._in_error), à relancer ici même. #}
+  {% set errors = to_validate | length + paused | length + failed_chains | length + failed_dags | length %}
+  {% if errors %}
+  <p class="ck-subhead">En erreur <span class="muted">· {{ errors }}</span></p>
+  <ul class="ck-errors">
+    {# Enchaînement arrêté sur un DAG qu'Airflow dit vert mais dont des tâches ont échoué : on peut passer outre. « Continuer »
+       lance les DAGs restants, sans relancer celui-là (POST /agents/chaines/<n>/continuer) ; « Ne pas continuer » y renonce
+       (…/abandonner) : la suite ne part pas, l'enchaînement passe dans l'historique. La réponse s'affiche au-dessus de la
+       liste, puis la relecture suivante montre l'enchaînement reparti, ou dans l'historique. #}
+    {# Enchaînement lancé avec « Réparer seul », arrêté sur une réparation que Jarvis n'a pas pu conclure seul (code partagé
+       touché, question, rien de commité) : ce qu'il faut regarder, puis « Relancer » (…/relancer : le DAG
+       arrêté repart, la suite après lui) ou passer outre. De même pour celui qu'un DAG en échec a arrêté (failed_chains). #}
+    {% for c in to_validate + failed_chains %}
+    {% set stopped = c.stopped_step %}
+    {% set uncreated = stopped.creates %}{# des DAGs n'ont pas pu être créés : rien n'est parti, le reste peut se lancer sans eux #}
+    {% set why = "pas un problème de code" if stopped.repair_run in outside_code and not c.base_closed else stopped.status %}
+    <li class="ck-row ck-paused">
+      <span class="ck-dot key g-{{ "ko" if c in failed_chains else "todo" }}" aria-hidden="true"></span>
+      <span class="ck-row-text">
+        {% if stopped.repair_run %}<a data-ticket href="{{ card_url(d.slug, 'agent', stopped.repair_run) }}">Enchaînement #{{ c.id }} · {{ stopped.dag_id }} : {{ why }}</a>
+        {% elif stopped.watch_id %}<a data-ticket href="{{ card_url(d.slug, 'suivi', stopped.watch_id) }}">Enchaînement #{{ c.id }} · {{ stopped.dag_id }} : {{ why }}</a>
+        {% else %}<span>Enchaînement #{{ c.id }} · {{ stopped.dag_id }} : {{ why }}</span>{% endif %}
+        <small>{{ c.padoa_env }} · {{ c.ended_at | quand }}{{ " · " ~ stopped.message if stopped.message }}{% if c.left %} · reste : {{ c.left | join(", ") }}{% endif %}</small>
+      </span>
+      <div class="ck-paused-actions">
+        {% if c.left and not c.base_closed %}
+        <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/continuer" hx-target="#ck-running-out" hx-swap="beforeend" hx-disabled-elt="find button"
+              hx-confirm="{% if uncreated %}Lancer quand même sur {{ c.padoa_env }} ce qui existe ? Dans l'ordre : {{ c.left | join(', ') }}.{% else %}Continuer l'enchaînement #{{ c.id }} sur {{ c.padoa_env }} sans relancer {{ stopped.dag_id }} ? Les DAGs restants partent dans l'ordre : {{ c.left | join(', ') }}.{% endif %}">
+          <button type="submit" class="{{ "ck-run" if uncreated else "ck-paused-skip" }}" title="{{ "Lancer les DAGs qui existent" if uncreated else "Passer outre : lancer la suite sans relancer " ~ stopped.dag_id }}">{{ "Lancer le reste" if uncreated else "Passer outre" }}</button>
+        </form>
+        {% endif %}
+        {% if c.rerunnable %}{{ bits.rerun("/agents/chaines/" ~ c.id ~ "/relancer", stopped.dag_id, c.padoa_env, "#ck-running-out", resume=resumable_run(stopped.watch_id), after=", puis continuer l'enchaînement #" ~ c.id if c.left else "") }}{% endif %}
+      </div>
+      {{ bits.solve(d.slug, c.steps | map(attribute="watch_id") | list, "l'enchaînement #" ~ c.id) }}
+    </li>
+    {% endfor %}
+    {% for c in paused %}
+    {% set stopped = c.stopped_step %}
+    <li class="ck-row ck-paused">
+      <span class="ck-dot key g-todo" aria-hidden="true"></span>
+      <span class="ck-row-text">
+        {% if stopped.watch_id %}<a data-ticket href="{{ card_url(d.slug, 'suivi', stopped.watch_id) }}">Enchaînement #{{ c.id }} arrêté · {{ stopped.dag_id }}</a>
+        {% else %}<span>Enchaînement #{{ c.id }} arrêté · {{ stopped.dag_id }}</span>{% endif %}
+        <small>Vert dans Airflow, mais des tâches ont échoué · reste : {{ c.left | join(", ") }}</small>
+      </span>
+      <div class="ck-paused-actions">
+        <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/abandonner" hx-target="#ck-running-out" hx-swap="beforeend" hx-disabled-elt="find button">
+          <button type="submit" class="ck-paused-skip" title="Ne pas lancer {{ c.left | join(', ') }} : l'enchaînement s'arrête là et passe dans l'historique">Ne pas continuer</button>
+        </form>
+        {% if c.rerunnable %}{{ bits.rerun("/agents/chaines/" ~ c.id ~ "/relancer", stopped.dag_id, c.padoa_env, "#ck-running-out", resume=resumable_run(stopped.watch_id), after=", puis continuer l'enchaînement #" ~ c.id) }}{% endif %}
+        <form class="ck-paused-go" hx-post="/agents/chaines/{{ c.id }}/continuer" hx-target="#ck-running-out" hx-swap="beforeend" hx-disabled-elt="find button"
+              hx-confirm="Continuer l'enchaînement #{{ c.id }} sur {{ c.padoa_env }} malgré les tâches en échec de {{ stopped.dag_id }} ? Les DAGs restants partent dans l'ordre : {{ c.left | join(', ') }}.">
+          <button type="submit" class="ck-run" title="Passer outre : lancer les {{ c.left | length }} DAG(s) restants, sans relancer {{ stopped.dag_id }}">Continuer</button>
+        </form>
+      </div>
+      {{ bits.solve(d.slug, c.steps | map(attribute="watch_id") | list, "l'enchaînement #" ~ c.id) }}
+    </li>
+    {% endfor %}
+    {% for w in failed_dags %}
+    <li class="ck-row ck-paused">
+      <span class="ck-dot key g-ko" aria-hidden="true"></span>
+      <span class="ck-row-text"><a data-ticket href="{{ card_url(d.slug, 'suivi', w.id) }}">DAG {{ w.dag_id }}</a>
+        <small>{{ w.padoa_env }} · {{ w.ended_at | quand }}{{ " · " ~ w.summary if w.summary }}</small></span>
+      <div class="ck-paused-actions">{{ bits.rerun("/agents/suivis/" ~ w.id ~ "/relancer", w.dag_id, w.padoa_env, "#ck-running-out") }}</div>
+      {{ bits.solve(d.slug, [w.id], w.dag_id) }}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
   {# Historique : les derniers DAGs et enchaînements finis (history, main._run_history). Relu avec la liste : un run qui
      finit y descend sans recharger. #}
   {% if history %}

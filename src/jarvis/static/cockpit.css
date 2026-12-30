@@ -204,7 +204,7 @@ a.ck-stage-badge:hover { background: var(--accent); color: var(--on-accent); }
 .ck-group-launch > summary { cursor: pointer; }
 .ck-paused { flex-wrap: wrap; align-items: center; background: color-mix(in srgb, var(--st-todo) 10%, transparent); }
 /* ses deux boutons sur leur propre ligne, sous le texte : la colonne est trop étroite pour les trois côte à côte */
-.ck-paused-actions { display: flex; flex-basis: 100%; justify-content: flex-end; gap: 8px; }
+.ck-paused-actions { display: flex; flex-wrap: wrap; flex-basis: 100%; justify-content: flex-end; gap: 8px; }
 .ck-paused-go { flex: none; margin: 0; }
 .ck-paused-go button { min-height: 28px; padding: 0 14px; border-radius: 8px; border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 600; }
 .ck-paused-go .ck-paused-skip { border-color: var(--border); background: transparent; color: var(--text); font-weight: 500; }

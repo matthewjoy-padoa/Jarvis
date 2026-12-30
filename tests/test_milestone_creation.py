@@ -167,7 +167,7 @@ def test_a_creation_that_fails_launches_nothing_and_the_rest_can_go_without_it(j
     chain, = main.dag_chains.chains
     assert not jalon.launched and [s.status for s in chain.steps] == [NOT_CREATED, SKIPPED] and chain.steps[0].message == "planning_item : Claude a fini sans ajouter le DAG."
     shown = jalon.get(f"{PAGE}/en-cours").text
-    assert ">Lancer le reste</button>" in shown and "Relancer et continuer" not in shown and not chain.rerunnable
+    assert ">Lancer le reste</button>" in shown and "/relancer" not in shown and not chain.rerunnable
     jalon.post(f"/agents/chaines/{chain.id}/continuer")
     assert jalon.launched == [("etl-employee", "snap")] and not chain.to_validate
 

@@ -11,6 +11,11 @@ Pour une PR qui monte le numéro :
 
 La version affichée en bas de chaque page change donc avec chaque fonctionnalité ; après une simple correction, le bandeau « Jarvis est à relancer » compare les commits. Deux PR ouvertes en même temps : la seconde fusionnée prend le numéro suivant (conflit à résoudre dans ces trois fichiers). Un test vérifie que les trois numéros concordent et que le premier chiffre reste 0 (`tests/test_versions.py`). Le tag `v0.x.y` sur `main` reste facultatif.
 
+## [0.30.0] · 2026-12-30
+
+- **Relancer sans rien recréer** : un DAG ou un enchaînement en échec se relance dans sa propre ligne. Dans Airflow, c'est le même run qui repart ; dans Jarvis, le même suivi et le même enchaînement, qui lance ensuite ses DAGs restants. « Relancer » refait tout le DAG, « Reprendre » seulement ses tâches en échec. Un nouveau run ne part que si Airflow n'a plus l'ancien, ou si le DAG n'était jamais parti
+- **« En erreur »**, dans la colonne « En cours » : ce qui s'est arrêté sur un échec, à relancer ici même, sept jours au plus. Une ligne en sort dès que son DAG est relancé, d'ici ou d'ailleurs dans Jarvis. La carte d'un suivi a les mêmes boutons, et « Nouveau run » pour en lancer un autre
+
 ## [0.29.2] · 2026-12-30
 
 - **Vue « Groupes »** : les « Autres groupes », hors du jalon affiché, sont repliés. Un clic sur leur titre les ouvre ou les ferme ; il dit combien ils sont, combien tournent et combien ont échoué

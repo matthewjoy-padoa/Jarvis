@@ -33,7 +33,7 @@ from jarvis.models import (ACTION_STATUSES, DONE, GROUP_LABELS, IN_PROGRESS, INJ
                                actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
 from jarvis import bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, dag_solution, duplicates, env_file, first_launch, group_view, history, launch_checks, log_mask, next_steps, rail, repairs, resource_runs, run_follow, report, shell, sync_notion
 from jarvis.search import Index, christmas
-from jarvis.sources import ALREADY_RUNNING, ActionResult
+from jarvis.sources import ALREADY_RUNNING, MISSING, ActionResult
 from jarvis.sources import brochures
 from jarvis.sources import dags as dag_catalogue
 from jarvis.sources.airflow import CONFIRM_PROD, PADOA_ENVS, AirflowSource
@@ -546,6 +546,7 @@ templates.env.filters["md_inline"] = md_inline
 templates.env.globals["status_group"] = lambda s: status_group(s, INJECTION_STATUSES)
 # « Proposer une solution » (_cockpit_bits.solve) : parmi ces suivis, ceux d'un run fini en erreur
 templates.env.globals["failed_runs"] = lambda ids: [i for i in dict.fromkeys(ids) if i and dag_solution.failed(dag_watch.get(int(i)))]
+templates.env.globals["resumable_run"] = lambda watch_id: bool((w := dag_watch.get(watch_id)) and w.resumable) if watch_id else False  # « Reprendre » (bits.rerun)
 templates.env.globals["kanban_columns"] = kanban_columns
 templates.env.globals["actions_by_urgency"] = actions_by_urgency  # tableau des actions : retards en tête
 templates.env.globals["due_gap"] = due_gap
@@ -2033,6 +2034,29 @@ def _client_chains(d: Deployment) -> dict[str, list]:
             "to_validate": [c for c in waiting if c.to_validate]}
 
 
+def _in_error(d: Deployment, shown: dict[str, list], running: set[str]) -> dict[str, list]:
+    """Partie « En erreur » de la colonne « En cours », à relancer d'ici : les enchaînements arrêtés sur un DAG (failed_chains) et les
+    DAGs lancés seuls dont le dernier run sur leur environnement a échoué ou est incomplet (failed_dags). Pas ceux arrêtés par la
+    personne, ni ce qui a été relancé depuis (running : les DAGs en cours). shown : les enchaînements déjà montrés (_client_chains)."""
+    since, latest = datetime.now() - ERRORS_SHOWN, {}
+    for w in dag_watch.watches:  # le plus récent d'abord
+        if w.slug == d.slug:
+            latest.setdefault((w.dag_id, w.padoa_env), w)
+    mine, visible = [c for c in dag_chains.chains if c.slug == d.slug], {c.id for some in shown.values() for c in some}
+
+    def replayed(c) -> bool:
+        """Son DAG arrêté est reparti depuis, seul ou dans un autre enchaînement."""
+        dag_id, w = c.stopped_step.dag_id, latest.get((c.stopped_step.dag_id, c.padoa_env))
+        return bool(w and w.started_at > c.ended_at) or any(x.padoa_env == c.padoa_env and x.id != c.id and (x.running or x.ended_at and x.ended_at > c.ended_at)
+                                                            and any(s.dag_id == dag_id and s.status != dag_chain.SKIPPED for s in x.steps) for x in mine)
+    chains = [c for c in mine if c.id not in visible and c.group == KO and c.status != dag_chain.STOPPED_BY_HAND and not c.abandoned
+              and c.ended_at and c.ended_at > since and c.stopped_step and not replayed(c)]
+    chained = {s.watch_id for c in mine for s in c.steps if s.watch_id}
+    return {"failed_chains": chains,
+            "failed_dags": [w for w in latest.values() if w.resumable and w.id not in chained
+                            and w.dag_id not in running and w.padoa_env in _test_stacks() and w.ended_at and w.ended_at > since]}
+
+
 def _branch_pr(branch: str, slug: str = "") -> dict:
     """La PR de cette branche, sans celle qui est fusionnée ou fermée ; slug : seulement si Jarvis y a envoyé quelque chose
     pour ce client. Un envoi qui a échoué reste dit, même sans PR ouverte."""
@@ -2055,19 +2079,23 @@ def _running(d: Deployment) -> dict:
     needs = {r.id: need for r in mine if (need := _agent_need(r))}
     # Une création de DAG n'y est que si elle attend quelque chose : son avancement est la barre de son bouton (_dag_build).
     busy = sorted((r for r in mine if (r.running and r.category != dag_creation.CATEGORY) or r.id in needs), key=lambda r: r.id not in needs)
+    dags_running = [e for e in dag_page.entries(d, dag_watch.watches, airflow.last_runs) if e.state == "run"]
+    chains = _client_chains(d)
+    errors = _in_error(d, chains, {e.dag_id for e in dags_running})
     return {"agents": busy, "agent_needs": needs, "agent_prs": [r for r in _open_agent_prs(d) if r not in busy][:3],
             "branch_pr": _branch_pr(dag_source.status(dag_catalogue.CATALOGUE).get("label", ""), d.slug),
             "watches": [w for w in dag_watch.watches if w.slug == d.slug and w.running],
-            **_client_chains(d),
+            **chains, **errors,
             "max_repairs": dag_repair.MAX_REPAIRS,
             "outside_code": {r.agent for r in repair_log.items if r.kind == dag_repair.OUTSIDE},  # agents qui ont conclu « hors code »
             "repair_summary": repairs.summary(_repair_rows(d.slug, days=7)),
-            "dags_running": (dags_running := [e for e in dag_page.entries(d, dag_watch.watches, airflow.last_runs) if e.state == "run"]),
+            "dags_running": dags_running,
             "running_resources": {r for e in dags_running for r in e.resources},
-            "history": _run_history(d)}
+            "history": _run_history(d, errors)}
 
 
 HISTORY_ROWS = 6  # derniers runs et enchaînements finis montrés sous « En cours »
+ERRORS_SHOWN = timedelta(days=7)  # un échec que rien n'a relancé reste ce temps-là dans « En erreur »
 PAUSED_SHOWN = timedelta(hours=24)  # un enchaînement arrêté sur un DAG vert incomplet reste proposé à la reprise ce temps-là dans « En cours »
 HISTORY_STATES = {"ok": ("done", "vert"), "warn": ("todo", "vert, incomplet"), "ko": ("ko", "en échec"), "lost": ("other", "suivi interrompu")}  # état → (pastille, mot)
 
@@ -2082,16 +2110,18 @@ def _open_agent_prs(d: Deployment) -> list:
     return [r for r in claude.runs if d.slug in (r.slug, r.about) and r.pr_url and not pulls.ended(r.pr_url, r.ended_at)]
 
 
-def _run_history(d: Deployment) -> list[dict]:
-    """Historique sous « En cours » : les derniers DAGs suivis et enchaînements finis de ce client, le plus récent d'abord.
+def _run_history(d: Deployment, errors: dict[str, list] | None = None) -> list[dict]:
+    """Historique sous « En cours » : les derniers DAGs suivis et enchaînements finis de ce client, le plus récent d'abord, sans
+    ceux qui sont dans « En erreur » (errors : _in_error).
     Un run lancé par un enchaînement n'est pas répété : il se lit dans la ligne de son enchaînement."""
     # un enchaînement arrêté depuis peu sur un DAG vert incomplet est déjà au-dessus, avec « Continuer » (_running, paused)
-    chains = [c for c in dag_chains.chains if c.slug == d.slug and not c.running
+    errors = errors or {"failed_chains": [], "failed_dags": []}
+    chains = [c for c in dag_chains.chains if c.slug == d.slug and not c.running and c not in errors["failed_chains"]
               and not ((c.paused or c.to_validate) and c.ended_at and datetime.now() - c.ended_at < PAUSED_SHOWN)]
     chained = {s.watch_id for c in dag_chains.chains if c.slug == d.slug for s in c.steps if s.watch_id}
     rows = []
     for w in dag_watch.watches:
-        if w.slug == d.slug and not w.running and w.id not in chained:
+        if w.slug == d.slug and not w.running and w.id not in chained and w not in errors["failed_dags"]:
             group, word = _issue(w)
             rows.append({"at": w.ended_at or w.started_at, "group": group, "title": f"DAG {w.dag_id}", "sub": f"{w.padoa_env} · {word}",
                          "href": cockpit.card_url(d.slug, "suivi", w.id), "ticket": True})
@@ -2958,8 +2988,10 @@ def _watch_card(d: Deployment, ref: str) -> dict | None:
     # plusieurs enchaînements peuvent attendre ce run : d'abord celui qui l'a lancé, puis un qui attend une suite
     found = [(c, s) for c in dag_chains.chains for s in c.steps if s.watch_id == watch.id]
     chain, step = min(found, key=lambda x: (x[1].adopted, not x[0].resumable), default=(None, None))
-    return {**_follow_context(watch), "item": watch, "can_relaunch": not watch.running and watch.padoa_env in _test_stacks() and dag_catalogue.known_dag(d.orchestrator, watch.dag_id),
-            "chain": chain, "stopped_here": bool(chain and chain.resumable and chain.stopped_step is step)}
+    can_rerun = not watch.running and watch.padoa_env in _test_stacks()
+    return {**_follow_context(watch), "item": watch, "can_rerun": can_rerun, "can_relaunch": can_rerun and dag_catalogue.known_dag(d.orchestrator, watch.dag_id),
+            "chain": chain,
+            "stopped_here": bool(chain and chain.stopped_step is step and (chain.resumable or chain.rerunnable))}
 
 
 def _repair_tickets(d: Deployment, dag_id: str) -> list:
@@ -3886,21 +3918,62 @@ def chain_resume(request: Request, sent: Sent, chain_id: int, base: str = Form("
     return _result(request, ActionResult(ok, message, simulated=False))
 
 
-def _rerun_chain(chain, without_base: bool) -> tuple[bool, str]:
-    """Relance le DAG sur lequel un enchaînement s'est arrêté, puis sa suite. Refusé, l'enchaînement reste comme il est."""
-    again = chain.stopped_step.dag_id if chain.rerunnable else ""
+RESUME = "reprendre"  # mode d'une relance : seulement les tâches en échec ; sinon, tout le DAG
+
+
+def _rerun(watch, mode: str = "", ready=None, checked: bool = False) -> ActionResult:
+    """Refait le run fini de ce suivi, sans en créer un autre (DagWatcher.rerun) : tout le DAG, ou les seules tâches en échec
+    (RESUME). Mêmes refus qu'un lancement ; checked : on vient de demander à Airflow si ce DAG tourne (_chain_departure). kind
+    MISSING : Airflow n'a plus ce run."""
+    if watch.padoa_env not in _test_stacks():
+        return ActionResult(False, f"Un run sur {watch.padoa_env} se relance dans Airflow, pas d'ici.", simulated=False)
+    if mode == RESUME and not watch.resumable:
+        return ActionResult(False, f"{watch.dag_id} ne peut pas reprendre là où il en était : relance-le en entier.", simulated=False)
+    with _departure(watch.dag_id, watch.padoa_env, fiches.get_deployment(watch.slug)) as refusal:
+        if refusal := refusal or not checked and _runs_already(watch.dag_id, watch.padoa_env):
+            return ActionResult(False, refusal, simulated=False)
+        return dag_watch.rerun(watch.id, lambda dag_id, run_id: airflow.rerun(dag_id, run_id, mode == RESUME), ready)
+
+
+def _rerun_chain(chain, without_base: bool, mode: str = "") -> tuple[bool, str]:
+    """Relance le DAG sur lequel un enchaînement s'est arrêté, puis sa suite. Le même run repart ; un DAG qui n'était pas parti, ou
+    dont Airflow n'a plus le run, en prend un nouveau. Refusé, l'enchaînement reste comme il est."""
+    step = chain.stopped_step if chain.rerunnable else None
+    again, after = step.dag_id if step else "", ", la suite après lui" if chain.left else ""
     with _chain_departure([again, *chain.left] if again else [], chain.padoa_env, fiches.get_deployment(chain.slug), again) as refusal:
-        return (False, refusal) if refusal else dag_chains.rerun(chain.id, without_base=without_base)
+        if refusal:
+            return False, refusal
+        if step and step.watch_id and (watch := dag_watch.get(step.watch_id)) and not watch.running:
+            result = _rerun(watch, mode, lambda w: dag_chains.rerunning(chain.id, w, without_base), checked=True)
+            if result.ok:
+                return True, f"Enchaînement #{chain.id} reparti sur {chain.padoa_env} : {again} {'reprend ses tâches en échec' if mode == RESUME else 'relancé'}{after}."
+            if result.kind != MISSING:
+                return False, result.message
+        return dag_chains.rerun(chain.id, without_base=without_base)
+
+
+@app.post("/agents/suivis/{watch_id}/relancer", response_class=HTMLResponse)
+def dag_rerun(request: Request, sent: Sent, watch_id: int, mode: str = Form(""), base: str = Form("")):
+    """Relance un DAG fini : le même run et le même suivi repartent. Airflow n'a plus ce run : un nouveau part à sa place."""
+    watch = _watch_or_404(watch_id)
+    d = fiches.get_deployment(watch.slug)
+    if waiting := _base_answer(request, d, base, sent):
+        return waiting
+    result = _rerun(watch, mode)
+    if result.kind == MISSING:
+        result = _launch(watch.dag_id, watch.padoa_env, d, watch.card)
+    return _launched(request, result, watch.padoa_env)
 
 
 @app.post("/agents/chaines/{chain_id}/relancer", response_class=HTMLResponse)
-def chain_rerun(request: Request, sent: Sent, chain_id: int, base: str = Form("")):
-    """Relance le DAG sur lequel l'enchaînement s'est arrêté, puis continue : après une réparation validée ou faite à la main."""
+def chain_rerun(request: Request, sent: Sent, chain_id: int, mode: str = Form(""), base: str = Form("")):
+    """Relance le DAG sur lequel l'enchaînement s'est arrêté, puis continue, sans nouvel enchaînement : après un échec, une
+    réparation validée ou un correctif fait à la main. mode : RESUME, seulement ses tâches en échec."""
     if not (chain := dag_chains.get(chain_id)):
         raise HTTPException(404, f"Enchaînement #{chain_id} inconnu")
     if waiting := _chain_base_answer(request, chain, base, sent):
         return waiting
-    ok, message = _rerun_chain(chain, base == WITHOUT_BASE)
+    ok, message = _rerun_chain(chain, base == WITHOUT_BASE, mode)
     return _result(request, ActionResult(ok, message, simulated=False))
 
 

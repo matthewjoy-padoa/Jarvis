@@ -389,15 +389,30 @@ class ChainRunner:
             if not chain.rerunnable:
                 return False, f"Enchaînement #{chain.id} : d'autres DAGs sont partis après {step.dag_id}, il ne se relance plus d'ici."
             step.status, step.watch_id, step.message, step.adopted = WAITING, None, "", False
-            for s in chain.steps:
-                if s.status == SKIPPED:
-                    s.status = WAITING
-            chain.status, chain.ended_at, chain.resumed, chain.abandoned = "en cours", None, chain.resumed + 1, False
-            chain.without_base |= without_base
+            self._restart(chain, without_base)
             self._advance(chain)
             if chain.group == KO:
                 return False, f"Enchaînement #{chain.id} {chain.status}."
             return True, f"Enchaînement #{chain.id} reparti sur {chain.padoa_env} : {step.dag_id} relancé, la suite après lui."
+
+    def rerunning(self, chain_id: int, watch, without_base: bool = False) -> None:
+        """Le run du DAG qui l'a arrêtée repart (DagWatcher.rerun) : la chaîne aussi. Elle attend sa fin, puis lance la suite."""
+        with self._lock:
+            chain = self.get(chain_id)
+            if not chain or chain.running or not chain.rerunnable:
+                return
+            step = chain.stopped_step
+            step.status, step.watch_id, step.message, step.adopted = RUNNING, watch.id, "", False
+            self._restart(chain, without_base)
+            self._save()
+
+    @staticmethod
+    def _restart(chain: DagChain, without_base: bool) -> None:
+        for s in chain.steps:
+            if s.status == SKIPPED:
+                s.status = WAITING
+        chain.status, chain.ended_at, chain.resumed, chain.abandoned = "en cours", None, chain.resumed + 1, False
+        chain.without_base |= without_base
 
     @staticmethod
     def _still(chain: DagChain) -> str:
@@ -448,11 +463,7 @@ class ChainRunner:
             if not chain.resumable:
                 return False, f"Enchaînement #{chain.id} : " + ("il tourne déjà." if chain.running else "plus aucun DAG à lancer.")
             left = chain.left
-            for s in chain.steps:
-                if s.status == SKIPPED:
-                    s.status = WAITING
-            chain.status, chain.ended_at, chain.resumed, chain.abandoned = "en cours", None, chain.resumed + 1, False
-            chain.without_base |= without_base
+            self._restart(chain, without_base)
             self._advance(chain)
             if chain.group == KO:  # la reprise n'a pas pu lancer le DAG suivant
                 return False, f"Enchaînement #{chain.id} {chain.status}."

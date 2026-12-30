@@ -114,6 +114,15 @@
   {% if href %}<a data-ticket href="{{ href }}">{{ title }}</a>{% else %}{{ title }}{% endif %}{% if note %} <span class="muted">· {{ note }}</span>{% endif %}</p>
 {% endmacro %}
 
+{# Relancer un DAG fini sans en créer un autre : le même run repart, en entier, ou seulement ses tâches en échec (« Reprendre », si resume).
+   url : la route (d'un suivi, ou d'un enchaînement, dont la suite part après lui). #}
+{% macro rerun(url, dag_id, env, target, resume=true, after="") -%}
+{% for mode, text, what, cls in [("reprendre", "Reprendre", "Refaire seulement les tâches en échec de " ~ dag_id, "ck-paused-skip"), ("", "Relancer", "Relancer tout " ~ dag_id, "ck-run")] if mode == "" or resume %}
+<form class="ck-paused-go" hx-post="{{ url }}" hx-target="{{ target }}" hx-swap="{{ "beforeend" if target.startswith("#") else "innerHTML" }}" hx-disabled-elt="find button"
+      hx-confirm="{{ what }} sur {{ env }}{{ after }} ? Le même run repart, avec le clone de l'orchestrator tel qu'il est.">
+  <input type="hidden" name="mode" value="{{ mode }}"><button type="submit" class="{{ cls }}" title="{{ what }}{{ after }}, sans créer de nouveau run">{{ text }}</button></form>
+{% endfor %}
+{%- endmacro %}
 {# « Proposer une solution » aux erreurs de ces runs (ids : leurs suivis) : un agent lit leurs fiches d'erreur masquées et le
    code, puis propose une cause et une solution, sans rien modifier (main.dag_solution_start). Rien si aucun n'est en erreur. #}
 {% macro solve(slug, ids, origin="") -%}
