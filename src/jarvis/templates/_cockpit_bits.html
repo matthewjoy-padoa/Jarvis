@@ -114,6 +114,19 @@
   {% if href %}<a data-ticket href="{{ href }}">{{ title }}</a>{% else %}{{ title }}{% endif %}{% if note %} <span class="muted">· {{ note }}</span>{% endif %}</p>
 {% endmacro %}
 
+{# Des requêtes à lancer en base par la personne seule, chacune relue et corrigée avant, puis un champ libre. queries : [{title, sql}] ;
+   url : la route qui la lance (main._person_query). #}
+{% macro query_forms(queries, url) %}
+{% for q in queries + [{"title": "Ta propre requête", "sql": ""}] %}
+<details class="fold ck-check"{% if q.sql %} open{% endif %}><summary>{{ (loop.index ~ ". " if q.sql) ~ q.title }}</summary>
+  <form hx-post="{{ url }}" hx-target="next .ck-check-out" hx-disabled-elt="find button">
+    <textarea name="sql" rows="{{ [q.sql.count("\n") + 1, 14] | min if q.sql else 4 }}" required spellcheck="false" aria-label="Requête SQL : {{ q.title }}">{{ q.sql }}</textarea>
+    <button type="submit" class="secondary">Lancer en base</button>
+  </form>
+  <div class="ck-check-out"></div>
+</details>
+{% endfor %}
+{% endmacro %}
 {# Relancer un DAG fini sans en créer un autre : le même run repart, en entier, ou seulement ses tâches en échec (« Reprendre », si resume).
    url : la route (d'un suivi, ou d'un enchaînement, dont la suite part après lui). #}
 {% macro rerun(url, dag_id, env, target, resume=true, after="") -%}

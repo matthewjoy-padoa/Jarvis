@@ -13,7 +13,7 @@
       <p><strong>Claude veut {{ ask.title }}</strong>{% if ask.target %} <span class="ck-ask-target">{{ ask.target }}</span>{% endif %}</p>
       <small class="muted">{{ run.name }}</small>
       {% if ask.lasting %}<p class="muted"><small>« Autoriser » vaut aussi pour la suite, sans redemander : <code>{{ ask.lasting }}</code></small></p>{% endif %}
-      {% if ask.detail %}<details data-keep-open="autorisation-{{ 'carte-' if asks_inline }}{{ run.id }}-{{ ask.id }}"><summary>Voir ce qui sera fait</summary><pre>{{ ask.detail }}</pre></details>{% endif %}
+      {% if ask.diff or ask.detail %}<details data-keep-open="autorisation-{{ 'carte-' if asks_inline }}{{ run.id }}-{{ ask.id }}"><summary>Voir ce qui sera fait</summary>{% if ask.diff %}{{ code_diff.html(ask.diff) }}{% else %}<pre>{{ ask.detail }}</pre>{% endif %}</details>{% endif %}
     </div>
     <form class="ck-ask-actions" hx-post="/deploiements/{{ d.slug }}/autorisations/{{ run.id }}/{{ ask.id }}{{ '?carte=1' if asks_inline }}" hx-target="closest .ck-asks" hx-swap="outerHTML">
       <button type="submit" name="choix" value="oui" class="ck-run"{% if ask.lasting %} title="Retenu pour la suite : {{ ask.lasting }} ne sera plus redemandé"{% endif %}>Autoriser</button>

@@ -541,7 +541,7 @@ def test_the_claude_page_starts_a_session_and_the_talk_goes_on():
     write_json(ask, {"tool": "Edit", "input": {"file_path": "src/visit.py", "old_string": "a = 1", "new_string": "a = 2"},
                      "suggestions": [{"type": "setMode", "mode": "acceptEdits", "destination": "session"}]})
     asking = unescape(client.get(f"/claude/{run.id}").text)
-    assert "Claude veut <strong>modifier un fichier</strong>" in asking and "src/visit.py" in asking and "- a = 1\n+ a = 2" in asking
+    assert "Claude veut <strong>modifier un fichier</strong>" in asking and "src/visit.py" in asking and "gh-del" in asking and "gh-add" in asking
     assert f'hx-post="/claude/{run.id}/autorisation/abc123"' in asking and "Toujours autoriser toutes les modifications de fichiers" in asking
     assert "Réponds à sa demande d'autorisation" in asking and "cl-shimmer" not in asking
     field = client.get("/agents").text  # le champ de chaque page le dit

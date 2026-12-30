@@ -1,0 +1,13 @@
+{# Les requêtes qu'un agent propose (sql_proposals.split), à lancer en base par la personne seule (main.agent_query). Attend : fiche, d, item,
+   queries, ask_query. #}
+{% from "_cockpit_bits.html" import query_forms %}
+<section class="ticket-section">
+  <h3>Requêtes à lancer en base{% if queries %} <span class="muted">· {{ queries | length }}</span>{% endif %}</h3>
+  <p class="muted">Toi seul les lances et vois leur résultat : rien n'est enregistré ni montré à un agent. Base source de {{ d.client }}, en lecture seule.</p>
+  {{ query_forms(queries, fiche ~ "/agents/" ~ item.id ~ "/requete") }}
+  {% if ask_query and not queries %}
+  <form class="dag-form" hx-post="{{ fiche }}/agents/{{ item.id }}/message" hx-target="next .dag-out" hx-disabled-elt="find button"><input type="hidden" name="message" value="{{ ask_query }}">
+    <button type="submit" class="secondary" title="Il écrit les requêtes ; il ne les lance pas et n'en voit pas le résultat">Demander une requête à l'agent</button></form>
+  <div class="dag-out"></div>
+  {% endif %}
+</section>

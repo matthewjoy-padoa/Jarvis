@@ -31,7 +31,7 @@ from jarvis import client_config
 from jarvis.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
 from jarvis.models import (ACTION_STATUSES, DONE, GROUP_LABELS, IN_PROGRESS, INJECTION_STATUSES, KO, TODO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
                                actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
-from jarvis import bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, dag_solution, duplicates, env_file, first_launch, group_view, history, launch_checks, log_mask, next_steps, rail, repairs, resource_runs, run_follow, report, shell, sync_notion
+from jarvis import who_asks, bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, dag_solution, code_diff, sql_proposals, duplicates, env_file, first_launch, group_view, history, launch_checks, log_mask, next_steps, rail, repairs, resource_runs, run_follow, report, shell, sync_notion
 from jarvis.search import Index, christmas
 from jarvis.sources import ALREADY_RUNNING, MISSING, ActionResult
 from jarvis.sources import brochures
@@ -543,6 +543,8 @@ def when_iso(iso: str) -> str:
 templates.env.filters["quand_iso"] = when_iso
 templates.env.filters["md"] = md
 templates.env.filters["md_inline"] = md_inline
+templates.env.filters["diff"] = lambda text: code_diff.html(code_diff.parse(text or ""))  # un diff comme sur GitHub
+templates.env.globals["code_diff"] = code_diff
 templates.env.globals["status_group"] = lambda s: status_group(s, INJECTION_STATUSES)
 # « Proposer une solution » (_cockpit_bits.solve) : parmi ces suivis, ceux d'un run fini en erreur
 templates.env.globals["failed_runs"] = lambda ids: [i for i in dict.fromkeys(ids) if i and dag_solution.failed(dag_watch.get(int(i)))]
@@ -1515,7 +1517,7 @@ def _agent_context(run) -> dict:
     if review and run.slug == FREE_KEY and not (review.files or review.tests or review.refused):
         review = None  # demande libre restée une question ou une analyse : pas de correctif à relire, donc pas d'alerte « pas de PR »
     return {"relaunch": relaunch, "relaunchable": run.group == KO and (relaunch is None or relaunch.group == KO),  # relance en échec : on peut réessayer
-            "run": run, "log": read_log(path), "review": review,
+            "run": run, "log": read_log(path), "review": review, "files": agent_review.changes(run, path) if not run.running else [],
             "follow_up": follow_up, "waiting": waiting, "intro": intro, "questions": questions, "archivable": claude.archivable(run),
             "sayable": claude.can_say(run)}
 
@@ -2352,8 +2354,9 @@ def _agent_card(d: Deployment, ref: str) -> dict | None:
     if not run or d.slug not in (run.slug, run.about):
         return None
     own = bool(run.chat) and run.category in CLIENT_CATEGORIES  # lancé depuis cet écran : tout se fait dans sa carte
-    return {"item": run, "can_reply": claude.can_reply(run, claude.follow_up(run.id)), "own": own, "need": _agent_need(run),
-            "progress": _progress(run) if own and run.running else None, "kept": _kept(run.category) if own else [], "kept_for": run.category}
+    report, queries = sql_proposals.split(run.report)
+    return {"item": run, "report": report, "queries": queries, "ask_query": sql_proposals.ASK if own and not run.running and run.category != dag_repair.CATEGORY else "", "can_reply": claude.can_reply(run, claude.follow_up(run.id)), "own": own, "need": _agent_need(run),
+            "live": _live(run) if run.running else None, "kept": _kept(run.category) if own else [], "kept_for": run.category}
 
 
 def _kept(category: str) -> list[str]:
@@ -2471,8 +2474,7 @@ ASKS_DONE_SHOWN = 45  # secondes pendant lesquelles une discussion finie reste a
 
 def _progress(run) -> tuple[int, str]:
     """Où en est une discussion qui travaille : (nombre d'actions faites, la dernière), lus dans son journal."""
-    turns = thread(run, read_log(claude.log_path(run)))
-    steps = turns[-1].steps if turns and turns[-1].role != "toi" else []
+    steps = thread(run, claude.log(run))[-1].steps
     return len(steps), (steps[-1][1] if steps else "")
 
 
@@ -2614,9 +2616,7 @@ def dag_build_button(request: Request, slug: str, nom: list[str] = Query(), lieu
             return Response(status_code=204)
     kind, ref = ("creer-dags", jalon or "tous") if len(nom) > 1 else ("groupe", nom[0].removeprefix(dag_creation.GROUP)) if nom[0].startswith(dag_creation.GROUP) else ("ressource", nom[0])
     if lieu == "carte" and not (build and build.going) and not (created and len(nom) > 1):
-        response = _card(request, d, kind, ref, born=created)
-        response.headers.update({"HX-Retarget": "closest .ck-card", "HX-Reswap": "outerHTML"})
-        return response
+        return _whole_card(_card(request, d, kind, ref, born=created))
     born = _dag_born(d, nom[0])
     return templates.TemplateResponse(request, "_dag_build.html", {
         "d": d, "names": nom, "name": nom[0], "where": lieu, "build": build, "created": created, "card": cockpit.card_url(d.slug, kind, ref), "jalon": jalon,
@@ -2970,13 +2970,80 @@ def _start_dag_report(d: Deployment, padoa_env: str, problems: list) -> ActionRe
 @app.post("/deploiements/{slug}/agents/{run_id}/message", response_class=HTMLResponse)
 def client_agent_message(request: Request, slug: str, run_id: int, message: str = Form("")):
     """Ce que tu écris à un agent lancé depuis l'écran de ce client (carte de l'agent) : la réponse à sa question, ou une
-    précision. Il repart avec, dans la même session ; la page Claude n'y est pour rien."""
+    précision. Il repart avec, dans la même session ; sa carte revient aussitôt et suit sa réponse en direct (_agent_live.html)."""
     d = _get(slug)
     run = claude.find(run_id)
     if not run or run.about != d.slug or not run.chat or run.category not in CLIENT_CATEGORIES:
         raise HTTPException(404, f"Agent inconnu pour {d.client} : {run_id}")
     result = claude.say(run_id, message)
-    return _discussion_opened(_result(request, result), result)
+    if not result.ok:
+        return _result(request, result)
+    return _discussion_opened(_whole_card(_card(request, d, "agent", str(run_id)), "outerHTML show:top"), result)
+
+
+def _whole_card(response: HTMLResponse, swap: str = "outerHTML") -> HTMLResponse:
+    """La réponse remplace toute la carte d'où vient la demande."""
+    response.headers.update({"HX-Retarget": "closest .ck-card", "HX-Reswap": swap})
+    return response
+
+
+@app.get("/deploiements/{slug}/agents/{run_id}/direct", response_class=HTMLResponse)
+def client_agent_live(request: Request, slug: str, run_id: int, besoin: str = ""):
+    """L'agent au travail, relu toutes les deux secondes par sa carte : ce qu'il fait et ce qu'il écrit. Il a fini, ou attend
+    autre chose de toi qu'à l'affichage (besoin) : la carte entière revient, avec sa réponse."""
+    d, run = _agent_of(slug, run_id)
+    if not run.running or _agent_need(run) != besoin:
+        return _whole_card(_card(request, d, "agent", str(run_id)))
+    return templates.TemplateResponse(request, "_agent_live.html", {"fiche": f"/deploiements/{d.slug}", "item": run, **_live(run)})
+
+
+def _live(run) -> dict:
+    """Où en est un agent qui travaille : le dernier message qu'il a reçu, ses actions, ce qu'il est en train d'écrire."""
+    turns = thread(run, claude.log(run))
+    now = turns[-1]
+    return {"need": _agent_need(run), "sent": turns[-2].text if len(turns) > 2 and turns[-2].role == "toi" else "", "steps": now.steps, "writing": now.text}
+
+
+def _agent_of(slug: str, run_id: int) -> tuple:
+    """(client, agent) : un de ses agents, ou une discussion à son sujet, archivé ou non."""
+    d, run = _get(slug), claude.find(run_id)
+    if not run or d.slug not in (run.slug, run.about):
+        raise HTTPException(404, f"Agent inconnu pour {d.client} : {run_id}")
+    return d, run
+
+
+@app.get("/deploiements/{slug}/agents/{run_id}/historique", response_class=HTMLResponse)
+def client_agent_history(request: Request, slug: str, run_id: int):
+    """Tout l'échange avec cet agent, du premier message au dernier, avec ce qu'il a fait à chaque passage. Demandé quand on le
+    déplie : son journal peut être long à lire."""
+    _, run = _agent_of(slug, run_id)
+    return templates.TemplateResponse(request, "_agent_history.html", {"run": run, "turns": thread(run, claude.log(run))})
+
+
+@app.get("/deploiements/{slug}/agents/{run_id}/modifications", response_class=HTMLResponse)
+def client_agent_changes(request: Request, slug: str, run_id: int):
+    """Le code que cet agent a changé, comme sur GitHub ; vide s'il n'a rien changé."""
+    _, run = _agent_of(slug, run_id)
+    return templates.TemplateResponse(request, "_agent_changes.html", {"run": run, "files": agent_review.changes(run, claude.log_path(run))})
+
+
+@app.post("/deploiements/{slug}/agents/{run_id}/requete", response_class=HTMLResponse)
+def agent_query(request: Request, slug: str, run_id: int, sql: str = Form("")):
+    """« Lancer en base » : une requête proposée par un agent, relue et lancée par la personne (_person_query)."""
+    if not _from_jarvis(request):
+        raise HTTPException(403, "Une requête se lance d'un clic, dans la page de Jarvis.")
+    d, _ = _agent_of(slug, run_id)
+    return _person_query(request, d, sql)
+
+
+def _person_query(request: Request, d: Deployment, sql: str) -> HTMLResponse:
+    """Une lecture de la base source du client, montrée à la seule personne qui a cliqué : la page de Jarvis est exigée par
+    l'appelant, une demande qui vient d'un agent est refusée quoi qu'elle annonce (who_asks), et le résultat n'est ni gardé, ni journalisé, ni mis en cache."""
+    if request.client and who_asks.an_agent(request.client.port, request.scope["server"][1], {r.pid for r in claude.runs if r.running and r.pid}):
+        raise HTTPException(403, "Un agent ne lance pas de requête en base : elle se lance d'un clic, dans la page de Jarvis.")
+    config = client_config.load(d.slug)
+    answer = databases.ask(config, lambda: airflow.source_database(_customer(d)), sql) if config else client_db.Answer("Client sans configuration.")
+    return templates.TemplateResponse(request, "_repair_check.html", {"answer": answer}, headers={"Cache-Control": "no-store"})
 
 
 def _watch_card(d: Deployment, ref: str) -> dict | None:
@@ -3073,12 +3140,9 @@ def _said(request: Request, ok: bool, message: str) -> HTMLResponse:
 
 @app.post("/deploiements/{slug}/reparations/{agent}/verifier", response_class=HTMLResponse)
 def repair_check(request: Request, slug: str, agent: int, sql: str = Form("")):
-    """Une vérification SQL, lancée par la personne et montrée à elle seule : la page de Jarvis d'où part le clic est exigée (un
-    script ou un agent n'en a pas), et le résultat n'est ni gardé, ni journalisé, ni mis en cache."""
+    """Une vérification SQL du rapport des réparations, lancée par la personne (_person_query)."""
     d, _ = _clicked_repair(request, slug, agent)
-    config = client_config.load(d.slug)
-    answer = databases.ask(config, lambda: airflow.source_database(_customer(d)), sql) if config else client_db.Answer("Client sans configuration.")
-    return templates.TemplateResponse(request, "_repair_check.html", {"answer": answer}, headers={"Cache-Control": "no-store"})
+    return _person_query(request, d, sql)
 
 
 @app.post("/deploiements/{slug}/reparations/{agent}/requetes", response_class=HTMLResponse)

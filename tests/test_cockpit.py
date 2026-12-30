@@ -624,7 +624,8 @@ def test_dag_report_is_built_from_the_runs_jarvis_followed_and_offers_an_agent(d
     assert "Lui répondre" in shown and 'class="badge g-todo">Te pose une question' in shown and "Ta réponse à sa question" in shown
     said = []
     monkeypatch.setattr(main.claude, "say", lambda run_id, message: said.append((run_id, message)) or ActionResult(True, "Agent #9 reparti avec ton message.", False, "9"))
-    assert "reparti avec ton message" in c.post(f"{FICHE}/agents/9/message", data={"message": "Oui, les vides aussi."}).text
+    answer = c.post(f"{FICHE}/agents/9/message", data={"message": "Oui, les vides aussi."})  # la carte entière revient, sans fermer la fenêtre
+    assert answer.headers["HX-Retarget"] == "closest .ck-card" and "ck-card" in answer.text and answer.headers["HX-Trigger"] == "ck-discussion"
     assert said == [(9, "Oui, les vides aussi.")] and c.post(f"{FICHE}/agents/99/message", data={"message": "x"}).status_code == 404 and len(said) == 1
     old = replace(asking, ended_at=datetime.now() - timedelta(days=2))  # une question vieille de deux jours : plus signalée
     monkeypatch.setattr(main.claude, "runs", [old])
@@ -638,7 +639,7 @@ def test_dag_report_is_built_from_the_runs_jarvis_followed_and_offers_an_agent(d
     running = column(c.get(FICHE).text, "en_cours")
     assert 'class="ck-row ck-needs"' in running and "Demande une autorisation pour continuer" in running and '<span class="ck-row-side">Autoriser</span>' in running
     shown = card(c, "agent", 9).text
-    assert "Demande une autorisation" in shown and "Il travaille : 3 actions · Lit dags/config_deployment.py" in shown and "Lui écrire" not in shown
+    assert "Demande une autorisation" in shown and "Il attend ton autorisation" in shown and "/agents/9/direct?besoin=autorisation" in shown and "Lui écrire" not in shown
 
 
 def test_a_resource_without_dag_offers_to_create_it_on_the_branch_of_the_clone(demo_today, monkeypatch):
