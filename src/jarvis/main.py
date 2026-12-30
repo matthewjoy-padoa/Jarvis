@@ -31,6 +31,7 @@ from jarvis import client_config
 from jarvis.config import PROCESS_KEYS, PROJECT_ROOT, clients_dir, data_dir, ensure_private_dirs, load_settings
 from jarvis.models import (ACTION_STATUSES, DONE, GROUP_LABELS, IN_PROGRESS, INJECTION_STATUSES, KO, TODO, MILESTONE_LABELS, RETOUR_STATUSES, Deployment,
                                actions_by_urgency, due_gap, group_counts, kanban_columns, notion_link, status_group)
+from jarvis import history_trash
 from jarvis import who_asks, bau, branch_pr, brief, cockpit, console, dag_creation, dag_errors, dag_mappings, dag_page, dag_repair, dag_report, dag_solution, code_diff, sql_proposals, duplicates, env_file, first_launch, group_view, history, launch_checks, live_notes, log_mask, next_steps, rail, repairs, resource_runs, run_follow, report, shell, sync_notion
 from jarvis.search import Index, christmas
 from jarvis.sources import ALREADY_RUNNING, MISSING, ActionResult
@@ -98,7 +99,8 @@ _repair_followups: dict[int, tuple[str, str, dict[str, str]]] = {}
 _repair_left: dict[int, dict[str, str]] = {}
 _repair_gate = threading.Lock()  # deux DAGs qui échouent ensemble : une seule réparation part dans le clone
 _asking: set[int] = set()  # agents de réparation qui n'écrivent que leurs vérifications SQL
-repair_log = repairs.Repairs(data_dir() / "airflow" / "reparations.json")  # le rapport des réparations
+repair_log = repairs.Repairs(data_dir() / "airflow" / "reparations.json")
+trash = history_trash.HistoryTrash(data_dir() / "historique-corbeille.json")  # ce que la croix a retiré de l'historique « En cours »  # le rapport des réparations
 # La PR unique de chaque branche de travail : les réparations réussies et les DAGs créés y sont commités et poussés.
 branch_prs = branch_pr.BranchPr(data_dir() / "github" / "pr-des-branches.json", lambda: claude.orchestrator_dir)
 _dag_builds: dict[tuple[str, str], int] = {}  # (client, ressource ou dag_creation.GROUP + clé) → agent qui crée son DAG ; en mémoire
@@ -2105,10 +2107,14 @@ def _running(d: Deployment) -> dict:
     needs = {r.id: need for r in mine if (need := _agent_need(r))}
     # Une création de DAG n'y est que si elle attend quelque chose : son avancement est la barre de son bouton (_dag_build).
     busy = sorted((r for r in mine if (r.running and r.category != dag_creation.CATEGORY) or r.id in needs), key=lambda r: r.id not in needs)
+    # Un agent qui vient de finir reste sous les yeux AGENT_DONE_SHOWN : son compte rendu est à lire, sa PR à relire, sa
+    # discussion à continuer ; il descend ensuite dans l'historique. La croix le range tout de suite dans la corbeille.
+    hidden = trash.hidden(d.slug)
+    done = [r for r in mine if _agent_done_recently(r) and r.id not in needs and history_trash.key("agent", r.id) not in hidden]
     dags_running = [e for e in dag_page.entries(d, dag_watch.watches, airflow.last_runs) if e.state == "run"]
     chains = _client_chains(d)
     errors = _in_error(d, chains, {e.dag_id for e in dags_running})
-    return {"agents": busy, "agent_needs": needs, "agent_prs": [r for r in _open_agent_prs(d) if r not in busy][:3],
+    return {"agents": busy, "agents_done": done, "trash_count": len(trash.items(d.slug)), "agent_needs": needs, "agent_prs": [r for r in _open_agent_prs(d) if r not in busy][:3],
             "branch_pr": _branch_pr(dag_source.status(dag_catalogue.CATALOGUE).get("label", ""), d.slug),
             "watches": [w for w in dag_watch.watches if w.slug == d.slug and w.running],
             **chains, **errors,
@@ -2117,10 +2123,18 @@ def _running(d: Deployment) -> dict:
             "repair_summary": repairs.summary(_repair_rows(d.slug, days=7)),
             "dags_running": dags_running,
             "running_resources": {r for e in dags_running for r in e.resources},
-            "history": _run_history(d, errors)}
+            "history": _run_history(d, errors, hidden)}
 
 
-HISTORY_ROWS = 6  # derniers runs et enchaînements finis montrés sous « En cours »
+HISTORY_ROWS = 10  # derniers runs, enchaînements et agents finis montrés sous « En cours »
+AGENT_DONE_SHOWN = timedelta(hours=24)  # un agent fini reste ce temps-là dans « En cours », puis descend dans l'historique
+
+
+def _agent_done_recently(run) -> bool:
+    """Fini depuis moins d'AGENT_DONE_SHOWN : il reste dans « En cours ». Pas une création de DAG (sa carte la suit), ni un
+    agent archivé."""
+    return (not run.running and run.category != dag_creation.CATEGORY and not run.archived_at and bool(run.ended_at)
+            and datetime.now() - run.ended_at < AGENT_DONE_SHOWN)
 ERRORS_SHOWN = timedelta(days=7)  # un échec que rien n'a relancé reste ce temps-là dans « En erreur »
 PAUSED_SHOWN = timedelta(hours=24)  # un enchaînement arrêté sur un DAG vert incomplet reste proposé à la reprise ce temps-là dans « En cours »
 HISTORY_STATES = {"ok": ("done", "vert"), "warn": ("todo", "vert, incomplet"), "ko": ("ko", "en échec"), "lost": ("other", "suivi interrompu")}  # état → (pastille, mot)
@@ -2136,10 +2150,12 @@ def _open_agent_prs(d: Deployment) -> list:
     return [r for r in claude.runs if d.slug in (r.slug, r.about) and r.pr_url and not pulls.ended(r.pr_url, r.ended_at)]
 
 
-def _run_history(d: Deployment, errors: dict[str, list] | None = None) -> list[dict]:
-    """Historique sous « En cours » : les derniers DAGs suivis et enchaînements finis de ce client, le plus récent d'abord, sans
-    ceux qui sont dans « En erreur » (errors : _in_error).
-    Un run lancé par un enchaînement n'est pas répété : il se lit dans la ligne de son enchaînement."""
+def _run_history(d: Deployment, errors: dict[str, list] | None = None, hidden: set[str] | None = None) -> list[dict]:
+    """Historique sous « En cours » : les derniers DAGs suivis, enchaînements et agents finis de ce client, le plus récent
+    d'abord, sans ceux qui sont dans « En erreur » (errors : _in_error) ni ceux que la croix a mis à la corbeille (hidden).
+    Un run lancé par un enchaînement n'est pas répété : il se lit dans la ligne de son enchaînement. Un agent fini depuis
+    peu est encore dans « En cours » (_agent_done_recently) : il n'y descend qu'après."""
+    hidden = trash.hidden(d.slug) if hidden is None else hidden
     # un enchaînement arrêté depuis peu sur un DAG vert incomplet est déjà au-dessus, avec « Continuer » (_running, paused)
     errors = errors or {"failed_chains": [], "failed_dags": []}
     chains = [c for c in dag_chains.chains if c.slug == d.slug and not c.running and c not in errors["failed_chains"]
@@ -2150,14 +2166,46 @@ def _run_history(d: Deployment, errors: dict[str, list] | None = None) -> list[d
         if w.slug == d.slug and not w.running and w.id not in chained and w not in errors["failed_dags"]:
             group, word = _issue(w)
             rows.append({"at": w.ended_at or w.started_at, "group": group, "title": f"DAG {w.dag_id}", "sub": f"{w.padoa_env} · {word}",
-                         "href": cockpit.card_url(d.slug, "suivi", w.id), "ticket": True})
+                         "href": cockpit.card_url(d.slug, "suivi", w.id), "ticket": True, "kind": "suivi", "ref": w.id})
     for c in chains:
         dags = [s for s in c.steps if not s.creates]
         done = sum(s.group == DONE for s in dags)
         last = next((s for s in reversed(c.steps) if s.watch_id), None)
         rows.append({"at": c.ended_at or c.started_at, "group": c.group, "title": f"Enchaînement #{c.id} · {done}/{len(dags)} vert{'s' if done > 1 else ''}",
-                     "sub": f"{c.padoa_env} · {c.status}" + (", suite non lancée" if c.abandoned else ""), "href": cockpit.card_url(d.slug, "suivi", last.watch_id) if last else "/agents", "ticket": bool(last)})
+                     "sub": f"{c.padoa_env} · {c.status}" + (", suite non lancée" if c.abandoned else ""), "href": cockpit.card_url(d.slug, "suivi", last.watch_id) if last else "/agents", "ticket": bool(last),
+                     "kind": "chaine", "ref": c.id})
+    for r in claude.runs:  # les agents de ce client et les discussions à son sujet, une fois sortis de « En cours »
+        if d.slug in (r.slug, r.about) and not r.running and r.ended_at and r.category != dag_creation.CATEGORY and not r.archived_at \
+                and not _agent_done_recently(r) and not _agent_need(r):
+            rows.append({"at": r.ended_at, "group": r.group, "title": f"Agent #{r.id} · {r.name}", "sub": r.status + (" · PR" if r.pr_url else ""),
+                         "href": cockpit.card_url(d.slug, "agent", r.id), "ticket": True, "kind": "agent", "ref": r.id})
+    rows = [r for r in rows if history_trash.key(r["kind"], r["ref"]) not in hidden]
     return sorted(rows, key=lambda r: r["at"], reverse=True)[:HISTORY_ROWS]
+
+
+@app.post("/deploiements/{slug}/historique/retirer", response_class=HTMLResponse)
+def history_remove(request: Request, slug: str, sorte: str = Form(...), ref: str = Form(...), titre: str = Form("")):
+    """La croix d'une ligne de l'historique (ou d'un agent fini de « En cours ») : elle part dans la corbeille du client,
+    d'où « Remettre » la fait revenir. Rien n'est effacé. La ligne disparaît (réponse vide, hx-swap)."""
+    d = _get(slug)
+    if not trash.put(d.slug, sorte, ref, titre):
+        return HTMLResponse(f'<p class="result ko">Rien à retirer : {sorte} {ref}</p>', status_code=409)
+    return HTMLResponse("")
+
+
+@app.post("/deploiements/{slug}/historique/remettre", response_class=HTMLResponse)
+def history_restore(request: Request, slug: str, sorte: str = Form(...), ref: str = Form(...)):
+    """« Remettre » dans la corbeille : l'élément revient dans l'historique (ou dans « En cours », s'il y était)."""
+    d = _get(slug)
+    trash.restore(d.slug, sorte, ref)
+    return _card(request, d, "corbeille", "tout")
+
+
+def _trash_card(d: Deployment, ref: str) -> dict:
+    """Carte « Corbeille » : ce que la croix a retiré de l'historique de ce client, avec de quoi le rouvrir et le remettre."""
+    links = {"suivi": lambda r: cockpit.card_url(d.slug, "suivi", r), "agent": lambda r: cockpit.card_url(d.slug, "agent", r)}
+    return {"items": [{**i, "at": datetime.fromisoformat(i["at"]), "href": links[i["kind"]](i["ref"]) if i["kind"] in links else ""}
+                      for i in trash.items(d.slug)]}
 
 
 @app.get("/deploiements/{slug}/en-cours", response_class=HTMLResponse)
@@ -3232,7 +3280,8 @@ CARDS = {"etape": _stage_card, "jalon": _milestone_card, "jalon-inte": _injectio
          "lancer-jalon": _milestone_launch_card, "ressource": _resource_card, "groupe": _group_card,
          "rapport-dags": _dag_report_card, "reparations": _repairs_card, "creer-dags": _dags_creation_card,
          "regle": _listed_card(lambda d: d.regles),
-         "remontee": _listed_card(lambda d: d.remontees), "agent": _agent_card, "suivi": _watch_card}
+         "remontee": _listed_card(lambda d: d.remontees), "agent": _agent_card, "suivi": _watch_card,
+         "corbeille": _trash_card}
 
 
 @app.get("/deploiements/{slug}/carte/{kind}/{ref}", response_class=HTMLResponse)

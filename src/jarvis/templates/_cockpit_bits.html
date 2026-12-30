@@ -151,3 +151,12 @@
 <div class="ck-solve-out" role="status"></div>
 {% endif %}
 {%- endmacro %}
+
+{# Petite croix d'une ligne de l'historique « En cours » : la ligne part dans la corbeille du client (main.history_remove), d'où
+   « Remettre » la fait revenir. Rien n'est effacé. #}
+{% macro trash(slug, kind, ref, title) -%}
+<form class="ck-trash" hx-post="/deploiements/{{ slug }}/historique/retirer" hx-target="closest li" hx-swap="outerHTML swap:120ms" hx-disabled-elt="find button">
+  <input type="hidden" name="sorte" value="{{ kind }}"><input type="hidden" name="ref" value="{{ ref }}"><input type="hidden" name="titre" value="{{ title }}">
+  <button type="submit" class="ck-trash-x" aria-label="Mettre à la corbeille : {{ title }}" title="Mettre à la corbeille (on peut l'y retrouver)">×</button>
+</form>
+{%- endmacro %}
