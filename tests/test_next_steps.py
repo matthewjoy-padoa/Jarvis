@@ -429,6 +429,12 @@ def test_a_running_dag_is_waited_for_not_refused(client, chain):
     assert chain == ["etl-contract"] and made.steps[0].status == "vert"
 
 
+def test_the_count_of_running_dags_takes_no_s(client):
+    main.dag_watch.watches += [run(9, "employee", "suivi en cours"), run(10, "contract", "suivi en cours")]
+    assert [v[0] for v in verdicts(client).values()] == ["En cours", "En cours"]
+    assert "2 en cours<" in client.get(f"{PAGE}/jalon/1/verifications?stack=snap").text
+
+
 def test_a_waited_run_that_fails_stops_the_chain_without_repairing_it(client, chain, monkeypatch):
     repaired = []
     monkeypatch.setattr(main.dag_chains, "repairer", lambda *a: repaired.append(a) or (None, "", "non"))

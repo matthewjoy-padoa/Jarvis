@@ -13,6 +13,7 @@ La version affichée en bas de chaque page change donc avec chaque fonctionnalit
 
 ## [0.32.0] · 2026-12-30
 
+- « Lancer le jalon » : avec plusieurs DAGs en cours, le compte dit « 2 en cours », plus « 2 en courss ».
 - « En cours » : un agent fini n'en disparaît plus aussitôt. Il y reste un jour (« à lire », avec son état et sa PR), puis descend dans l'historique, qui montre maintenant les agents avec les DAGs et les enchaînements (les 10 derniers).
 - Historique : une petite croix au bout de chaque ligne (et sur les agents finis de « En cours ») la met dans la corbeille du client. Rien n'est effacé : la corbeille (lien « Corbeille (n) » au-dessus de l'historique) rouvre chaque élément et le remet d'un clic.
 
