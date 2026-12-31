@@ -10,6 +10,8 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
+import httpx
+
 from jarvis.safe_write import write_text
 from jarvis.config import ENV_FILE_KEYS, OLD_REFERENCE, PROCESS_KEYS, PROJECT_ROOT, env_line, parse_env_line
 
@@ -172,6 +174,15 @@ def _found(field: Field, value: str) -> bool | None:
     return None
 
 
+def _readable(address: str) -> bool:
+    """httpx, qui appellera cette adresse, sait la lire : port en chiffres, nom de machine possible."""
+    try:
+        httpx.URL(address)
+    except httpx.InvalidURL:
+        return False
+    return True
+
+
 def _clean(field: Field, value: str) -> str:
     value = (value or "").strip()
     if "\0" in value or len(value.splitlines()) > 1:  # splitlines : aussi les fins de ligne d'Unicode, qui coupent le .env à la relecture
@@ -180,6 +191,8 @@ def _clean(field: Field, value: str) -> str:
         raise EnvError(f"{field.label} : « #» précédé d'une espace serait lu comme un commentaire")
     if field.kind == "url" and value and not value.startswith(("http://", "https://")):
         raise EnvError(f"{field.label} : commence par http:// ou https://")
+    if field.kind == "url" and not _readable(value):  # enregistrée, elle empêcherait Jarvis de démarrer (AirflowSource)
+        raise EnvError(f"{field.label} : adresse illisible (vérifie le nom et le port, ex. http://localhost:8080)")
     if field.kind == "int" and value and not (value.isdecimal() and int(value) >= field.minimum):
         raise EnvError(f"{field.label} : un nombre entier, {field.minimum} au moins")
     if field.kind == "choice" and value not in field.choices + ("",):

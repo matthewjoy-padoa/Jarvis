@@ -75,6 +75,15 @@ def test_invalid_values_write_nothing(env, key, value, why):
     assert why in r.text and env.read_text() == before
 
 
+@pytest.mark.parametrize("address", ["http://localhost:808O", "http://[::1", "http://exa\u0301mple.test"])
+def test_an_address_airflow_cannot_be_reached_at_is_refused_not_an_error_page(env, address):
+    # Enregistrée, elle ferait échouer AirflowSource à chaque démarrage : Jarvis ne s'ouvrirait plus pour la corriger.
+    before = env.read_text()
+    form = {"AIRFLOW_BASE_URL": address, "AIRFLOW_USER": "jarvis", "AIRFLOW_PASSWORD": "mdp"}
+    r = TestClient(main.app, raise_server_exceptions=False).post("/reglages", data=form, headers=SAME)
+    assert r.status_code == 200 and "Adresse d&#39;Airflow : adresse illisible" in r.text and env.read_text() == before
+
+
 def test_saving_reloads_airflow_without_restart(env):
     form = {"AIRFLOW_BASE_URL": "http://localhost:8080", "AIRFLOW_USER": "jarvis", "AIRFLOW_PASSWORD": "mdp"}
     TestClient(main.app).post("/reglages", data=form, headers=SAME)
